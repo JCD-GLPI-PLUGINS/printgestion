@@ -21,8 +21,8 @@ if (!isset($_POST['resend'])) {
 $id      = (int) ($_POST['id'] ?? 0);
 $visible = array_column(PluginPrintgestionPurchaseorder::getNotSentForSession(), 'id');
 if ($id <= 0 || !in_array($id, array_map('intval', $visible), true)) {
-    // Inexistante, déjà transmise ou hors périmètre : même réponse.
-    Session::addMessageAfterRedirect(__('Commande introuvable ou déjà transmise aux Achats : rien n\'a été renvoyé.', 'printgestion'), false, WARNING);
+    // Inexistante, déjà transmise, entièrement annulée ou hors périmètre : même réponse.
+    Session::addMessageAfterRedirect(__('Commande introuvable, déjà transmise aux Achats ou entièrement annulée : rien n\'a été renvoyé.', 'printgestion'), false, WARNING);
     Html::back();
 }
 

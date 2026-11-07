@@ -531,6 +531,15 @@ Référence : le fichier réel `Gesconso_02122024_1034.xlsx`, importé avec succ
   transmise ; `demande_exported` émis une fois l'export transmis. Surveillance : tâche `CheckAlerts`
   (horaire), commande non transmise depuis plus de 4 h (`STALE_HOURS`) → notification native
   `purchaseorder_not_sent`, une fois par commande, créée **active** (administrateur de GLPI et auteur).
+  Commande dont **toutes** les expéditions sont annulées (`Purchaseorder::isFullyCancelled()`) : absente de la carte
+  et de l'onglet Alertes, `send()` refuse (`already`), `notifyStale()` la saute. Annulée en partie : encore listée,
+  `nb_cancelled` affiché « dont N annulée(s) » (le renvoi reprend le fichier d'origine, lignes annulées comprises).
+- **Annulation depuis le tableau Expéditions** : action de masse `PluginPrintgestionExpedition:pg_cancel`
+  (« Annuler l'expédition… », clic droit `cancel-expedition` si `can_cancel`), droit Expéditions en modification et
+  périmètre client vérifiés à chaque ligne (`Security::getAccessibleExpedition()`), puis `Expedition::cancel()` ;
+  posée ou déjà annulée : non touchée, message ; lignes d'alertes des imprimantes touchées recalculées
+  (`Alertview::rebuild()`). Les Achats ne sont pas prévenus (rappelé dans la fenêtre). Testé par la CI
+  (`.github/ci/test_cancel.php`).
 - **Archivage** (`Gesconso::archive()`) : chaque fichier transmis devient un Document GLPI natif (nom
   `Gesconso_…xlsx`, commentaire date / auteur / volume), rattaché aux expéditions créées (commande directe)
   ou aux demandes exportées. Entité racine, **non récursif** : invisible des comptes clients. L'archivage est

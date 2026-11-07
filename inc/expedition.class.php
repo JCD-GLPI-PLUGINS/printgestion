@@ -80,6 +80,77 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         return Session::haveRight('plugin_printgestion_expedition', CREATE);
     }
 
+    // ── Actions de masse ──────────────────────────────────────────────────────
+
+    /** « Annuler l'expédition… » : la même annulation que depuis les alertes toner (cancel()), motif obligatoire. */
+    function getSpecificMassiveActions($checkitem = null) {
+        $actions = parent::getSpecificMassiveActions($checkitem);
+        if (Session::haveRight(self::$rightname, UPDATE)) {
+            $actions[self::class . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_cancel']
+                = "<i class='ti ti-truck-off me-1'></i>" . __('Annuler l\'expédition…', 'printgestion');
+        }
+        return $actions;
+    }
+
+    static function showMassiveActionsSubForm(MassiveAction $ma) {
+        if ($ma->getAction() !== 'pg_cancel') {
+            return parent::showMassiveActionsSubForm($ma);
+        }
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        echo "<div class='text-start'><p class='text-muted small'>"
+            . $esc(__('Chaque expédition cochée, ni posée ni déjà annulée, passe « Annulée » : la cartouche redevient commandable, la demande d\'envoi rattachée est mise à jour et le motif est gardé dans les notes de l\'expédition.', 'printgestion'))
+            . "</p><p class='text-warning small'><i class='ti ti-alert-triangle me-1'></i>"
+            . $esc(__('Les Achats ne sont pas prévenus : si la commande leur a déjà été transmise, signalez-leur l\'annulation.', 'printgestion'))
+            . "</p><textarea class='form-control mb-2' name='pg_cancel_reason' rows='2' required maxlength='1000' placeholder='"
+            . $esc(__('Motif de l\'annulation (obligatoire)', 'printgestion')) . "'></textarea></div>";
+        echo Html::submit(__('Annuler l\'expédition', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-danger']);
+        return true;
+    }
+
+    static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
+        if ($ma->getAction() !== 'pg_cancel') {
+            parent::processMassiveActionsForOneItemtype($ma, $item, $ids);
+            return;
+        }
+        $reason = trim((string) ($ma->getInput()['pg_cancel_reason'] ?? ''));
+        if ($reason === '') {
+            $ma->addMessage(htmlspecialchars(__('Motif de l\'annulation obligatoire : aucune expédition annulée.', 'printgestion'), ENT_QUOTES, 'UTF-8'));
+            foreach ($ids as $id) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
+            }
+            return;
+        }
+        $printer_ids = [];
+        foreach ($ids as $id) {
+            // Droit d'agir et cloisonnement client, vérifiés à chaque ligne : une expédition d'un autre client n'existe pas.
+            $expedition = Session::haveRight(self::$rightname, UPDATE)
+                ? PluginPrintgestionSecurity::getAccessibleExpedition((int) $id) : null;
+            if ($expedition === null) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
+                continue;
+            }
+            if (in_array((string) $expedition['statut'], [self::STATUS_INSTALLED, self::STATUS_CANCELLED], true)) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
+                $ma->addMessage(htmlspecialchars(sprintf(
+                    __('Expédition #%1$d déjà %2$s : non modifiée.', 'printgestion'),
+                    (int) $id,
+                    mb_strtolower(self::getStatusLabel((string) $expedition['statut']))
+                ), ENT_QUOTES, 'UTF-8'));
+                continue;
+            }
+            if (self::cancel((int) $id, $reason)) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_OK);
+                $printer_ids[(int) $expedition['printers_id']] = (int) $expedition['printers_id'];
+            } else {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
+            }
+        }
+        // Lignes des alertes toner de ces imprimantes recalculées aussitôt : la cartouche y redevient commandable.
+        if (!empty($printer_ids)) {
+            PluginPrintgestionAlertview::rebuild(array_values($printer_ids));
+        }
+    }
+
     static function getFormURL($full = true) {
         $dir = $full ? PLUGIN_PRINTGESTION_WEBDIR : PLUGIN_PRINTGESTION_NOTFULL_WEBDIR;
         return $dir . '/front/expedition.form.php';

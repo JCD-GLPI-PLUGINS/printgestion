@@ -22,6 +22,12 @@ cliquer « Mettre à jour » dans Configuration → Plugins.
   changement de cartouche du toner.
 - **Annuler l'envoi en cours** depuis le tableau des alertes (clic droit ou « Actions ») : motif obligatoire, gardé
   dans les notes de l'envoi ; la cartouche redevient commandable.
+- **Annuler l'expédition** depuis le tableau des Expéditions (clic droit ou « Actions », plusieurs lignes à la fois) :
+  la même annulation, motif obligatoire ; une expédition posée ou déjà annulée n'est pas touchée et le message le dit.
+  Les Achats ne sont pas prévenus, la fenêtre le rappelle. Une commande non transmise aux Achats dont toutes les
+  expéditions sont annulées n'apparaît plus dans « Commandes non transmises », ne se renvoie plus et ne déclenche plus
+  la notification « commande non transmise » ; annulée en partie, elle y reste avec « dont N annulée(s) », car le renvoi
+  reprend le fichier d'origine.
 - **Clic droit** : seuils d'alerte de l'imprimante, niveau figé suspect, annulation de l'envoi en cours, et lien vers
   l'onglet « Seuils d'alerte » de la fiche imprimante.
 - **Colonnes des tableaux** : elles restent affichées quand on trie, filtre ou change de page. Les tableaux du plugin
@@ -32,7 +38,7 @@ cliquer « Mettre à jour » dans Configuration → Plugins.
   aux administrateurs) gardent leurs colonnes par `forcetoview`, que GLPI conserve au rechargement.
 - **Alertes toner** : « Recalculer maintenant » et la date du calcul passent dans la barre du haut ; la vignette
   « Imprimantes muettes ou illisibles » devient « Sans relevé » (explication dans son ⓘ).
-- **CI** : tests du classement des alertes et du niveau figé suspect (sans base) ; contrôle que chaque icône du
+- **CI** : tests du classement des alertes et du niveau figé suspect, et de l'annulation d'expédition (sans base) ; contrôle que chaque icône du
   plugin existe dans la police d'icônes livrée avec GLPI (l'entrée « Ouvrir les seuils d'alerte de l'imprimante »
   du clic droit s'affichait sans icône : ti-sliders, nom Font Awesome, remplacé par ti-adjustments-horizontal ; la
   pastille des toners du relevé manuel utilisait ti-droplet-filled, absente de GLPI 11.0.12 officiel : ti-droplet).
