@@ -350,6 +350,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         $sep     = MassiveAction::CLASS_ACTION_SEPARATOR;
         if (Session::haveRight('plugin_printgestion_validation', UPDATE)) {
             $actions[$self . $sep . 'pg_order'] = "<i class='ti ti-shopping-cart me-1'></i>" . __('Commander', 'printgestion');
+            $actions[$self . $sep . 'pg_to_demande'] = "<i class='ti ti-clipboard-plus me-1'></i>" . __('Mettre en demande d\'envoi…', 'printgestion');
         }
         if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
             $actions[$self . $sep . 'pg_snooze']     = "<i class='ti ti-bell-off me-1'></i>" . __('Ne plus alerter pendant…', 'printgestion');
@@ -434,8 +435,15 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             case 'pg_cancel_shipment':
                 echo "<div class='text-start'><p class='text-muted small'>" . $esc(__('L\'envoi en cours de chaque toner coché passe « Annulée » : la cartouche redevient commandable, le motif est gardé dans les notes de l\'envoi.', 'printgestion')) . "</p>"
                     . "<textarea class='form-control mb-2' name='pg_cancel_reason' rows='2' required maxlength='1000' placeholder='"
-                    . $esc(__('Motif de l\'annulation (obligatoire)', 'printgestion')) . "'></textarea></div>";
+                    . $esc(__('Motif de l\'annulation (obligatoire)', 'printgestion')) . "'></textarea>"
+                    . PluginPrintgestionDemande::reproposableCheckbox('pg_reproposable', 'pg-alert-cancel-reproposable', __('Cartouche d\'une demande d\'envoi : reproposable tout de suite par la proposition automatique', 'printgestion'))
+                    . "</div>";
                 echo Html::submit(__('Annuler l\'envoi', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-danger']);
+                return true;
+
+            case 'pg_to_demande':
+                echo "<div class='text-start'><p class='text-muted small'>" . $esc(__('Chaque toner coché est ajouté à la demande d\'envoi à valider de son client et de son site (créée s\'il n\'y en a pas), même s\'il n\'est pas encore critique : lieu de livraison et quantité se règlent dans la demande avant validation. Les verrous anti-double-envoi s\'appliquent (envoi ou demande en cours, garde après pose, ticket récent).', 'printgestion')) . "</p></div>";
+                echo Html::submit(__('Mettre en demande', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
                 return true;
 
             case 'pg_thresholds':
@@ -697,6 +705,10 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             self::processOrder($ma, $item, $ids);
             return;
         }
+        if ($ma->getAction() === 'pg_to_demande') {
+            self::processToDemande($ma, $item, $ids);
+            return;
+        }
 
         $input       = $ma->getInput();
         $action      = $ma->getAction();
@@ -751,6 +763,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             } elseif ($action === 'pg_cancel_shipment') {
                 $expedition = PluginPrintgestionExpedition::getActiveForPrinterProperty($printers_id, $property);
                 $ok         = $expedition !== null && PluginPrintgestionExpedition::cancel((int) $expedition['id'], $reason);
+                if ($ok && !empty($input['pg_reproposable'])) {
+                    PluginPrintgestionDemande::markReproposableForExpedition((int) $expedition['id']);
+                }
                 if ($expedition === null) {
                     $ma->addMessage(htmlspecialchars(sprintf(
                         __('%1$s — %2$s : aucun envoi en cours à annuler.', 'printgestion'),
@@ -773,6 +788,58 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         // Lignes des imprimantes touchées recalculées aussitôt (statut, verrous).
         if (!empty($printer_ids)) {
             self::rebuild(array_values($printer_ids));
+        }
+    }
+
+    /**
+     * Mettre en demande d'envoi : les toners cochés, accessibles, ajoutés à la demande à valider de leur client et
+     * de leur site (Demande::addLines()). Un toner verrouillé est refusé, motif à l'appui.
+     */
+    private static function processToDemande(MassiveAction $ma, CommonDBTM $item, array $ids): void {
+        $items  = [];
+        $by_key = [];
+        foreach ($ids as $id) {
+            if (!PluginPrintgestionDemande::canUpdate()
+                || !$item->getFromDB($id)
+                || !PluginPrintgestionSecurity::canAccessPrinter((int) $item->fields['printers_id'])) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
+                continue;
+            }
+            $key            = (int) $item->fields['printers_id'] . '|' . (string) $item->fields['toner_property'];
+            $by_key[$key][] = $id;
+            $items[]        = [
+                'printers_id' => (int) $item->fields['printers_id'],
+                'property'    => (string) $item->fields['toner_property'],
+                'level'       => $item->fields['level_percent'] !== null ? (int) $item->fields['level_percent'] : null,
+                'days'        => $item->fields['days_remaining'] !== null ? (int) $item->fields['days_remaining'] : null,
+            ];
+        }
+        if (empty($items)) {
+            return;
+        }
+        $result = PluginPrintgestionDemande::addLines($items);
+        foreach ($by_key as $key => $row_ids) {
+            $ok = isset($result['added'][$key]);
+            foreach ($row_ids as $id) {
+                $ma->itemDone($item->getType(), $id, $ok ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
+            }
+            if (!$ok) {
+                [$printers_id, $property] = explode('|', $key, 2);
+                $ma->addMessage(htmlspecialchars(sprintf(
+                    __('%1$s — %2$s : non mis en demande — %3$s', 'printgestion'),
+                    Dropdown::getDropdownName('glpi_printers', (int) $printers_id),
+                    $property,
+                    (string) ($result['refused'][$key] ?? '')
+                ), ENT_QUOTES, 'UTF-8'));
+            }
+        }
+        $demandes = array_values(array_unique($result['added']));
+        if (!empty($demandes)) {
+            $ma->addMessage(htmlspecialchars(sprintf(
+                _n('Mis en demande d\'envoi : demande #%s, à valider.', 'Mis en demande d\'envoi : demandes #%s, à valider.', count($demandes), 'printgestion'),
+                implode(', #', $demandes)
+            ), ENT_QUOTES, 'UTF-8'));
+            self::rebuild(array_values(array_unique(array_map(static fn(array $i) => $i['printers_id'], $items))));
         }
     }
 

@@ -71,6 +71,10 @@ jobs:
       # transmise entièrement annulée : jamais renvoyée aux Achats.
       - name: Annulation d'expédition (tests sans base)
         run: php .github/ci/test_cancel.php inc
+      # Retours en arrière : colis revenu, remise en demande (tout ou rien), réouvertures, repasser à valider, mise en
+      # demande à la main, « reproposable tout de suite » ; base simulée avec les clés uniques anti-double-envoi.
+      - name: Retours en arrière (tests sans base)
+        run: php .github/ci/test_retours.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

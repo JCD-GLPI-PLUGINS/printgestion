@@ -5,7 +5,9 @@
  * POST, avec le droit de validation sur l'entité de la demande :
  *   - update   : enregistre les modifications d'une demande proposée ;
  *   - validate : enregistre puis valide (validation en un clic) ;
- *   - cancel   : annule une demande proposée ou validée (motif obligatoire) ;
+ *   - cancel   : annule une demande proposée ou validée (motif obligatoire, « reproposable tout de suite » au choix) ;
+ *   - unvalidate : repasse à valider une demande validée, pas encore exportée ;
+ *   - reopen   : rouvre une demande annulée (lignes jamais parties en expédition, cartouches encore libres) ;
  *   - sync_statuses : reporte l'avancement des expéditions (expédiée, livrée, posée) sur la demande.
  * GET : affichage seul, aucune écriture.
  */
@@ -32,7 +34,7 @@ if (isset($_POST['sync_statuses'])) {
     Html::redirect(PluginPrintgestionDemande::getFormURLWithID($id));
 }
 
-if (isset($_POST['update']) || isset($_POST['validate']) || isset($_POST['cancel'])) {
+if (isset($_POST['update']) || isset($_POST['validate']) || isset($_POST['cancel']) || isset($_POST['unvalidate']) || isset($_POST['reopen'])) {
     // Jeton CSRF déjà validé par CheckCsrfListener avant ce fichier.
     $id = (int) ($_POST['id'] ?? 0);
     // Droit de validation ET entité de la demande ; sinon même réponse qu'une demande
@@ -57,12 +59,27 @@ if (isset($_POST['update']) || isset($_POST['validate']) || isset($_POST['cancel
     };
 
     if (isset($_POST['cancel'])) {
-        $result = $demande->cancelDemande((string) ($_POST['cancel_reason'] ?? ''));
+        $result = $demande->cancelDemande((string) ($_POST['cancel_reason'] ?? ''), !empty($_POST['cancel_reproposable']));
         if ($result['ok']) {
             $flash([sprintf(__('Demande #%d annulée.', 'printgestion'), $id)], INFO);
         } else {
             $flash($result['errors'], ERROR);
         }
+    } elseif (isset($_POST['unvalidate'])) {
+        $result = $demande->unvalidate();
+        if ($result['ok']) {
+            $flash([sprintf(__('Demande #%d repassée à valider : modifiez-la puis revalidez-la.', 'printgestion'), $id)], INFO);
+        } else {
+            $flash($result['errors'], ERROR);
+        }
+    } elseif (isset($_POST['reopen'])) {
+        $result = $demande->reopenDemande();
+        if ($result['ok']) {
+            $flash([sprintf(__('Demande #%d rouverte : à revalider.', 'printgestion'), $id)], INFO);
+        } else {
+            $flash($result['errors'], ERROR);
+        }
+        $flash($result['warnings'], WARNING);
     } else {
         $saved = $demande->saveProposal($_POST);
         if (!empty($saved['errors'])) {

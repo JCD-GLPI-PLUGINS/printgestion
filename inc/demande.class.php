@@ -102,27 +102,58 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         ]);
     }
 
-    /** Actions de masse « Valider » et « Annuler… » : mêmes contrôles que la fiche, demande par demande. */
+    /**
+     * Actions de masse « Valider », « Annuler… », « Repasser à valider… » et « Rouvrir… » : mêmes contrôles que la
+     * fiche, demande par demande.
+     */
     function getSpecificMassiveActions($checkitem = null) {
         $actions = parent::getSpecificMassiveActions($checkitem);
         if (self::canUpdate()) {
-            $actions[self::class . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_validate']
-                = "<i class='ti ti-check me-1'></i>" . __('Valider', 'printgestion');
-            $actions[self::class . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_cancel']
-                = "<i class='ti ti-x me-1'></i>" . __('Annuler…', 'printgestion');
+            $sep = MassiveAction::CLASS_ACTION_SEPARATOR;
+            $actions[self::class . $sep . 'pg_validate']   = "<i class='ti ti-check me-1'></i>" . __('Valider', 'printgestion');
+            $actions[self::class . $sep . 'pg_cancel']     = "<i class='ti ti-x me-1'></i>" . __('Annuler…', 'printgestion');
+            $actions[self::class . $sep . 'pg_unvalidate'] = "<i class='ti ti-arrow-back-up me-1'></i>" . __('Repasser à valider…', 'printgestion');
+            $actions[self::class . $sep . 'pg_reopen']     = "<i class='ti ti-restore me-1'></i>" . __('Rouvrir la demande annulée…', 'printgestion');
         }
         return $actions;
     }
 
+    /** Case « reproposable tout de suite » des annulations (fiche, actions de masse). */
+    public static function reproposableCheckbox(string $name, string $id, string $label = ''): string {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        return "<div class='form-check text-start mb-2'><input type='checkbox' class='form-check-input' name='" . $esc($name) . "' value='1' id='" . $esc($id) . "'>"
+            . "<label class='form-check-label' for='" . $esc($id) . "'>" . $esc($label !== '' ? $label : __('Reproposable tout de suite par la proposition automatique', 'printgestion'))
+            . "<span class='d-block text-muted small'>" . $esc(sprintf(
+                __('Sinon, la cartouche n\'est plus proposée automatiquement pendant %d jours, sauf pose détectée. La commande directe depuis les alertes reste possible dans les deux cas.', 'printgestion'),
+                self::RECENT_CANCEL_DAYS
+            )) . "</span></label></div>";
+    }
+
     static function showMassiveActionsSubForm(MassiveAction $ma) {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         if ($ma->getAction() === 'pg_cancel') {
             // Le même motif obligatoire que sur la fiche : une annulation sans raison ne s'explique plus après.
             echo "<p class='text-muted small'>"
-                . htmlspecialchars(__('Seule une demande proposée ou validée s\'annule ; ses cartouches redeviennent commandables. Le motif est gardé sur la demande.', 'printgestion'), ENT_QUOTES, 'UTF-8')
+                . $esc(__('Seule une demande proposée ou validée s\'annule ; ses cartouches redeviennent commandables. Le motif est gardé sur la demande.', 'printgestion'))
                 . "</p>";
             echo "<textarea class='form-control mb-2' name='cancel_reason' rows='2' required maxlength='1000' placeholder='"
-                . htmlspecialchars(__('Motif d\'annulation (obligatoire)', 'printgestion'), ENT_QUOTES, 'UTF-8') . "'></textarea>";
+                . $esc(__('Motif d\'annulation (obligatoire)', 'printgestion')) . "'></textarea>";
+            echo self::reproposableCheckbox('cancel_reproposable', 'pg-dem-cancel-reproposable');
             echo Html::submit(__('Annuler la demande', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-danger']);
+            return true;
+        }
+        if ($ma->getAction() === 'pg_unvalidate') {
+            echo "<p class='text-muted small'>"
+                . $esc(__('Une demande validée, pas encore exportée, repasse « Proposée » : ses lignes se modifient de nouveau (quantité, prix, lieu, contact), puis se revalident. Rien ne part aux Achats tant qu\'elle n\'est pas revalidée et exportée.', 'printgestion'))
+                . "</p>";
+            echo Html::submit(__('Repasser à valider', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+            return true;
+        }
+        if ($ma->getAction() === 'pg_reopen') {
+            echo "<p class='text-muted small'>"
+                . $esc(__('Une demande annulée repasse « Proposée », à revalider, avec ses lignes jamais parties en expédition. Une cartouche verrouillée entre-temps (envoi ou demande en cours, garde, ticket) reste annulée et le message le dit.', 'printgestion'))
+                . "</p>";
+            echo Html::submit(__('Rouvrir la demande', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
             return true;
         }
         if ($ma->getAction() === 'pg_validate') {
@@ -136,10 +167,11 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
     }
 
     static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
-        $action = $ma->getAction();
-        $reason = (string) ($ma->getInput()['cancel_reason'] ?? '');
+        $action       = $ma->getAction();
+        $reason       = (string) ($ma->getInput()['cancel_reason'] ?? '');
+        $reproposable = !empty($ma->getInput()['cancel_reproposable']);
         foreach ($ids as $id) {
-            if (!in_array($action, ['pg_validate', 'pg_cancel'], true) || !$item->getFromDB($id)) {
+            if (!in_array($action, ['pg_validate', 'pg_cancel', 'pg_unvalidate', 'pg_reopen'], true) || !$item->getFromDB($id)) {
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
                 continue;
             }
@@ -148,7 +180,12 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
                 continue;
             }
-            $result = $action === 'pg_cancel' ? $item->cancelDemande($reason) : $item->validateDemande();
+            $result = match ($action) {
+                'pg_cancel'     => $item->cancelDemande($reason, $reproposable),
+                'pg_unvalidate' => $item->unvalidate(),
+                'pg_reopen'     => $item->reopenDemande(),
+                default         => $item->validateDemande(),
+            };
             if ($result['ok']) {
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_OK);
             } else {
@@ -617,7 +654,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             $label = self::lineLabel($line);
 
             if (!empty($cancels[$line_id])) {
-                $line_updates[$line_id] = ['statut' => self::STATUS_CANCELLED];
+                // « Reproposable tout de suite » : la proposition automatique peut la reproposer sans attendre 30 jours.
+                $line_updates[$line_id] = ['statut' => self::STATUS_CANCELLED, 'is_reproposable' => !empty($input['cancel_reproposable']) ? 1 : 0];
                 $has_cancel             = true;
                 continue;
             }
@@ -793,10 +831,12 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
     /**
      * Annule une demande proposée ou validée (pas encore exportée) et ses lignes
      * ouvertes, qui libèrent leurs cartouches. Motif obligatoire ; rien n'est supprimé.
+     * $reproposable : la proposition automatique peut reproposer ces cartouches tout de suite (sinon pas avant
+     * RECENT_CANCEL_DAYS jours, sauf pose détectée).
      *
      * @return array ['ok' => bool, 'errors' => string[]]
      */
-    public function cancelDemande(string $reason): array {
+    public function cancelDemande(string $reason, bool $reproposable = false): array {
         $id = (int) $this->getID();
         if (!$this->getFromDB($id)) {
             return ['ok' => false, 'errors' => [__('Demande introuvable.', 'printgestion')]];
@@ -815,11 +855,11 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         }
 
         try {
-            self::transactional(function () use ($reason) {
+            self::transactional(function () use ($reason, $reproposable) {
                 $line = new PluginPrintgestionDemandeline();
                 foreach ($this->getLines() as $line_id => $data) {
                     if (in_array((string) $data['statut'], self::OPEN_STATUSES, true)
-                        && !$line->update(['id' => (int) $line_id, 'statut' => self::STATUS_CANCELLED])) {
+                        && !$line->update(['id' => (int) $line_id, 'statut' => self::STATUS_CANCELLED, 'is_reproposable' => $reproposable ? 1 : 0])) {
                         throw new RuntimeException(sprintf('Annulation de la ligne #%d refusée par GLPI.', $line_id));
                     }
                 }
@@ -862,6 +902,238 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             'date_cancel'     => $_SESSION['glpi_currenttime'],
         ])) {
             throw new RuntimeException('Annulation de la demande sans ligne refusée par GLPI.');
+        }
+    }
+
+    // ── Retours en arrière ────────────────────────────────────────────────────
+
+    /** Autre demande proposée du même client et du même site (la base n'en admet qu'une) : son id, 0 s'il n'y en a pas. */
+    private function getOtherProposedId(): int {
+        global $DB;
+
+        $row = $DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => [
+                'entities_id'  => (int) $this->fields['entities_id'],
+                'locations_id' => (int) $this->fields['locations_id'],
+                'statut'       => self::STATUS_PROPOSED,
+                'NOT'          => ['id' => (int) $this->getID()],
+            ],
+            'LIMIT'  => 1,
+        ])->current();
+        return is_array($row) ? (int) $row['id'] : 0;
+    }
+
+    /**
+     * Repasse « proposée » (à valider) une demande VALIDÉE, pas encore exportée : ses lignes validées se modifient de
+     * nouveau (quantité, prix, lieu, contact, annulation de ligne), puis se revalident. Le valideur et la date de
+     * validation sont effacés (gardés dans l'historique). Rien ne part aux Achats tant qu'elle n'est pas revalidée et
+     * exportée. Refusé si une autre demande est déjà proposée pour ce client et ce site.
+     *
+     * @return array ['ok' => bool, 'errors' => string[]]
+     */
+    public function unvalidate(): array {
+        $id = (int) $this->getID();
+        if (!$this->getFromDB($id)) {
+            return ['ok' => false, 'errors' => [__('Demande introuvable.', 'printgestion')]];
+        }
+        $statut = (string) $this->fields['statut'];
+        if ($statut !== self::STATUS_VALIDATED) {
+            return ['ok' => false, 'errors' => [sprintf(
+                __('La demande #%1$d est au statut « %2$s » : seule une demande validée, pas encore exportée, repasse à valider.', 'printgestion'),
+                $id,
+                self::getStatusLabels()[$statut] ?? $statut
+            )]];
+        }
+        $other = $this->getOtherProposedId();
+        if ($other > 0) {
+            return ['ok' => false, 'errors' => [sprintf(
+                __('La demande #%1$d reste validée : la demande #%2$d est déjà à valider pour ce client et ce site (une seule à la fois). Validez-la ou annulez-la d\'abord.', 'printgestion'),
+                $id,
+                $other
+            )]];
+        }
+
+        try {
+            self::transactional(function () {
+                $line = new PluginPrintgestionDemandeline();
+                foreach ($this->getLines() as $line_id => $data) {
+                    if ((string) $data['statut'] === self::STATUS_VALIDATED
+                        && !$line->update(['id' => (int) $line_id, 'statut' => self::STATUS_PROPOSED])) {
+                        throw new RuntimeException(sprintf('Ligne #%d : retour à « proposée » refusé par GLPI.', $line_id));
+                    }
+                }
+                if (!$this->update([
+                    'id'                => (int) $this->getID(),
+                    'statut'            => self::STATUS_PROPOSED,
+                    'users_id_validate' => 0,
+                    'date_validate'     => null,
+                ])) {
+                    throw new RuntimeException('Retour de la demande à « proposée » refusé par GLPI.');
+                }
+            });
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('demandes', sprintf('Retour à « proposée » de la demande #%d abandonné.', $id), $e);
+            return ['ok' => false, 'errors' => [__('Retour à valider impossible (erreur technique, détail dans le journal printgestion) : la demande reste validée.', 'printgestion')]];
+        }
+        return ['ok' => true, 'errors' => []];
+    }
+
+    /**
+     * Rouvre une demande ANNULÉE : elle repasse « proposée » (à valider) avec ses lignes annulées qui ne sont jamais
+     * parties en expédition, motif d'annulation effacé (gardé dans l'historique). Une ligne dont la cartouche est
+     * verrouillée entre-temps (envoi ou demande en cours, garde après pose, ticket récent) reste annulée, et le message
+     * dit pourquoi. Les lignes déjà exportées ne reviennent pas : c'est leur expédition qui se rouvre (écran
+     * Expéditions). Refusé si aucune ligne ne peut revenir, ou si une autre demande est déjà proposée pour ce client et
+     * ce site.
+     *
+     * @return array ['ok' => bool, 'errors' => string[], 'warnings' => string[]]
+     */
+    public function reopenDemande(): array {
+        $out = ['ok' => false, 'errors' => [], 'warnings' => []];
+        $id  = (int) $this->getID();
+        if (!$this->getFromDB($id)) {
+            $out['errors'][] = __('Demande introuvable.', 'printgestion');
+            return $out;
+        }
+        $statut = (string) $this->fields['statut'];
+        if ($statut !== self::STATUS_CANCELLED) {
+            $out['errors'][] = sprintf(
+                __('La demande #%1$d est au statut « %2$s » : seule une demande annulée se rouvre.', 'printgestion'),
+                $id,
+                self::getStatusLabels()[$statut] ?? $statut
+            );
+            return $out;
+        }
+        $other = $this->getOtherProposedId();
+        if ($other > 0) {
+            $out['errors'][] = sprintf(
+                __('La demande #%1$d reste annulée : la demande #%2$d est déjà à valider pour ce client et ce site (une seule à la fois). Ajoutez-y les cartouches depuis les alertes (« Mettre en demande d\'envoi… »), ou annulez-la d\'abord.', 'printgestion'),
+                $id,
+                $other
+            );
+            return $out;
+        }
+
+        // Lignes jamais parties en expédition ; pour une même cartouche, la plus récente seulement.
+        $candidates = [];
+        foreach ($this->getLines() as $line_id => $line) {
+            if ((string) $line['statut'] === self::STATUS_CANCELLED && (int) $line['expeditions_id'] === 0) {
+                $key = (int) $line['printers_id'] . '|' . (string) $line['toner_property'];
+                if (!isset($candidates[$key]) || $line_id > $candidates[$key]['id']) {
+                    $candidates[$key] = ['id' => (int) $line_id] + $line;
+                }
+            }
+        }
+        if (empty($candidates)) {
+            $out['errors'][] = sprintf(
+                __('La demande #%d n\'a aucune ligne à rouvrir : ses cartouches sont parties en expédition. Rouvrez plutôt l\'expédition (écran Expéditions).', 'printgestion'),
+                $id
+            );
+            return $out;
+        }
+        $locks = PluginPrintgestionGuard::evaluateLive(array_values(array_map(
+            static fn(array $line) => ['printers_id' => (int) $line['printers_id'], 'property' => (string) $line['toner_property']],
+            $candidates
+        )), ['exclude_demandes_id' => $id]);
+        $reopen = [];
+        foreach ($candidates as $key => $line) {
+            $lock = $locks[$key] ?? null;
+            if ($lock !== null && $lock['blocking']) {
+                $out['warnings'][] = sprintf(__('%1$s : reste annulée — %2$s', 'printgestion'), self::lineLabel($line), (string) $lock['message']);
+                continue;
+            }
+            $reopen[] = (int) $line['id'];
+        }
+        if (empty($reopen)) {
+            $out['errors'][] = sprintf(__('La demande #%d reste annulée : aucune de ses cartouches n\'est libre.', 'printgestion'), $id);
+            return $out;
+        }
+
+        try {
+            self::transactional(function () use ($reopen) {
+                $line = new PluginPrintgestionDemandeline();
+                foreach ($reopen as $line_id) {
+                    if (!$line->update(['id' => $line_id, 'statut' => self::STATUS_PROPOSED, 'is_reproposable' => 0])) {
+                        throw new RuntimeException(sprintf('Ligne #%d : réouverture refusée par GLPI.', $line_id));
+                    }
+                }
+                if (!$this->update([
+                    'id'                => (int) $this->getID(),
+                    'statut'            => self::STATUS_PROPOSED,
+                    'cancel_reason'     => null,
+                    'users_id_cancel'   => 0,
+                    'date_cancel'       => null,
+                    'users_id_validate' => 0,
+                    'date_validate'     => null,
+                ])) {
+                    throw new RuntimeException('Réouverture de la demande refusée par GLPI.');
+                }
+            });
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('demandes', sprintf('Réouverture de la demande #%d abandonnée.', $id), $e);
+            $out['errors'][] = __('Réouverture impossible (erreur technique, détail dans le journal printgestion) : la demande reste annulée.', 'printgestion');
+            $out['warnings'] = [];
+            return $out;
+        }
+        PluginPrintgestionAlert::invalidateCache(); // cartouches de nouveau en demande
+        $out['ok'] = true;
+        return $out;
+    }
+
+    /**
+     * Expédition rouverte (Expéditions « Rouvrir l'expédition… ») : ses lignes de demande annulées avec elle
+     * reprennent le suivi de l'expédition, et une demande passée « annulée » faute de ligne active redevient exportée
+     * (puis plus avancée d'après ses lignes). À exécuter en transaction.
+     */
+    public static function reopenForExpedition(int $expeditions_id): void {
+        global $DB;
+
+        $line     = new PluginPrintgestionDemandeline();
+        $demandes = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', PluginPrintgestionDemandeline::$items_id],
+            'FROM'   => PluginPrintgestionDemandeline::getTable(),
+            'WHERE'  => ['expeditions_id' => $expeditions_id, 'statut' => self::STATUS_CANCELLED],
+        ]) as $row) {
+            if (!$line->update(['id' => (int) $row['id'], 'statut' => self::STATUS_EXPORTED, 'is_reproposable' => 0])) {
+                throw new RuntimeException(sprintf('Ligne #%d : réouverture refusée par GLPI.', $row['id']));
+            }
+            $demandes[(int) $row[PluginPrintgestionDemandeline::$items_id]] = true;
+        }
+        foreach (array_keys($demandes) as $demandes_id) {
+            $demande = new self();
+            if ($demande->getFromDB($demandes_id) && (string) $demande->fields['statut'] === self::STATUS_CANCELLED
+                && !$demande->update([
+                    'id'              => $demandes_id,
+                    'statut'          => self::STATUS_EXPORTED,
+                    'cancel_reason'   => null,
+                    'users_id_cancel' => 0,
+                    'date_cancel'     => null,
+                ])) {
+                throw new RuntimeException(sprintf('Demande #%d : réouverture refusée par GLPI.', $demandes_id));
+            }
+        }
+        if (!empty($demandes)) {
+            self::syncFromExpeditions(array_keys($demandes));
+        }
+    }
+
+    /**
+     * Annulation d'une expédition avec « reproposable tout de suite » : ses lignes de demande annulées avec elle ne
+     * bloquent pas la proposition automatique pendant RECENT_CANCEL_DAYS jours.
+     */
+    public static function markReproposableForExpedition(int $expeditions_id): void {
+        global $DB;
+
+        $line = new PluginPrintgestionDemandeline();
+        foreach ($DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => PluginPrintgestionDemandeline::getTable(),
+            'WHERE'  => ['expeditions_id' => $expeditions_id, 'statut' => self::STATUS_CANCELLED, 'is_reproposable' => 0],
+        ]) as $row) {
+            $line->update(['id' => (int) $row['id'], 'is_reproposable' => 1]);
         }
     }
 
@@ -1496,7 +1768,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
      * Emplacements à ne pas reproposer, en clé « imprimante|toner » : la machine
      * (l'imprimante et ses doublons de numéro de série, comme pour les verrous) a une ligne
      * de demande annulée depuis moins de RECENT_CANCEL_DAYS jours, sans pose détectée
-     * (hausse de niveau) ni confirmée depuis. Date d'annulation : dernière modification de
+     * (hausse de niveau) ni confirmée depuis. Une ligne annulée « reproposable tout de
+     * suite » (is_reproposable) ne compte pas. Date d'annulation : dernière modification de
      * la ligne, qui n'est plus modifiable une fois annulée.
      */
     private static function getRecentlyCancelledSlots(array $rows): array {
@@ -1515,9 +1788,11 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             'SELECT'  => ['printers_id', 'toner_property', new \QueryExpression('MAX(`date_mod`) AS `last_date`')],
             'FROM'    => PluginPrintgestionDemandeline::getTable(),
             'WHERE'   => [
-                'printers_id' => $all_ids,
-                'statut'      => self::STATUS_CANCELLED,
-                'date_mod'    => ['>=', $cutoff],
+                'printers_id'     => $all_ids,
+                'statut'          => self::STATUS_CANCELLED,
+                'date_mod'        => ['>=', $cutoff],
+                // Annulée avec « reproposable tout de suite » : ne bloque pas la proposition.
+                'is_reproposable' => 0,
             ],
             'GROUPBY' => ['printers_id', 'toner_property'],
         ]) as $line) {
@@ -1613,31 +1888,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             return $result;
         }
 
-        if (is_array($existing)) {
-            $demandes_id = (int) $existing['id'];
-        } else {
-            // Contact prérempli depuis la fiche de la première imprimante (champs Contact
-            // et Numéro de contact), modifiable avant validation.
-            $printer = $rows[0]['_printer'];
-            $contact = implode(' — ', array_filter([
-                trim((string) $printer['contact']),
-                trim((string) $printer['contact_num']),
-            ], static fn(string $part) => $part !== ''));
-
-            $demande     = new self();
-            $demandes_id = (int) $demande->add([
-                'name'          => self::buildName($group['entities_id'], $group['locations_id']),
-                'entities_id'   => $group['entities_id'],
-                'locations_id'  => $group['locations_id'],
-                'statut'        => self::STATUS_PROPOSED,
-                'delivery_mode' => self::DELIVERY_DIRECT,
-                'contact'       => $contact !== '' ? mb_substr($contact, 0, 255) : null,
-            ]);
-            if ($demandes_id <= 0) {
-                throw new RuntimeException('Création de la demande d\'envoi refusée par GLPI.');
-            }
-            $result['created'] = 1;
-        }
+        [$demandes_id, $created] = self::findOrCreateProposed($group['entities_id'], $group['locations_id'], $rows[0]['_printer']);
+        $result['created']     = $created ? 1 : 0;
         $result['demandes_id'] = $demandes_id;
 
         foreach ($rows as $row) {
@@ -1649,32 +1901,12 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                 $result['deferred']++;
                 continue;
             }
-            $coverage    = PluginPrintgestionContractrate::getConsumablesCoverage($printers_id);
-
-            $fields = [
-                PluginPrintgestionDemandeline::$items_id => $demandes_id,
-                'printers_id'       => $printers_id,
-                'toner_property'    => $property,
-                'cartridgeitems_id' => (int) $ref['cartridgeitems_id'],
-                'quantity'          => 1,
-                'unit_price'        => $coverage['under_contract'] ? 0 : null,
-                'is_under_contract' => $coverage['under_contract'] ? 1 : 0,
-                'contracts_id'      => (int) $coverage['contracts_id'],
-                'level_at_proposal' => $row['level'] !== null ? (int) $row['level'] : null,
-                'estimated_days'    => $row['days_remaining'] !== null ? (int) $row['days_remaining'] : null,
-                'statut'            => self::STATUS_PROPOSED,
-            ];
-            // Lieu de livraison proposé : dernier sous-lieu choisi pour l'imprimante.
-            $fields['locations_id'] = PluginPrintgestionExpedition::getLastDeliveryLocation($printers_id, (int) ($row['_printer']['locations_id'] ?? 0));
-            $line    = new PluginPrintgestionDemandeline();
-            $line_id = $line->add($fields);
-            if (!$line_id) {
-                throw new RuntimeException(sprintf(
-                    'Ligne de demande refusée par GLPI : imprimante #%d, toner %s.',
-                    $printers_id,
-                    $property
-                ));
-            }
+            self::insertProposedLine($demandes_id, $printers_id, $property, (int) $ref['cartridgeitems_id'], [
+                // Lieu de livraison proposé : dernier sous-lieu choisi pour l'imprimante.
+                'locations_id' => PluginPrintgestionExpedition::getLastDeliveryLocation($printers_id, (int) ($row['_printer']['locations_id'] ?? 0)),
+                'level'        => $row['level'],
+                'days'         => $row['days_remaining'],
+            ]);
             $result['lines']++;
             if ($ref['cartridgeitems_id'] <= 0) {
                 $result['unresolved']++;
@@ -1682,6 +1914,199 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         }
 
         return $result;
+    }
+
+    /**
+     * Demande PROPOSÉE d'un client et d'un site : l'existante, sinon une nouvelle, contact prérempli depuis la fiche
+     * de l'imprimante (champs Contact et Numéro de contact, modifiables avant validation). À exécuter en transaction ;
+     * la base n'admet qu'une demande proposée par client et site.
+     *
+     * @return array{0: int, 1: bool} [id de la demande, créée à l'instant]
+     */
+    private static function findOrCreateProposed(int $entities_id, int $locations_id, array $printer): array {
+        global $DB;
+
+        $existing = $DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => ['entities_id' => $entities_id, 'locations_id' => $locations_id, 'statut' => self::STATUS_PROPOSED],
+            'LIMIT'  => 1,
+        ])->current();
+        if (is_array($existing)) {
+            return [(int) $existing['id'], false];
+        }
+        $contact = implode(' — ', array_filter([
+            trim((string) ($printer['contact'] ?? '')),
+            trim((string) ($printer['contact_num'] ?? '')),
+        ], static fn(string $part) => $part !== ''));
+
+        $demande     = new self();
+        $demandes_id = (int) $demande->add([
+            'name'          => self::buildName($entities_id, $locations_id),
+            'entities_id'   => $entities_id,
+            'locations_id'  => $locations_id,
+            'statut'        => self::STATUS_PROPOSED,
+            'delivery_mode' => self::DELIVERY_DIRECT,
+            'contact'       => $contact !== '' ? mb_substr($contact, 0, 255) : null,
+        ]);
+        if ($demandes_id <= 0) {
+            throw new RuntimeException('Création de la demande d\'envoi refusée par GLPI.');
+        }
+        return [$demandes_id, true];
+    }
+
+    /**
+     * Ligne PROPOSÉE d'une cartouche : référence (0 si non résolue : bloquée à la validation, jamais exportée sans
+     * référence), couverture contrat et prix (0 sous contrat, vide hors contrat), lieu de livraison, quantité. À
+     * exécuter en transaction ; un refus de GLPI ou de la base (une seule ligne ouverte par imprimante et toner) lève
+     * une exception.
+     *
+     * @param array $extra ['locations_id' => int, 'quantity' => int, 'level' => ?int, 'days' => ?int]
+     */
+    private static function insertProposedLine(int $demandes_id, int $printers_id, string $property, int $cartridgeitems_id, array $extra): void {
+        $coverage = PluginPrintgestionContractrate::getConsumablesCoverage($printers_id);
+        $line     = new PluginPrintgestionDemandeline();
+        $line_id  = $line->add([
+            PluginPrintgestionDemandeline::$items_id => $demandes_id,
+            'printers_id'       => $printers_id,
+            'toner_property'    => $property,
+            'cartridgeitems_id' => max(0, $cartridgeitems_id),
+            'quantity'          => max(1, min(self::MAX_QUANTITY, (int) ($extra['quantity'] ?? 1))),
+            'unit_price'        => $coverage['under_contract'] ? 0 : null,
+            'is_under_contract' => $coverage['under_contract'] ? 1 : 0,
+            'contracts_id'      => (int) $coverage['contracts_id'],
+            'level_at_proposal' => isset($extra['level']) ? (int) $extra['level'] : null,
+            'estimated_days'    => isset($extra['days']) ? (int) $extra['days'] : null,
+            'statut'            => self::STATUS_PROPOSED,
+            'locations_id'      => max(0, (int) ($extra['locations_id'] ?? 0)),
+        ]);
+        if (!$line_id) {
+            throw new RuntimeException(sprintf('Ligne de demande refusée par GLPI : imprimante #%d, toner %s.', $printers_id, $property));
+        }
+    }
+
+    /**
+     * Met des cartouches en demande d'envoi à la main (Alertes « Mettre en demande d'envoi… », Expéditions « Remettre
+     * en demande d'envoi… ») : une ligne PROPOSÉE par cartouche, dans la demande proposée du client (entité de
+     * l'imprimante) et de son site, créée s'il n'y en a pas. C'est une décision : ni le niveau ni une annulation
+     * récente ne l'empêchent, contrairement à la proposition automatique. Les verrous anti-double-envoi, eux,
+     * s'appliquent (envoi ou demande en cours, garde après pose, ticket récent, contournement compris), relus côté
+     * serveur.
+     *
+     * @param array $items [['printers_id' => int, 'property' => string, 'locations_id' => int (0 ou hors du lieu de
+     *                     l'imprimante : dernier lieu choisi), 'quantity' => int, 'cartridgeitems_id' => int (0 :
+     *                     résolue maintenant), 'level' => ?int, 'days' => ?int], ...]
+     * @param bool  $own_transaction false quand l'appelant tient déjà la transaction (tout ou rien de son côté ; une
+     *                               erreur technique remonte alors en exception, et la notification est à sa charge)
+     * @return array ['added' => ["imprimante|toner" => demandes_id], 'refused' => ["imprimante|toner" => motif],
+     *                'created' => int[] demandes créées]
+     */
+    public static function addLines(array $items, bool $own_transaction = true): array {
+        global $DB;
+
+        $out   = ['added' => [], 'refused' => [], 'created' => []];
+        $slots = [];
+        foreach ($items as $item) {
+            $printers_id = (int) ($item['printers_id'] ?? 0);
+            $property    = trim((string) ($item['property'] ?? ''));
+            if ($printers_id > 0 && $property !== '') {
+                $slots[$printers_id . '|' . $property] = ['printers_id' => $printers_id, 'property' => $property] + $item;
+            }
+        }
+        if (empty($slots)) {
+            return $out;
+        }
+
+        $locks    = PluginPrintgestionGuard::evaluateLive(array_values(array_map(
+            static fn(array $slot) => ['printers_id' => $slot['printers_id'], 'property' => $slot['property']],
+            $slots
+        )));
+        $printers = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'entities_id', 'locations_id', 'contact', 'contact_num', 'is_deleted'],
+            'FROM'   => 'glpi_printers',
+            'WHERE'  => ['id' => array_values(array_unique(array_column($slots, 'printers_id')))],
+        ]) as $printer) {
+            $printers[(int) $printer['id']] = $printer;
+        }
+
+        $groups = [];
+        foreach ($slots as $key => $slot) {
+            $lock = $locks[$key] ?? null;
+            if ($lock !== null && $lock['blocking']) {
+                $out['refused'][$key] = (string) $lock['message'];
+                continue;
+            }
+            $printer = $printers[$slot['printers_id']] ?? null;
+            if ($printer === null || (int) $printer['is_deleted'] === 1) {
+                $out['refused'][$key] = __('imprimante introuvable ou à la corbeille.', 'printgestion');
+                continue;
+            }
+            $site = self::getSiteLocationId((int) $printer['locations_id']);
+            $gkey = (int) $printer['entities_id'] . '|' . $site;
+            $groups[$gkey]['entities_id']   = (int) $printer['entities_id'];
+            $groups[$gkey]['locations_id']  = $site;
+            $groups[$gkey]['printer']     ??= $printer;
+            $groups[$gkey]['slots'][$key]   = $slot + ['_printer_locations_id' => (int) $printer['locations_id']];
+        }
+
+        foreach ($groups as $group) {
+            $work = static function () use ($group): array {
+                [$demandes_id, $created] = self::findOrCreateProposed($group['entities_id'], $group['locations_id'], $group['printer']);
+                foreach ($group['slots'] as $slot) {
+                    $printers_id = (int) $slot['printers_id'];
+                    $cartridge   = (int) ($slot['cartridgeitems_id'] ?? 0);
+                    if ($cartridge <= 0) {
+                        $cartridge = (int) PluginPrintgestionSnmpmapping::resolveCartridge($printers_id, $slot['property'])['cartridgeitems_id'];
+                    }
+                    // Lieu demandé, s'il est toujours sous celui de l'imprimante ; sinon le dernier sous-lieu choisi.
+                    $locations_id = (int) ($slot['locations_id'] ?? 0);
+                    if ($locations_id <= 0 || !PluginPrintgestionDeliverylocation::isWithin($locations_id, $slot['_printer_locations_id'])) {
+                        $locations_id = PluginPrintgestionExpedition::getLastDeliveryLocation($printers_id, $slot['_printer_locations_id']);
+                    }
+                    self::insertProposedLine($demandes_id, $printers_id, $slot['property'], $cartridge, [
+                        'locations_id' => $locations_id,
+                        'quantity'     => (int) ($slot['quantity'] ?? 1),
+                        'level'        => $slot['level'] ?? null,
+                        'days'         => $slot['days'] ?? null,
+                    ]);
+                }
+                return [$demandes_id, $created];
+            };
+            if (!$own_transaction) {
+                [$demandes_id, $created] = $work();
+            } else {
+                try {
+                    [$demandes_id, $created] = self::transactional($work);
+                } catch (Throwable $e) {
+                    PluginPrintgestionLogger::error('demandes', sprintf(
+                        'Mise en demande d\'envoi annulée pour l\'entité #%d, site #%d : aucune ligne ajoutée pour ce groupe.',
+                        $group['entities_id'],
+                        $group['locations_id']
+                    ), $e);
+                    foreach (array_keys($group['slots']) as $key) {
+                        $out['refused'][$key] = __('erreur technique (détail dans le journal printgestion) : rien n\'a été ajouté pour ce client et ce site.', 'printgestion');
+                    }
+                    continue;
+                }
+            }
+            foreach (array_keys($group['slots']) as $key) {
+                $out['added'][$key] = $demandes_id;
+            }
+            if ($created) {
+                $out['created'][] = $demandes_id;
+            }
+        }
+
+        if (!empty($out['added'])) {
+            PluginPrintgestionAlert::invalidateCache();
+            if ($own_transaction) {
+                foreach ($out['created'] as $demandes_id) {
+                    self::raiseEventFor('demande_proposed', $demandes_id);
+                }
+            }
+        }
+        return $out;
     }
 
     /** Nom d'une demande : « Entité — Site ». */
@@ -1744,10 +2169,30 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             $this->showValidationButtons($lines, $checks);
             Html::closeForm();
         }
+        if ($can_act && in_array($statut, [self::STATUS_VALIDATED, self::STATUS_CANCELLED], true)) {
+            $this->showBackCard($statut);
+        }
         if ($can_act && in_array($statut, self::OPEN_STATUSES, true)) {
             $this->showCancelCard();
         }
         return true;
+    }
+
+    /** Retour en arrière : une demande validée repasse à valider, une demande annulée se rouvre. */
+    private function showBackCard(string $statut): void {
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $validated = $statut === self::STATUS_VALIDATED;
+        echo "<form method='post' action='" . $esc(self::getFormURL()) . "'>";
+        echo Html::hidden('id', ['value' => (int) $this->getID()]);
+        echo "<div class='card mt-3'><div class='card-body d-flex flex-wrap align-items-center gap-2'>";
+        echo "<div class='text-muted small me-auto'>" . $esc($validated
+            ? __('Une correction à faire avant l\'export ? La demande repasse « Proposée » : ses lignes se modifient de nouveau, puis se revalident. Rien ne part aux Achats entre-temps.', 'printgestion')
+            : __('Annulée par erreur ? La demande repasse « Proposée », à revalider, avec ses lignes jamais parties en expédition. Une cartouche verrouillée entre-temps reste annulée.', 'printgestion')) . "</div>";
+        echo $validated
+            ? "<button type='submit' name='unvalidate' value='1' class='btn btn-outline-primary'><i class='ti ti-arrow-back-up me-1'></i>" . $esc(__('Repasser à valider', 'printgestion')) . "</button>"
+            : "<button type='submit' name='reopen' value='1' class='btn btn-outline-primary'><i class='ti ti-restore me-1'></i>" . $esc(__('Rouvrir la demande', 'printgestion')) . "</button>";
+        echo "</div></div>";
+        Html::closeForm();
     }
 
     /**
@@ -1826,6 +2271,12 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                 . $esc(__('« Valider » enregistre les modifications puis valide la demande ; les contrôles sont refaits au moment de la validation.', 'printgestion'))
                 . "</div>";
         }
+        // Lignes cochées « Annuler » à l'enregistrement : reproposables tout de suite ou non.
+        echo "<div class='w-100'>" . self::reproposableCheckbox(
+            'cancel_reproposable',
+            'pg-dem-lines-reproposable',
+            __('Lignes cochées « Annuler » : reproposables tout de suite par la proposition automatique', 'printgestion')
+        ) . "</div>";
         echo "<button type='submit' name='update' value='1' class='btn btn-outline-primary'>"
             . "<i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>";
         echo "<button type='submit' name='validate' value='1' class='btn btn-success'>"
@@ -1850,6 +2301,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             . "</p>";
         echo "<textarea class='form-control mb-2' name='cancel_reason' rows='2' required maxlength='1000' placeholder='"
             . $esc(__('Motif d\'annulation (obligatoire)', 'printgestion')) . "'></textarea>";
+        echo self::reproposableCheckbox('cancel_reproposable', 'pg-dem-form-cancel-reproposable');
         echo "<button type='submit' name='cancel' value='1' class='btn btn-outline-danger'>"
             . "<i class='ti ti-x me-1'></i>" . $esc(__('Annuler la demande', 'printgestion')) . "</button>";
         echo "</div></div>";

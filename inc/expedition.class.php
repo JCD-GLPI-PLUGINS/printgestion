@@ -82,70 +82,133 @@ class PluginPrintgestionExpedition extends CommonDBTM {
 
     // ── Actions de masse ──────────────────────────────────────────────────────
 
-    /** « Annuler l'expédition… » : la même annulation que depuis les alertes toner (cancel()), motif obligatoire. */
+    /**
+     * Actions de changement de statut, chacune son bouton et son motif obligatoire gardé dans les notes :
+     * annuler, colis revenu (réexpédier), remettre en demande d'envoi, rouvrir une expédition annulée.
+     */
+    const STATUS_ACTIONS = ['pg_cancel', 'pg_reship', 'pg_requeue', 'pg_reopen'];
+
+    /** Statuts d'un envoi parti, qu'un colis revenu ramène « En attente ». */
+    const RESHIP_STATUSES = [self::STATUS_SHIPPED, self::STATUS_TRANSIT, self::STATUS_DELIVERED];
+
     function getSpecificMassiveActions($checkitem = null) {
         $actions = parent::getSpecificMassiveActions($checkitem);
         if (Session::haveRight(self::$rightname, UPDATE)) {
-            $actions[self::class . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_cancel']
-                = "<i class='ti ti-truck-off me-1'></i>" . __('Annuler l\'expédition…', 'printgestion');
+            $sep = MassiveAction::CLASS_ACTION_SEPARATOR;
+            $actions[self::class . $sep . 'pg_reship'] = "<i class='ti ti-truck-return me-1'></i>" . __('Colis revenu : réexpédier…', 'printgestion');
+            if (PluginPrintgestionDemande::canUpdate()) {
+                $actions[self::class . $sep . 'pg_requeue'] = "<i class='ti ti-clipboard-plus me-1'></i>" . __('Remettre en demande d\'envoi…', 'printgestion');
+            }
+            $actions[self::class . $sep . 'pg_reopen'] = "<i class='ti ti-restore me-1'></i>" . __('Rouvrir l\'expédition annulée…', 'printgestion');
+            $actions[self::class . $sep . 'pg_cancel'] = "<i class='ti ti-truck-off me-1'></i>" . __('Annuler l\'expédition…', 'printgestion');
         }
         return $actions;
     }
 
     static function showMassiveActionsSubForm(MassiveAction $ma) {
-        if ($ma->getAction() !== 'pg_cancel') {
+        $action = $ma->getAction();
+        if (!in_array($action, self::STATUS_ACTIONS, true)) {
             return parent::showMassiveActionsSubForm($ma);
         }
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        echo "<div class='text-start'><p class='text-muted small'>"
-            . $esc(__('Chaque expédition cochée, ni posée ni déjà annulée, passe « Annulée » : la cartouche redevient commandable, la demande d\'envoi rattachée est mise à jour et le motif est gardé dans les notes de l\'expédition.', 'printgestion'))
-            . "</p><p class='text-warning small'><i class='ti ti-alert-triangle me-1'></i>"
-            . $esc(__('Les Achats ne sont pas prévenus : si la commande leur a déjà été transmise, signalez-leur l\'annulation.', 'printgestion'))
-            . "</p><textarea class='form-control mb-2' name='pg_cancel_reason' rows='2' required maxlength='1000' placeholder='"
-            . $esc(__('Motif de l\'annulation (obligatoire)', 'printgestion')) . "'></textarea></div>";
-        echo Html::submit(__('Annuler l\'expédition', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-danger']);
+        [$text, $warning, $button, $class] = match ($action) {
+            'pg_reship' => [
+                __('Le colis est revenu et repart : chaque expédition cochée, partie (expédiée, en transit ou livrée), repasse « En attente ». L\'ancien numéro de suivi et le motif vont dans ses notes ; suivi et dates d\'expédition et de livraison sont remis à zéro, à ressaisir au nouveau départ (« Modifier expédition… »). Aucune nouvelle commande : la cartouche reste verrouillée. Refusé si un BL signé est rattaché (le colis a été reçu).', 'printgestion'),
+                '',
+                __('Réexpédier', 'printgestion'),
+                'btn-primary',
+            ],
+            'pg_requeue' => [
+                __('Le colis est perdu ou la commande est à refaire : chaque expédition cochée (sauf posée) est annulée et sa cartouche ajoutée aussitôt à la demande d\'envoi à valider du client et du site — même référence, même lieu de livraison, même quantité. Tout ou rien : si la cartouche ne peut pas être remise en demande (verrou), l\'expédition n\'est pas annulée.', 'printgestion'),
+                __('Les Achats ne sont pas prévenus de l\'annulation : si la commande leur a déjà été transmise, signalez-la-leur. La nouvelle commande partira à l\'export de la demande.', 'printgestion'),
+                __('Remettre en demande', 'printgestion'),
+                'btn-primary',
+            ],
+            'pg_reopen' => [
+                __('Annulée par erreur : chaque expédition cochée reprend son statut (livrée, expédiée ou en attente, d\'après ses dates) et sa demande d\'envoi la suit. Refusé si un autre envoi ou une demande d\'envoi est en cours entre-temps pour ce toner.', 'printgestion'),
+                '',
+                __('Rouvrir', 'printgestion'),
+                'btn-primary',
+            ],
+            default => [
+                __('Chaque expédition cochée, ni posée ni déjà annulée, passe « Annulée » : la cartouche redevient commandable, la demande d\'envoi rattachée est mise à jour et le motif est gardé dans les notes de l\'expédition.', 'printgestion'),
+                __('Les Achats ne sont pas prévenus : si la commande leur a déjà été transmise, signalez-leur l\'annulation.', 'printgestion'),
+                __('Annuler l\'expédition', 'printgestion'),
+                'btn-danger',
+            ],
+        };
+        echo "<div class='text-start'><p class='text-muted small'>" . $esc($text) . "</p>";
+        if ($warning !== '') {
+            echo "<p class='text-warning small'><i class='ti ti-alert-triangle me-1'></i>" . $esc($warning) . "</p>";
+        }
+        echo "<textarea class='form-control mb-2' name='pg_cancel_reason' rows='2' required maxlength='1000' placeholder='"
+            . $esc(__('Motif (obligatoire, gardé dans les notes)', 'printgestion')) . "'></textarea>";
+        if ($action === 'pg_cancel') {
+            echo PluginPrintgestionDemande::reproposableCheckbox('pg_reproposable', 'pg-exp-cancel-reproposable', __('Cartouche d\'une demande d\'envoi : reproposable tout de suite par la proposition automatique', 'printgestion'));
+        }
+        echo "</div>" . Html::submit($button, ['name' => 'massiveaction', 'class' => 'btn ' . $class]);
         return true;
     }
 
     static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
-        if ($ma->getAction() !== 'pg_cancel') {
+        $action = $ma->getAction();
+        if (!in_array($action, self::STATUS_ACTIONS, true)) {
             parent::processMassiveActionsForOneItemtype($ma, $item, $ids);
             return;
         }
         $reason = trim((string) ($ma->getInput()['pg_cancel_reason'] ?? ''));
         if ($reason === '') {
-            $ma->addMessage(htmlspecialchars(__('Motif de l\'annulation obligatoire : aucune expédition annulée.', 'printgestion'), ENT_QUOTES, 'UTF-8'));
+            $ma->addMessage(htmlspecialchars(__('Motif obligatoire : aucune expédition modifiée.', 'printgestion'), ENT_QUOTES, 'UTF-8'));
             foreach ($ids as $id) {
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
             }
             return;
         }
+        $reproposable = !empty($ma->getInput()['pg_reproposable']);
+        // Remettre en demande : droit sur les expéditions ET sur les demandes d'envoi.
+        $allowed = Session::haveRight(self::$rightname, UPDATE)
+            && ($action !== 'pg_requeue' || PluginPrintgestionDemande::canUpdate());
         $printer_ids = [];
+        $created     = [];
         foreach ($ids as $id) {
             // Droit d'agir et cloisonnement client, vérifiés à chaque ligne : une expédition d'un autre client n'existe pas.
-            $expedition = Session::haveRight(self::$rightname, UPDATE)
-                ? PluginPrintgestionSecurity::getAccessibleExpedition((int) $id) : null;
+            $expedition = $allowed ? PluginPrintgestionSecurity::getAccessibleExpedition((int) $id) : null;
             if ($expedition === null) {
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
                 continue;
             }
-            if (in_array((string) $expedition['statut'], [self::STATUS_INSTALLED, self::STATUS_CANCELLED], true)) {
-                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
-                $ma->addMessage(htmlspecialchars(sprintf(
-                    __('Expédition #%1$d déjà %2$s : non modifiée.', 'printgestion'),
-                    (int) $id,
-                    mb_strtolower(self::getStatusLabel((string) $expedition['statut']))
-                ), ENT_QUOTES, 'UTF-8'));
-                continue;
-            }
-            if (self::cancel((int) $id, $reason)) {
-                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_OK);
-                $printer_ids[(int) $expedition['printers_id']] = (int) $expedition['printers_id'];
+            if ($action === 'pg_cancel') {
+                $result = in_array((string) $expedition['statut'], [self::STATUS_INSTALLED, self::STATUS_CANCELLED], true)
+                    ? ['ok' => false, 'error' => sprintf(__('Expédition #%1$d déjà %2$s : non modifiée.', 'printgestion'), (int) $id, mb_strtolower(self::getStatusLabel((string) $expedition['statut'])))]
+                    : ['ok' => self::cancel((int) $id, $reason), 'error' => ''];
+                if ($result['ok'] && $reproposable) {
+                    PluginPrintgestionDemande::markReproposableForExpedition((int) $id);
+                }
             } else {
-                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
+                $result = match ($action) {
+                    'pg_reship'  => self::reship((int) $id, $reason),
+                    'pg_requeue' => self::requeue((int) $id, $reason),
+                    default      => self::reopen((int) $id, $reason),
+                };
+            }
+            $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
+            if (($result['error'] ?? '') !== '') {
+                $ma->addMessage(htmlspecialchars((string) $result['error'], ENT_QUOTES, 'UTF-8'));
+            }
+            if ($result['ok']) {
+                $printer_ids[(int) $expedition['printers_id']] = (int) $expedition['printers_id'];
+                if (!empty($result['created'])) {
+                    $created[(int) $result['demandes_id']] = (int) $result['demandes_id'];
+                }
             }
         }
-        // Lignes des alertes toner de ces imprimantes recalculées aussitôt : la cartouche y redevient commandable.
+        if (!empty($created)) {
+            $ma->addMessage(htmlspecialchars(sprintf(
+                _n('Demande d\'envoi à valider créée : #%s.', 'Demandes d\'envoi à valider créées : #%s.', count($created), 'printgestion'),
+                implode(', #', $created)
+            ), ENT_QUOTES, 'UTF-8'));
+        }
+        // Lignes des alertes toner de ces imprimantes recalculées aussitôt (cartouche commandable, verrou, demande).
         if (!empty($printer_ids)) {
             PluginPrintgestionAlertview::rebuild(array_values($printer_ids));
         }
@@ -1375,6 +1438,257 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         PluginPrintgestionDemande::syncForExpedition($expedition_id);
         PluginPrintgestionAlert::invalidateCache();
         return true;
+    }
+
+    /** Ligne datée et signée ajoutée aux notes d'une expédition (motif d'un changement de statut). */
+    private static function appendNote(?string $notes, string $line): string {
+        $notes = trim((string) $notes);
+        return $notes === '' ? $line : $notes . "\n" . $line;
+    }
+
+    /** Un BL signé (plugin Gestion) est rattaché à l'expédition : le colis a été reçu. */
+    public static function hasSignedBl(int $expedition_id): bool {
+        global $DB;
+
+        if (!$DB->tableExists('glpi_plugin_gestion_surveys')) {
+            return false;
+        }
+        $direct = $DB->request([
+            'SELECT'     => ['s.id'],
+            'FROM'       => self::getTable() . ' AS e',
+            'INNER JOIN' => ['glpi_plugin_gestion_surveys AS s' => ['ON' => ['e' => 'bl_surveys_id', 's' => 'id']]],
+            'WHERE'      => ['e.id' => $expedition_id, 's.signed' => 1],
+            'LIMIT'      => 1,
+        ])->current();
+        if (is_array($direct)) {
+            return true;
+        }
+        if (!$DB->tableExists('glpi_plugin_printgestion_expedition_bls')) {
+            return false;
+        }
+        return is_array($DB->request([
+            'SELECT'     => ['s.id'],
+            'FROM'       => 'glpi_plugin_printgestion_expedition_bls AS eb',
+            'INNER JOIN' => ['glpi_plugin_gestion_surveys AS s' => ['ON' => ['eb' => 'bl_surveys_id', 's' => 'id']]],
+            'WHERE'      => ['eb.expeditions_id' => $expedition_id, 's.signed' => 1],
+            'LIMIT'      => 1,
+        ])->current());
+    }
+
+    /**
+     * Colis revenu, à réexpédier (Expéditions « Colis revenu : réexpédier… ») : une expédition partie (expédiée, en
+     * transit ou livrée) repasse « En attente ». L'ancien numéro de suivi et le motif vont dans ses notes ; numéro,
+     * suivi de colis et dates d'expédition et de livraison sont remis à zéro, à ressaisir au nouveau départ. Aucune
+     * nouvelle commande : l'envoi reste en cours, la cartouche verrouillée. Refusé si un BL signé est rattaché (le
+     * colis a été reçu : le détacher d'abord).
+     *
+     * @return array ['ok' => bool, 'error' => string]
+     */
+    public static function reship(int $expedition_id, string $reason): array {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $expedition_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d introuvable.', 'printgestion'), $expedition_id)];
+        }
+        $statut = (string) $row['statut'];
+        if (!in_array($statut, self::RESHIP_STATUSES, true)) {
+            return ['ok' => false, 'error' => sprintf(
+                __('Expédition #%1$d « %2$s » : seule une expédition partie (expédiée, en transit ou livrée) se réexpédie.', 'printgestion'),
+                $expedition_id,
+                self::getStatusLabel($statut)
+            )];
+        }
+        if (self::hasSignedBl($expedition_id)) {
+            return ['ok' => false, 'error' => sprintf(
+                __('Expédition #%d : un BL signé y est rattaché, le colis a été reçu. Détachez-le d\'abord (« Associer des BL… ») si c\'est une erreur.', 'printgestion'),
+                $expedition_id
+            )];
+        }
+        $old = trim(implode(' ', array_filter([
+            strtoupper((string) ($row['transport_carrier'] ?? '')),
+            (string) ($row['transport_number'] ?? ''),
+        ])));
+        $line = sprintf(
+            __('Colis revenu le %1$s par %2$s : %3$s', 'printgestion'),
+            Html::convDateTime(date('Y-m-d H:i:s')),
+            getUserName((int) Session::getLoginUserID()),
+            trim($reason)
+        ) . ($old !== '' ? ' ' . sprintf(__('(ancien suivi : %s)', 'printgestion'), $old) : '');
+
+        $ok = $DB->update(self::getTable(), [
+            'statut'                  => self::STATUS_PENDING,
+            'transport_number'        => null,
+            'date_shipped'            => null,
+            'date_delivered'          => null,
+            'tracking_key'            => null,
+            'tracking_suffix'         => null,
+            'tracking_status'         => null,
+            'tracking_label'          => null,
+            'tracking_event_datetime' => null,
+            'tracking_event_place'    => null,
+            'tracking_checked_at'     => null,
+            'tracking_failures'       => 0,
+            'tracking_state'          => '',
+            'tracking_parcels'        => null,
+            'mbe_master_tracking'     => null,
+            'notes'                   => self::appendNote($row['notes'] ?? null, $line),
+        ], ['id' => $expedition_id, 'statut' => $statut]);
+        if (!$ok) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d : réexpédition non enregistrée.', 'printgestion'), $expedition_id)];
+        }
+        // Demande d'envoi rattachée : la ligne repasse « exportée ».
+        PluginPrintgestionDemande::syncForExpedition($expedition_id);
+        PluginPrintgestionAlert::invalidateCache();
+        return ['ok' => true, 'error' => ''];
+    }
+
+    /**
+     * Statut d'une expédition annulée qu'on rouvre, d'après ses dates : livrée, expédiée, sinon en attente.
+     */
+    public static function getReopenStatus(array $row): string {
+        if (!empty($row['date_delivered'])) {
+            return self::STATUS_DELIVERED;
+        }
+        return !empty($row['date_shipped']) ? self::STATUS_SHIPPED : self::STATUS_PENDING;
+    }
+
+    /**
+     * Rouvre une expédition annulée par erreur (Expéditions « Rouvrir l'expédition annulée… ») : elle reprend son
+     * statut d'après ses dates (getReopenStatus()), le motif va dans ses notes, ses lignes de demande d'envoi la
+     * suivent. Refusé si, entre-temps, un autre envoi ou une demande d'envoi est en cours pour ce toner (la cartouche
+     * serait commandée deux fois).
+     *
+     * @return array ['ok' => bool, 'error' => string, 'statut' => string]
+     */
+    public static function reopen(int $expedition_id, string $reason): array {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $expedition_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d introuvable.', 'printgestion'), $expedition_id), 'statut' => ''];
+        }
+        if ((string) $row['statut'] !== self::STATUS_CANCELLED) {
+            return ['ok' => false, 'error' => sprintf(
+                __('Expédition #%1$d « %2$s » : seule une expédition annulée se rouvre.', 'printgestion'),
+                $expedition_id,
+                self::getStatusLabel((string) $row['statut'])
+            ), 'statut' => ''];
+        }
+        $key  = (int) $row['printers_id'] . '|' . (string) $row['toner_property'];
+        $lock = PluginPrintgestionGuard::evaluate([[
+            'printers_id' => (int) $row['printers_id'],
+            'property'    => (string) $row['toner_property'],
+            'level'       => null,
+        ]])[$key] ?? null;
+        if ($lock !== null && in_array($lock['reason'], [PluginPrintgestionGuard::REASON_IN_PROGRESS, PluginPrintgestionGuard::REASON_DEMANDE], true)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%1$d non rouverte : %2$s', 'printgestion'), $expedition_id, (string) $lock['message']), 'statut' => ''];
+        }
+
+        $target = self::getReopenStatus($row);
+        $line   = sprintf(
+            __('Rouverte (%1$s) le %2$s par %3$s : %4$s', 'printgestion'),
+            mb_strtolower(self::getStatusLabel($target)),
+            Html::convDateTime(date('Y-m-d H:i:s')),
+            getUserName((int) Session::getLoginUserID()),
+            trim($reason)
+        );
+        try {
+            PluginPrintgestionDemande::transactional(static function () use ($expedition_id, $row, $target, $line) {
+                global $DB;
+                $DB->update(self::getTable(), [
+                    'statut' => $target,
+                    'notes'  => self::appendNote($row['notes'] ?? null, $line),
+                ], ['id' => $expedition_id, 'statut' => self::STATUS_CANCELLED]);
+                PluginPrintgestionDemande::reopenForExpedition($expedition_id);
+            });
+        } catch (Throwable $e) {
+            if (self::isDuplicateActiveError($e)) {
+                return ['ok' => false, 'error' => sprintf(
+                    __('Expédition #%d non rouverte : un autre envoi est déjà en cours pour cette imprimante et ce toner.', 'printgestion'),
+                    $expedition_id
+                ), 'statut' => ''];
+            }
+            PluginPrintgestionLogger::error('expeditions', sprintf('Réouverture de l\'expédition #%d abandonnée.', $expedition_id), $e);
+            return ['ok' => false, 'error' => sprintf(
+                __('Expédition #%d non rouverte (erreur technique, détail dans le journal printgestion).', 'printgestion'),
+                $expedition_id
+            ), 'statut' => ''];
+        }
+        PluginPrintgestionAlert::invalidateCache();
+        return ['ok' => true, 'error' => '', 'statut' => $target];
+    }
+
+    /**
+     * Remet en demande d'envoi la cartouche d'une expédition (Expéditions « Remettre en demande d'envoi… ») : colis
+     * perdu, commande à refaire. L'expédition est annulée (sauf si elle l'est déjà ; motif dans ses notes) et la
+     * cartouche ajoutée aussitôt, en ligne proposée, à la demande proposée du client et du site
+     * (Demande::addLines()) : même référence, même lieu de livraison et même quantité que la ligne d'origine. Tout ou
+     * rien : si la cartouche ne peut pas être remise en demande (verrou, erreur), l'expédition n'est pas annulée.
+     *
+     * @return array ['ok' => bool, 'error' => string, 'demandes_id' => int, 'created' => bool]
+     */
+    public static function requeue(int $expedition_id, string $reason): array {
+        global $DB;
+
+        $out = ['ok' => false, 'error' => '', 'demandes_id' => 0, 'created' => false];
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $expedition_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            $out['error'] = sprintf(__('Expédition #%d introuvable.', 'printgestion'), $expedition_id);
+            return $out;
+        }
+        if ((string) $row['statut'] === self::STATUS_INSTALLED) {
+            $out['error'] = sprintf(__('Expédition #%d posée : sa cartouche a été installée, rien à remettre en demande.', 'printgestion'), $expedition_id);
+            return $out;
+        }
+        // Ligne de demande d'origine (export d'une demande) : sa référence et sa quantité ; commande directe : 1.
+        $origin = $DB->request([
+            'SELECT' => ['quantity', 'cartridgeitems_id'],
+            'FROM'   => PluginPrintgestionDemandeline::getTable(),
+            'WHERE'  => ['expeditions_id' => $expedition_id],
+            'ORDER'  => ['id DESC'],
+            'LIMIT'  => 1,
+        ])->current();
+        $item = [
+            'printers_id'       => (int) $row['printers_id'],
+            'property'          => (string) $row['toner_property'],
+            'locations_id'      => (int) ($row['locations_id'] ?? 0),
+            'quantity'          => is_array($origin) ? (int) $origin['quantity'] : 1,
+            'cartridgeitems_id' => is_array($origin) ? (int) $origin['cartridgeitems_id'] : 0,
+            'level'             => $row['level_at_alert'],
+            'days'              => $row['estimated_days'],
+        ];
+        $key = $item['printers_id'] . '|' . $item['property'];
+
+        try {
+            $added = PluginPrintgestionDemande::transactional(static function () use ($expedition_id, $row, $reason, $item, $key) {
+                if ((string) $row['statut'] !== self::STATUS_CANCELLED
+                    && !self::cancel($expedition_id, sprintf(__('remise en demande d\'envoi — %s', 'printgestion'), trim($reason)))) {
+                    throw new RuntimeException(sprintf('Annulation de l\'expédition #%d refusée avant remise en demande.', $expedition_id));
+                }
+                $added = PluginPrintgestionDemande::addLines([$item], false);
+                if (!isset($added['added'][$key])) {
+                    // Motif métier (verrou) : rien n'est gardé, l'expédition reste telle quelle.
+                    throw new DomainException((string) ($added['refused'][$key] ?? __('cartouche non remise en demande.', 'printgestion')));
+                }
+                return $added;
+            });
+        } catch (DomainException $e) {
+            $out['error'] = sprintf(__('Expédition #%1$d inchangée, cartouche non remise en demande : %2$s', 'printgestion'), $expedition_id, $e->getMessage());
+            return $out;
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('expeditions', sprintf('Remise en demande de l\'expédition #%d abandonnée.', $expedition_id), $e);
+            $out['error'] = sprintf(__('Expédition #%d inchangée : remise en demande impossible (erreur technique, détail dans le journal printgestion).', 'printgestion'), $expedition_id);
+            return $out;
+        }
+        $out['ok']          = true;
+        $out['demandes_id'] = (int) $added['added'][$key];
+        $out['created']     = in_array($out['demandes_id'], $added['created'], true);
+        if ($out['created']) {
+            PluginPrintgestionDemande::raiseEventFor('demande_proposed', $out['demandes_id']);
+        }
+        PluginPrintgestionAlert::invalidateCache();
+        return $out;
     }
 
     /** Résout les alertes « mauvaise imprimante » ouvertes d'un envoi (réattribué, annulé ou posé). */

@@ -98,105 +98,137 @@ class PluginPrintgestionContextmenu {
     }
 
     /**
+     * Sous-menus du clic droit (comme ceux de Windows : une entrée « › » qui s'ouvre au survol) : ils gardent le menu
+     * court. Clé => [libellé, icône].
+     */
+    private static function getGroups(): array {
+        return [
+            'alert'    => [__('Alerte', 'printgestion'), 'ti ti-bell'],
+            'shipment' => [__('Envoi en cours', 'printgestion'), 'ti ti-truck'],
+            'printer'  => [__('Imprimante', 'printgestion'), 'ti ti-printer'],
+            'status'   => [__('Changer le statut', 'printgestion'), 'ti ti-arrows-exchange'],
+            'open'     => [__('Ouvrir', 'printgestion'), 'ti ti-external-link'],
+        ];
+    }
+
+    /**
      * Entrées du menu pour un type, déjà filtrées par les droits de l'utilisateur : ce qu'il ne peut pas faire
      * n'est pas rendu puis caché, il n'arrive pas dans sa page.
      *
      * Chaque entrée : key, icon, label, kind (native | link | plugin), puis action (clé de l'action de masse),
-     * field (champ du contexte qui porte l'adresse) ou event (nom signalé au script de l'écran), et require
-     * (champ du contexte qui doit être vrai pour que l'entrée s'affiche).
+     * field (champ du contexte qui porte l'adresse) ou event (nom signalé au script de l'écran), require (champ du
+     * contexte qui doit être vrai pour que l'entrée s'affiche) et group (sous-menu, getGroups() ; vide = premier
+     * niveau). Un sous-menu s'affiche à la place de sa première entrée, et seulement s'il a une entrée à montrer.
      */
     public static function getItems(string $itemtype): array {
         $sep   = MassiveAction::CLASS_ACTION_SEPARATOR;
         $items = [];
+        $add   = static function (array $item, string $group = '') use (&$items): void {
+            $items[] = $item + ['group' => $group];
+        };
         switch ($itemtype) {
             case 'PluginPrintgestionAlertview':
                 if (Session::haveRight('plugin_printgestion_validation', UPDATE)) {
-                    $items[] = ['key' => 'order', 'icon' => 'ti ti-shopping-cart', 'label' => __('Commander…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_order', 'require' => 'can_order'];
+                    $add(['key' => 'order', 'icon' => 'ti ti-shopping-cart', 'label' => __('Commander…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_order', 'require' => 'can_order']);
+                    $add(['key' => 'to-demande', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Mettre en demande d\'envoi…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_to_demande', 'require' => 'can_to_demande']);
                 }
                 if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
-                    $items[] = ['key' => 'snooze', 'icon' => 'ti ti-bell-off', 'label' => __('Ne plus alerter pendant…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_snooze', 'require' => 'can_snooze'];
-                    $items[] = ['key' => 'unsnooze', 'icon' => 'ti ti-bell', 'label' => __('Réactiver les alertes', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_unsnooze', 'require' => 'can_unsnooze'];
-                    $items[] = ['key' => 'thresholds', 'icon' => 'ti ti-adjustments', 'label' => __('Seuils d\'alerte de l\'imprimante…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_thresholds', 'require' => ''];
-                    $items[] = ['key' => 'suspect', 'icon' => 'ti ti-snowflake', 'label' => __('Niveau figé suspect…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_suspect', 'require' => ''];
-                }
-                if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
-                    $items[] = ['key' => 'cancel-shipment', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'envoi en cours…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel_shipment', 'require' => 'has_expedition'];
-                }
-                if (PluginPrintgestionConfig::isFeatureEnabled('toner') && Session::haveRight('plugin_printgestion_dashboard', READ) && Printer::canView()) {
-                    $items[] = ['key' => 'open-thresholds', 'icon' => 'ti ti-adjustments-horizontal', 'label' => __('Ouvrir les seuils d\'alerte de l\'imprimante', 'printgestion'),
-                                'kind' => 'link', 'field' => 'thresholds_url', 'require' => ''];
-                }
-                if (Printer::canView()) {
-                    $items[] = ['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('Ouvrir la fiche imprimante', 'printgestion'),
-                                'kind' => 'link', 'field' => 'printer_url', 'require' => ''];
-                }
-                if (CartridgeItem::canView()) {
-                    $items[] = ['key' => 'open-cartridge', 'icon' => 'ti ti-box', 'label' => __('Voir le stock de la cartouche', 'printgestion'),
-                                'kind' => 'link', 'field' => 'cartridge_url', 'require' => 'has_cartridge'];
-                }
-                if (Session::haveRight('plugin_printgestion_dashboard', UPDATE) && Printer::canView()) {
-                    $items[] = ['key' => 'manual-reading', 'icon' => 'ti ti-pencil-plus', 'label' => __('Saisir un relevé manuel…', 'printgestion'),
-                                'kind' => 'link', 'field' => 'manual_url', 'require' => ''];
+                    $add(['key' => 'snooze', 'icon' => 'ti ti-bell-off', 'label' => __('Ne plus alerter pendant…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_snooze', 'require' => 'can_snooze'], 'alert');
+                    $add(['key' => 'unsnooze', 'icon' => 'ti ti-bell', 'label' => __('Réactiver les alertes', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_unsnooze', 'require' => 'can_unsnooze'], 'alert');
+                    $add(['key' => 'thresholds', 'icon' => 'ti ti-adjustments', 'label' => __('Seuils d\'alerte de l\'imprimante…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_thresholds', 'require' => ''], 'alert');
+                    $add(['key' => 'suspect', 'icon' => 'ti ti-snowflake', 'label' => __('Niveau figé suspect…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_suspect', 'require' => ''], 'alert');
                 }
                 if (Session::haveRight('plugin_printgestion_expedition', READ)) {
-                    $items[] = ['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('Ouvrir l\'expédition en cours', 'printgestion'),
-                                'kind' => 'link', 'field' => 'expedition_url', 'require' => 'has_expedition'];
-                }
-                if (self::canDownloadGesconso()) {
-                    $items[] = ['key' => 'download-gesconso', 'icon' => 'ti ti-file-spreadsheet', 'label' => __('Télécharger le fichier Gesconso', 'printgestion'),
-                                'kind' => 'link', 'field' => 'gesconso_url', 'require' => 'has_gesconso'];
+                    $add(['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('Ouvrir l\'expédition en cours', 'printgestion'),
+                          'kind' => 'link', 'field' => 'expedition_url', 'require' => 'has_expedition'], 'shipment');
                 }
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
-                    $items[] = ['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier l\'expédition en cours…', 'printgestion'),
-                                'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => 'has_expedition'];
+                    $add(['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier l\'expédition en cours…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => 'has_expedition'], 'shipment');
                     if (self::isBlEnabled()) {
-                        $items[] = ['key' => 'link-bl', 'icon' => 'ti ti-file-text', 'label' => __('Associer des BL (plugin Gestion)…', 'printgestion'),
-                                    'kind' => 'plugin', 'event' => 'link-bl', 'require' => 'has_expedition'];
+                        $add(['key' => 'link-bl', 'icon' => 'ti ti-file-text', 'label' => __('Associer des BL (plugin Gestion)…', 'printgestion'),
+                              'kind' => 'plugin', 'event' => 'link-bl', 'require' => 'has_expedition'], 'shipment');
                     }
+                }
+                if (self::canDownloadGesconso()) {
+                    $add(['key' => 'download-gesconso', 'icon' => 'ti ti-file-spreadsheet', 'label' => __('Télécharger le fichier Gesconso', 'printgestion'),
+                          'kind' => 'link', 'field' => 'gesconso_url', 'require' => 'has_gesconso'], 'shipment');
+                }
+                if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
+                    $add(['key' => 'cancel-shipment', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'envoi en cours…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel_shipment', 'require' => 'has_expedition'], 'shipment');
+                }
+                if (Printer::canView()) {
+                    $add(['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('Ouvrir la fiche imprimante', 'printgestion'),
+                          'kind' => 'link', 'field' => 'printer_url', 'require' => ''], 'printer');
+                }
+                if (PluginPrintgestionConfig::isFeatureEnabled('toner') && Session::haveRight('plugin_printgestion_dashboard', READ) && Printer::canView()) {
+                    $add(['key' => 'open-thresholds', 'icon' => 'ti ti-adjustments-horizontal', 'label' => __('Ouvrir les seuils d\'alerte de l\'imprimante', 'printgestion'),
+                          'kind' => 'link', 'field' => 'thresholds_url', 'require' => ''], 'printer');
+                }
+                if (Session::haveRight('plugin_printgestion_dashboard', UPDATE) && Printer::canView()) {
+                    $add(['key' => 'manual-reading', 'icon' => 'ti ti-pencil-plus', 'label' => __('Saisir un relevé manuel…', 'printgestion'),
+                          'kind' => 'link', 'field' => 'manual_url', 'require' => ''], 'printer');
+                }
+                if (CartridgeItem::canView()) {
+                    $add(['key' => 'open-cartridge', 'icon' => 'ti ti-box', 'label' => __('Voir le stock de la cartouche', 'printgestion'),
+                          'kind' => 'link', 'field' => 'cartridge_url', 'require' => 'has_cartridge'], 'printer');
                 }
                 break;
 
             case 'PluginPrintgestionDemande':
-                $items[] = ['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande', 'printgestion'),
-                            'kind' => 'link', 'field' => 'demande_url', 'require' => ''];
+                $add(['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande', 'printgestion'),
+                      'kind' => 'link', 'field' => 'demande_url', 'require' => '']);
                 if (PluginPrintgestionDemande::canUpdate()) {
-                    $items[] = ['key' => 'validate', 'icon' => 'ti ti-check', 'label' => __('Valider', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_validate', 'require' => 'can_validate'];
-                    $items[] = ['key' => 'cancel', 'icon' => 'ti ti-x', 'label' => __('Annuler…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel', 'require' => 'can_cancel'];
+                    $add(['key' => 'validate', 'icon' => 'ti ti-check', 'label' => __('Valider', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_validate', 'require' => 'can_validate']);
+                    $add(['key' => 'unvalidate', 'icon' => 'ti ti-arrow-back-up', 'label' => __('Repasser à valider…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_unvalidate', 'require' => 'can_unvalidate'], 'status');
+                    $add(['key' => 'reopen', 'icon' => 'ti ti-restore', 'label' => __('Rouvrir la demande…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_reopen', 'require' => 'can_reopen'], 'status');
+                    $add(['key' => 'cancel', 'icon' => 'ti ti-x', 'label' => __('Annuler…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel', 'require' => 'can_cancel'], 'status');
                 }
                 break;
 
             case 'PluginPrintgestionExpedition':
-                $items[] = ['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('Ouvrir l\'expédition', 'printgestion'),
-                            'kind' => 'link', 'field' => 'expedition_url', 'require' => ''];
-                if (self::canDownloadGesconso()) {
-                    $items[] = ['key' => 'download-gesconso', 'icon' => 'ti ti-file-spreadsheet', 'label' => __('Télécharger le fichier Gesconso', 'printgestion'),
-                                'kind' => 'link', 'field' => 'gesconso_url', 'require' => 'has_gesconso'];
-                }
+                $add(['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('Ouvrir l\'expédition', 'printgestion'),
+                      'kind' => 'link', 'field' => 'expedition_url', 'require' => '']);
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
-                    $items[] = ['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier expédition…', 'printgestion'),
-                                'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => ''];
+                    $add(['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier expédition…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => '']);
                     if (self::isBlEnabled()) {
-                        $items[] = ['key' => 'link-bl', 'icon' => 'ti ti-file-text', 'label' => __('Associer des BL (plugin Gestion)…', 'printgestion'),
-                                    'kind' => 'plugin', 'event' => 'link-bl', 'require' => ''];
+                        $add(['key' => 'link-bl', 'icon' => 'ti ti-file-text', 'label' => __('Associer des BL (plugin Gestion)…', 'printgestion'),
+                              'kind' => 'plugin', 'event' => 'link-bl', 'require' => '']);
                     }
-                    $items[] = ['key' => 'cancel-expedition', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'expédition…', 'printgestion'),
-                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel', 'require' => 'can_cancel'];
+                    $add(['key' => 'reship', 'icon' => 'ti ti-truck-return', 'label' => __('Colis revenu : réexpédier…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_reship', 'require' => 'can_reship'], 'status');
+                    if (PluginPrintgestionDemande::canUpdate()) {
+                        $add(['key' => 'requeue', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Remettre en demande d\'envoi…', 'printgestion'),
+                              'kind' => 'native', 'action' => $itemtype . $sep . 'pg_requeue', 'require' => 'can_requeue'], 'status');
+                    }
+                    $add(['key' => 'reopen-expedition', 'icon' => 'ti ti-restore', 'label' => __('Rouvrir l\'expédition annulée…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_reopen', 'require' => 'can_reopen'], 'status');
+                    $add(['key' => 'cancel-expedition', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'expédition…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel', 'require' => 'can_cancel'], 'status');
                 }
                 if (Printer::canView()) {
-                    $items[] = ['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('Ouvrir la fiche imprimante', 'printgestion'),
-                                'kind' => 'link', 'field' => 'printer_url', 'require' => ''];
+                    $add(['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('La fiche imprimante', 'printgestion'),
+                          'kind' => 'link', 'field' => 'printer_url', 'require' => ''], 'open');
                 }
                 if (PluginPrintgestionDemande::canView()) {
-                    $items[] = ['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande d\'envoi', 'printgestion'),
-                                'kind' => 'link', 'field' => 'demande_url', 'require' => 'has_demande'];
+                    $add(['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('La demande d\'envoi', 'printgestion'),
+                          'kind' => 'link', 'field' => 'demande_url', 'require' => 'has_demande'], 'open');
+                }
+                if (self::canDownloadGesconso()) {
+                    $add(['key' => 'download-gesconso', 'icon' => 'ti ti-file-spreadsheet', 'label' => __('Le fichier Gesconso (télécharger)', 'printgestion'),
+                          'kind' => 'link', 'field' => 'gesconso_url', 'require' => 'has_gesconso'], 'open');
                 }
                 break;
 
@@ -262,17 +294,47 @@ class PluginPrintgestionContextmenu {
         if (empty($items)) {
             return;
         }
-        $html = '';
+        $link = static fn(array $item): string => "<a href='#' class='d-block px-3 py-2 text-decoration-none text-body' data-pc-action='" . $esc($item['key']) . "'"
+            . ($item['require'] !== '' ? " data-pc-require='" . $esc($item['require']) . "'" : '') . ">"
+            . "<i class='" . $esc($item['icon']) . " me-2'></i>" . $esc($item['label']) . "</a>\n";
+        // Sous-menus : rendus à la place de leur première entrée, avec toutes leurs entrées.
+        $groups   = self::getGroups();
+        $rendered = [];
+        $html     = '';
         foreach ($items as $item) {
-            $html .= "<a href='#' class='d-block px-3 py-2 text-decoration-none text-body' data-pc-action='" . $esc($item['key']) . "'"
-                . ($item['require'] !== '' ? " data-pc-require='" . $esc($item['require']) . "'" : '') . ">"
-                . "<i class='" . $esc($item['icon']) . " me-2'></i>" . $esc($item['label']) . "</a>\n";
+            $group = (string) ($item['group'] ?? '');
+            if ($group === '' || !isset($groups[$group])) {
+                $html .= $link($item);
+                continue;
+            }
+            if (isset($rendered[$group])) {
+                continue;
+            }
+            $rendered[$group] = true;
+            [$label, $icon]   = $groups[$group];
+            $html .= "<div class='pc-sub' data-pc-group='" . $esc($group) . "'>"
+                . "<div class='pc-sub-trigger px-3 py-2 text-body' role='button' aria-haspopup='true'><i class='" . $esc($icon) . " me-2'></i>" . $esc($label)
+                . "<i class='ti ti-chevron-right pc-chevron'></i></div>"
+                . "<div class='pc-submenu shadow border rounded bg-white'>\n";
+            foreach ($items as $child) {
+                if ((string) ($child['group'] ?? '') === $group) {
+                    $html .= $link($child);
+                }
+            }
+            $html .= "</div></div>\n";
         }
         $html .= "<div class='px-3 py-2 text-muted small' data-pc-empty style='display:none'>" . $esc(__('Aucune action pour cette ligne', 'printgestion')) . "</div>\n";
 
         echo "<div id='pc-ctx-menu' class='shadow border rounded bg-white' style='position:absolute;display:none;z-index:9999;min-width:260px;padding:4px 0'>\n"
             . $html . "</div>\n"
-            . "<style>#pc-ctx-menu a:hover { background:#f1f3f5; } tr.pg-ctx-row { cursor: context-menu; }</style>\n";
+            . "<style>#pc-ctx-menu a:hover, #pc-ctx-menu .pc-sub-trigger:hover, #pc-ctx-menu .pc-sub.pc-open > .pc-sub-trigger { background:#f1f3f5; }"
+            . " #pc-ctx-menu .pc-sub { position:relative; }"
+            . " #pc-ctx-menu .pc-sub-trigger { display:flex; align-items:center; cursor:default; user-select:none; }"
+            . " #pc-ctx-menu .pc-chevron { margin-left:auto; padding-left:16px; }"
+            . " #pc-ctx-menu .pc-submenu { position:absolute; top:-5px; left:100%; display:none; min-width:260px; padding:4px 0; white-space:nowrap; }"
+            . " #pc-ctx-menu .pc-sub.pc-open > .pc-submenu { display:block; }"
+            . " #pc-ctx-menu .pc-sub.pc-left > .pc-submenu { left:auto; right:100%; }"
+            . " tr.pg-ctx-row { cursor: context-menu; }</style>\n";
 
         $config = [
             'itemtype' => $itemtype,
@@ -346,7 +408,29 @@ class PluginPrintgestionContextmenu {
       .then(function () { pending = false; });
   }
 
-  function hide() { menu.style.display = 'none'; }
+  // Sous-menus (comme Windows) : ouvert au survol de son entrée « › », à gauche s'il dépasserait le bord droit,
+  // remonté s'il dépasserait le bas ; fermé dès qu'on survole une autre entrée du premier niveau.
+  function closeSubs(except) {
+    var open = menu.querySelectorAll('.pc-sub.pc-open');
+    for (var i = 0; i < open.length; i++) { if (open[i] !== except) { open[i].classList.remove('pc-open'); } }
+  }
+  function openSub(sub) {
+    closeSubs(sub);
+    if (sub.classList.contains('pc-open')) { return; }
+    var panel = sub.querySelector('.pc-submenu');
+    sub.classList.remove('pc-left');
+    panel.style.top = '';
+    sub.classList.add('pc-open');
+    var r = panel.getBoundingClientRect(), margin = 4;
+    if (r.right > window.innerWidth - margin) { sub.classList.add('pc-left'); }
+    if (r.bottom > window.innerHeight - margin) { panel.style.top = (-5 - Math.min(r.top - margin, r.bottom - window.innerHeight + margin)) + 'px'; }
+  }
+  menu.addEventListener('mouseover', function (e) {
+    var sub = e.target.closest('.pc-sub');
+    if (sub) { openSub(sub); } else if (e.target.closest('a[data-pc-action]')) { closeSubs(null); }
+  });
+
+  function hide() { closeSubs(null); menu.style.display = 'none'; }
 
   function onContext(e) {
     var tr = e.target.closest('tr.pg-ctx-row');
@@ -364,6 +448,14 @@ class PluginPrintgestionContextmenu {
       // « d-block » de Bootstrap pose display:block !important : la priorité est nécessaire pour cacher.
       links[i].style.setProperty('display', ok ? 'block' : 'none', 'important');
       if (ok) { shown++; }
+    }
+    // Un sous-menu ne s'affiche que s'il a au moins une entrée possible pour cette ligne.
+    closeSubs(null);
+    var subs = menu.querySelectorAll('.pc-sub');
+    for (var s = 0; s < subs.length; s++) {
+      var inner = subs[s].querySelectorAll('a[data-pc-action]'), any = false;
+      for (var t = 0; t < inner.length; t++) { if (inner[t].style.getPropertyValue('display') !== 'none') { any = true; break; } }
+      subs[s].style.display = any ? '' : 'none';
     }
     var empty = menu.querySelector('[data-pc-empty]');
     if (empty) { empty.style.display = shown ? 'none' : 'block'; }
@@ -437,6 +529,13 @@ class PluginPrintgestionContextmenu {
   }
 
   menu.addEventListener('click', function (e) {
+    // Écran tactile, sans survol : un appui sur l'entrée « › » ouvre ou ferme son sous-menu.
+    var trigger = e.target.closest('.pc-sub-trigger');
+    if (trigger) {
+      var sub = trigger.parentNode;
+      if (sub.classList.contains('pc-open')) { sub.classList.remove('pc-open'); } else { openSub(sub); }
+      return;
+    }
     var a = e.target.closest('a[data-pc-action]');
     if (!a || !current) { return; }
     e.preventDefault();
@@ -677,6 +776,8 @@ JS;
                 'exp_carrier'    => $exp !== null ? (string) ($exp['transport_carrier'] ?? '') : '',
                 'exp_tracking'   => $exp !== null ? (string) ($exp['transport_number'] ?? '') : '',
                 'can_order'      => (string) $row['status'] !== PluginPrintgestionAlert::STATUS_OK,
+                // Mise en demande : aussi pour un toner pas encore critique ; jamais avec un envoi en cours.
+                'can_to_demande' => $exp === null,
                 'can_snooze'     => empty($row['is_snoozed']),
                 'can_unsnooze'   => !empty($row['is_snoozed']),
                 'has_expedition' => $exp !== null,
@@ -704,8 +805,10 @@ JS;
                 'name'         => (string) $row['name'],
                 'statut'       => $statut,
                 'demande_url'  => PluginPrintgestionDemande::getFormURLWithID((int) $row['id']),
-                'can_validate' => $statut === PluginPrintgestionDemande::STATUS_PROPOSED,
-                'can_cancel'   => in_array($statut, PluginPrintgestionDemande::OPEN_STATUSES, true),
+                'can_validate'   => $statut === PluginPrintgestionDemande::STATUS_PROPOSED,
+                'can_cancel'     => in_array($statut, PluginPrintgestionDemande::OPEN_STATUSES, true),
+                'can_unvalidate' => $statut === PluginPrintgestionDemande::STATUS_VALIDATED,
+                'can_reopen'     => $statut === PluginPrintgestionDemande::STATUS_CANCELLED,
             ];
         }
         return $out;
@@ -763,6 +866,9 @@ JS;
                 'printer_url'    => Printer::getFormURLWithID($printers_id),
                 'exp_statut'     => (string) $row['statut'],
                 'can_cancel'     => !in_array((string) $row['statut'], [PluginPrintgestionExpedition::STATUS_INSTALLED, PluginPrintgestionExpedition::STATUS_CANCELLED], true),
+                'can_reship'     => in_array((string) $row['statut'], PluginPrintgestionExpedition::RESHIP_STATUSES, true),
+                'can_requeue'    => (string) $row['statut'] !== PluginPrintgestionExpedition::STATUS_INSTALLED,
+                'can_reopen'     => (string) $row['statut'] === PluginPrintgestionExpedition::STATUS_CANCELLED,
                 'exp_carrier'    => (string) ($row['carrier'] ?? ''),
                 'exp_tracking'   => (string) ($row['tracking'] ?? ''),
                 'demande_url'    => $demande > 0 ? PluginPrintgestionDemande::getFormURLWithID($demande) : '',
