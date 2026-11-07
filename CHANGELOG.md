@@ -69,6 +69,10 @@ Avant, le calcul des alertes demandait 821 Mo : avec la limite PHP courante de 5
 - **Index** ajoutés : expéditions par statut et date d'expédition, lignes de demande par statut, alertes par type et
   état, par type et date, par expédition. Posés à l'installation, ou par `plugin:install --force` sur une base en beta2.
 - Avertissements PHP 8.4 (paramètre implicitement nullable) des tâches automatiques corrigés.
+- **Correctif GLPI 12** : le recalcul complet du tableau des alertes échouait à chaque passage (vidage `[1]` refusé
+  par GLPI 12, erreur avalée par la tâche automatique) ; corrigé comme pour les vues des sondes et des imprimantes.
+- Le banc de charge échoue aussi si la vue des alertes reste incomplète ou si GLPI journalise une erreur pendant les
+  tâches (une erreur attrapée par le cron de GLPI laisse la tâche « réussir »).
 - **CI** : banc de charge (`.github/ci/perf_seed.sql`, `.github/ci/perf.sh`) — les vraies tâches automatiques sur ce
   parc, requêtes comptées par MariaDB, durée, mémoire, puis toutes les pages parcourues avec ce parc ; plafond de
   requêtes par tâche. Test d'équivalence de la résolution en lot (`.github/ci/test_resolution.php`).

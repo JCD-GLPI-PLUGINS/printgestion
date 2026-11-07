@@ -168,7 +168,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         // alertes d'avant, jamais une table vide (ce que faisait le vidage TRUNCATE, hors transaction par nature).
         $DB->beginTransaction();
         try {
-            $DB->delete($table, $ids === null ? [1] : ['printers_id' => $ids]);
+            // Toutes les lignes : depuis GLPI 12, un critère doit être un tableau ou une expression (plus « [1] »).
+            $DB->delete($table, $ids === null ? [new \Glpi\DBAL\QueryExpression('true')] : ['printers_id' => $ids]);
             // Par paquets de 500 lignes : un parc de 10 000 toners en 20 requêtes, pas 10 000.
             PluginPrintgestionSchema::insertBulk($table, $records);
             $DB->commit();
