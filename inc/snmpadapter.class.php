@@ -26,17 +26,22 @@ class PluginPrintgestionSnmpadapter {
     /** Suffixes d'état brut ajoutés par l'inventaire GLPI au nom de l'emplacement. */
     const STATE_SUFFIXES = ['remaining', 'used', 'max'];
 
-    /** printers_id => [property => valeur brute] */
-    private static ?array $raw = null;
-    /** printers_id => manufacturers_id */
-    private static ?array $manufacturers = null;
+    /** printers_id => [property => valeur brute], pour les imprimantes déjà lues pendant la requête. */
+    private static array $raw = [];
+    /** printers_id => manufacturers_id, mêmes imprimantes. */
+    private static array $manufacturers = [];
+    /** Imprimantes déjà lues : printers_id => true ; $all : tout le parc l'a été. */
+    private static array $loaded = [];
+    private static bool $all = false;
     /** Règles actives : [['manufacturers_id', 'pattern' (regex), 'action']] */
     private static ?array $rules = null;
 
     /** Oublie les données préchargées (après un changement de règles, ou pour relire l'inventaire). */
     public static function resetCache(): void {
-        self::$raw           = null;
-        self::$manufacturers = null;
+        self::$raw           = [];
+        self::$manufacturers = [];
+        self::$loaded        = [];
+        self::$all           = false;
         self::$rules         = null;
     }
 
@@ -86,11 +91,10 @@ class PluginPrintgestionSnmpadapter {
      *               Les propriétés d'état brut et les propriétés ignorées n'y figurent pas.
      */
     public static function getLevels(?array $printer_ids = null): array {
-        self::preload();
-
-        $ids = $printer_ids === null
-            ? array_keys(self::$raw)
-            : array_values(array_unique(array_map('intval', $printer_ids)));
+        $ids = $printer_ids === null ? null : array_values(array_unique(array_map('intval', $printer_ids)));
+        // Seulement les imprimantes demandées : une action sur une imprimante ne relit pas tout le parc.
+        self::preload($ids);
+        $ids ??= array_keys(self::$raw);
 
         $out = [];
         foreach ($ids as $printers_id) {
@@ -202,26 +206,57 @@ class PluginPrintgestionSnmpadapter {
         return $generic;
     }
 
-    private static function preload(): void {
+    /**
+     * Lit l'inventaire (valeurs brutes, constructeur) des imprimantes demandées qui ne l'ont pas encore été pendant la
+     * requête ; null : tout le parc, en une fois. Les règles sont lues une fois.
+     */
+    private static function preload(?array $ids): void {
         global $DB;
 
-        if (self::$raw !== null) {
+        self::loadRules();
+        if (self::$all) {
             return;
         }
-
-        self::$raw = [];
-        foreach ($DB->request([
-            'SELECT' => ['printers_id', 'property', 'value'],
-            'FROM'   => 'glpi_printers_cartridgeinfos',
-        ]) as $row) {
-            self::$raw[(int) $row['printers_id']][(string) $row['property']] = (string) $row['value'];
+        if ($ids === null) {
+            self::$raw           = [];
+            self::$manufacturers = [];
+            foreach ($DB->request([
+                'SELECT' => ['printers_id', 'property', 'value'],
+                'FROM'   => 'glpi_printers_cartridgeinfos',
+            ]) as $row) {
+                self::$raw[(int) $row['printers_id']][(string) $row['property']] = (string) $row['value'];
+            }
+            foreach ($DB->request(['SELECT' => ['id', 'manufacturers_id'], 'FROM' => 'glpi_printers']) as $row) {
+                self::$manufacturers[(int) $row['id']] = (int) $row['manufacturers_id'];
+            }
+            self::$all = true;
+            return;
         }
-
-        self::$manufacturers = [];
-        foreach ($DB->request(['SELECT' => ['id', 'manufacturers_id'], 'FROM' => 'glpi_printers']) as $row) {
-            self::$manufacturers[(int) $row['id']] = (int) $row['manufacturers_id'];
+        $missing = array_values(array_filter($ids, static fn(int $id) => $id > 0 && !isset(self::$loaded[$id])));
+        foreach (array_chunk($missing, 1000) as $chunk) {
+            foreach ($DB->request([
+                'SELECT' => ['printers_id', 'property', 'value'],
+                'FROM'   => 'glpi_printers_cartridgeinfos',
+                'WHERE'  => ['printers_id' => $chunk],
+            ]) as $row) {
+                self::$raw[(int) $row['printers_id']][(string) $row['property']] = (string) $row['value'];
+            }
+            foreach ($DB->request(['SELECT' => ['id', 'manufacturers_id'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $chunk]]) as $row) {
+                self::$manufacturers[(int) $row['id']] = (int) $row['manufacturers_id'];
+            }
+            foreach ($chunk as $id) {
+                self::$loaded[$id] = true;
+            }
         }
+    }
 
+    /** Règles d'interprétation des niveaux (Snmprule), lues une fois par requête. */
+    private static function loadRules(): void {
+        global $DB;
+
+        if (self::$rules !== null) {
+            return;
+        }
         // Table absente (plugin non installé) : aucune règle appliquée.
         self::$rules = [];
         $table       = PluginPrintgestionSnmprule::getTable();

@@ -489,14 +489,104 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         return implode(', ', $parts);
     }
 
-    /** Bouton et historique dans un onglet natif de l'imprimante (Cartouches, Compteurs de pages) : hook POST_SHOW_TAB. */
+    /** Relevés montrés dans la fenêtre « Historique » d'un onglet (les plus récents). */
+    const HISTORY_MODAL_MAX = 50;
+
+    /**
+     * Onglets natifs « Cartouches » et « Compteurs de pages » de l'imprimante (hook POST_SHOW_TAB) : la même barre dans
+     * les deux, sans texte — « Saisir un relevé manuel » (droit de saisie) et, s'il y a des relevés, « Historique (N) »
+     * qui ouvre leur liste. Dans l'onglet Cartouches, la barre se place sous le tableau des propriétés inventoriées
+     * (« Cartouche - Informations inventoriées ») ; sans ce tableau, elle reste sous le contenu de l'onglet.
+     */
     public static function renderForTab(Printer $printer): void {
         if (!self::canSee($printer)) {
             return;
         }
-        echo "<div class='card mt-3'><div class='card-body'>";
-        self::renderButton($printer, true);
-        echo "</div></div>";
+        $esc         = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $printers_id = (int) $printer->getID();
+        $can_record  = self::canRecord($printer);
+        $count       = (int) (self::getLastForPrinters([$printers_id])[$printers_id]['count'] ?? 0);
+        if (!$can_record && $count === 0) {
+            return;
+        }
+        $uid = 'pgm' . bin2hex(random_bytes(4));
+
+        echo "<div class='d-flex flex-wrap align-items-center gap-2 my-3' id='" . $uid . "-bar'>";
+        if ($can_record) {
+            echo "<button type='button' class='btn btn-primary' data-pg-manual-open='" . $uid . "'><i class='ti ti-pencil-plus me-1'></i>"
+                . $esc(__('Saisir un relevé manuel', 'printgestion')) . "</button>";
+        }
+        if ($count > 0) {
+            echo "<button type='button' class='btn btn-outline-secondary' data-pg-manual-history='" . $uid . "'><i class='ti ti-history me-1'></i>"
+                . $esc(sprintf(__('Historique (%d)', 'printgestion'), $count)) . "</button>";
+        }
+        echo "</div>";
+        if ($can_record) {
+            self::renderModal($printer, $uid);
+        }
+        if ($count > 0) {
+            self::renderHistoryModal($printer, $uid, $count);
+        }
+        // Onglet Cartouches : la barre sous le tableau « Cartouche - Informations inventoriées » (son en-tête commence
+        // par ce libellé : le bouton du graphique y est ajouté). Identifiant hexadécimal et libellé encodé en JSON.
+        echo "<script>(function () {\n"
+            . "  var bar = document.getElementById('" . $uid . "-bar');\n"
+            . "  var wanted = " . json_encode(mb_strtolower(Printer_CartridgeInfo::getTypeName(Session::getPluralNumber())), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ";\n"
+            . "  var scope = bar ? bar.parentElement : null;\n"
+            . "  while (scope && !scope.querySelector('thead th')) { scope = scope.parentElement; }\n"
+            . "  if (!bar || !scope) { return; }\n"
+            . "  var header = null;\n"
+            . "  scope.querySelectorAll('thead th').forEach(function (th) {\n"
+            . "    if (!header && th.textContent.trim().toLowerCase().indexOf(wanted) === 0) { header = th; }\n"
+            . "  });\n"
+            . "  if (!header) { return; }\n"
+            . "  var table = header.closest('table');\n"
+            . "  var anchor = table.closest('.table-responsive') || table;\n"
+            . "  anchor.parentNode.insertBefore(bar, anchor.nextSibling);\n"
+            . "  bar.classList.add('px-2');\n"
+            . "})();</script>";
+    }
+
+    /** Fenêtre « Historique des relevés manuels » : les plus récents, avec date, contenu, auteur, commentaire et état. */
+    private static function renderHistoryModal(Printer $printer, string $uid, int $count): void {
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $history = self::getHistory((int) $printer->getID(), self::HISTORY_MODAL_MAX);
+
+        echo "<div class='modal fade' id='" . $uid . "-history' tabindex='-1'><div class='modal-dialog modal-xl modal-dialog-scrollable'><div class='modal-content'>";
+        echo "<div class='modal-header'><h5 class='modal-title'><i class='ti ti-history me-2'></i>"
+            . $esc(sprintf(__('Relevés manuels — %s', 'printgestion'), $printer->fields['name'])) . "</h5>"
+            . "<button type='button' class='btn-close' data-bs-dismiss='modal'></button></div><div class='modal-body'>";
+        echo "<table class='table table-sm table-striped align-middle mb-0'><thead><tr>"
+            . "<th>" . $esc(__('Date', 'printgestion')) . "</th><th>" . $esc(__('Contenu', 'printgestion')) . "</th>"
+            . "<th>" . $esc(__('Par', 'printgestion')) . "</th><th>" . $esc(__('Commentaire', 'printgestion')) . "</th>"
+            . "<th>" . $esc(__('État', 'printgestion')) . "</th></tr></thead><tbody>";
+        foreach ($history as $row) {
+            echo "<tr><td class='text-nowrap'>" . $esc(Html::convDate((string) $row['reading_date'])) . "</td>"
+                . "<td>" . $esc(self::describe($row)) . "</td>"
+                . "<td class='text-nowrap'>" . $esc(getUserName((int) $row['users_id'])) . "</td>"
+                . "<td>" . $esc((string) $row['comment']) . "</td>"
+                . "<td>" . (!empty($row['superseded'])
+                    ? "<span class='badge bg-secondary text-secondary-fg'>" . $esc(__('dépassé par la sonde', 'printgestion')) . "</span>"
+                    : "<span class='badge bg-green-lt'>" . $esc(__('en vigueur', 'printgestion')) . "</span>") . "</td></tr>";
+        }
+        echo "</tbody></table>";
+        if ($count > count($history)) {
+            echo "<div class='text-muted small mt-2'>" . $esc(sprintf(__('Les %1$d plus récents sur %2$d.', 'printgestion'), count($history), $count)) . "</div>";
+        }
+        echo "</div><div class='modal-footer'><button type='button' class='btn btn-secondary' data-bs-dismiss='modal'>" . $esc(_sx('button', 'Close')) . "</button></div>";
+        echo "</div></div></div>";
+        // Fenêtre posée sous <body> à l'ouverture : dans le contenu d'un onglet, un parent peut la rogner.
+        echo "<script>(function () {\n"
+            . "  var modalEl = document.getElementById('" . $uid . "-history');\n"
+            . "  var buttons = document.querySelectorAll('[data-pg-manual-history=\"" . $uid . "\"]');\n"
+            . "  for (var i = 0; i < buttons.length; i++) {\n"
+            . "    buttons[i].addEventListener('click', function () {\n"
+            . "      if (!modalEl || !window.bootstrap) { return; }\n"
+            . "      if (modalEl.parentNode !== document.body) { document.body.appendChild(modalEl); }\n"
+            . "      bootstrap.Modal.getOrCreateInstance(modalEl).show();\n"
+            . "    });\n"
+            . "  }\n"
+            . "})();</script>";
     }
 
     /**
@@ -548,18 +638,19 @@ class PluginPrintgestionManualreading extends CommonDBTM {
             }
         }
         echo "<div class='col-12'>";
-        self::renderButton($printer, false);
+        self::renderButton($printer);
         echo "</div>";
     }
 
     /**
-     * Le bouton « Saisir un relevé manuel », la phrase de suivi, l'historique récent si demandé, et la fenêtre.
+     * Carte « Informations d'inventaire manuel » : le bouton « Saisir un relevé manuel », la phrase de suivi s'il y a des
+     * relevés, et la fenêtre (les onglets ont leur propre barre : renderForTab()).
      * Chaque rendu porte son propre identifiant : la fiche et un onglet peuvent en afficher un chacun sans se
      * gêner. La fenêtre est déplacée à la racine du document quand on l'ouvre : rendue dans un onglet ou une
      * carte, elle pourrait sinon rester dans un bloc masqué, et rien ne s'afficherait. Pas de <form> : elle peut
      * se trouver dans le formulaire de la fiche, et un formulaire dans un formulaire n'existe pas.
      */
-    public static function renderButton(Printer $printer, bool $with_history): void {
+    public static function renderButton(Printer $printer): void {
         $esc         = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $printers_id = (int) $printer->getID();
         $can_record  = self::canRecord($printer);
@@ -571,23 +662,10 @@ class PluginPrintgestionManualreading extends CommonDBTM {
             echo "<button type='button' class='btn btn-primary' data-pg-manual-open='" . $uid . "'><i class='ti ti-pencil-plus me-1'></i>"
                 . $esc(__('Saisir un relevé manuel', 'printgestion')) . "</button>";
         }
-        echo "<span class='text-muted small'>" . $esc($summary !== '' ? $summary : __('Aucun relevé manuel : pour une imprimante sans sonde, les niveaux et les compteurs se saisissent ici.', 'printgestion')) . "</span>";
-        echo "</div>";
-
-        if ($with_history) {
-            $history = self::getHistory($printers_id, 5);
-            if (!empty($history)) {
-                echo "<ul class='list-unstyled small text-muted mt-2 mb-0'>";
-                foreach ($history as $row) {
-                    echo "<li><i class='ti ti-pencil me-1'></i>" . $esc(Html::convDate((string) $row['reading_date'])) . " — " . $esc(self::describe($row))
-                        . " <span class='text-muted'>(" . $esc(getUserName((int) $row['users_id'])) . ")</span>"
-                        . ((string) $row['comment'] !== '' ? " <em>" . $esc($row['comment']) . "</em>" : '')
-                        . (!empty($row['superseded']) ? " <span class='badge bg-secondary text-secondary-fg'>" . $esc(__('dépassé par la sonde', 'printgestion')) . "</span>" : '')
-                        . "</li>";
-                }
-                echo "</ul>";
-            }
+        if ($summary !== '') {
+            echo "<span class='text-muted small'>" . $esc($summary) . "</span>";
         }
+        echo "</div>";
 
         if ($can_record) {
             self::renderModal($printer, $uid);

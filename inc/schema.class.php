@@ -104,9 +104,12 @@ class PluginPrintgestionSchema {
             PRIMARY KEY (`id`),
             KEY `alert_type` (`alert_type`),
             KEY `entities_id` (`entities_id`),
+            KEY `expeditions_id` (`expeditions_id`),
             KEY `is_recursive` (`is_recursive`),
             KEY `is_resolved` (`is_resolved`),
-            KEY `printers_id` (`printers_id`)
+            KEY `printers_id` (`printers_id`),
+            KEY `type_date` (`alert_type`, `date_alert`),
+            KEY `type_resolved` (`alert_type`, `is_resolved`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_alertview' => 'CREATE TABLE `glpi_plugin_printgestion_alertview` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
@@ -403,6 +406,7 @@ class PluginPrintgestionSchema {
             KEY `idx_slot_statut` (`printers_id`, `toner_property`, `statut`),
             KEY `is_recursive` (`is_recursive`),
             KEY `plugin_printgestion_demandes_id` (`plugin_printgestion_demandes_id`),
+            KEY `statut` (`statut`),
             UNIQUE KEY `uniq_active_slot` (`printers_id`, `toner_property`, `active_lock`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_demandes' => 'CREATE TABLE `glpi_plugin_printgestion_demandes` (
@@ -490,6 +494,7 @@ class PluginPrintgestionSchema {
             KEY `idx_slot_statut` (`printers_id`, `toner_property`, `statut`),
             KEY `is_recursive` (`is_recursive`),
             KEY `printers_id` (`printers_id`),
+            KEY `statut_date_shipped` (`statut`, `date_shipped`),
             UNIQUE KEY `uniq_active_slot` (`printers_id`, `toner_property`, `active_lock`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_historical_yields' => 'CREATE TABLE `glpi_plugin_printgestion_historical_yields` (
@@ -841,6 +846,63 @@ class PluginPrintgestionSchema {
         }
         if ($DB->doQuery('ALTER TABLE ' . $DB::quoteName($table) . ' ADD COLUMN ' . $DB::quoteName($column) . ' ' . $definition) === false) {
             throw new RuntimeException(sprintf('Print Gestion : ajout de la colonne %s.%s en échec : %s', $table, $column, $DB->error()));
+        }
+    }
+
+    /**
+     * Index à ajouter sur une base déjà installée : nom => [table, colonnes]. Ils figurent aussi dans les CREATE TABLE
+     * (installation neuve) ; ensureIndexes() les pose ailleurs, à « Mettre à jour » (ou plugin:install --force).
+     * Chacun sert une requête fréquente sur un gros parc (2 500 imprimantes) : voir DOC_TECHNIQUE, « Performances ».
+     */
+    const INDEXES = [
+        // Expéditions par statut (envois en cours, retards de livraison et de pose) : sans lui, la table entière.
+        'statut_date_shipped' => ['glpi_plugin_printgestion_expeditions', ['statut', 'date_shipped']],
+        // Lignes de demande par statut (suivi des expéditions, passage complet).
+        'statut'              => ['glpi_plugin_printgestion_demandelines', ['statut']],
+        // Alertes par type et état (« mauvaise imprimante » non résolues), et anti-doublon des mails (24 h).
+        'type_resolved'       => ['glpi_plugin_printgestion_alerts', ['alert_type', 'is_resolved']],
+        'type_date'           => ['glpi_plugin_printgestion_alerts', ['alert_type', 'date_alert']],
+        'expeditions_id'      => ['glpi_plugin_printgestion_alerts', ['expeditions_id']],
+    ];
+
+    /** Pose les index de INDEXES qui manquent (sans effet sur ceux déjà là). */
+    public static function ensureIndexes(): void {
+        global $DB;
+
+        $utils = new DbUtils();
+        foreach (self::INDEXES as $name => [$table, $columns]) {
+            if (!$DB->tableExists($table) || $utils->isIndex($table, $name)) {
+                continue;
+            }
+            $sql = 'ALTER TABLE ' . $DB::quoteName($table) . ' ADD KEY ' . $DB::quoteName($name)
+                . ' (' . implode(', ', array_map([$DB, 'quoteName'], $columns)) . ')';
+            if ($DB->doQuery($sql) === false) {
+                throw new RuntimeException(sprintf('Print Gestion : ajout de l\'index %s.%s en échec : %s', $table, $name, $DB->error()));
+            }
+        }
+    }
+
+    /**
+     * Insère des lignes par paquets (un INSERT de $chunk lignes au lieu d'un par ligne) : même résultat que
+     * $DB->insert() ligne à ligne, valeurs échappées par DBmysql::quoteValue(). Toutes les lignes ont les mêmes clés.
+     */
+    public static function insertBulk(string $table, array $rows, int $chunk = 500): void {
+        global $DB;
+
+        $rows = array_values($rows);
+        if (empty($rows)) {
+            return;
+        }
+        $columns = array_keys($rows[0]);
+        $head    = 'INSERT INTO ' . $DB::quoteName($table) . ' (' . implode(', ', array_map([$DB, 'quoteName'], $columns)) . ') VALUES ';
+        foreach (array_chunk($rows, max(1, $chunk)) as $part) {
+            $values = [];
+            foreach ($part as $row) {
+                $values[] = '(' . implode(', ', array_map(static fn(string $column) => $DB::quoteValue($row[$column] ?? null), $columns)) . ')';
+            }
+            if ($DB->doQuery($head . implode(', ', $values)) === false) {
+                throw new RuntimeException(sprintf('Print Gestion : insertion groupée dans %s en échec : %s', $table, $DB->error()));
+            }
         }
     }
 

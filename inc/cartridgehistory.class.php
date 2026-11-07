@@ -46,31 +46,27 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
         $detected = 0;
         $started  = microtime(true);
 
-        // Récupère les couples (printer, property) ayant au moins 2 relevés
-        $pairs = $DB->request([
-            'SELECT'   => ['printers_id', 'property_name'],
-            'FROM'     => 'glpi_plugin_printgestion_toner_readings',
-            'WHERE'    => $printer_ids === null ? [] : ['printers_id' => array_map('intval', $printer_ids)],
-            'GROUPBY'  => ['printers_id', 'property_name'],
-        ]);
+        // Les deux derniers relevés de chaque toner, en UNE requête (ROW_NUMBER : MariaDB 10.6 / MySQL 8, versions
+        // exigées par GLPI) au lieu d'une par toner. Toners d'au moins deux relevés seulement, du plus récent au précédent.
+        $where = '';
+        if ($printer_ids !== null) {
+            $where = ' WHERE `printers_id` IN (' . implode(', ', array_map('intval', $printer_ids) ?: [0]) . ')';
+        }
+        $result = $DB->doQuery(
+            'SELECT `printers_id`, `property_name`, `id`, `level_percent`, `reading_date` FROM ('
+            . 'SELECT `printers_id`, `property_name`, `id`, `level_percent`, `reading_date`,'
+            . ' ROW_NUMBER() OVER (PARTITION BY `printers_id`, `property_name` ORDER BY `reading_date` DESC) AS `rn`'
+            . ' FROM `glpi_plugin_printgestion_toner_readings`' . $where
+            . ') x WHERE `rn` <= 2 ORDER BY `printers_id`, `property_name`, `rn`'
+        );
+        $last_two = [];
+        while ($result && ($r = $DB->fetchAssoc($result))) {
+            $last_two[(int) $r['printers_id'] . '|' . $r['property_name']][] = $r;
+        }
 
-        foreach ($pairs as $pair) {
-            $printers_id = (int)$pair['printers_id'];
-            $property    = (string)$pair['property_name'];
-
-            $twoLast = [];
-            foreach ($DB->request([
-                'SELECT' => ['id', 'level_percent', 'reading_date'],
-                'FROM'   => 'glpi_plugin_printgestion_toner_readings',
-                'WHERE'  => [
-                    'printers_id'   => $printers_id,
-                    'property_name' => $property,
-                ],
-                'ORDER'  => ['reading_date DESC'],
-                'LIMIT'  => 2,
-            ]) as $r) {
-                $twoLast[] = $r;
-            }
+        foreach ($last_two as $twoLast) {
+            $printers_id = (int)$twoLast[0]['printers_id'];
+            $property    = (string)$twoLast[0]['property_name'];
 
             if (count($twoLast) < 2) {
                 continue;
@@ -447,7 +443,7 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
         $created = 0;
 
         // Toutes les propriétés SNMP live avec valeur exploitable
-        $rows = $DB->request([
+        $rows = iterator_to_array($DB->request([
             'SELECT' => ['ci.printers_id', 'ci.property', 'ci.value', 'ci.date_creation', 'p.entities_id'],
             'FROM'   => 'glpi_printers_cartridgeinfos AS ci',
             'INNER JOIN' => [
@@ -459,14 +455,37 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
                 'p.is_deleted'  => 0,
                 'p.is_template' => 0,
             ],
-        ]);
+        ]), false);
 
+        // Tout le parc d'un coup, en quelques requêtes : niveaux lisibles, références des cartouches, cartouches natives
+        // actives et lignes internes ouvertes. La boucle ne lit plus la base que pour une cartouche à créer.
+        PluginPrintgestionSnmpadapter::getLevels(array_values(array_unique(array_map(static fn(array $r) => (int) $r['printers_id'], $rows))));
+        $usable = [];
         foreach ($rows as $r) {
             $parsed = PluginPrintgestionTonerreading::parseTonerValue((string)$r['value'], (string)$r['property'], (int)$r['printers_id']);
-            if (!$parsed['usable']) {
-                continue;
+            if ($parsed['usable']) {
+                $usable[] = $r + ['_parsed' => $parsed];
             }
+        }
+        PluginPrintgestionSnmpmapping::preloadResolutions(array_map(static fn(array $r) => [(int) $r['printers_id'], (string) $r['property']], $usable));
+        $active_native = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'cartridgeitems_id'],
+            'FROM'   => 'glpi_cartridges',
+            'WHERE'  => ['date_out' => null, 'printers_id' => ['>', 0]],
+        ]) as $cartridge) {
+            $active_native[(int) $cartridge['printers_id'] . '|' . (int) $cartridge['cartridgeitems_id']] = true;
+        }
+        $open_internal = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'toner_property'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => ['date_removal' => null],
+        ]) as $entry) {
+            $open_internal[(int) $entry['printers_id'] . '|' . mb_strtolower((string) $entry['toner_property'])] = true;
+        }
 
+        foreach ($usable as $r) {
             $printers_id = (int)$r['printers_id'];
             $property    = (string)$r['property'];
 
@@ -477,17 +496,7 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
             }
 
             // Déjà une cartouche active pour ce couple (printer, cartridgeitems_id) ?
-            $existing = $DB->request([
-                'SELECT' => ['id'],
-                'FROM'   => 'glpi_cartridges',
-                'WHERE'  => [
-                    'printers_id'       => $printers_id,
-                    'cartridgeitems_id' => $cartridgeitems_id,
-                    'date_out'          => null,
-                ],
-                'LIMIT'  => 1,
-            ])->current();
-            if (is_array($existing)) {
+            if (isset($active_native[$printers_id . '|' . $cartridgeitems_id])) {
                 continue;
             }
 
@@ -504,22 +513,15 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
             if (self::openNativeCartridge($cartridgeitems_id, $printers_id, $install_date, $current_counter) <= 0) {
                 continue;
             }
+            $active_native[$printers_id . '|' . $cartridgeitems_id] = true;
 
             // Création miroir dans la table interne — sert à suivre level_at_install
             // et à garder un historique SNMP cohérent au prochain changement.
-            $internal_exists = $DB->request([
-                'FROM'  => self::getTable(),
-                'WHERE' => [
-                    'printers_id'    => $printers_id,
-                    'toner_property' => $property,
-                    'date_removal'   => null,
-                ],
-                'LIMIT' => 1,
-            ])->current();
-
-            if (!is_array($internal_exists)) {
-                // Parse la valeur live pour le niveau à l'install
-                $parsed_live = PluginPrintgestionTonerreading::parseTonerValue((string)$r['value'], $property, $printers_id);
+            $internal_key = $printers_id . '|' . mb_strtolower($property);
+            if (!isset($open_internal[$internal_key])) {
+                $open_internal[$internal_key] = true;
+                // Niveau à l'install : la valeur live, déjà lue
+                $parsed_live = $r['_parsed'];
                 $level_at_install = $parsed_live['usable'] ? (int)$parsed_live['value'] : 100;
 
                 $DB->insert(self::getTable(), PluginPrintgestionEntityscope::forPrinter($printers_id) + [

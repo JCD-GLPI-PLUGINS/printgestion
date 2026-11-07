@@ -20,7 +20,7 @@ if (!$plugin->isInstalled('printgestion') || !$plugin->isActivated('printgestion
     exit;
 }
 
-// Validation CSRF faite par CheckCsrfListener avant ce fichier (jeton en en-tête X-Glpi-Csrf-Token).
+// Validation CSRF faite par CheckCsrfListener avant ce fichier (en-têtes Sec-Fetch-Site / Origin du navigateur).
 header('Content-Type: application/json; charset=utf-8');
 
 $action        = (string) ($_POST['action'] ?? '');

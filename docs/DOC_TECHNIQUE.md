@@ -1835,6 +1835,12 @@ pastilles sur un même écran n'auraient rien apporté. `collect.php?state=` red
   `Printer` et les onglets `Cartridge` (« Cartouches ») et `PrinterLog` (« Compteurs de pages »)
   (`Manualreading::renderForTab()`). Aussi dans la carte « Sonde responsable » (`Printeragent::render()`) et par
   le clic droit (`Contextmenu`, entrée `manual-reading` → fiche de l'imprimante, `forcetab=Cartridge$1`).
+- **Barre des onglets** (`renderForTab()`, identique dans les deux onglets, sans texte) : « Saisir un relevé manuel »
+  (droit de saisie) et « Historique (N) » s'il y a des relevés, qui ouvre la fenêtre de l'historique
+  (`renderHistoryModal()`, `HISTORY_MODAL_MAX` = 50 plus récents : date, contenu, auteur, commentaire, en vigueur ou
+  dépassé). Dans l'onglet Cartouches, un script la place sous le tableau dont l'en-tête commence par
+  `Printer_CartridgeInfo::getTypeName()` (« Cartouche - Informations inventoriées », où le bouton du graphique est déjà
+  ajouté) ; sans ce tableau (onglet Compteurs de pages), elle reste sous le contenu natif.
 - **Fenêtre** (`renderModal()`, rangée par famille — toners, tambours, autres — puis par couleur, pastille et
   icône par emplacement, `getSlots()` / `classify()`) : pas de `<form>` — elle peut se trouver dans le formulaire de la
   fiche —, le script lit ses champs et POSTe `ajax/manual_reading.php` avec le jeton CSRF en en-tête ; rechargement
@@ -1887,6 +1893,48 @@ pastilles sur un même écran n'auraient rien apporté. `collect.php?state=` red
   droit (`Contextmenu::render(Agent::class)`) et un lien vers l'historique (liste native filtrée sur l'entité).
   `Agentdeploy::showEntityAgents()` a disparu (fusionnée ici) ; la fréquence des relevés est le bloc « 4. »
   (`Collectfrequency::showForEntity()`, carte à part, administrateur).
+
+### Performances sur un gros parc (2 500 imprimantes)
+
+Banc de charge en CI (`.github/ci/perf_seed.sql`, `.github/ci/perf.sh`, étape « Banc de charge », scénario installation) :
+2 500 imprimantes, 10 000 toners, 1,2 million de relevés (un par toner et par jour sur 120 jours, le pire cas), 30 jours
+de compteurs natifs, 11 000 expéditions. Les vraies tâches automatiques, lancées par `front/cron.php --force`, deux fois
+chacune (arrivée du parc, puis passage régulier) : requêtes comptées par MariaDB (`Questions`), durée, mémoire maximale
+(`/usr/bin/time`, sans plafond PHP). Puis comptages et sommes des résultats (vue des alertes par statut, relevés,
+historique, cartouches natives, demandes, alertes mail) : identiques entre l'ancien et le nouveau code. Puis toutes les
+pages parcourues avec ce parc (`smoke.py`). Plafond `PERF_MAX_QUERIES` = 5 000 requêtes par passage régulier.
+
+| Tâche (mesure du 07/11/2026) | Avant | Après |
+|---|---|---|
+| `CheckAlerts`, chaque heure | 56 930 requêtes, 28 s, 821 Mo | 346 requêtes, 8,1 s, 155 Mo |
+| `ProposeDemandes`, chaque heure | 30 080 requêtes, 16,5 s, 757 Mo | 269 requêtes, 8,8 s, 140 Mo |
+| `SnapshotReadings`, chaque nuit | 41 871 requêtes, 16,5 s | 1 874 requêtes, 6,9 s |
+| `SnapshotReadings`, arrivée du parc | 469 505 requêtes | 419 496 requêtes (création native de 10 000 cartouches) |
+| `ProposeDemandes`, première proposition | 50 484 requêtes | 20 673 requêtes (2 547 lignes ajoutées par GLPI, historique compris) |
+
+Ce qui a changé :
+- `Alert::listAll()` : par paquets de `CHUNK_PRINTERS` (100) imprimantes — niveaux (`Snmpadapter::getLevels($ids)`),
+  relevés des `READINGS_WINDOW_DAYS` (160) derniers jours (la conservation d'avant le graphique : le calcul ne change
+  pas), rendements historiques, références (`Snmpmapping::preloadResolutions()`) ; la mémoire ne dépend plus de la
+  taille du parc. La tâche horaire calcule une fois pour les mails et la vue (`sendPendingAlerts($rows)`,
+  `Alertview::rebuild(null, $rows)`).
+- `Snmpmapping::preloadResolutions()` : résolution stricte de milliers de couples en quatre requêtes, même décision que
+  `resolveCartridge()` (`decide()`, partagée) ; mapping SNMP et noms de cartouches / types gardés pour la requête.
+  Équivalence vérifiée cas par cas par `.github/ci/test_resolution.php`.
+- `Snmpadapter::getLevels($ids)` : ne lit que les imprimantes demandées (tout le parc seulement sans argument).
+- Insertions par paquets de 500 (`Schema::insertBulk()`, valeurs échappées par `DBmysql::quoteValue()`) : vue des
+  alertes, imprimantes collectées, sondes, facturation, alertes « toner bas » du passage.
+- `Tonerreading::snapshotAllPrinters()` : dernier relevé par toner et dernier compteur par imprimante par jointure sur
+  la date maximale (au lieu de `reading_date IN (toutes les dates)`, qui relisait la table).
+- `Cartridgehistory::detectChanges()` : deux derniers relevés par toner en une requête (`ROW_NUMBER()`, MariaDB 10.6 /
+  MySQL 8, minimum de GLPI 11) ; `bootstrapNativeCartridges()` : références, cartouches natives actives, historique
+  ouvert lus d'un coup. La création d'une cartouche native reste celle de GLPI (`Cartridge::add()`, historique) : environ
+  40 requêtes, une fois par cartouche.
+- Anti-doublon des mails (alertes, rappels de pose), noms d'imprimantes et de clients, commandes non transmises :
+  une requête chacun. Couverture contrat et dernier lieu de livraison : une fois par imprimante dans une proposition.
+- Index (`Schema::INDEXES`, posés par `Schema::ensureIndexes()` à l'installation / `plugin:install --force`) :
+  `expeditions (statut, date_shipped)`, `demandelines (statut)`, `alerts (alert_type, is_resolved)`,
+  `alerts (alert_type, date_alert)`, `alerts (expeditions_id)`.
 
 ### Onglet « Alertes », graphique des cartouches, vignettes, tarif d'imprimante
 

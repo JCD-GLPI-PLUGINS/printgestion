@@ -36,6 +36,15 @@ class PluginPrintgestionAlert extends CommonDBTM {
     const PAGES_RATE_DAYS = 28;
 
     /**
+     * Relevés lus pour le calcul : les 160 derniers jours — la conservation des relevés avant le graphique des cartouches
+     * (400 jours depuis) : le calcul reste celui d'avant, et ne lit pas une année de relevés pour chaque toner.
+     */
+    const READINGS_WINDOW_DAYS = 160;
+
+    /** Imprimantes calculées par paquet (relevés, rendements, références) : mémoire bornée sur un gros parc. */
+    const CHUNK_PRINTERS = 100;
+
+    /**
      * Calcul d'estimation jours restants — approche FM Audit-like précise.
      *
      * Améliorations vs version simple :
@@ -275,38 +284,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
 
         $rows = [];
 
-        // ── Préchargement batch (optimisation N+1) ────────────────────────
+        // ── Petites tables, lues une fois pour tout le calcul ───────────────
 
-        // 1. TOUS les relevés récents (160j max selon purge) groupés par toner
-        //    → permet de détecter les install points + baseline cycle courant + delta 7j.
-        //    SELECT dynamique : bw_pages/color_pages sont post-migration, fallback si absents.
-        $tr_table   = 'glpi_plugin_printgestion_toner_readings';
-        $all_readings_by_toner = [];
-        if ($DB->tableExists($tr_table)) {
-            $tr_select = ['printers_id', 'property_name', 'level_percent', 'reading_date'];
-            if ($DB->fieldExists($tr_table, 'total_pages')) $tr_select[] = 'total_pages';
-            if ($DB->fieldExists($tr_table, 'bw_pages'))    $tr_select[] = 'bw_pages';
-            if ($DB->fieldExists($tr_table, 'color_pages')) $tr_select[] = 'color_pages';
-            if ($DB->fieldExists($tr_table, 'is_suspect'))  $tr_select[] = 'is_suspect';
-
-            $tr_criteria = [
-                'SELECT' => $tr_select,
-                'FROM'   => $tr_table,
-                'ORDER'  => ['printers_id', 'property_name', 'reading_date ASC'],
-            ];
-            if ($printer_ids !== null) {
-                $tr_criteria['WHERE'] = ['printers_id' => array_values(array_map('intval', $printer_ids)) ?: [0]];
-            }
-            foreach ($DB->request($tr_criteria) as $r) {
-                $k = $r['printers_id'] . '|' . $r['property_name'];
-                if (!isset($all_readings_by_toner[$k])) {
-                    $all_readings_by_toner[$k] = [];
-                }
-                $all_readings_by_toner[$k][] = $r;
-            }
-        }
-
-        // 2. Seuils personnalisés par imprimante (table post-migration)
+        // Seuils personnalisés par imprimante (une ligne par imprimante qui en a).
         $printer_thresholds = [];
         if ($DB->tableExists('glpi_plugin_printgestion_printer_thresholds')) {
             foreach ($DB->request([
@@ -317,22 +297,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             }
         }
 
-        // 3. Yields mesurés historiques (table post-migration)
-        $historical_yields = [];
-        if ($DB->tableExists('glpi_plugin_printgestion_historical_yields')) {
-            foreach ($DB->request([
-                'SELECT' => ['printers_id', 'property_name', 'yield_per_percent'],
-                'FROM'   => 'glpi_plugin_printgestion_historical_yields',
-                'ORDER'  => ['date_creation DESC'],
-            ]) as $r) {
-                $k = $r['printers_id'] . '|' . $r['property_name'];
-                if (!isset($historical_yields[$k])) {
-                    $historical_yields[$k] = (float)$r['yield_per_percent'];
-                }
-            }
-        }
-
-        // 4. SNMP mappings préchargés (fix N+1 résiduel)
+        // Mapping SNMP (quelques lignes).
         $snmp_mappings_by_property = [];
         foreach ($DB->request([
             'SELECT' => ['snmp_property', 'toner_color', 'cartridgeitemtypes_id'],
@@ -341,7 +306,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $snmp_mappings_by_property[strtolower((string)$r['snmp_property'])] = $r;
         }
 
-        // 5. Expéditions en cours (ni posées ni annulées) indexées par (printers_id, property)
+        // Expéditions en cours (ni posées ni annulées) indexées par (printers_id, property)
         $active_expeditions = [];
         foreach ($DB->request([
             'FROM'  => 'glpi_plugin_printgestion_expeditions',
@@ -356,12 +321,13 @@ class PluginPrintgestionAlert extends CommonDBTM {
             }
         }
 
-        // ── Imprimantes du périmètre, puis niveaux lisibles (PluginPrintgestionSnmpadapter) ──
+        // ── Imprimantes du périmètre ──
         $criteria = [
             'SELECT' => [
                 'p.id AS printers_id',
                 'p.name AS printer_name',
                 'p.entities_id',
+                'p.is_recursive',
                 'e.completename AS entity_name',
             ],
             'FROM'      => 'glpi_printers AS p',
@@ -388,96 +354,150 @@ class PluginPrintgestionAlert extends CommonDBTM {
             // même si le filtre d'entité est vide ou manipulé.
             $criteria['WHERE'][] = getEntitiesRestrictCriteria('p', '', '', true);
         }
-
         $printers = iterator_to_array($DB->request($criteria), false);
-        $levels   = PluginPrintgestionSnmpadapter::getLevels(array_column($printers, 'printers_id'));
-        $slots    = [];
-        foreach ($printers as $printer) {
-            $printer_levels = $levels[(int)$printer['printers_id']] ?? [];
-            ksort($printer_levels);
-            foreach ($printer_levels as $property => $parsed) {
-                $slots[] = $printer + ['property' => (string)$property, 'parsed' => $parsed];
+
+        // Relevés : colonnes présentes (bw_pages / color_pages / is_suspect sont venues après), et fenêtre de lecture.
+        $tr_table  = 'glpi_plugin_printgestion_toner_readings';
+        $tr_select = null;
+        if ($DB->tableExists($tr_table)) {
+            $tr_select = ['printers_id', 'property_name', 'level_percent', 'reading_date'];
+            foreach (['total_pages', 'bw_pages', 'color_pages', 'is_suspect'] as $optional) {
+                if ($DB->fieldExists($tr_table, $optional)) {
+                    $tr_select[] = $optional;
+                }
             }
         }
+        $readings_from = date('Y-m-d H:i:s', strtotime('-' . self::READINGS_WINDOW_DAYS . ' days'));
+        $yields_table  = $DB->tableExists('glpi_plugin_printgestion_historical_yields') ? 'glpi_plugin_printgestion_historical_yields' : null;
 
-        foreach ($slots as $r) {
-            $parsed = $r['parsed'];
-            if (!$parsed['usable']) {
-                continue;
+        // ── Calcul par paquets d'imprimantes : relevés, rendements et références d'un paquet à la fois, en quelques
+        //    requêtes ; la mémoire reste bornée quelle que soit la taille du parc. ──
+        foreach (array_chunk($printers, self::CHUNK_PRINTERS) as $chunk) {
+            $chunk_ids = array_map(static fn(array $p) => (int)$p['printers_id'], $chunk);
+
+            // Niveaux lisibles de l'inventaire (PluginPrintgestionSnmpadapter).
+            $levels = PluginPrintgestionSnmpadapter::getLevels($chunk_ids);
+            $slots  = [];
+            foreach ($chunk as $printer) {
+                $printer_levels = $levels[(int)$printer['printers_id']] ?? [];
+                ksort($printer_levels);
+                foreach ($printer_levels as $property => $parsed) {
+                    $slots[] = $printer + ['property' => (string)$property, 'parsed' => $parsed];
+                }
             }
 
-            $printers_id = (int)$r['printers_id'];
-            $property    = (string)$r['property'];
-            $k           = $printers_id . '|' . $property;
-
-            // Snooze : on NE skip PAS la ligne. À la place, on force le status
-            // à 'ok' plus bas → la cartouche reste visible dans le dashboard
-            // mais n'apparaît plus comme critique / à surveiller (pas d'alerte
-            // mail, pas de pulse, pas de badge orange).
-            $is_snoozed = isset($snoozed[$k]);
-
-            // Seuils : override par imprimante si défini, sinon config globale
-            $pt = $printer_thresholds[$printers_id] ?? null;
-            $eff_threshold_level = ($pt && !empty($pt['threshold_level'])) ? (int)$pt['threshold_level'] : $threshold_level_def;
-            $eff_threshold_days  = ($pt && !empty($pt['threshold_days']))  ? (int)$pt['threshold_days']  : $threshold_days_def;
-            $eff_days_critical   = ($pt && $pt['threshold_days_critical'] !== null) ? (int)$pt['threshold_days_critical'] : $days_critical_def;
-            $eff_yield           = ($pt && !empty($pt['pages_per_cartridge'])) ? (int)$pt['pages_per_cartridge'] : $default_yield_config;
-
-            // Mapping SNMP : batch preload (fix N+1)
-            $mapping      = $snmp_mappings_by_property[strtolower($property)] ?? null;
-            $toner_color  = is_array($mapping) ? (string)($mapping['toner_color'] ?? 'other') : 'other';
-            // Détection couleur via property name si pas de mapping explicit
-            if ($toner_color === 'other') {
-                $toner_color = PluginPrintgestionSnmpmapping::detectColor($property);
+            // Relevés du paquet sur la fenêtre de calcul, groupés par toner (ASC par date).
+            $all_readings_by_toner = [];
+            if ($tr_select !== null) {
+                foreach ($DB->request([
+                    'SELECT' => $tr_select,
+                    'FROM'   => $tr_table,
+                    'WHERE'  => ['printers_id' => $chunk_ids, 'reading_date' => ['>=', $readings_from]],
+                    'ORDER'  => ['printers_id', 'property_name', 'reading_date ASC'],
+                ]) as $r) {
+                    $all_readings_by_toner[$r['printers_id'] . '|' . $r['property_name']][] = $r;
+                }
             }
 
-            $computed = self::computeRemainingPagesBased(
-                $parsed['value'],
-                $all_readings_by_toner[$k] ?? [],
-                $toner_color,
-                $eff_yield,
-                $historical_yields[$k] ?? null
-            );
-            // « Niveau figé suspect » forcé à la main (jusqu'au prochain changement de cartouche) : passe avant le calcul.
-            if (array_key_exists($k, $suspect_overrides)) {
-                $computed['level_suspect'] = $suspect_overrides[$k];
-                $computed['is_estimate']   = (($computed['yield_source'] ?? 'default') !== 'measured') || $suspect_overrides[$k];
-            }
-            $status = self::classify($computed, $eff_threshold_level, $eff_threshold_days, $eff_days_critical);
-
-            // Snooze actif : la cartouche n'est plus considérée comme en alerte.
-            if ($is_snoozed) {
-                $status = self::STATUS_OK;
+            // Rendement mesuré du cycle précédent : le plus récent par toner.
+            $historical_yields = [];
+            if ($yields_table !== null) {
+                foreach ($DB->request([
+                    'SELECT' => ['printers_id', 'property_name', 'yield_per_percent'],
+                    'FROM'   => $yields_table,
+                    'WHERE'  => ['printers_id' => $chunk_ids],
+                    'ORDER'  => ['date_creation DESC'],
+                ]) as $r) {
+                    $historical_yields[$r['printers_id'] . '|' . $r['property_name']] ??= (float)$r['yield_per_percent'];
+                }
             }
 
-            $expedition = $active_expeditions[$k] ?? null;
+            // Références des cartouches du paquet, résolues en quelques requêtes (libellés ci-dessous sans requête).
+            PluginPrintgestionSnmpmapping::preloadResolutions(array_map(
+                static fn(array $s) => [(int)$s['printers_id'], (string)$s['property']],
+                array_filter($slots, static fn(array $s) => $s['parsed']['usable'])
+            ));
 
-            // Label cartouche : utilise le mapping préchargé + fallback property name
-            $cartridge_label = $property;
-            if (is_array($mapping) && !empty($mapping['cartridgeitemtypes_id'])) {
-                // Note : getCartridgeLabelForProperty reste en fallback seulement pour cas complexes
-                $cartridge_label = PluginPrintgestionSnmpmapping::getCartridgeLabelForProperty($printers_id, $property);
+            foreach ($slots as $r) {
+                $parsed = $r['parsed'];
+                if (!$parsed['usable']) {
+                    continue;
+                }
+
+                $printers_id = (int)$r['printers_id'];
+                $property    = (string)$r['property'];
+                $k           = $printers_id . '|' . $property;
+
+                // Snooze : on NE skip PAS la ligne. À la place, on force le status
+                // à 'ok' plus bas → la cartouche reste visible dans le dashboard
+                // mais n'apparaît plus comme critique / à surveiller (pas d'alerte
+                // mail, pas de pulse, pas de badge orange).
+                $is_snoozed = isset($snoozed[$k]);
+
+                // Seuils : override par imprimante si défini, sinon config globale
+                $pt = $printer_thresholds[$printers_id] ?? null;
+                $eff_threshold_level = ($pt && !empty($pt['threshold_level'])) ? (int)$pt['threshold_level'] : $threshold_level_def;
+                $eff_threshold_days  = ($pt && !empty($pt['threshold_days']))  ? (int)$pt['threshold_days']  : $threshold_days_def;
+                $eff_days_critical   = ($pt && $pt['threshold_days_critical'] !== null) ? (int)$pt['threshold_days_critical'] : $days_critical_def;
+                $eff_yield           = ($pt && !empty($pt['pages_per_cartridge'])) ? (int)$pt['pages_per_cartridge'] : $default_yield_config;
+
+                // Mapping SNMP : batch preload (fix N+1)
+                $mapping      = $snmp_mappings_by_property[strtolower($property)] ?? null;
+                $toner_color  = is_array($mapping) ? (string)($mapping['toner_color'] ?? 'other') : 'other';
+                // Détection couleur via property name si pas de mapping explicit
+                if ($toner_color === 'other') {
+                    $toner_color = PluginPrintgestionSnmpmapping::detectColor($property);
+                }
+
+                $computed = self::computeRemainingPagesBased(
+                    $parsed['value'],
+                    $all_readings_by_toner[$k] ?? [],
+                    $toner_color,
+                    $eff_yield,
+                    $historical_yields[$k] ?? null
+                );
+                // « Niveau figé suspect » forcé à la main (jusqu'au prochain changement de cartouche) : passe avant le calcul.
+                if (array_key_exists($k, $suspect_overrides)) {
+                    $computed['level_suspect'] = $suspect_overrides[$k];
+                    $computed['is_estimate']   = (($computed['yield_source'] ?? 'default') !== 'measured') || $suspect_overrides[$k];
+                }
+                $status = self::classify($computed, $eff_threshold_level, $eff_threshold_days, $eff_days_critical);
+
+                // Snooze actif : la cartouche n'est plus considérée comme en alerte.
+                if ($is_snoozed) {
+                    $status = self::STATUS_OK;
+                }
+
+                $expedition = $active_expeditions[$k] ?? null;
+
+                // Label cartouche : utilise le mapping préchargé + fallback property name
+                $cartridge_label = $property;
+                if (is_array($mapping) && !empty($mapping['cartridgeitemtypes_id'])) {
+                    // Note : getCartridgeLabelForProperty reste en fallback seulement pour cas complexes
+                    $cartridge_label = PluginPrintgestionSnmpmapping::getCartridgeLabelForProperty($printers_id, $property);
+                }
+
+                $rows[] = [
+                    'printers_id'    => $printers_id,
+                    'printer_name'   => (string)$r['printer_name'],
+                    'entities_id'    => (int)$r['entities_id'],
+                    'is_recursive'   => (int)($r['is_recursive'] ?? 0),
+                    'entity_name'    => (string)($r['entity_name'] ?? ''),
+                    'property'       => $property,
+                    'level'          => $computed['level'],
+                    'speed_per_day'  => $computed['speed_per_day'],
+                    'days_remaining' => $computed['days_remaining'],
+                    'is_estimate'    => (bool)($computed['is_estimate'] ?? false),
+                    // Niveau figé alors que l'imprimante imprime : lecture SNMP suspecte.
+                    'level_suspect'  => (bool)($computed['level_suspect'] ?? false),
+                    'status'         => $status,
+                    'cartridge_type' => $cartridge_label,
+                    'toner_color'    => $toner_color,
+                    'expedition'     => $expedition,
+                    'snoozed'        => $is_snoozed,
+                    'snooze_until'   => $is_snoozed ? $snoozed[$k] : null,
+                ];
             }
-
-            $rows[] = [
-                'printers_id'    => $printers_id,
-                'printer_name'   => (string)$r['printer_name'],
-                'entities_id'    => (int)$r['entities_id'],
-                'entity_name'    => (string)($r['entity_name'] ?? ''),
-                'property'       => $property,
-                'level'          => $computed['level'],
-                'speed_per_day'  => $computed['speed_per_day'],
-                'days_remaining' => $computed['days_remaining'],
-                'is_estimate'    => (bool)($computed['is_estimate'] ?? false),
-                // Niveau figé alors que l'imprimante imprime : lecture SNMP suspecte.
-                'level_suspect'  => (bool)($computed['level_suspect'] ?? false),
-                'status'         => $status,
-                'cartridge_type' => $cartridge_label,
-                'toner_color'    => $toner_color,
-                'expedition'     => $expedition,
-                'snoozed'        => $is_snoozed,
-                'snooze_until'   => $is_snoozed ? $snoozed[$k] : null,
-            ];
         }
 
         // Verrous anti-double-envoi (envoi en cours, garde après pose, ticket récent),
@@ -542,13 +562,30 @@ class PluginPrintgestionAlert extends CommonDBTM {
      *
      * DIGEST : toutes les alertes du run partent dans UN seul mail commercial
      * (liste des toners bas) au lieu d'un mail par imprimante/toner.
+     *
+     * @param ?array $rows calcul des alertes déjà fait par l'appelant (tâche horaire : un seul calcul pour les mails et
+     *                     la vue des alertes) ; null : calculé ici.
      */
-    public static function sendPendingAlerts(): int {
+    public static function sendPendingAlerts(?array $rows = null): int {
         global $DB;
 
         // Tâche automatique : toutes les entités (destinataires internes uniquement).
-        $rows    = self::listAll(null, false);
+        $rows    ??= self::listAll(null, false);
         $pending = [];
+        $new     = [];
+
+        // Anti-doublon 24 h : alertes « toner bas » déjà notées, lues en une requête.
+        $recent = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'toner_property'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => [
+                'alert_type' => 'low_toner',
+                'date_alert' => ['>=', date('Y-m-d H:i:s', strtotime('-24 hours'))],
+            ],
+        ]) as $alert) {
+            $recent[(int) $alert['printers_id'] . '|' . mb_strtolower((string) $alert['toner_property'])] = true;
+        }
 
         foreach ($rows as $row) {
             if ($row['status'] === self::STATUS_OK) {
@@ -562,30 +599,38 @@ class PluginPrintgestionAlert extends CommonDBTM {
             }
 
             // Anti-doublon 24h
-            $recent = $DB->request([
-                'FROM'  => self::getTable(),
-                'WHERE' => [
-                    'printers_id'    => $row['printers_id'],
-                    'toner_property' => $row['property'],
-                    'alert_type'     => 'low_toner',
-                    'date_alert'     => ['>=', date('Y-m-d H:i:s', strtotime('-24 hours'))],
-                ],
-                'LIMIT' => 1,
-            ])->current();
-
-            if (is_array($recent)) {
+            if (isset($recent[(int) $row['printers_id'] . '|' . mb_strtolower((string) $row['property'])])) {
                 continue;
             }
+            $new[] = $row;
+        }
 
-            $id = self::logAlert(
-                $row['printers_id'],
-                $row['property'],
-                $row['level'],
-                $row['days_remaining'],
-                'low_toner'
-            );
-
-            $pending[] = ['alert_id' => $id, 'row' => $row];
+        // Alertes du passage notées en un lot (entité figée : celle de l'imprimante, déjà connue du calcul), comme
+        // logAlert() le fait une à une, puis relues pour leurs identifiants.
+        if (!empty($new)) {
+            $stamp = date('Y-m-d H:i:s');
+            PluginPrintgestionSchema::insertBulk(self::getTable(), array_map(static fn(array $row) => [
+                'entities_id'    => (int) $row['entities_id'],
+                'is_recursive'   => (int) ($row['is_recursive'] ?? 0),
+                'printers_id'    => (int) $row['printers_id'],
+                'toner_property' => (string) $row['property'],
+                'level_percent'  => (int) $row['level'],
+                'estimated_days' => $row['days_remaining'],
+                'alert_type'     => 'low_toner',
+                'date_alert'     => $stamp,
+                'mail_sent'      => 0,
+            ], $new));
+            $ids = [];
+            foreach ($DB->request([
+                'SELECT' => ['id', 'printers_id', 'toner_property'],
+                'FROM'   => self::getTable(),
+                'WHERE'  => ['alert_type' => 'low_toner', 'date_alert' => $stamp, 'mail_sent' => 0],
+            ]) as $alert) {
+                $ids[(int) $alert['printers_id'] . '|' . (string) $alert['toner_property']] = (int) $alert['id'];
+            }
+            foreach ($new as $row) {
+                $pending[] = ['alert_id' => $ids[(int) $row['printers_id'] . '|' . (string) $row['property']] ?? 0, 'row' => $row];
+            }
         }
 
         if (empty($pending) || !PluginPrintgestionNotify::isActive(self::class, 'toner_alert')) {
@@ -605,9 +650,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             return 0;
         }
 
-        foreach ($pending as $p) {
-            $DB->update(self::getTable(), ['mail_sent' => 1], ['id' => $p['alert_id']]);
-        }
+        $DB->update(self::getTable(), ['mail_sent' => 1], ['id' => array_column($pending, 'alert_id')]);
 
         return count($pending);
     }

@@ -350,7 +350,13 @@ class PluginPrintgestionAlertview {
     public static array $rebuilt = [];
     static function rebuild(?array $printer_ids = null): int { self::$rebuilt = array_merge(self::$rebuilt, $printer_ids ?? []); return 0; }
 }
-class PluginPrintgestionSnmpmapping { static function resolveCartridge(int $pid, string $prop): array { return ['cartridgeitems_id' => 900]; } }
+// Résolution des cartouches simulée (référence 900), sauf pour le test qui charge la vraie classe (test_resolution.php).
+if (!defined('FAKE_REAL_SNMP')) {
+    class PluginPrintgestionSnmpmapping {
+        static function resolveCartridge(int $pid, string $prop): array { return ['cartridgeitems_id' => 900]; }
+        static function preloadResolutions(array $pairs): void {}
+    }
+}
 class PluginPrintgestionContractrate { static function getConsumablesCoverage(int $pid): array { return ['under_contract' => false, 'contracts_id' => 0]; } }
 class PluginPrintgestionDeliverylocation {
     static function getLocation(int $id): ?array { global $DB; return $id > 0 ? $DB->row('glpi_locations', $id) : null; }

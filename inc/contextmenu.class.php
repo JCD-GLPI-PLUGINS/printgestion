@@ -808,6 +808,13 @@ JS;
         $open          = self::getOpenExpeditions(array_values(array_unique(array_map(static fn(array $r): int => (int) $r['printers_id'], $rows))));
         $gesconso      = self::getGesconsoUrls(array_column($open, 'group_id'));
         $can_cartridge = CartridgeItem::canView();
+        if ($can_cartridge) {
+            // Cartouches des lignes affichées résolues en quelques requêtes (et non quatre par ligne).
+            PluginPrintgestionSnmpmapping::preloadResolutions(array_map(
+                static fn(array $r) => [(int) $r['printers_id'], (string) $r['property']],
+                array_filter($rows, static fn(array $r) => (string) ($r['ref_error'] ?? '') === '')
+            ));
+        }
         // Lignes de demande d'envoi ouvertes (proposées ou validées) des imprimantes affichées : "imprimante|toner" => demande.
         $open_lines = [];
         if (!empty($rows)) {
