@@ -1,5 +1,55 @@
 # Journal des changements
 
+## 1.1.0_beta2 — 2026-11-07
+
+**Version de test.** Une colonne est ajoutée en base (`demandelines.is_reproposable`) : après la copie des fichiers,
+cliquer « Mettre à jour » dans Configuration → Plugins (le plugin est désactivé tant que ce n'est pas fait), puis
+« Activer ».
+
+### Retours en arrière
+
+- **Colis revenu : réexpédier** (Expéditions, clic droit ou « Actions ») : une expédition partie (expédiée, en
+  transit ou livrée) repasse « En attente », sans nouvelle commande ; la cartouche reste verrouillée. L'ancien numéro
+  de suivi et le motif vont dans les notes ; numéro, suivi de colis et dates d'expédition et de livraison sont remis
+  à zéro, à ressaisir au nouveau départ. Refusé si un BL signé est rattaché (le colis a été reçu).
+- **Remettre en demande d'envoi** (Expéditions) : colis perdu, commande à refaire. L'expédition est annulée et sa
+  cartouche ajoutée aussitôt à la demande d'envoi à valider du client et du site (créée s'il n'y en a pas) : même
+  référence, même lieu de livraison, même quantité. Tout ou rien : si la cartouche ne peut pas être remise en demande
+  (verrou anti-double-envoi), l'expédition n'est pas annulée. Marche aussi sur une expédition déjà annulée.
+- **Rouvrir une expédition annulée** (Expéditions) : elle reprend son statut d'après ses dates (livrée, expédiée ou
+  en attente), sa demande d'envoi la suit, et une commande non transmise réapparaît dans « Commandes non transmises ».
+  Refusé si un autre envoi ou une demande d'envoi est en cours entre-temps pour ce toner.
+- **Demande validée → à valider** (Demandes d'envoi : fiche, clic droit ou « Actions ») : une demande validée, pas
+  encore exportée, repasse « Proposée » pour corriger quantité, prix, lieu ou contact, puis se revalide. Refusé s'il
+  existe déjà une autre demande à valider pour ce client et ce site (une seule à la fois).
+- **Rouvrir une demande annulée** (Demandes d'envoi) : elle repasse « Proposée » avec ses lignes jamais parties en
+  expédition ; une cartouche verrouillée entre-temps reste annulée, et le message dit pourquoi.
+- **Mettre en demande d'envoi** (Alertes, à côté de « Commander… ») : ajoute un toner à la demande à valider de son
+  client et de son site, même s'il n'est pas encore critique. Les verrous anti-double-envoi s'appliquent.
+- **« Reproposable tout de suite »** : case à chaque annulation (demande, ligne de demande, expédition, envoi en cours
+  depuis les alertes). Cochée, la proposition automatique peut reproposer la cartouche sans attendre les 30 jours de
+  blocage ; non cochée, le comportement d'avant.
+- Chaque action a son bouton et son motif obligatoire, gardé dans les notes de l'expédition ou dans l'historique de
+  la demande. Les Achats ne sont jamais prévenus d'une annulation : les fenêtres le rappellent.
+
+### Clic droit en sous-menus
+
+- Comme le menu de Windows : une entrée « › » ouvre son sous-menu au survol (à gauche près du bord droit de l'écran,
+  au toucher sur écran tactile). Un sous-menu sans entrée possible pour la ligne n'apparaît pas.
+  - Alertes : « Commander… » et « Mettre en demande d'envoi… », puis « Alerte › », « Envoi en cours › »,
+    « Imprimante › ».
+  - Expéditions : « Ouvrir l'expédition », « Modifier expédition… », « Associer des BL… », puis « Changer le statut › »
+    (réexpédier, remettre en demande, rouvrir, annuler) et « Ouvrir › » (fiche imprimante, demande d'envoi, fichier
+    Gesconso).
+  - Demandes d'envoi : « Ouvrir la demande », « Valider », puis « Changer le statut › » (repasser à valider,
+    rouvrir, annuler).
+
+### CI
+
+- Tests sans base des retours en arrière (`.github/ci/test_retours.php`) sur une base simulée qui applique les clés
+  uniques anti-double-envoi du schéma et annule les transactions (`.github/ci/fakeglpi.php`, partagé avec
+  `test_cancel.php`, qui charge désormais les vraies classes).
+
 ## 1.1.0_beta1 — 2026-11-07
 
 **Version de test** : le plugin n'est pas encore en production. Tout ce qui suit est regroupé dans cette seule version,

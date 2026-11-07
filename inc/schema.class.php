@@ -392,6 +392,7 @@ class PluginPrintgestionSchema {
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
             `locations_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `is_reproposable` tinyint NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `cartridgeitems_id` (`cartridgeitems_id`),
             KEY `contracts_id` (`contracts_id`),

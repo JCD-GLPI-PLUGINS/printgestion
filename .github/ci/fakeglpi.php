@@ -1,0 +1,446 @@
+<?php
+/**
+ * GLPI simulé pour les tests sans base des demandes d'envoi et des expéditions (test_cancel.php, test_retours.php).
+ *
+ * Les classes du plugin testées sont chargées telles quelles ; autour d'elles, juste ce qu'elles touchent :
+ *   - FakeDB : tables en mémoire, critères de GLPI (alias « l. », NOT, opérateurs, ORDER simple), transactions
+ *     (annulation = retour à l'état du début) et les TROIS clés uniques du schéma qui portent les garanties
+ *     anti-double-envoi : une ligne de demande ouverte par imprimante et toner, une demande proposée par client et
+ *     site, un envoi en cours par imprimante et toner. Un doublon lève l'erreur que lèverait MariaDB ;
+ *   - CommonDBTM : getFromDB, add, update (comme GLPI : seuls les champs changés sont écrits) ;
+ *   - verrous (Guard) calculés sur ces tables : envoi en cours, demande en cours, plus des verrous « garde » ou
+ *     « ticket » posés à la main par le test.
+ *
+ * Usage : require __DIR__ . '/fakeglpi.php'; fake_load_plugin($inc); puis fake_reset() avant chaque scénario.
+ */
+define('GLPI_ROOT', __DIR__);
+define('READ', 1);
+define('UPDATE', 2);
+define('DAY_TIMESTAMP', 86400);
+
+function __($text, $domain = '') { return $text; }
+function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
+function getUserName($id) { return 'Technicien'; }
+function countElementsInTable($table, $where = []) { global $DB; return count($DB->request(['FROM' => $table, 'WHERE' => $where])->rows()); }
+
+eval('namespace Glpi\Search; interface DefaultSearchRequestInterface {}');
+class QueryExpression { public function __construct(public string $expression) {} }
+
+class FakeResult implements IteratorAggregate {
+    public function __construct(private array $rows) {}
+    public function current() { return $this->rows[0] ?? null; }
+    public function rows(): array { return $this->rows; }
+    public function getIterator(): Iterator { return new ArrayIterator($this->rows); }
+}
+
+class FakeDB {
+    public array $tables = [];
+    private array $snapshot = [];
+    private bool $in_transaction = false;
+    private array $next_id = [];
+
+    /** Clés uniques du schéma : table => [champs, condition de la colonne générée active_lock / proposal_lock, nom]. */
+    private const UNIQUE = [
+        'glpi_plugin_printgestion_demandelines' => [['printers_id', 'toner_property'], ['proposed', 'validated'], 'uniq_active_slot'],
+        'glpi_plugin_printgestion_demandes'     => [['entities_id', 'locations_id'], ['proposed'], 'uniq_open_proposal'],
+        'glpi_plugin_printgestion_expeditions'  => [['printers_id', 'toner_property'], ['pending', 'shipped', 'transit', 'delivered'], 'uniq_active_slot'],
+    ];
+
+    private static function field(string $key): string {
+        $pos = strrpos($key, '.');
+        return $pos === false ? $key : substr($key, $pos + 1);
+    }
+
+    /** « table AS alias » => [table, alias]. */
+    private static function parseTable(string $def): array {
+        return preg_match('/^(\S+)\s+AS\s+(\w+)$/i', trim($def), $m) ? [$m[1], $m[2]] : [trim($def), trim($def)];
+    }
+
+    /** Valeur d'un champ dans une ligne jointe [alias => ligne] : « a.champ », ou « champ » dans la table de base. */
+    private static function value(array $combined, string $key, string $base) {
+        $pos = strrpos($key, '.');
+        if ($pos !== false) {
+            return $combined[substr($key, 0, $pos)][substr($key, $pos + 1)] ?? null;
+        }
+        return $combined[$base][$key] ?? null;
+    }
+
+    private static function matches(array $row, array $where, ?string $base = null): bool {
+        if ($base === null) {
+            $row  = ['_' => $row];
+            $base = '_';
+        }
+        foreach ($where as $key => $value) {
+            if ($key === 'NOT') {
+                if (self::matches($row, $value, $base)) {
+                    return false;
+                }
+                continue;
+            }
+            if ($key === 'OR') {
+                $any = false;
+                foreach ($value as $sub) {
+                    $any = $any || self::matches($row, is_array($sub) ? $sub : [$sub], $base);
+                }
+                if (!$any) {
+                    return false;
+                }
+                continue;
+            }
+            $actual = self::value($row, (string) $key, $base);
+            if (is_array($value) && count($value) === 2 && in_array($value[0], ['>', '>=', '<', '<=', '<>', '!='], true) && array_is_list($value)) {
+                [$op, $operand] = $value;
+                $ok = match ($op) {
+                    '>' => $actual > $operand, '>=' => $actual >= $operand, '<' => $actual < $operand,
+                    '<=' => $actual <= $operand, default => $actual != $operand,
+                };
+                if (!$ok) {
+                    return false;
+                }
+            } elseif (is_array($value) ? !in_array($actual, $value) : $actual != $value) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public function request(array $criteria): FakeResult {
+        [$from, $base] = self::parseTable((string) $criteria['FROM']);
+        $combined      = array_map(static fn(array $r) => [$base => $r], $this->tables[$from] ?? []);
+        foreach (['INNER JOIN', 'LEFT JOIN'] as $type) {
+            foreach ((array) ($criteria[$type] ?? []) as $def => $spec) {
+                [$table, $alias] = self::parseTable((string) $def);
+                $on              = $spec['ON'];
+                $new_key         = array_key_exists($alias, $on) ? $alias : $table;
+                $other           = array_values(array_diff(array_keys($on), [$new_key]))[0];
+                $next            = [];
+                foreach ($combined as $row) {
+                    $hits = array_filter($this->tables[$table] ?? [], static fn(array $j) => ($j[$on[$new_key]] ?? null) == ($row[$other][$on[$other]] ?? null) && ($row[$other] ?? null) !== null);
+                    foreach ($hits as $hit) {
+                        $next[] = $row + [$alias => $hit];
+                    }
+                    if (empty($hits) && $type === 'LEFT JOIN') {
+                        $next[] = $row + [$alias => null];
+                    }
+                }
+                $combined = $next;
+            }
+        }
+        $combined = array_values(array_filter($combined, static fn(array $r) => self::matches($r, $criteria['WHERE'] ?? [], $base)));
+        // Tri sur les lignes jointes, avant projection (un champ trié n'est pas forcément sélectionné).
+        foreach (array_reverse((array) ($criteria['ORDER'] ?? [])) as $order) {
+            if (preg_match('/^([\w.]+)(?:\s+(ASC|DESC))?$/i', (string) $order, $m)) {
+                $f    = $m[1];
+                $desc = strtoupper($m[2] ?? 'ASC') === 'DESC';
+                usort($combined, static fn($a, $b) => $desc
+                    ? (self::value($b, $f, $base) ?? 0) <=> (self::value($a, $f, $base) ?? 0)
+                    : (self::value($a, $f, $base) ?? 0) <=> (self::value($b, $f, $base) ?? 0));
+            }
+        }
+        // Projection : « a.* », « a.champ AS nom », « champ » ; sans SELECT, la ligne de la table de base.
+        $rows = [];
+        foreach ($combined as $row) {
+            if (empty($criteria['SELECT'])) {
+                $rows[] = $row[$base];
+                continue;
+            }
+            $out = [];
+            foreach ((array) $criteria['SELECT'] as $expr) {
+                if (!is_string($expr)) {
+                    continue;
+                }
+                if (preg_match('/^(\w+)\.\*$/', $expr, $m)) {
+                    $out += (array) ($row[$m[1]] ?? []);
+                } elseif (preg_match('/^([\w.]+)\s+AS\s+(\w+)$/i', $expr, $m)) {
+                    $out[$m[2]] = self::value($row, $m[1], $base);
+                } else {
+                    $out[self::field($expr)] = self::value($row, $expr, $base);
+                }
+            }
+            $rows[] = $out;
+        }
+        if (!empty($criteria['DISTINCT'])) {
+            $rows = array_values(array_unique($rows, SORT_REGULAR));
+        }
+        return new FakeResult(isset($criteria['LIMIT']) ? array_slice($rows, 0, (int) $criteria['LIMIT']) : $rows);
+    }
+
+    private function checkUnique(string $table): void {
+        if (!isset(self::UNIQUE[$table])) {
+            return;
+        }
+        [$fields, $active, $name] = self::UNIQUE[$table];
+        $seen = [];
+        foreach ($this->tables[$table] as $row) {
+            if (!in_array($row['statut'] ?? null, $active, true)) {
+                continue;
+            }
+            $key = implode('|', array_map(static fn($f) => (string) ($row[$f] ?? ''), $fields));
+            if (isset($seen[$key])) {
+                throw new RuntimeException("(1062) Duplicate entry '$key' for key '$name' in $table");
+            }
+            $seen[$key] = true;
+        }
+    }
+
+    public function insert(string $table, array $row): bool {
+        $this->next_id[$table] ??= 1 + max([0, ...array_map(static fn($r) => (int) $r['id'], $this->tables[$table] ?? [])]);
+        $row['id'] ??= $this->next_id[$table]++;
+        $before                 = $this->tables[$table] ?? [];
+        $this->tables[$table][] = $row;
+        try {
+            $this->checkUnique($table);
+        } catch (RuntimeException $e) {
+            $this->tables[$table] = $before;
+            throw $e;
+        }
+        $this->last_id = (int) $row['id'];
+        return true;
+    }
+    public int $last_id = 0;
+    public function insertId(): int { return $this->last_id; }
+
+    public function update(string $table, array $data, array $where): bool {
+        $before = $this->tables[$table] ?? [];
+        foreach ($this->tables[$table] ?? [] as $i => $row) {
+            if (self::matches($row, $where)) {
+                $this->tables[$table][$i] = array_merge($row, $data);
+            }
+        }
+        try {
+            $this->checkUnique($table);
+        } catch (RuntimeException $e) {
+            $this->tables[$table] = $before;
+            throw $e;
+        }
+        return true;
+    }
+
+    public function tableExists(string $table): bool { return isset($this->tables[$table]); }
+    public function beginTransaction(): void {
+        if ($this->in_transaction) {
+            throw new LogicException('Transaction déjà ouverte (pas d\'imbrication dans GLPI).');
+        }
+        $this->in_transaction = true;
+        $this->snapshot       = $this->tables;
+    }
+    public function commit(): void { $this->in_transaction = false; }
+    public function rollBack(): void { $this->tables = $this->snapshot; $this->in_transaction = false; }
+    public function row(string $table, int $id): ?array {
+        foreach ($this->tables[$table] ?? [] as $row) {
+            if ((int) $row['id'] === $id) {
+                return $row;
+            }
+        }
+        return null;
+    }
+}
+
+class CommonDBTM {
+    public $fields = [];
+    const TABLES = [
+        'PluginPrintgestionDemande'     => 'glpi_plugin_printgestion_demandes',
+        'PluginPrintgestionDemandeline' => 'glpi_plugin_printgestion_demandelines',
+    ];
+    public static function getTable($classname = null) { return self::TABLES[$classname ?? static::class] ?? 'glpi_' . strtolower((string) ($classname ?? static::class)) . 's'; }
+    public function getType() { return static::class; }
+    public function getID() { return (int) ($this->fields['id'] ?? 0); }
+    public function getFromDB($id) {
+        global $DB;
+        $row = $DB->row(static::getTable(), (int) $id);
+        $this->fields = $row ?? [];
+        return $row !== null;
+    }
+    public function add(array $input) {
+        global $DB;
+        $input += ['date_creation' => $_SESSION['glpi_currenttime'], 'date_mod' => $_SESSION['glpi_currenttime']];
+        $DB->insert(static::getTable(), $input);
+        $this->getFromDB($DB->insertId());
+        return $DB->insertId();
+    }
+    public function update(array $input) {
+        global $DB;
+        $id = (int) $input['id'];
+        if (!$this->getFromDB($id)) {
+            return false;
+        }
+        // Comme GLPI : seuls les champs changés (comparaison sans typage) sont écrits.
+        $changes = [];
+        foreach ($input as $field => $value) {
+            if ($field !== 'id' && (!array_key_exists($field, $this->fields) || $this->fields[$field] != $value)) {
+                $changes[$field] = $value;
+            }
+        }
+        if (!empty($changes)) {
+            $DB->update(static::getTable(), $changes + ['date_mod' => $_SESSION['glpi_currenttime']], ['id' => $id]);
+        }
+        $this->getFromDB($id);
+        return true;
+    }
+    public function can($id, $right) { return $this->getFromDB($id) && Session::$can_update; }
+    public function canUpdateItem() { return true; }
+    function getSpecificMassiveActions($checkitem = null) { return []; }
+    public function getForbiddenStandardMassiveAction() { return []; }
+    static function showMassiveActionsSubForm(MassiveAction $ma) { return false; }
+    static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {}
+}
+class CommonDBChild extends CommonDBTM {}
+
+class MassiveAction {
+    const CLASS_ACTION_SEPARATOR = ':';
+    const ACTION_OK = 'ok';
+    const ACTION_KO = 'ko';
+    const ACTION_NORIGHT = 'noright';
+    public array $done = [];
+    public array $messages = [];
+    public function __construct(private string $action, private array $input) {}
+    public function getAction() { return $this->action; }
+    public function getInput() { return $this->input; }
+    public function itemDone($itemtype, $id, $result) { $this->done[(int) $id] = $result; }
+    public function addMessage($message) { $this->messages[] = html_entity_decode($message, ENT_QUOTES, 'UTF-8'); }
+}
+class Session {
+    public static bool $can_update = true;
+    static function haveRight($right, $value) { return self::$can_update; }
+    static function getLoginUserID() { return 7; }
+    static function addMessageAfterRedirect($message, $check = false, $type = 0) {}
+}
+class Html {
+    static function convDateTime($date) { return $date; }
+    static function submit($label, $options = []) { return "<button>$label</button>"; }
+    static function hidden($name, $options = []) { return ''; }
+    static function closeForm($display = true) { return ''; }
+}
+class Dropdown { static function getDropdownName($table, $id) { return "$table#$id"; } }
+class Location { static function getTable() { return 'glpi_locations'; } }
+class NotificationEvent {
+    public static array $raised = [];
+    static function raiseEvent($event, $item) { self::$raised[] = [$event, $item->getID()]; return true; }
+}
+
+// ── Classes du plugin hors du sujet testé ────────────────────────────────────
+class PluginPrintgestionLogger {
+    public static array $errors = [];
+    static function error($channel, $message, $e = null) { self::$errors[] = $message . ($e ? ' — ' . $e->getMessage() : ''); }
+    static function warning($channel, $message) {}
+    static function duration(...$args) {}
+}
+class PluginPrintgestionSecurity {
+    static function canAccessRow(array $row): bool { return (int) ($row['entities_id'] ?? 0) !== 99; }
+    static function canAccessPrinter(int $id): bool { return true; }
+    static function getAccessibleExpedition(int $id): ?array {
+        global $DB;
+        $row = $DB->row('glpi_plugin_printgestion_expeditions', $id);
+        return is_array($row) && self::canAccessRow($row) ? $row : null;
+    }
+}
+class PluginPrintgestionAlert {
+    const STATUS_OK = 'ok';
+    const STATUS_CRITICAL = 'critical';
+    static function invalidateCache(): void {}
+}
+class PluginPrintgestionAlertview {
+    public static array $rebuilt = [];
+    static function rebuild(?array $printer_ids = null): int { self::$rebuilt = array_merge(self::$rebuilt, $printer_ids ?? []); return 0; }
+}
+class PluginPrintgestionSnmpmapping { static function resolveCartridge(int $pid, string $prop): array { return ['cartridgeitems_id' => 900]; } }
+class PluginPrintgestionContractrate { static function getConsumablesCoverage(int $pid): array { return ['under_contract' => false, 'contracts_id' => 0]; } }
+class PluginPrintgestionDeliverylocation {
+    static function getLocation(int $id): ?array { global $DB; return $id > 0 ? $DB->row('glpi_locations', $id) : null; }
+    static function ancestors(string $table, int $id): array {
+        $out = [];
+        while (($row = self::getLocation($id)) !== null && (int) $row['locations_id'] > 0) {
+            $id    = (int) $row['locations_id'];
+            $out[] = $id;
+        }
+        return $out;
+    }
+    static function loadLocations(array $ids): void {}
+    static function isWithin(int $id, int $ancestor): bool {
+        return $id > 0 && $ancestor > 0 && ($id === $ancestor || in_array($ancestor, self::ancestors('glpi_locations', $id), true));
+    }
+}
+/** Verrous : envoi en cours et demande en cours lus dans les tables ; garde et ticket posés par le test. */
+class PluginPrintgestionGuard {
+    const REASON_IN_PROGRESS = 'in_progress';
+    const REASON_GUARD       = 'guard';
+    const REASON_TICKET      = 'ticket';
+    const REASON_DEMANDE     = 'demande';
+    public static array $manual = [];
+    static function evaluate(array $slots, array $options = []): array {
+        global $DB;
+        $out = [];
+        foreach ($slots as $slot) {
+            $key = (int) $slot['printers_id'] . '|' . (string) $slot['property'];
+            $where = ['printers_id' => (int) $slot['printers_id'], 'toner_property' => (string) $slot['property']];
+            $exp = $DB->request(['FROM' => 'glpi_plugin_printgestion_expeditions', 'WHERE' => $where + ['statut' => ['pending', 'shipped', 'transit', 'delivered']]])->current();
+            $lines = array_filter(
+                $DB->request(['FROM' => 'glpi_plugin_printgestion_demandelines', 'WHERE' => $where + ['statut' => ['proposed', 'validated']]])->rows(),
+                static fn(array $l) => (int) $l['plugin_printgestion_demandes_id'] !== (int) ($options['exclude_demandes_id'] ?? 0)
+            );
+            if ($exp !== null) {
+                $out[$key] = ['reason' => self::REASON_IN_PROGRESS, 'blocking' => true, 'message' => 'envoi #' . $exp['id'] . ' en cours'];
+            } elseif (!empty($lines)) {
+                $out[$key] = ['reason' => self::REASON_DEMANDE, 'blocking' => true, 'message' => 'demande d\'envoi en cours'];
+            } elseif (isset(self::$manual[$key])) {
+                $out[$key] = self::$manual[$key];
+            }
+        }
+        return $out;
+    }
+    static function evaluateLive(array $slots, array $options = []): array { return self::evaluate($slots, $options); }
+}
+
+function fake_load_plugin(string $inc): void {
+    foreach (['demandeline', 'demande', 'expedition', 'purchaseorder'] as $name) {
+        require_once $inc . '/' . $name . '.class.php';
+    }
+}
+
+/** Base de départ commune : un client (entité 1), un site (lieu 10) et son sous-lieu (11), deux imprimantes. */
+function fake_reset(): void {
+    global $DB;
+    $DB = new FakeDB();
+    $_SESSION['glpi_currenttime'] = '2026-11-07 10:00:00';
+    $DB->tables = [
+        'glpi_locations' => [
+            ['id' => 10, 'locations_id' => 0, 'level' => 1, 'name' => 'Site'],
+            ['id' => 11, 'locations_id' => 10, 'level' => 2, 'name' => 'Étage 1'],
+        ],
+        'glpi_printers' => [
+            ['id' => 100, 'entities_id' => 1, 'locations_id' => 10, 'contact' => 'Accueil', 'contact_num' => '0102', 'is_deleted' => 0],
+            ['id' => 200, 'entities_id' => 1, 'locations_id' => 10, 'contact' => '', 'contact_num' => '', 'is_deleted' => 0],
+        ],
+        'glpi_plugin_printgestion_expeditions'   => [],
+        'glpi_plugin_printgestion_demandes'      => [],
+        'glpi_plugin_printgestion_demandelines'  => [],
+        'glpi_plugin_printgestion_alerts'        => [],
+        'glpi_plugin_printgestion_purchaseorders' => [],
+    ];
+    Session::$can_update                  = true;
+    PluginPrintgestionGuard::$manual      = [];
+    PluginPrintgestionAlertview::$rebuilt = [];
+    PluginPrintgestionLogger::$errors     = [];
+    NotificationEvent::$raised            = [];
+}
+
+/** Expédition de test : valeurs par défaut d'une commande en attente. */
+function fake_expedition(array $fields): int {
+    global $DB;
+    $DB->insert('glpi_plugin_printgestion_expeditions', $fields + [
+        'printers_id' => 100, 'toner_property' => 'tonerblack', 'statut' => 'pending', 'entities_id' => 1, 'is_recursive' => 0,
+        'notes' => null, 'group_id' => 'G1', 'locations_id' => 0, 'level_at_alert' => 5, 'estimated_days' => 3,
+        'transport_carrier' => null, 'transport_number' => null, 'date_shipped' => null, 'date_delivered' => null,
+        'tracking_status' => null, 'tracking_state' => '', 'tracking_failures' => 0,
+    ]);
+    return $DB->insertId();
+}
+
+function fake_check(): Closure {
+    return static function (string $what, $got, $expected): void {
+        global $FAILURES;
+        $ok = $got === $expected;
+        $FAILURES += $ok ? 0 : 1;
+        echo ($ok ? 'OK   ' : 'ÉCHEC') . " $what" . ($ok ? '' : "\n      attendu : " . json_encode($expected, JSON_UNESCAPED_UNICODE) . "\n      obtenu  : " . json_encode($got, JSON_UNESCAPED_UNICODE)) . "\n";
+    };
+}

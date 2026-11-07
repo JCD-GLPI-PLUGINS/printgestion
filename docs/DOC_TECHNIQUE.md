@@ -135,7 +135,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_alertview` | **Matérialisée** : 1 ligne par couple imprimante/toner pour le Search natif |
 | `glpi_plugin_printgestion_expeditions` | Expéditions de cartouches (statuts, transporteur, group_id, users) ; suivi GLS : `tracking_key` (clé interrogée), `tracking_suffix`, `tracking_status` (code GLS, fait foi), `tracking_label` (dernier événement, français, affichage seulement), `tracking_event_datetime` (telle que GLS l'envoie, décalage compris ; heure locale et règle des 30 jours dérivées à la lecture), `tracking_event_place`, `tracking_checked_at`, `tracking_failures`, `tracking_state` (`tracked`, `unknown`, `unrecognized`, `silent`, `final`), `tracking_parcels` (JSON, un colis par entrée) |
 | `glpi_plugin_printgestion_demandes` | Demandes d'envoi : client (entité), site de livraison, statut, mode et contact de livraison, validation, annulation |
-| `glpi_plugin_printgestion_demandelines` | Lignes de demande : imprimante, toner, cartouche, quantité, prix unitaire, contrat, statut |
+| `glpi_plugin_printgestion_demandelines` | Lignes de demande : imprimante, toner, cartouche, quantité, prix unitaire, contrat, statut, `is_reproposable` (annulée « reproposable tout de suite » : ne bloque pas la proposition 30 jours ; beta2) |
 | `glpi_plugin_printgestion_sagedeliveries` | Adresses de livraison Sage (plusieurs par client) : vérification des intitulés de livraison, avertissement seulement |
 | `glpi_plugin_printgestion_sagearticles` | Articles Sage (référence rapprochée de `CartridgeItem.ref`) |
 | `glpi_plugin_printgestion_sageimports` | Trace des imports (référentiel, fichier, auteur, volumes) |
@@ -364,7 +364,8 @@ une autre entité, jamais la même machine : un envoi d'un client ne bloque pas 
 - **Proposition automatique** (`Demande::proposeFromAlerts()`, tâche `PrintgestionProposeDemandes`) :
   toners critiques ou à surveiller, non snoozés, sans verrou bloquant, sans ligne annulée depuis moins de
   30 jours sur la machine (`Demande::RECENT_CANCEL_DAYS`, sauf pose détectée ou confirmée depuis : une
-  annulation n'est pas défaite au passage suivant, la commande directe reste possible) ; regroupement par client (entité) et
+  annulation n'est pas défaite au passage suivant, la commande directe reste possible ; une ligne annulée avec la case
+  « reproposable tout de suite », `is_reproposable` = 1, ne compte pas) ; regroupement par client (entité) et
   site (lieu racine). **Un toner à surveiller ne déclenche pas d'envoi seul** : un site n'est proposé que s'il
   compte un toner critique, ou pour compléter sa demande déjà proposée ; un toner à surveiller n'y est ajouté
   qu'avec sa cartouche résolue (compteur « À surveiller en attente » du journal de la tâche). La demande
@@ -380,8 +381,23 @@ une autre entité, jamais la même machine : un envoi d'un client ne bloque pas 
   (1 à 99), prix unitaire hors contrat (vide = Achats, **0 refusé**, champ inactif sous contrat) et annulation
   de ligne ; « Enregistrer » (`Demande::saveProposal()`, tout ou rien) et « Valider » (enregistre puis
   `Demande::validateDemande()`). Action de masse « Valider » sur la liste. Annulation d'une demande proposée
-  ou validée avec motif obligatoire (`Demande::cancelDemande()`) ; une demande dont toutes les lignes sont
-  annulées passe annulée.
+  ou validée avec motif obligatoire (`Demande::cancelDemande($reason, $reproposable)`) ; une demande dont toutes
+  les lignes sont annulées passe annulée. Case « reproposable tout de suite » (`Demande::reproposableCheckbox()`)
+  dans l'annulation de la demande et sous les cases « Annuler » des lignes (`cancel_reproposable`).
+- **Retours en arrière (beta2)** — fiche (`showBackCard()`, POST `unvalidate` / `reopen`), actions de masse
+  `pg_unvalidate` / `pg_reopen`, clic droit « Changer le statut › » :
+  - `Demande::unvalidate()` : validée (pas encore exportée) → proposée, lignes validées → proposées, valideur et date
+    effacés (gardés dans l'historique) ; refusé si une autre demande est proposée pour le même client et site
+    (`getOtherProposedId()`, sinon `uniq_open_proposal` refuserait).
+  - `Demande::reopenDemande()` : annulée → proposée, lignes annulées sans expédition (la plus récente par toner)
+    → proposées si `Guard::evaluateLive()` (hors cette demande) les laisse libres, sinon gardées annulées avec le
+    motif en avertissement ; aucune libre, ou lignes toutes parties en expédition, ou autre demande proposée :
+    refusé.
+  - `Demande::addLines($items, $own_transaction)` : mise en demande à la main (Alertes `pg_to_demande`,
+    Expéditions `pg_requeue`) dans la demande proposée du client et du site (`findOrCreateProposed()`, partagé
+    avec la proposition automatique, comme `insertProposedLine()`) ; ni niveau ni annulation récente ne
+    l'empêchent, les verrous `Guard` oui. Une transaction par client et site ; notification `demande_proposed`
+    pour une demande créée.
 - **Validation, tout ou rien** : contrôles recalculés ; une seule ligne bloquante refuse la validation avec
   les motifs. Sinon, en transaction : cartouche résolue, contrat et prix mis à jour (0 sous contrat, prix 0
   hérité retiré d'une ligne passée hors contrat), lignes et demande « validée », valideur et date.
@@ -540,6 +556,28 @@ Référence : le fichier réel `Gesconso_02122024_1034.xlsx`, importé avec succ
   posée ou déjà annulée : non touchée, message ; lignes d'alertes des imprimantes touchées recalculées
   (`Alertview::rebuild()`). Les Achats ne sont pas prévenus (rappelé dans la fenêtre). Testé par la CI
   (`.github/ci/test_cancel.php`).
+- **Retours en arrière (beta2)** — chacun son action de masse (`Expedition::STATUS_ACTIONS`, motif obligatoire dans
+  `pg_cancel_reason`, gardé dans les notes par `appendNote()`), droit Expéditions en modification et périmètre client
+  à chaque ligne :
+  - `pg_reship` → `Expedition::reship()` : `RESHIP_STATUSES` (expédiée, en transit, livrée) → `pending` ; numéro,
+    `tracking_*`, `mbe_master_tracking`, `date_shipped`, `date_delivered` remis à zéro, transporteur gardé, ancien
+    suivi dans les notes ; refusé si `hasSignedBl()` (BL signé du plugin Gestion, direct ou par `expedition_bls`) :
+    sans ce refus, la synchro BL le repasserait « livrée » dès le nouveau départ. Verrou gardé ; la ligne de demande
+    repasse « exportée » (`syncForExpedition`).
+  - `pg_requeue` → `Expedition::requeue()` (droit Demandes en plus) : en UNE transaction, `cancel()` (sauf déjà
+    annulée) puis `Demande::addLines([...], false)` — référence et quantité de la ligne d'origine (commande directe :
+    référence résolue, 1), lieu de l'expédition s'il est toujours sous celui de l'imprimante. Ligne refusée (verrou) :
+    `DomainException`, transaction annulée, expédition intacte. Demande créée : notification `demande_proposed`
+    après validation de la transaction.
+  - `pg_reopen` → `Expedition::reopen()` : annulée → `getReopenStatus()` (livrée si `date_delivered`, expédiée si
+    `date_shipped`, sinon en attente) ; refusé si `Guard::evaluate()` voit un envoi (`in_progress`) ou une demande
+    (`demande`) en cours sur le toner (garde et ticket ignorés : on rétablit une commande existante) ; la clé
+    `uniq_active_slot` reste le dernier filet (`isDuplicateActiveError`). `Demande::reopenForExpedition()` : lignes
+    annulées avec l'expédition → exportée (puis synchro), demande passée « annulée » faute de ligne → exportée.
+  - `pg_cancel` : case `pg_reproposable` → `Demande::markReproposableForExpedition()` (aussi dans « Annuler l'envoi
+    en cours… » des alertes).
+  Testés par la CI (`.github/ci/test_retours.php`, base simulée `fakeglpi.php` avec les clés uniques du schéma et des
+  transactions qui s'annulent vraiment).
 - **Archivage** (`Gesconso::archive()`) : chaque fichier transmis devient un Document GLPI natif (nom
   `Gesconso_…xlsx`, commentaire date / auteur / volume), rattaché aux expéditions créées (commande directe)
   ou aux demandes exportées. Entité racine, **non récursif** : invisible des comptes clients. L'archivage est
@@ -1737,6 +1775,13 @@ facturation), sans rien changer à GLPI : `PluginPrintgestionContextmenu::render
   Sans contexte (requête en échec), seules les entrées sans condition restent.
 - Si GLPI changeait le balisage de la fenêtre « Actions », le repli est naturel : la ligne reste cochée et le
   bouton « Actions » apparaît.
+- **Sous-menus (beta2)** : une entrée peut porter `group` (`getGroups()` : `alert`, `shipment`, `printer`,
+  `status`, `open`) ; le groupe est rendu à la place de sa première entrée (`.pc-sub` : déclencheur `›` +
+  `.pc-submenu`), ouvert au survol (`mouseover`, `openSub()`), à gauche s'il dépasserait le bord droit
+  (`.pc-left`), remonté s'il dépasserait le bas, ouvert/fermé au toucher ; caché quand aucune de ses entrées ne
+  passe son `require` pour la ligne. Prédicats ajoutés : `can_to_demande` (alertes), `can_reship`, `can_requeue`,
+  `can_reopen` (expéditions), `can_unvalidate`, `can_reopen` (demandes). Vérifié dans Chrome sans tête (survol,
+  bord droit, fermeture au survol d'une autre entrée).
 - Tableaux du plugin (`Ui::datatable`) : la ligne porte `data-itemtype` / `data-id` (gabarit natif), le même
   script les lit. Types servis en plus des tableaux natifs : `Agent` (sondes de l'onglet Déploiement Agent :
   sonde, raccordement en cours, historique) et `PluginPrintgestionRaccordement` (liste native : raccordement,

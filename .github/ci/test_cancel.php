@@ -1,7 +1,7 @@
 <?php
 /**
  * Tests de l'annulation d'une expédition depuis le tableau Expéditions et de son effet sur la commande, sans GLPI
- * (base simulée).
+ * (base simulée : fakeglpi.php).
  *
  *   - action de masse « Annuler l'expédition… » : motif obligatoire, droit et périmètre client vérifiés à chaque
  *     ligne, expédition posée ou déjà annulée laissée telle quelle, motif ajouté aux notes, alertes recalculées ;
@@ -10,161 +10,55 @@
  *
  * Usage : php test_cancel.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
  */
-define('GLPI_ROOT', __DIR__);
-define('UPDATE', 2);
+require __DIR__ . '/fakeglpi.php';
+fake_load_plugin(rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\'));
 
-// ── GLPI simulé : juste ce que touchent les deux classes testées ─────────────
-function __($text, $domain = '') { return $text; }
-function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
-function getUserName($id) { return 'Technicien'; }
+$FAILURES = 0;
+$check    = fake_check();
+$E        = 'PluginPrintgestionExpedition';
+$P        = 'PluginPrintgestionPurchaseorder';
+$EXP      = 'glpi_plugin_printgestion_expeditions';
 
-class CommonDBTM {
-    function getSpecificMassiveActions($checkitem = null) { return []; }
-    static function showMassiveActionsSubForm(MassiveAction $ma) { return false; }
-    static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {}
-    function getType() { return static::class; }
-}
-class MassiveAction {
-    const CLASS_ACTION_SEPARATOR = ':';
-    const ACTION_OK = 'ok';
-    const ACTION_KO = 'ko';
-    const ACTION_NORIGHT = 'noright';
-    public array $done = [];
-    public array $messages = [];
-    public function __construct(private string $action, private array $input) {}
-    public function getAction() { return $this->action; }
-    public function getInput() { return $this->input; }
-    public function itemDone($itemtype, $id, $result) { $this->done[(int) $id] = $result; }
-    public function addMessage($message) { $this->messages[] = $message; }
-}
-class Session {
-    public static bool $can_update = true;
-    static function haveRight($right, $value) { return self::$can_update; }
-    static function getLoginUserID() { return 7; }
-}
-class Html {
-    static function convDateTime($date) { return $date; }
-    static function submit($label, $options = []) { return ''; }
-}
-class FakeResult implements IteratorAggregate {
-    public function __construct(private array $rows) {}
-    public function current() { return $this->rows[0] ?? null; }
-    public function getIterator(): Iterator { return new ArrayIterator($this->rows); }
-}
-class FakeDB {
-    public array $tables = [];
-    private static function matches(array $row, array $where): bool {
-        foreach ($where as $field => $value) {
-            if ($field === 'NOT') {
-                if (self::matches($row, $value)) {
-                    return false;
-                }
-                continue;
-            }
-            $actual = $row[$field] ?? null;
-            if (is_array($value) ? !in_array($actual, $value) : $actual != $value) {
-                return false;
-            }
-        }
-        return true;
-    }
-    public function request(array $criteria): FakeResult {
-        $rows = array_values(array_filter($this->tables[$criteria['FROM']] ?? [], static fn(array $r) => self::matches($r, $criteria['WHERE'] ?? [])));
-        return new FakeResult(isset($criteria['LIMIT']) ? array_slice($rows, 0, (int) $criteria['LIMIT']) : $rows);
-    }
-    public function update(string $table, array $data, array $where): bool {
-        foreach ($this->tables[$table] ?? [] as $i => $row) {
-            if (self::matches($row, $where)) {
-                $this->tables[$table][$i] = array_merge($row, $data);
-            }
-        }
-        return true;
-    }
-}
-// Périmètre client : l'entité 99 est celle d'un autre client.
-class PluginPrintgestionSecurity {
-    static function canAccessRow(array $row): bool { return (int) ($row['entities_id'] ?? 0) !== 99; }
-    static function getAccessibleExpedition(int $id): ?array {
-        global $DB;
-        $row = $DB->request(['FROM' => 'glpi_plugin_printgestion_expeditions', 'WHERE' => ['id' => $id], 'LIMIT' => 1])->current();
-        return is_array($row) && self::canAccessRow($row) ? $row : null;
-    }
-}
-class PluginPrintgestionDemande {
-    public static array $synced = [];
-    static function syncForExpedition(int $id): void { self::$synced[] = $id; }
-}
-class PluginPrintgestionAlert {
-    static function invalidateCache(): void {}
-}
-class PluginPrintgestionAlertview {
-    public static array $rebuilt = [];
-    static function rebuild(?array $printer_ids = null): int { self::$rebuilt = array_merge(self::$rebuilt, $printer_ids ?? []); return 0; }
-}
-
-$inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
-require $inc . '/expedition.class.php';
-require $inc . '/purchaseorder.class.php';
-
-$failures = 0;
-$check = static function (string $what, $got, $expected) use (&$failures): void {
-    $ok = $got === $expected;
-    $failures += $ok ? 0 : 1;
-    echo ($ok ? 'OK   ' : 'ÉCHEC') . " $what" . ($ok ? '' : "\n      attendu : " . json_encode($expected) . "\n      obtenu  : " . json_encode($got)) . "\n";
-};
-$E = 'PluginPrintgestionExpedition';
-$P = 'PluginPrintgestionPurchaseorder';
-
-$expedition = static fn(int $id, string $group, string $statut, int $printer, int $entity = 1, string $notes = '') => [
-    'id' => $id, 'group_id' => $group, 'statut' => $statut, 'printers_id' => $printer, 'entities_id' => $entity,
-    'is_recursive' => 0, 'notes' => $notes,
-];
-$reset = static function () use ($expedition): void {
+$reset = static function (): void {
     global $DB;
-    $DB = new FakeDB();
-    $DB->tables['glpi_plugin_printgestion_expeditions'] = [
-        // Commande A (4 cartouches CMJN de l'imprimante 10), non transmise aux Achats.
-        $expedition(1, 'A', 'pending', 10, 1, 'Note existante'),
-        $expedition(2, 'A', 'pending', 10),
-        $expedition(3, 'A', 'shipped', 10),
-        $expedition(4, 'A', 'installed', 10),
-        // Commande B (1 cartouche, imprimante 20), non transmise.
-        $expedition(5, 'B', 'pending', 20),
-        // Expédition d'un autre client.
-        $expedition(6, 'C', 'pending', 30, 99),
-    ];
-    $DB->tables['glpi_plugin_printgestion_alerts'] = [];
+    fake_reset();
+    // Commande A (4 cartouches de l'imprimante 100), non transmise aux Achats.
+    fake_expedition(['id' => 1, 'group_id' => 'A', 'toner_property' => 'tonerblack', 'notes' => 'Note existante']);
+    fake_expedition(['id' => 2, 'group_id' => 'A', 'toner_property' => 'tonercyan']);
+    fake_expedition(['id' => 3, 'group_id' => 'A', 'toner_property' => 'tonermagenta', 'statut' => 'shipped']);
+    fake_expedition(['id' => 4, 'group_id' => 'A', 'toner_property' => 'toneryellow', 'statut' => 'installed']);
+    // Commande B (1 cartouche, imprimante 200), non transmise.
+    fake_expedition(['id' => 5, 'group_id' => 'B', 'printers_id' => 200]);
+    // Expédition d'un autre client.
+    fake_expedition(['id' => 6, 'group_id' => 'C', 'printers_id' => 300, 'entities_id' => 99]);
     $DB->tables['glpi_plugin_printgestion_purchaseorders'] = [
         ['id' => 100, 'group_id' => 'A', 'status' => 'failed', 'nb_lines' => 4, 'date_creation' => '2026-11-07 08:00:00'],
         ['id' => 101, 'group_id' => 'B', 'status' => 'pending', 'nb_lines' => 1, 'date_creation' => '2026-11-07 09:00:00'],
         ['id' => 102, 'group_id' => 'D', 'status' => 'sent', 'nb_lines' => 2, 'date_creation' => '2026-11-07 10:00:00'],
     ];
-    PluginPrintgestionDemande::$synced   = [];
-    PluginPrintgestionAlertview::$rebuilt = [];
-    Session::$can_update                 = true;
 };
-$statut = static function (int $id): string {
+$statut = static function (int $id) use ($EXP): string {
     global $DB;
-    return (string) $DB->request(['FROM' => 'glpi_plugin_printgestion_expeditions', 'WHERE' => ['id' => $id], 'LIMIT' => 1])->current()['statut'];
+    return (string) $DB->row($EXP, $id)['statut'];
 };
-$run = static function (array $ids, string $reason) use ($E): MassiveAction {
-    $ma = new MassiveAction('pg_cancel', ['pg_cancel_reason' => $reason]);
+$run = static function (array $ids, string $reason, array $extra = []) use ($E): MassiveAction {
+    $ma = new MassiveAction('pg_cancel', ['pg_cancel_reason' => $reason] + $extra);
     $E::processMassiveActionsForOneItemtype($ma, new $E(), $ids);
     return $ma;
 };
 
 echo "── Action « Annuler l'expédition… » ──\n";
 $reset();
-$check('proposée à qui a le droit de modifier les expéditions', array_keys((new $E())->getSpecificMassiveActions()), [$E . ':pg_cancel']);
+$check('proposée à qui a le droit de modifier les expéditions', in_array($E . ':pg_cancel', array_keys((new $E())->getSpecificMassiveActions()), true), true);
 Session::$can_update = false;
 $check('absente sans ce droit', (new $E())->getSpecificMassiveActions(), []);
 
 ob_start();
 $shown = $E::showMassiveActionsSubForm(new MassiveAction('pg_cancel', []));
 $form  = ob_get_clean();
-$check('fenêtre : motif obligatoire et rappel que les Achats ne sont pas prévenus',
-    [$shown, (bool) preg_match("/<textarea[^>]*name='pg_cancel_reason'[^>]*required/", $form), str_contains($form, 'Les Achats ne sont pas prévenus')],
-    [true, true, true]);
+$check('fenêtre : motif obligatoire, rappel que les Achats ne sont pas prévenus, case « reproposable »',
+    [$shown, (bool) preg_match("/<textarea[^>]*name='pg_cancel_reason'[^>]*required/", $form), str_contains($form, 'Les Achats ne sont pas prévenus'), str_contains($form, "name='pg_reproposable'")],
+    [true, true, true, true]);
 
 $reset();
 $ma = $run([1, 2], '   ');
@@ -176,14 +70,12 @@ $check('en attente et expédiée : annulées ; posée : refusée ; autre client 
     $ma->done, [1 => 'ok', 3 => 'ok', 4 => 'ko', 6 => 'noright', 999 => 'noright']);
 $check('statuts après coup', [$statut(1), $statut(3), $statut(4), $statut(6)], ['cancelled', 'cancelled', 'installed', 'pending']);
 $check('la posée est expliquée', $ma->messages, ['Expédition #4 déjà posée : non modifiée.']);
-global $DB;
-$notes = (string) $DB->request(['FROM' => 'glpi_plugin_printgestion_expeditions', 'WHERE' => ['id' => 1], 'LIMIT' => 1])->current()['notes'];
+$notes = (string) $DB->row($EXP, 1)['notes'];
 $check('motif ajouté aux notes existantes, avec l\'auteur', (bool) preg_match('/^Note existante\nAnnulée le .+ par Technicien : Client a déjà reçu la cartouche$/', $notes), true);
-$check('demandes d\'envoi rattachées mises à jour', PluginPrintgestionDemande::$synced, [1, 3]);
-$check('alertes de l\'imprimante recalculées une fois', PluginPrintgestionAlertview::$rebuilt, [10]);
+$check('alertes de l\'imprimante recalculées une fois', PluginPrintgestionAlertview::$rebuilt, [100]);
 
 $reset();
-$ma = $run([1], 'Doublon');
+$run([1], 'Doublon');
 $ma = $run([1], 'Doublon');
 $check('déjà annulée : non modifiée, expliqué', [$ma->done, $ma->messages], [[1 => 'ko'], ['Expédition #1 déjà annulée : non modifiée.']]);
 
@@ -204,8 +96,9 @@ $check('B entièrement annulée : plus à renvoyer', $listed(), [[100, 2]]);
 $check('B entièrement annulée', $P::isFullyCancelled('B'), true);
 $sent = $P::send(101);
 $check('B : le renvoi aux Achats est refusé, rien n\'est envoyé', [$sent['ok'], $sent['already']], [false, true]);
-$check('B : sa transmission reste telle quelle', (string) $DB->request(['FROM' => 'glpi_plugin_printgestion_purchaseorders', 'WHERE' => ['id' => 101], 'LIMIT' => 1])->current()['status'], 'pending');
+$check('B : sa transmission reste telle quelle', (string) $DB->row('glpi_plugin_printgestion_purchaseorders', 101)['status'], 'pending');
 $check('commande sans expédition : pas « entièrement annulée »', $P::isFullyCancelled('Z'), false);
+$check('aucune erreur technique journalisée', PluginPrintgestionLogger::$errors, []);
 
-echo $failures === 0 ? "Tous les tests passent.\n" : "$failures échec(s).\n";
-exit($failures === 0 ? 0 : 1);
+echo $FAILURES === 0 ? "Tous les tests passent.\n" : "$FAILURES échec(s).\n";
+exit($FAILURES === 0 ? 0 : 1);

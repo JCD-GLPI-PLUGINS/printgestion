@@ -34,6 +34,8 @@ function plugin_printgestion_install() {
     // Seuil « Critique sous X jours restants » : global et par imprimante.
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_configs', 'threshold_days_critical', 'int NOT NULL DEFAULT 7');
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_printer_thresholds', 'threshold_days_critical', 'int NULL DEFAULT NULL');
+    // beta2 : ligne de demande annulée « reproposable tout de suite » (pas de blocage de 30 jours de la proposition).
+    PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_demandelines', 'is_reproposable', 'tinyint NOT NULL DEFAULT 0');
     // Colonnes par défaut des tableaux du plugin (préférences d'affichage natives, vue globale).
     PluginPrintgestionSchema::installDisplayPreferences();
 
