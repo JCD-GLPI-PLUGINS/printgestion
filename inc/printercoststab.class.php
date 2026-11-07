@@ -85,30 +85,13 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
     static function showCostTab(Printer $printer) {
         $printers_id = (int)$printer->getID();
 
-        // Période (via GET, avec validation stricte)
-        $period = $_GET['period'] ?? 'current';
-        if (!in_array($period, ['current', 'previous', 'custom'], true)) {
-            $period = 'current';
-        }
-        $today  = new DateTime();
-
-        switch ($period) {
-            case 'previous':
-                $start = (clone $today)->modify('first day of previous month')->format('Y-m-d');
-                $end   = (clone $today)->modify('last day of previous month')->format('Y-m-d');
-                break;
-            case 'custom':
-                $start = (isset($_GET['start']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['start']))
-                    ? $_GET['start'] : date('Y-m-01');
-                $end   = (isset($_GET['end']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['end']))
-                    ? $_GET['end'] : date('Y-m-d');
-                break;
-            case 'current':
-            default:
-                $start = (clone $today)->modify('first day of this month')->format('Y-m-d');
-                $end   = $today->format('Y-m-d');
-                break;
-        }
+        // Période (via GET, validée) : mois, trimestres ou période libre (PluginPrintgestionPeriod, commun avec la
+        // Facturation).
+        [$period, $start, $end] = PluginPrintgestionPeriod::resolve(
+            (string) ($_GET['period'] ?? 'current'),
+            isset($_GET['start']) ? (string) $_GET['start'] : null,
+            isset($_GET['end']) ? (string) $_GET['end'] : null
+        );
 
         // Contrat lié + tarifs
         $contracts_id = PluginPrintgestionContractrate::getContractIdForPrinter($printers_id);
@@ -141,11 +124,7 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
         echo "<form class='row g-2 mb-3' id='{$uid}-form' onsubmit='return false;'>";
 
         echo "<div class='col-md-3'><label class='form-label'>" . __('Période', 'printgestion') . "</label>";
-        Dropdown::showFromArray('period', [
-            'current'  => __('Mois en cours', 'printgestion'),
-            'previous' => __('Mois précédent', 'printgestion'),
-            'custom'   => __('Période libre', 'printgestion'),
-        ], ['value' => $period]);
+        Dropdown::showFromArray('period', PluginPrintgestionPeriod::getChoices(null, $period), ['value' => $period]);
         echo "</div>";
 
         $dates_display = ($period === 'custom') ? 'block' : 'none';
@@ -210,6 +189,8 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             'initPeriod'     => $period,
             'initStart'      => $start,
             'initEnd'        => $end,
+            // Dates de chaque période prédéfinie, calculées par le serveur (mois, trimestres).
+            'bounds'         => PluginPrintgestionPeriod::getBounds(null, $period),
         ], 'PC_COST_INIT');
         echo <<<'HTML'
 <script>
@@ -236,24 +217,10 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
     colEnd.style.display   = show ? 'block' : 'none';
   }
 
+  // Dates d'une période prédéfinie (mois, trimestres) : celles du serveur ; période libre : les dates saisies.
   function computeBounds(period) {
-    const now = new Date();
-    if (period === 'previous') {
-      const firstPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      const lastPrev  = new Date(now.getFullYear(), now.getMonth(), 0);
-      return { start: fmt(firstPrev), end: fmt(lastPrev) };
-    }
-    if (period === 'current') {
-      const first = new Date(now.getFullYear(), now.getMonth(), 1);
-      return { start: fmt(first), end: fmt(now) };
-    }
-    return { start: startEl.value, end: endEl.value };
-  }
-  function fmt(d) {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return y + '-' + m + '-' + dd;
+    const b = cfg.bounds && cfg.bounds[period];
+    return b ? { start: b.start, end: b.end } : { start: startEl.value, end: endEl.value };
   }
 
   function fmtInt(n)  { return Number(n || 0).toLocaleString('fr-FR'); }
@@ -313,7 +280,10 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
     if (saved) {
       const s = JSON.parse(saved);
       if (s && s.period) {
+        // Période mémorisée qui n'est plus proposée (trimestre trop ancien) : mois en cours.
+        if (s.period !== 'custom' && !(cfg.bounds && cfg.bounds[s.period])) { s.period = 'current'; }
         periodEl.value = s.period;
+        if (typeof jQuery !== 'undefined') { jQuery(periodEl).trigger('change.select2'); }
         if (s.period === 'custom') {
           if (s.start) startEl.value = s.start;
           if (s.end)   endEl.value   = s.end;

@@ -77,6 +77,21 @@ Avant, le calcul des alertes demandait 821 Mo : avec la limite PHP courante de 5
   parc, requêtes comptées par MariaDB, durée, mémoire, puis toutes les pages parcourues avec ce parc ; plafond de
   requêtes par tâche. Test d'équivalence de la résolution en lot (`.github/ci/test_resolution.php`).
 
+### Coût à la page : trimestres et export Excel par client (ajout du 07/11, beta2 republiée)
+
+- **Trimestres** dans la liste « Période » de l'écran Facturation et de l'onglet « Coût à la page » de la fiche
+  imprimante : « T1 2026 (janvier – mars) »… « T4 2026 (en cours) », les quatre derniers trimestres (en janvier, ceux
+  de l'année d'avant restent proposés ; le trimestre en cours s'arrête à aujourd'hui). Les dates de chaque période
+  viennent d'un seul endroit, côté serveur, pour les deux écrans ; un « mois en cours » mémorisé se recalcule bien le
+  mois suivant (il gardait ses anciennes dates).
+- **Export Excel par imprimante** : un seul tableau regroupé par client — nom du client et période de l'export
+  (« Période du 01/07/2026 au 30/09/2026 (T3 2026) ») sur une ligne, ses imprimantes, son total ; une ligne vide entre
+  deux clients ; « TOTAL DES CLIENTS » tout en bas à partir de deux clients. Totaux en formules (ils suivent une
+  correction faite à la main). Remplace l'onglet par client.
+- **Export Excel par client** : colonne « Période » à côté du client.
+- Correctif : un **0** n'était pas écrit dans l'export (pages ou tarif couleur d'une imprimante noir et blanc : cellule
+  vide).
+
 ### Relevé manuel dans les onglets Cartouches et Compteurs de pages (ajout du 07/11, beta2 republiée)
 
 - La même barre dans les deux onglets, sans texte : « Saisir un relevé manuel » et, s'il y a des relevés,
