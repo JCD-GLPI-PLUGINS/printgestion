@@ -187,6 +187,8 @@ class PluginPrintgestionContextmenu {
                         $items[] = ['key' => 'link-bl', 'icon' => 'ti ti-file-text', 'label' => __('Associer des BL (plugin Gestion)…', 'printgestion'),
                                     'kind' => 'plugin', 'event' => 'link-bl', 'require' => ''];
                     }
+                    $items[] = ['key' => 'cancel-expedition', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'expédition…', 'printgestion'),
+                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel', 'require' => 'can_cancel'];
                 }
                 if (Printer::canView()) {
                     $items[] = ['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('Ouvrir la fiche imprimante', 'printgestion'),
@@ -760,6 +762,7 @@ JS;
                 'expedition_url' => PluginPrintgestionExpedition::getFormURLWithID($id),
                 'printer_url'    => Printer::getFormURLWithID($printers_id),
                 'exp_statut'     => (string) $row['statut'],
+                'can_cancel'     => !in_array((string) $row['statut'], [PluginPrintgestionExpedition::STATUS_INSTALLED, PluginPrintgestionExpedition::STATUS_CANCELLED], true),
                 'exp_carrier'    => (string) ($row['carrier'] ?? ''),
                 'exp_tracking'   => (string) ($row['tracking'] ?? ''),
                 'demande_url'    => $demande > 0 ? PluginPrintgestionDemande::getFormURLWithID($demande) : '',

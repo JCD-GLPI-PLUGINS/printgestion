@@ -81,6 +81,12 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
     public static function send(int $id): array {
         global $DB;
 
+        // Commande dont toutes les expéditions ont été annulées : plus rien à commander, jamais envoyée.
+        $group_id = (string) ($DB->request(['SELECT' => ['group_id'], 'FROM' => self::getTable(), 'WHERE' => ['id' => $id], 'LIMIT' => 1])->current()['group_id'] ?? '');
+        if ($group_id !== '' && self::isFullyCancelled($group_id)) {
+            return ['ok' => false, 'already' => true, 'error' => __('Toutes les expéditions de cette commande sont annulées : rien n\'a été envoyé aux Achats.', 'printgestion')];
+        }
+
         $now     = self::now();
         $timeout = date('Y-m-d H:i:s', time() - self::SENDING_TIMEOUT_MINUTES * MINUTE_TIMESTAMP);
         $DB->update(self::getTable(), [
@@ -173,9 +179,23 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
         return $ids;
     }
 
+    /** Commande dont toutes les expéditions sont annulées : plus rien à transmettre aux Achats. */
+    public static function isFullyCancelled(string $group_id): bool {
+        global $DB;
+
+        $statuts = array_column(iterator_to_array($DB->request([
+            'SELECT' => ['statut'],
+            'FROM'   => PluginPrintgestionExpedition::getTable(),
+            'WHERE'  => ['group_id' => $group_id],
+        ]), false), 'statut');
+        return !empty($statuts) && empty(array_diff($statuts, [PluginPrintgestionExpedition::STATUS_CANCELLED]));
+    }
+
     /**
      * Commandes non transmises visibles de l'utilisateur : toutes leurs expéditions dans son périmètre (entité
-     * de chaque expédition, figée à sa création).
+     * de chaque expédition, figée à sa création). Une commande dont toutes les expéditions sont annulées n'est plus
+     * à transmettre ; une commande annulée en partie l'est encore, avec le nombre de lignes annulées (nb_cancelled),
+     * car le renvoi reprend le fichier d'origine.
      */
     public static function getNotSentForSession(): array {
         global $DB;
@@ -187,12 +207,14 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
             'ORDER' => ['date_creation ASC'],
         ]) as $order) {
             $expeditions = iterator_to_array($DB->request([
-                'SELECT' => ['entities_id', 'is_recursive'],
+                'SELECT' => ['entities_id', 'is_recursive', 'statut'],
                 'FROM'   => PluginPrintgestionExpedition::getTable(),
                 'WHERE'  => ['group_id' => (string) $order['group_id']],
             ]), false);
-            if (!empty($expeditions) && count(array_filter($expeditions, [PluginPrintgestionSecurity::class, 'canAccessRow'])) === count($expeditions)) {
-                $out[] = $order;
+            $cancelled = count(array_filter($expeditions, static fn(array $e): bool => (string) $e['statut'] === PluginPrintgestionExpedition::STATUS_CANCELLED));
+            if (!empty($expeditions) && $cancelled < count($expeditions)
+                && count(array_filter($expeditions, [PluginPrintgestionSecurity::class, 'canAccessRow'])) === count($expeditions)) {
+                $out[] = $order + ['nb_cancelled' => $cancelled];
             }
         }
         return $out;
@@ -302,7 +324,11 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
                 'date'   => Html::convDateTime((string) $order['date_creation']),
                 'source' => $sources[(string) $order['source']] ?? (string) $order['source'],
                 'user'   => getUserName((int) $order['users_id']),
-                'lines'  => (int) $order['nb_lines'],
+                'lines'  => (int) $order['nb_cancelled'] > 0
+                    ? (int) $order['nb_lines'] . " <span class='badge bg-warning-lt' title='"
+                        . $esc(__('Le renvoi reprend le fichier d\'origine, lignes annulées comprises : signalez-les aux Achats.', 'printgestion')) . "'>"
+                        . $esc(sprintf(_n('dont %d annulée', 'dont %d annulées', (int) $order['nb_cancelled'], 'printgestion'), (int) $order['nb_cancelled'])) . "</span>"
+                    : (string) (int) $order['nb_lines'],
                 'error'  => "<span class='small'>" . $esc((string) ($order['last_error'] ?? '') !== '' ? $order['last_error'] : __('envoi non terminé', 'printgestion'))
                     . ' ' . $esc(sprintf(__('(%d tentative(s))', 'printgestion'), (int) $order['attempts'])) . "</span>",
                 'file'   => $file,
@@ -318,7 +344,7 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
             'error'  => __('Dernière erreur', 'printgestion'),
             'file'   => __('Fichier', 'printgestion'),
             'action' => '',
-        ], $entries, ['lines' => 'integer', 'error' => 'raw_html', 'file' => 'raw_html', 'action' => 'raw_html']) . "</div>";
+        ], $entries, ['lines' => 'raw_html', 'error' => 'raw_html', 'file' => 'raw_html', 'action' => 'raw_html']) . "</div>";
         echo "</div></div>";
     }
 
@@ -334,10 +360,14 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
         $stats  = ['stale' => 0, 'notified' => 0, 'errors' => 0];
         $cutoff = date('Y-m-d H:i:s', time() - self::STALE_HOURS * HOUR_TIMESTAMP);
         foreach ($DB->request([
-            'SELECT' => ['id'],
+            'SELECT' => ['id', 'group_id'],
             'FROM'   => self::getTable(),
             'WHERE'  => ['NOT' => ['status' => self::STATUS_SENT], 'date_creation' => ['<', $cutoff], 'date_notified' => null],
         ]) as $row) {
+            // Toutes ses expéditions annulées : plus rien à transmettre, personne à prévenir.
+            if (self::isFullyCancelled((string) $row['group_id'])) {
+                continue;
+            }
             $stats['stale']++;
             $order = new self();
             if (!$order->getFromDB((int) $row['id'])) {
