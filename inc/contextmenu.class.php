@@ -129,7 +129,7 @@ class PluginPrintgestionContextmenu {
                                 'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel_shipment', 'require' => 'has_expedition'];
                 }
                 if (PluginPrintgestionConfig::isFeatureEnabled('toner') && Session::haveRight('plugin_printgestion_dashboard', READ) && Printer::canView()) {
-                    $items[] = ['key' => 'open-thresholds', 'icon' => 'ti ti-sliders', 'label' => __('Ouvrir les seuils d\'alerte de l\'imprimante', 'printgestion'),
+                    $items[] = ['key' => 'open-thresholds', 'icon' => 'ti ti-adjustments-horizontal', 'label' => __('Ouvrir les seuils d\'alerte de l\'imprimante', 'printgestion'),
                                 'kind' => 'link', 'field' => 'thresholds_url', 'require' => ''];
                 }
                 if (Printer::canView()) {

@@ -106,6 +106,18 @@ jobs:
             --db-user=root --db-password=glpi --default-language=fr_FR --no-telemetry --no-interaction
           echo "PLUGIN=$(grep -oP 'function plugin_version_\K\w+' plugin/setup.php)" >> "$GITHUB_ENV"
 
+      # Icônes : chaque « ti ti-xxx » du plugin doit exister dans la police d'icônes livrée avec GLPI, sinon le bouton
+      # ou l'entrée de menu s'affiche sans icône (ti-sliders, nom Font Awesome, le 07/11/2026).
+      - name: Icônes Tabler du plugin
+        run: |
+          css=glpi/public/lib/tabler.css
+          [ -f "$css" ] || { echo "tabler.css introuvable dans cette version de GLPI : contrôle sauté."; exit 0; }
+          bad=0
+          for i in $(grep -rhoE "ti ti-[a-z0-9-]+" --include=*.php --include=*.js --include=*.twig plugin/inc plugin/front plugin/ajax plugin/public plugin/hook.php plugin/setup.php 2>/dev/null | sed 's/ti ti-//' | sort -u); do
+            grep -qE "\.ti-$i(:|::)before" "$css" || { echo "Icône absente de GLPI : ti-$i"; bad=1; }
+          done
+          exit $bad
+
       # Plugins dont celui-ci a besoin (ex. creditalert -> credit) : une ligne « clé URL-de-l'archive »
       # dans .github/ci/plugins-requis.txt.
       - name: Plugins requis
