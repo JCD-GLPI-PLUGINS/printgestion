@@ -32,5 +32,5 @@ if (PluginPrintgestionAlert::resolveAlert($alert_id)) {
     Session::addMessageAfterRedirect(__('Erreur lors de la résolution', 'printgestion'), true, ERROR);
 }
 
-// Retour sur l'écran Expéditions, où sont listées les alertes prioritaires.
-Html::redirect(PLUGIN_PRINTGESTION_WEBDIR . '/front/dashboard_expeditions.php');
+// Retour sur l'onglet « Alertes », où sont listées les alertes prioritaires.
+Html::redirect(PLUGIN_PRINTGESTION_WEBDIR . '/front/alerts.php');

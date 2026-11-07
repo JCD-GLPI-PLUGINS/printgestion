@@ -29,6 +29,7 @@ class PluginPrintgestionContextmenu {
             'PluginPrintgestionAlertview'    => 'toner',
             'PluginPrintgestionDemande'      => 'toner',
             'PluginPrintgestionExpedition'   => 'toner',
+            'PluginPrintgestionPriorityalert' => 'toner',
             'PluginPrintgestionBillingview'  => 'cout',
             'PluginPrintgestionRaccordement' => 'deploiement',
             'Agent'                          => 'deploiement',
@@ -53,6 +54,7 @@ class PluginPrintgestionContextmenu {
             case 'PluginPrintgestionDemande':
                 return PluginPrintgestionDemande::canView();
             case 'PluginPrintgestionExpedition':
+            case 'PluginPrintgestionPriorityalert':
                 return Session::haveRight('plugin_printgestion_expedition', READ);
             case 'PluginPrintgestionBillingview':
                 return Session::haveRight('plugin_printgestion_billing', READ);
@@ -108,6 +110,7 @@ class PluginPrintgestionContextmenu {
             'printer'  => [__('Imprimante', 'printgestion'), 'ti ti-printer'],
             'status'   => [__('Changer le statut', 'printgestion'), 'ti ti-arrows-exchange'],
             'open'     => [__('Ouvrir', 'printgestion'), 'ti ti-external-link'],
+            'mute'     => [__('Ne plus alerter', 'printgestion'), 'ti ti-bell-off'],
         ];
     }
 
@@ -133,6 +136,10 @@ class PluginPrintgestionContextmenu {
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_order', 'require' => 'can_order']);
                     $add(['key' => 'to-demande', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Mettre en demande d\'envoi…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_to_demande', 'require' => 'can_to_demande']);
+                }
+                if (PluginPrintgestionDemande::canView()) {
+                    $add(['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande d\'envoi en cours', 'printgestion'),
+                          'kind' => 'link', 'field' => 'demande_url', 'require' => 'has_demande']);
                 }
                 if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
                     $add(['key' => 'snooze', 'icon' => 'ti ti-bell-off', 'label' => __('Ne plus alerter pendant…', 'printgestion'),
@@ -188,6 +195,8 @@ class PluginPrintgestionContextmenu {
                 if (PluginPrintgestionDemande::canUpdate()) {
                     $add(['key' => 'validate', 'icon' => 'ti ti-check', 'label' => __('Valider', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_validate', 'require' => 'can_validate']);
+                    $add(['key' => 'export', 'icon' => 'ti ti-file-export', 'label' => __('Exporter vers les Achats…', 'printgestion'),
+                          'kind' => 'link', 'field' => 'export_url', 'require' => 'can_export']);
                     $add(['key' => 'unvalidate', 'icon' => 'ti ti-arrow-back-up', 'label' => __('Repasser à valider…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_unvalidate', 'require' => 'can_unvalidate'], 'status');
                     $add(['key' => 'reopen', 'icon' => 'ti ti-restore', 'label' => __('Rouvrir la demande…', 'printgestion'),
@@ -200,6 +209,8 @@ class PluginPrintgestionContextmenu {
             case 'PluginPrintgestionExpedition':
                 $add(['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('Ouvrir l\'expédition', 'printgestion'),
                       'kind' => 'link', 'field' => 'expedition_url', 'require' => '']);
+                $add(['key' => 'track', 'icon' => 'ti ti-map-pin', 'label' => __('Suivre le colis (site du transporteur)', 'printgestion'),
+                      'kind' => 'link', 'field' => 'tracking_url', 'require' => 'has_tracking_url', 'blank' => true]);
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
                     $add(['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier expédition…', 'printgestion'),
                           'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => '']);
@@ -207,6 +218,10 @@ class PluginPrintgestionContextmenu {
                         $add(['key' => 'link-bl', 'icon' => 'ti ti-file-text', 'label' => __('Associer des BL (plugin Gestion)…', 'printgestion'),
                               'kind' => 'plugin', 'event' => 'link-bl', 'require' => '']);
                     }
+                    $add(['key' => 'delivered', 'icon' => 'ti ti-package', 'label' => __('Marquer livrée', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_delivered', 'require' => 'can_deliver'], 'status');
+                    $add(['key' => 'installed', 'icon' => 'ti ti-circle-check', 'label' => __('Marquer posée', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_installed', 'require' => 'can_install'], 'status');
                     $add(['key' => 'reship', 'icon' => 'ti ti-truck-return', 'label' => __('Colis revenu : réexpédier…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_reship', 'require' => 'can_reship'], 'status');
                     if (PluginPrintgestionDemande::canUpdate()) {
@@ -232,10 +247,45 @@ class PluginPrintgestionContextmenu {
                 }
                 break;
 
+            case 'PluginPrintgestionPriorityalert':
+                if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
+                    foreach ([3, 7, 15, 30] as $days) {
+                        $add(['key' => 'mute-' . $days, 'icon' => 'ti ti-clock-pause', 'label' => sprintf(__('Pendant %d jours', 'printgestion'), $days),
+                              'kind' => 'plugin', 'event' => 'pa-mute-' . $days, 'require' => ''], 'mute');
+                    }
+                    $add(['key' => 'mute-custom', 'icon' => 'ti ti-calendar', 'label' => __('Autre durée…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-mute-custom', 'require' => ''], 'mute');
+                    $add(['key' => 'mute-forever', 'icon' => 'ti ti-bell-off', 'label' => __('Définitivement', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-mute-forever', 'require' => ''], 'mute');
+                    $add(['key' => 'reassign', 'icon' => 'ti ti-arrows-exchange', 'label' => __('Réattribuer à l\'imprimante détectée…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-reassign', 'require' => 'is_wrong_printer']);
+                    $add(['key' => 'ignore', 'icon' => 'ti ti-x', 'label' => __('Ignorer cette alerte', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-ignore', 'require' => 'is_wrong_printer']);
+                    $add(['key' => 'delivered', 'icon' => 'ti ti-package', 'label' => __('Marquer livrée', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-delivered', 'require' => 'can_deliver']);
+                    $add(['key' => 'installed', 'icon' => 'ti ti-circle-check', 'label' => __('Marquer posée…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-installed', 'require' => 'can_install']);
+                    $add(['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier l\'expédition…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => '']);
+                }
+                $add(['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('L\'expédition', 'printgestion'),
+                      'kind' => 'link', 'field' => 'expedition_url', 'require' => ''], 'open');
+                $add(['key' => 'expedition-list', 'icon' => 'ti ti-list-search', 'label' => __('Dans le tableau Expéditions (toutes les actions)', 'printgestion'),
+                      'kind' => 'link', 'field' => 'expedition_list_url', 'require' => ''], 'open');
+                if (Printer::canView()) {
+                    $add(['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('La fiche imprimante', 'printgestion'),
+                          'kind' => 'link', 'field' => 'printer_url', 'require' => ''], 'open');
+                }
+                $add(['key' => 'track', 'icon' => 'ti ti-map-pin', 'label' => __('Le suivi du colis (site du transporteur)', 'printgestion'),
+                      'kind' => 'link', 'field' => 'tracking_url', 'require' => 'has_tracking_url', 'blank' => true], 'open');
+                break;
+
             case 'PluginPrintgestionBillingview':
                 if (Printer::canView()) {
                     $items[] = ['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('Ouvrir la fiche imprimante', 'printgestion'),
                                 'kind' => 'link', 'field' => 'printer_url', 'require' => 'has_printer'];
+                    $items[] = ['key' => 'open-costs', 'icon' => 'ti ti-coin-euro', 'label' => __('Coût page de l\'imprimante', 'printgestion'),
+                                'kind' => 'link', 'field' => 'costs_url', 'require' => 'has_printer'];
                 }
                 break;
 
@@ -346,6 +396,7 @@ class PluginPrintgestionContextmenu {
                 'field'   => $item['field'] ?? '',
                 'event'   => $item['event'] ?? '',
                 'require' => $item['require'],
+                'blank'   => !empty($item['blank']),
             ], $items),
         ];
         echo PluginPrintgestionUi::jsonData('pg-ctx-config', $config, 'PG_CTX_CONFIG') . "\n";
@@ -383,7 +434,8 @@ class PluginPrintgestionContextmenu {
   // Lignes affichées : marquées, puis leur contexte lu en une requête (seules les inconnues sont demandées).
   function load() {
     var ids = [];
-    var rows = document.querySelectorAll('[data-glpi-search-container] tbody tr, .pg-datatable tbody tr');
+    // Lignes des tableaux, et cartes portant data-itemtype / data-id (onglet « Alertes »).
+    var rows = document.querySelectorAll('[data-glpi-search-container] tbody tr, .pg-datatable tbody tr, .pg-ctx-card');
     for (var i = 0; i < rows.length; i++) {
       var id = rowId(rows[i]);
       if (id > 0) {
@@ -433,7 +485,7 @@ class PluginPrintgestionContextmenu {
   function hide() { closeSubs(null); menu.style.display = 'none'; }
 
   function onContext(e) {
-    var tr = e.target.closest('tr.pg-ctx-row');
+    var tr = e.target.closest('.pg-ctx-row');
     if (!tr) { return; }
     var id = parseInt(tr.getAttribute('data-pg-ctx-id'), 10);
     if (!id) { return; }
@@ -482,6 +534,13 @@ class PluginPrintgestionContextmenu {
     shared.bound = true;
     document.addEventListener('contextmenu', function (e) { shared.onContext(e); });
     document.addEventListener('click', function (e) { if (!e.target.closest('#pc-ctx-menu')) { shared.hide(); } });
+    // Bouton « ⋯ » d'une carte ou d'une ligne : le même menu, ouvert sous le bouton (écran tactile, souris sans clic droit).
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pg-ctx-open]');
+      if (!b) { return; }
+      var r = b.getBoundingClientRect();
+      shared.onContext({ target: b, clientX: r.left, clientY: r.bottom, preventDefault: function () {} });
+    });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { shared.hide(); } });
   }
 
@@ -547,7 +606,8 @@ class PluginPrintgestionContextmenu {
     var c = Object.prototype.hasOwnProperty.call(ctx, current.id) ? ctx[current.id] : {};
     if (item.kind === 'link') {
       var url = c[item.field];
-      if (url) { window.location.href = url; }
+      // Site extérieur (suivi du transporteur) : nouvel onglet, sans accès à cette page.
+      if (url) { if (item.blank) { window.open(url, '_blank', 'noopener'); } else { window.location.href = url; } }
     } else if (item.kind === 'native') {
       nativeAction(current.tr, item.action);
     } else if (item.kind === 'plugin') {
@@ -588,6 +648,8 @@ JS;
                 return self::demandeContext($ids);
             case 'PluginPrintgestionExpedition':
                 return self::expeditionContext($ids);
+            case 'PluginPrintgestionPriorityalert':
+                return self::priorityContext($ids);
             case 'PluginPrintgestionBillingview':
                 return self::billingContext($ids);
             case 'PluginPrintgestionRaccordement':
@@ -746,6 +808,20 @@ JS;
         $open          = self::getOpenExpeditions(array_values(array_unique(array_map(static fn(array $r): int => (int) $r['printers_id'], $rows))));
         $gesconso      = self::getGesconsoUrls(array_column($open, 'group_id'));
         $can_cartridge = CartridgeItem::canView();
+        // Lignes de demande d'envoi ouvertes (proposées ou validées) des imprimantes affichées : "imprimante|toner" => demande.
+        $open_lines = [];
+        if (!empty($rows)) {
+            foreach ($DB->request([
+                'SELECT' => ['printers_id', 'toner_property', 'plugin_printgestion_demandes_id'],
+                'FROM'   => PluginPrintgestionDemandeline::getTable(),
+                'WHERE'  => [
+                    'printers_id' => array_values(array_unique(array_map(static fn(array $r): int => (int) $r['printers_id'], $rows))),
+                    'statut'      => PluginPrintgestionDemande::OPEN_STATUSES,
+                ],
+            ]) as $line) {
+                $open_lines[(int) $line['printers_id'] . '|' . (string) $line['toner_property']] = (int) $line['plugin_printgestion_demandes_id'];
+            }
+        }
         $out           = [];
         foreach ($rows as $row) {
             $printers_id = (int) $row['printers_id'];
@@ -775,9 +851,13 @@ JS;
                 'exp_statut'     => $exp !== null ? (string) $exp['statut'] : '',
                 'exp_carrier'    => $exp !== null ? (string) ($exp['transport_carrier'] ?? '') : '',
                 'exp_tracking'   => $exp !== null ? (string) ($exp['transport_number'] ?? '') : '',
-                'can_order'      => (string) $row['status'] !== PluginPrintgestionAlert::STATUS_OK,
+                // Commander : toner en alerte, sans envoi ni demande d'envoi en cours (le serveur le refuserait).
+                'can_order'      => (string) $row['status'] !== PluginPrintgestionAlert::STATUS_OK && $exp === null && !isset($open_lines[$printers_id . '|' . $property]),
                 // Mise en demande : aussi pour un toner pas encore critique ; jamais avec un envoi en cours.
-                'can_to_demande' => $exp === null,
+                'can_to_demande' => $exp === null && !isset($open_lines[$printers_id . '|' . $property]),
+                // Demande d'envoi où ce toner est déjà (ligne proposée ou validée).
+                'demande_url'    => isset($open_lines[$printers_id . '|' . $property]) ? PluginPrintgestionDemande::getFormURLWithID($open_lines[$printers_id . '|' . $property]) : '',
+                'has_demande'    => isset($open_lines[$printers_id . '|' . $property]),
                 'can_snooze'     => empty($row['is_snoozed']),
                 'can_unsnooze'   => !empty($row['is_snoozed']),
                 'has_expedition' => $exp !== null,
@@ -809,6 +889,9 @@ JS;
                 'can_cancel'     => in_array($statut, PluginPrintgestionDemande::OPEN_STATUSES, true),
                 'can_unvalidate' => $statut === PluginPrintgestionDemande::STATUS_VALIDATED,
                 'can_reopen'     => $statut === PluginPrintgestionDemande::STATUS_CANCELLED,
+                // Export d'une demande validée : la page d'export native du plugin (contrôles, puis envoi aux Achats).
+                'can_export'     => $statut === PluginPrintgestionDemande::STATUS_VALIDATED,
+                'export_url'     => PLUGIN_PRINTGESTION_WEBDIR . '/front/demande.export.php?' . http_build_query(['demandes' => [(int) $row['id']]]),
             ];
         }
         return $out;
@@ -875,6 +958,52 @@ JS;
                 'has_demande'    => $demande > 0,
                 'gesconso_url'   => $file_url,
                 'has_gesconso'   => $file_url !== '',
+                'can_deliver'    => in_array((string) $row['statut'], PluginPrintgestionDelivery::FROM_STATUSES, true),
+                'can_install'    => in_array((string) $row['statut'], PluginPrintgestionExpedition::ACTIVE_STATUSES, true),
+                'tracking_url'   => PluginPrintgestionExpedition::getCarrierTrackingUrl((string) ($row['carrier'] ?? ''), (string) ($row['tracking'] ?? '')),
+                // Le tableau Expéditions filtré sur cet envoi : toutes ses actions (clic droit, « Actions »).
+                'expedition_list_url' => PluginPrintgestionExpedition::getSearchURL() . '?' . http_build_query([
+                    'criteria' => [['field' => 1, 'searchtype' => 'contains', 'value' => '^' . $id . '$']],
+                ]),
+            ];
+            $out[$id]['has_tracking_url'] = $out[$id]['tracking_url'] !== '';
+        }
+        return $out;
+    }
+
+    /**
+     * Cartes de l'onglet « Alertes » : identifiant = expédition × 10 + type (Priorityalert::cardId()). Le contexte de
+     * l'expédition (expeditionContext(), même périmètre), plus le type et, pour « mauvaise imprimante », l'alerte.
+     */
+    private static function priorityContext(array $ids): array {
+        global $DB;
+
+        $cards = [];
+        foreach ($ids as $id) {
+            [$kind, $expeditions_id] = PluginPrintgestionPriorityalert::decodeCardId((int) $id);
+            if ($kind !== '' && $expeditions_id > 0) {
+                $cards[(int) $id] = [$kind, $expeditions_id];
+            }
+        }
+        $expeditions = self::expeditionContext(array_values(array_unique(array_column($cards, 1))));
+        $wrong       = [];
+        if (!empty($expeditions)) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'expeditions_id'],
+                'FROM'   => 'glpi_plugin_printgestion_alerts',
+                'WHERE'  => ['alert_type' => 'wrong_printer', 'is_resolved' => 0, 'expeditions_id' => array_keys($expeditions)],
+            ]) as $alert) {
+                $wrong[(int) $alert['expeditions_id']] = (int) $alert['id'];
+            }
+        }
+        $out = [];
+        foreach ($cards as $id => [$kind, $expeditions_id]) {
+            if (!isset($expeditions[$expeditions_id])) {
+                continue; // hors périmètre ou imprimante supprimée
+            }
+            $out[$id] = $expeditions[$expeditions_id] + [
+                'kind'             => $kind,
+                'is_wrong_printer' => $kind === 'wrong_printer' && isset($wrong[$expeditions_id]),
             ];
         }
         return $out;
@@ -897,6 +1026,8 @@ JS;
             $out[(int) $row['id']] = [
                 'printers_id' => $printers_id,
                 'printer_url' => $printers_id > 0 ? Printer::getFormURLWithID($printers_id) : '',
+                // Onglet « Coût page » de la fiche imprimante (tarif propre à l'imprimante).
+                'costs_url'   => $printers_id > 0 ? Printer::getFormURLWithID($printers_id) . '&forcetab=' . urlencode('PluginPrintgestionPrinterCostsTab$1') : '',
                 'has_printer' => $printers_id > 0,
             ];
         }

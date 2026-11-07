@@ -91,10 +91,15 @@ class PluginPrintgestionExpedition extends CommonDBTM {
     /** Statuts d'un envoi parti, qu'un colis revenu ramène « En attente ». */
     const RESHIP_STATUSES = [self::STATUS_SHIPPED, self::STATUS_TRANSIT, self::STATUS_DELIVERED];
 
+    /** Confirmations rapides, sans motif (le constat va dans les notes) : livraison et pose vérifiées à la main. */
+    const QUICK_ACTIONS = ['pg_delivered', 'pg_installed'];
+
     function getSpecificMassiveActions($checkitem = null) {
         $actions = parent::getSpecificMassiveActions($checkitem);
         if (Session::haveRight(self::$rightname, UPDATE)) {
             $sep = MassiveAction::CLASS_ACTION_SEPARATOR;
+            $actions[self::class . $sep . 'pg_delivered'] = "<i class='ti ti-package me-1'></i>" . __('Marquer livrée', 'printgestion');
+            $actions[self::class . $sep . 'pg_installed'] = "<i class='ti ti-circle-check me-1'></i>" . __('Marquer posée', 'printgestion');
             $actions[self::class . $sep . 'pg_reship'] = "<i class='ti ti-truck-return me-1'></i>" . __('Colis revenu : réexpédier…', 'printgestion');
             if (PluginPrintgestionDemande::canUpdate()) {
                 $actions[self::class . $sep . 'pg_requeue'] = "<i class='ti ti-clipboard-plus me-1'></i>" . __('Remettre en demande d\'envoi…', 'printgestion');
@@ -107,10 +112,18 @@ class PluginPrintgestionExpedition extends CommonDBTM {
 
     static function showMassiveActionsSubForm(MassiveAction $ma) {
         $action = $ma->getAction();
+        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        if (in_array($action, self::QUICK_ACTIONS, true)) {
+            echo "<div class='text-start'><p class='text-muted small'>" . $esc($action === 'pg_delivered'
+                ? __('Le colis est bien arrivé : chaque expédition cochée, expédiée ou en transit, passe « Livrée (non posée) », datée de maintenant. L\'envoi reste en cours jusqu\'à la pose ; le constat va dans ses notes.', 'printgestion')
+                : __('La cartouche est en place : chaque expédition cochée, en cours, passe « Posée » et l\'envoi est clos (verrou libéré). Le constat va dans ses notes.', 'printgestion'))
+                . "</p></div>";
+            echo Html::submit($action === 'pg_delivered' ? __('Marquer livrée', 'printgestion') : __('Marquer posée', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+            return true;
+        }
         if (!in_array($action, self::STATUS_ACTIONS, true)) {
             return parent::showMassiveActionsSubForm($ma);
         }
-        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         [$text, $warning, $button, $class] = match ($action) {
             'pg_reship' => [
                 __('Le colis est revenu et repart : chaque expédition cochée, partie (expédiée, en transit ou livrée), repasse « En attente ». L\'ancien numéro de suivi et le motif vont dans ses notes ; suivi et dates d\'expédition et de livraison sont remis à zéro, à ressaisir au nouveau départ (« Modifier expédition… »). Aucune nouvelle commande : la cartouche reste verrouillée. Refusé si un BL signé est rattaché (le colis a été reçu).', 'printgestion'),
@@ -152,6 +165,28 @@ class PluginPrintgestionExpedition extends CommonDBTM {
 
     static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
         $action = $ma->getAction();
+        if (in_array($action, self::QUICK_ACTIONS, true)) {
+            $printer_ids = [];
+            foreach ($ids as $id) {
+                $expedition = Session::haveRight(self::$rightname, UPDATE) ? PluginPrintgestionSecurity::getAccessibleExpedition((int) $id) : null;
+                if ($expedition === null) {
+                    $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
+                    continue;
+                }
+                $result = $action === 'pg_delivered' ? self::markDeliveredManually((int) $id) : self::markInstalledManually((int) $id);
+                $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
+                if ($result['error'] !== '') {
+                    $ma->addMessage(htmlspecialchars($result['error'], ENT_QUOTES, 'UTF-8'));
+                }
+                if ($result['ok']) {
+                    $printer_ids[(int) $expedition['printers_id']] = (int) $expedition['printers_id'];
+                }
+            }
+            if (!empty($printer_ids)) {
+                PluginPrintgestionAlertview::rebuild(array_values($printer_ids));
+            }
+            return;
+        }
         if (!in_array($action, self::STATUS_ACTIONS, true)) {
             parent::processMassiveActionsForOneItemtype($ma, $item, $ids);
             return;
@@ -1444,6 +1479,97 @@ class PluginPrintgestionExpedition extends CommonDBTM {
     private static function appendNote(?string $notes, string $line): string {
         $notes = trim((string) $notes);
         return $notes === '' ? $line : $notes . "\n" . $line;
+    }
+
+    /**
+     * Livraison confirmée à la main (« Marquer livrée » : Expéditions, carte d'alerte « Livraison en retard ») : une
+     * expédition partie (expédiée ou en transit) passe « Livrée (non posée) » par Delivery::markDelivered(), source
+     * « confirmation manuelle », datée de maintenant ; le constat va dans ses notes, sa demande d'envoi suit. L'envoi
+     * reste en cours jusqu'à la pose.
+     *
+     * @return array ['ok' => bool, 'error' => string]
+     */
+    public static function markDeliveredManually(int $expedition_id): array {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $expedition_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d introuvable.', 'printgestion'), $expedition_id)];
+        }
+        $statut = (string) $row['statut'];
+        if (!in_array($statut, PluginPrintgestionDelivery::FROM_STATUSES, true)) {
+            return ['ok' => false, 'error' => sprintf(
+                $statut === self::STATUS_PENDING
+                    ? __('Expédition #%1$d « %2$s » : pas encore partie. Passez-la d\'abord « Expédiée » (« Modifier expédition… »), ou « Marquer posée » si la cartouche a été remise en main propre.', 'printgestion')
+                    : __('Expédition #%1$d « %2$s » : seule une expédition expédiée ou en transit se marque livrée.', 'printgestion'),
+                $expedition_id,
+                self::getStatusLabel($statut)
+            )];
+        }
+        $line = sprintf(__('Livraison confirmée à la main le %1$s par %2$s.', 'printgestion'), Html::convDateTime(self::nowDate()), getUserName((int) Session::getLoginUserID()));
+        if (!PluginPrintgestionDelivery::markDelivered($expedition_id, PluginPrintgestionDelivery::SOURCE_MANUAL, null, $line)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d : livraison non enregistrée.', 'printgestion'), $expedition_id)];
+        }
+        $DB->update(self::getTable(), ['notes' => self::appendNote($row['notes'] ?? null, $line)], ['id' => $expedition_id]);
+        PluginPrintgestionDemande::syncForExpedition($expedition_id);
+        PluginPrintgestionAlert::invalidateCache();
+        return ['ok' => true, 'error' => ''];
+    }
+
+    /**
+     * Pose confirmée à la main (« Marquer posée » : Expéditions, cartes d'alerte) : une expédition en cours, partie ou
+     * remise en main propre, passe « Posée » et l'envoi est clos (verrou libéré), comme « Posée » dans « Modifier
+     * expédition… » ; le constat va dans ses notes, une alerte « mauvaise imprimante » est close, sa demande suit.
+     *
+     * @return array ['ok' => bool, 'error' => string]
+     */
+    public static function markInstalledManually(int $expedition_id): array {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $expedition_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d introuvable.', 'printgestion'), $expedition_id)];
+        }
+        $statut = (string) $row['statut'];
+        if (!in_array($statut, self::ACTIVE_STATUSES, true)) {
+            return ['ok' => false, 'error' => sprintf(
+                __('Expédition #%1$d déjà %2$s : non modifiée.', 'printgestion'),
+                $expedition_id,
+                mb_strtolower(self::getStatusLabel($statut))
+            )];
+        }
+        $now  = self::nowDate();
+        $line = sprintf(__('Pose confirmée à la main le %1$s par %2$s.', 'printgestion'), Html::convDateTime($now), getUserName((int) Session::getLoginUserID()));
+        $DB->update(self::getTable(), [
+            'statut'         => self::STATUS_INSTALLED,
+            'date_installed' => $now,
+            'notes'          => self::appendNote($row['notes'] ?? null, $line),
+        ], ['id' => $expedition_id, 'statut' => $statut]);
+        self::resolveWrongPrinterAlerts($expedition_id);
+        PluginPrintgestionDemande::syncForExpedition($expedition_id);
+        PluginPrintgestionAlert::invalidateCache();
+        return ['ok' => true, 'error' => ''];
+    }
+
+    private static function nowDate(): string {
+        return $_SESSION['glpi_currenttime'] ?? date('Y-m-d H:i:s');
+    }
+
+    /**
+     * Page de suivi publique du transporteur pour ce numéro (« Suivre le colis ») ; vide sans numéro ou pour
+     * « Autre ».
+     */
+    public static function getCarrierTrackingUrl(string $carrier, string $number): string {
+        $number = trim($number);
+        if ($number === '') {
+            return '';
+        }
+        return match ($carrier) {
+            'gls'        => 'https://gls-group.com/FR/fr/suivi-colis/?match=' . rawurlencode($number),
+            'ups'        => 'https://www.ups.com/track?loc=fr_FR&tracknum=' . rawurlencode($number),
+            'chronopost' => 'https://www.chronopost.fr/tracking-no-cms/suivi-page?listeNumerosLT=' . rawurlencode($number),
+            default      => '',
+        };
     }
 
     /** Un BL signé (plugin Gestion) est rattaché à l'expédition : le colis a été reçu. */

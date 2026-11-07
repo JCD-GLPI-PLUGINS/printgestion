@@ -38,7 +38,9 @@ class PluginPrintgestionDelivery {
     const SOURCE_GLS    = 'gls';
     const SOURCE_UPS    = 'ups';
     const SOURCE_MBE    = 'mbe';
-    const SOURCES       = [self::SOURCE_BL, self::SOURCE_GLS, self::SOURCE_UPS, self::SOURCE_MBE];
+    /** Confirmation à la main (« Marquer livrée », Expéditions ou carte d'alerte) : un technicien a vérifié. */
+    const SOURCE_MANUAL = 'manual';
+    const SOURCES       = [self::SOURCE_BL, self::SOURCE_GLS, self::SOURCE_UPS, self::SOURCE_MBE, self::SOURCE_MANUAL];
 
     /**
      * Statuts depuis lesquels une livraison peut être constatée : un envoi parti. « pending » est volontairement
@@ -53,8 +55,9 @@ class PluginPrintgestionDelivery {
             self::SOURCE_BL  => __('BL signé (plugin Gestion)', 'printgestion'),
             self::SOURCE_GLS => __('événement de livraison GLS', 'printgestion'),
             self::SOURCE_UPS => __('événement de livraison UPS', 'printgestion'),
-            self::SOURCE_MBE => __('statut MBE', 'printgestion'),
-            default          => $source,
+            self::SOURCE_MBE    => __('statut MBE', 'printgestion'),
+            self::SOURCE_MANUAL => __('confirmation manuelle', 'printgestion'),
+            default             => $source,
         };
     }
 

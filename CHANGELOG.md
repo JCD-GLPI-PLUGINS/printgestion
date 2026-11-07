@@ -2,9 +2,10 @@
 
 ## 1.1.0_beta2 — 2026-11-07
 
-**Version de test.** Une colonne est ajoutée en base (`demandelines.is_reproposable`) : après la copie des fichiers,
-cliquer « Mettre à jour » dans Configuration → Plugins (le plugin est désactivé tant que ce n'est pas fait), puis
-« Activer ».
+**Version de test.** Base : une colonne (`demandelines.is_reproposable`) et une table (`priority_mutes`, alertes
+masquées). Depuis la beta1 : après la copie des fichiers, cliquer « Mettre à jour » dans Configuration → Plugins (le
+plugin est désactivé tant que ce n'est pas fait), puis « Activer ». Base déjà passée en beta2 avant l'ajout de l'onglet
+Alertes (republication du 07/11) : rien à faire, la table se crée d'elle-même au premier usage.
 
 ### Retours en arrière
 
@@ -32,6 +33,37 @@ cliquer « Mettre à jour » dans Configuration → Plugins (le plugin est désa
 - Chaque action a son bouton et son motif obligatoire, gardé dans les notes de l'expédition ou dans l'historique de
   la demande. Les Achats ne sont jamais prévenus d'une annulation : les fenêtres le rappellent.
 
+### Onglet « Alertes » : agir sur une alerte (ajout du 07/11, beta2 republiée)
+
+- **Clic droit sur une alerte** (ou bouton « ⋯ » de la carte) :
+  - **Ne plus alerter ›** pendant 3, 7, 15 ou 30 jours, une autre durée, ou définitivement. L'alerte masquée sort de
+    la pastille rouge ; elle reste listée en bas de l'onglet, sous « Alertes masquées », d'où elle se **réactive**.
+    Une alerte datée revient d'elle-même à l'échéance. Masquer ne change rien à l'expédition.
+  - **Marquer livrée** (colis bien arrivé : « Livrée (non posée) », constat dans les notes) et **Marquer posée**
+    (cartouche en place : l'envoi est clos).
+  - **Modifier l'expédition…**, et **Ouvrir ›** l'expédition, la même expédition dans le tableau Expéditions (toutes
+    ses actions), la fiche imprimante, le suivi du colis chez le transporteur.
+  - « Mauvaise imprimante » : **Réattribuer** et **Ignorer** aussi dans le menu.
+- **Texte des alertes** : le vrai statut et la date au lieu de « partie depuis » — « expédiée le 16/10/2026, il y a
+  22 jour(s) ouvré(s) », « en transit (expédiée le …) », « livrée le … (expédiée le …) ». L'alerte « cartouche
+  toujours pas changée » s'intitule désormais « Cartouche toujours pas posée ».
+- « En transit » ne fait pas disparaître « Livraison en retard » : le colis n'est toujours pas livré, le délai se compte
+  depuis l'expédition. Seuls livrée, posée, annulée, colis revenu ou le masquage la retirent.
+- Correctif : « Ignorer » et « Réattribuer » d'une alerte « Mauvaise imprimante » ramenaient sur l'écran Expéditions ;
+  ils restent sur l'onglet Alertes.
+- Base : table `glpi_plugin_printgestion_priority_mutes`, créée à l'installation, à « Mettre à jour », ou d'elle-même au
+  premier usage sur une base déjà passée en beta2.
+
+### Autres entrées du clic droit (ajout du 07/11, beta2 republiée)
+
+- Expéditions : **Suivre le colis** (page de suivi GLS, UPS ou Chronopost, nouvel onglet), **Marquer livrée** et
+  **Marquer posée** dans « Changer le statut › », sans passer par « Modifier expédition… ».
+- Alertes toner : **Ouvrir la demande d'envoi en cours** quand le toner est déjà dans une demande ; « Commander… » et
+  « Mettre en demande d'envoi… » ne s'affichent plus pour un toner déjà en demande ou en cours d'envoi (le serveur
+  l'aurait refusé).
+- Demandes d'envoi : **Exporter vers les Achats…** sur une demande validée.
+- Facturation : **Coût page de l'imprimante** (onglet du tarif propre à l'imprimante).
+
 ### Clic droit en sous-menus
 
 - Comme le menu de Windows : une entrée « › » ouvre son sous-menu au survol (à gauche près du bord droit de l'écran,
@@ -49,6 +81,8 @@ cliquer « Mettre à jour » dans Configuration → Plugins (le plugin est désa
 - Tests sans base des retours en arrière (`.github/ci/test_retours.php`) sur une base simulée qui applique les clés
   uniques anti-double-envoi du schéma et annule les transactions (`.github/ci/fakeglpi.php`, partagé avec
   `test_cancel.php`, qui charge désormais les vraies classes).
+- Tests sans base de l'onglet Alertes (`.github/ci/test_alertes.php`) : masquage, échéance, réactivation, marquer
+  livrée ou posée, liens de suivi, identifiants des cartes, textes de statut.
 
 ## 1.1.0_beta1 — 2026-11-07
 
