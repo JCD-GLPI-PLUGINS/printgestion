@@ -40,27 +40,12 @@ $has_filter = isset($_GET['pg_period']) || isset($_GET['pg_view'])
 $filtres_defaut = ['contract' => true, 'counter' => true, 'activity' => true];
 
 if ($has_filter) {
-    $period = $_GET['pg_period'] ?? 'current';
-    if (!in_array($period, ['current', 'previous', 'custom'], true)) {
-        $period = 'current';
-    }
-    switch ($period) {
-        case 'previous':
-            $start = (clone $today)->modify('first day of previous month')->format('Y-m-d');
-            $end   = (clone $today)->modify('last day of previous month')->format('Y-m-d');
-            break;
-        case 'custom':
-            $start = (isset($_GET['pg_start']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['pg_start']))
-                ? $_GET['pg_start'] : date('Y-m-01');
-            $end   = (isset($_GET['pg_end']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['pg_end']))
-                ? $_GET['pg_end'] : date('Y-m-d');
-            break;
-        case 'current':
-        default:
-            $start = (clone $today)->modify('first day of this month')->format('Y-m-d');
-            $end   = $today->format('Y-m-d');
-            break;
-    }
+    // Mois, trimestres ou période libre (PluginPrintgestionPeriod, commun avec l'onglet de la fiche imprimante).
+    [$period, $start, $end] = PluginPrintgestionPeriod::resolve(
+        (string) ($_GET['pg_period'] ?? 'current'),
+        isset($_GET['pg_start']) ? (string) $_GET['pg_start'] : null,
+        isset($_GET['pg_end']) ? (string) $_GET['pg_end'] : null
+    );
     $entities_id = (isset($_GET['pg_entities']) && $_GET['pg_entities'] !== '' && (int) $_GET['pg_entities'] >= 0)
         ? (int) $_GET['pg_entities'] : null;
     $view = $_GET['pg_view'] ?? 'printer';
@@ -76,9 +61,8 @@ if ($has_filter) {
     $_SESSION[$sess_key] = compact('period', 'start', 'end', 'entities_id', 'view', 'filters');
 } elseif (!empty($_SESSION[$sess_key])) {
     $f           = $_SESSION[$sess_key];
-    $period      = $f['period'];
-    $start       = $f['start'];
-    $end         = $f['end'];
+    // Période prédéfinie recalculée (le « mois en cours » mémorisé hier reste le mois en cours) ; libre : ses dates.
+    [$period, $start, $end] = PluginPrintgestionPeriod::resolve((string) $f['period'], (string) $f['start'], (string) $f['end']);
     $entities_id = $f['entities_id'];
     $view        = $f['view'];
     $filters     = is_array($f['filters'] ?? null) ? $f['filters'] : $filtres_defaut;
@@ -107,7 +91,8 @@ echo "<div class='container-fluid mt-3'>";
 // Le moteur de recherche du tableau ajoute en plus ses propres exports (CSV, PDF).
 $export_button = '';
 if (Session::haveRight('plugin_printgestion_billing', CREATE)) {
-    $export_params = ['start' => $start, 'end' => $end, 'view' => $view,
+    // La période choisie (mois, trimestre, libre) accompagne les dates : l'export l'écrit à côté de chaque client.
+    $export_params = ['period' => $period, 'start' => $start, 'end' => $end, 'view' => $view,
         'contract' => (int) !empty($filters['contract']), 'counter' => (int) !empty($filters['counter']), 'activity' => (int) !empty($filters['activity'])];
     if ($entities_id !== null) {
         $export_params['entities_id'] = $entities_id;
@@ -125,11 +110,9 @@ echo "<div class='card-body'>";
 echo "<div class='row g-3 align-items-end'>";
 
 echo "<div class='col-md-2'><label class='form-label mb-1'>" . __('Période', 'printgestion') . "</label>";
-Dropdown::showFromArray('pg_period', [
-    'current'  => __('Mois en cours', 'printgestion'),
-    'previous' => __('Mois précédent', 'printgestion'),
-    'custom'   => __('Période libre', 'printgestion'),
-], ['value' => $period]);
+Dropdown::showFromArray('pg_period', PluginPrintgestionPeriod::getChoices(null, $period), ['value' => $period]);
+// Dates de chaque période prédéfinie, calculées par le serveur, pour remplir les champs Début / Fin.
+echo PluginPrintgestionUi::jsonData('pc-billing-periods', PluginPrintgestionPeriod::getBounds(null, $period), 'PC_BILLING_PERIODS');
 echo "</div>";
 
 $dates_display = ($period === 'custom') ? '' : 'display:none;';
@@ -232,23 +215,17 @@ echo <<<HTML
   const colEnd   = document.getElementById('pc-billing-col-end');
   const startEl  = document.querySelector('#pc-filters-billing [name=pg_start]');
   const endEl    = document.querySelector('#pc-filters-billing [name=pg_end]');
-  function fmtDate(d) {
-    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
-  }
   function syncPeriodBounds() {
     if (!periodEl) return;
     const p = periodEl.value;
     const show = (p === 'custom');
     if (colStart) colStart.style.display = show ? '' : 'none';
     if (colEnd)   colEnd.style.display   = show ? '' : 'none';
-    if (p === 'current') {
-      const now = new Date();
-      if (startEl) startEl.value = fmtDate(new Date(now.getFullYear(), now.getMonth(), 1));
-      if (endEl)   endEl.value   = fmtDate(now);
-    } else if (p === 'previous') {
-      const now = new Date();
-      if (startEl) startEl.value = fmtDate(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-      if (endEl)   endEl.value   = fmtDate(new Date(now.getFullYear(), now.getMonth(), 0));
+    // Période prédéfinie (mois, trimestres) : les dates du serveur.
+    const b = window.PC_BILLING_PERIODS && window.PC_BILLING_PERIODS[p];
+    if (b) {
+      if (startEl) startEl.value = b.start;
+      if (endEl)   endEl.value   = b.end;
     }
   }
   if (periodEl) {

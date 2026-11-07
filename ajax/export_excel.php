@@ -13,6 +13,7 @@ if (!$plugin->isInstalled('printgestion') || !$plugin->isActivated('printgestion
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 
 $start = (isset($_GET['start']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['start']))
@@ -26,6 +27,8 @@ if (!in_array($view, ['printer', 'client'], true)) {
 $entities_id = (isset($_GET['entities_id']) && $_GET['entities_id'] !== '' && (int)$_GET['entities_id'] >= 0)
     ? (int)$_GET['entities_id']
     : null;
+// Période écrite à côté de chaque client : « Période du … au … », et le trimestre quand c'en est un.
+$period_label = PluginPrintgestionPeriod::exportLabel((string) ($_GET['period'] ?? ''), $start, $end);
 
 // Mêmes critères que l'écran Facturation (cochés par défaut).
 $filters = [
@@ -48,101 +51,132 @@ $headerStyle = [
     'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER],
 ];
 $totalStyle = ['font' => ['bold' => true]];
+// Vue par imprimante : ligne du client (nom, période), total du client, total de tous les clients.
+$clientStyle = [
+    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'DDEBF7']],
+    'font' => ['bold' => true, 'color' => ['rgb' => '1F4E79'], 'size' => 12],
+];
+$clientTotalStyle = [
+    'font'    => ['bold' => true],
+    'borders' => ['top' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['rgb' => '1F4E79']]],
+];
+$grandTotalStyle = [
+    'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F4E79']],
+    'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
+];
+$euro = '#,##0.00 "€"';
 
 if ($view === 'client') {
     $sheet = $spreadsheet->getActiveSheet();
     $sheet->setTitle(__('Par client', 'printgestion'));
 
     $sheet->fromArray(
-        [__('Client', 'printgestion'), __('Imprimantes', 'printgestion'), __('Pages N&B', 'printgestion'), __('Pages Couleur', 'printgestion'), __('Coût total (€)', 'printgestion')],
+        [__('Client', 'printgestion'), __('Période', 'printgestion'), __('Imprimantes', 'printgestion'), __('Pages N&B', 'printgestion'), __('Pages Couleur', 'printgestion'), __('Coût total (€)', 'printgestion')],
         null,
         'A1'
     );
-    $sheet->getStyle('A1:E1')->applyFromArray($headerStyle);
+    $sheet->getStyle('A1:F1')->applyFromArray($headerStyle);
 
     $r = 2;
     $tot_cost = 0.0;
     foreach ($rows_by_client as $c) {
+        // Zéros écrits (comparaison stricte : sans elle, fromArray() saute les 0 comme des cellules vides).
         $sheet->fromArray([
             $c['entity_name'],
+            $period_label,
             (int)$c['printers'],
             (int)$c['pages_nb'],
             (int)$c['pages_color'],
             round((float)$c['total_cost'], 2),
-        ], null, "A{$r}");
+        ], null, "A{$r}", true);
         $tot_cost += (float)$c['total_cost'];
         $r++;
     }
     $sheet->setCellValue("A{$r}", 'TOTAL');
-    $sheet->setCellValue("E{$r}", round($tot_cost, 2));
-    $sheet->getStyle("A{$r}:E{$r}")->applyFromArray($totalStyle);
-    $sheet->getStyle("E2:E{$r}")->getNumberFormat()->setFormatCode('#,##0.00 "€"');
+    $sheet->setCellValue("F{$r}", round($tot_cost, 2));
+    $sheet->getStyle("A{$r}:F{$r}")->applyFromArray($totalStyle);
+    $sheet->getStyle("F2:F{$r}")->getNumberFormat()->setFormatCode($euro);
 
-    foreach (range('A', 'E') as $col) {
+    foreach (range('A', 'F') as $col) {
         $sheet->getColumnDimension($col)->setAutoSize(true);
     }
 
 } else {
-    // Vue par imprimante : un onglet par client
+    // Vue par imprimante : un seul tableau, regroupé par client — son nom et la période, ses imprimantes, son total —,
+    // une ligne vide entre deux clients, et le total de tous les clients tout en bas à partir de deux. Totaux en
+    // formules (SOMME) : ils suivent une correction faite à la main dans le fichier.
     $byEntity = [];
     foreach ($rows as $row) {
-        $byEntity[$row['entity_name']][] = $row;
+        $byEntity[(string) $row['entity_name']][] = $row;
     }
 
-    $first = true;
-    foreach ($byEntity as $entity_name => $printers) {
-        if ($first) {
-            $sheet = $spreadsheet->getActiveSheet();
-            $first = false;
-        } else {
-            $sheet = $spreadsheet->createSheet();
-        }
-        $clean_title = mb_substr(preg_replace('/[\\\\\/\*\?\[\]\:]/', '_', $entity_name ?: 'Client'), 0, 31);
-        $sheet->setTitle($clean_title);
-
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle(__('Par imprimante', 'printgestion'));
+    if (empty($byEntity)) {
+        $sheet->setCellValue('A1', __('Aucune donnée sur la période', 'printgestion'));
+    } else {
         $sheet->fromArray([
             __('Imprimante', 'printgestion'), __('Contrat', 'printgestion'), __('Pages N&B', 'printgestion'), __('Pages Couleur', 'printgestion'),
             __('Tarif N&B', 'printgestion'), __('Tarif Couleur', 'printgestion'), __('Coût total (€)', 'printgestion'),
         ], null, 'A1');
         $sheet->getStyle('A1:G1')->applyFromArray($headerStyle);
 
-        $r = 2;
-        $tot_nb = $tot_col = 0;
-        $tot_cost = 0.0;
-        foreach ($printers as $p) {
-            $sheet->fromArray([
-                $p['printer_name'],
-                $p['contract_name'],
-                (int)$p['pages_nb'],
-                (int)$p['pages_color'],
-                round((float)$p['rate_nb'], 6),
-                round((float)$p['rate_color'], 6),
-                round((float)$p['total_cost'], 2),
-            ], null, "A{$r}");
-            $tot_nb   += (int)$p['pages_nb'];
-            $tot_col  += (int)$p['pages_color'];
-            $tot_cost += (float)$p['total_cost'];
+        $r      = 2;
+        $totals = [];
+        foreach ($byEntity as $entity_name => $printers) {
+            // Nom du client à gauche, période à droite, sur la même ligne.
+            $sheet->setCellValue("A{$r}", $entity_name);
+            $sheet->mergeCells("A{$r}:D{$r}");
+            $sheet->setCellValue("E{$r}", $period_label);
+            $sheet->mergeCells("E{$r}:G{$r}");
+            $sheet->getStyle("A{$r}:G{$r}")->applyFromArray($clientStyle);
+            $sheet->getStyle("E{$r}")->getFont()->setBold(false)->setSize(11);
+            $sheet->getStyle("E{$r}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
             $r++;
+
+            $first = $r;
+            foreach ($printers as $p) {
+                // Zéros écrits (comparaison stricte : sans elle, fromArray() saute les 0 comme des cellules vides).
+                $sheet->fromArray([
+                    $p['printer_name'],
+                    $p['contract_name'],
+                    (int)$p['pages_nb'],
+                    (int)$p['pages_color'],
+                    round((float)$p['rate_nb'], 6),
+                    round((float)$p['rate_color'], 6),
+                    round((float)$p['total_cost'], 2),
+                ], null, "A{$r}", true);
+                $r++;
+            }
+            $last = $r - 1;
+
+            $sheet->setCellValue("A{$r}", sprintf(__('Total %s', 'printgestion'), $entity_name));
+            foreach (['C', 'D', 'G'] as $col) {
+                $sheet->setCellValue("{$col}{$r}", "=SUM({$col}{$first}:{$col}{$last})");
+            }
+            $sheet->getStyle("A{$r}:G{$r}")->applyFromArray($clientTotalStyle);
+            $sheet->getStyle("E{$first}:F{$last}")->getNumberFormat()->setFormatCode('0.000000');
+            $sheet->getStyle("G{$first}:G{$r}")->getNumberFormat()->setFormatCode($euro);
+            $sheet->getStyle("C{$first}:D{$r}")->getNumberFormat()->setFormatCode('#,##0');
+            $totals[] = $r;
+            $r += 2;    // une ligne vide avant le client suivant
         }
-        $sheet->setCellValue("A{$r}", 'TOTAL');
-        $sheet->setCellValue("C{$r}", $tot_nb);
-        $sheet->setCellValue("D{$r}", $tot_col);
-        $sheet->setCellValue("G{$r}", round($tot_cost, 2));
-        $sheet->getStyle("A{$r}:G{$r}")->applyFromArray($totalStyle);
-        $sheet->getStyle("G2:G{$r}")->getNumberFormat()->setFormatCode('#,##0.00 "€"');
-        if ($r > 2) {
-            $sheet->getStyle("E2:F" . ($r - 1))->getNumberFormat()->setFormatCode('0.000000');
+
+        // Total de tous les clients, à partir de deux, après la ligne vide qui suit le dernier client.
+        if (count($totals) >= 2) {
+            $sheet->setCellValue("A{$r}", __('TOTAL DES CLIENTS', 'printgestion'));
+            foreach (['C', 'D', 'G'] as $col) {
+                $sheet->setCellValue("{$col}{$r}", '=' . implode('+', array_map(static fn(int $row) => $col . $row, $totals)));
+            }
+            $sheet->getStyle("A{$r}:G{$r}")->applyFromArray($grandTotalStyle);
+            $sheet->getStyle("C{$r}:D{$r}")->getNumberFormat()->setFormatCode('#,##0');
+            $sheet->getStyle("G{$r}")->getNumberFormat()->setFormatCode($euro);
         }
 
         foreach (range('A', 'G') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
-    }
-
-    if ($first) {
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Vide');
-        $sheet->setCellValue('A1', __('Aucune donnée sur la période', 'printgestion'));
+        $sheet->freezePane('A2');
     }
 }
 

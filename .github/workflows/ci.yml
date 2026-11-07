@@ -82,6 +82,9 @@ jobs:
       # lus pour quelques imprimantes = niveaux du parc entier.
       - name: Résolution en lot, niveaux partiels (tests sans base)
         run: php .github/ci/test_resolution.php inc
+      # Périodes du coût à la page : mois, quatre derniers trimestres (passage d'année), période libre, libellé d'export.
+      - name: Périodes du coût à la page (tests sans base)
+        run: php .github/ci/test_periods.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

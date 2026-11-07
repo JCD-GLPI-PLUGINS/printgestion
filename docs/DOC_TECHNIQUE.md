@@ -2001,6 +2001,18 @@ Ce qui a changé :
   (facturation, export Excel, onglet, AJAX) — tarif de l'imprimante type par type, sinon celui du contrat. Droit :
   modifier les tarifs (module Contrats, UPDATE) et l'imprimante. Table créée par la mise à jour 1.0.2.
 - **Facturation** : « Exporter Excel » dans la barre d'onglets (`showTabBar(..., $actions)`), à droite.
+- **Périodes** (`inc/period.class.php`, `PluginPrintgestionPeriod`, commun à l'écran Facturation, à son export et à
+  l'onglet « Coût à la page ») : `current`, `previous`, les `QUARTERS_SHOWN` (4) derniers trimestres `qAAAA-N`
+  (trimestre en cours compris et borné à aujourd'hui ; en janvier, ceux de l'année d'avant restent proposés),
+  `custom`. `resolve()` valide et recalcule une période prédéfinie à chaque affichage (un « mois en cours » mémorisé
+  en session ne garde plus ses anciennes dates) ; `getBounds()` est transmis au script (champs Début / Fin, appel AJAX
+  de l'onglet) : plus de calcul de dates en JavaScript. Testé par `.github/ci/test_periods.php`.
+- **Export Excel** (`ajax/export_excel.php`, période transmise par le lien d'export) :
+  - vue par imprimante : un seul tableau — par client, une ligne nom (A:D) + période (E:G,
+    `Period::exportLabel()`, « Période du … au … (T3 2026) »), ses imprimantes, « Total <client> » (formules SOMME),
+    une ligne vide ; « TOTAL DES CLIENTS » (somme des totaux) à partir de deux clients. Remplace un onglet par client ;
+  - vue par client : colonne « Période » à côté du client ;
+  - `fromArray(..., true)` (comparaison stricte) : un 0 est écrit, et non sauté comme une cellule vide.
 
 ### Alertes toner : seuils par imprimante, niveau figé suspect, actions du tableau
 
