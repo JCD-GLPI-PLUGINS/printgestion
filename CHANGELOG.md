@@ -34,7 +34,8 @@ cliquer « Mettre à jour » dans Configuration → Plugins.
   « Imprimantes muettes ou illisibles » devient « Sans relevé » (explication dans son ⓘ).
 - **CI** : tests du classement des alertes et du niveau figé suspect (sans base) ; contrôle que chaque icône du
   plugin existe dans la police d'icônes livrée avec GLPI (l'entrée « Ouvrir les seuils d'alerte de l'imprimante »
-  du clic droit s'affichait sans icône : ti-sliders, nom Font Awesome, remplacé par ti-adjustments-horizontal).
+  du clic droit s'affichait sans icône : ti-sliders, nom Font Awesome, remplacé par ti-adjustments-horizontal ; la
+  pastille des toners du relevé manuel utilisait ti-droplet-filled, absente de GLPI 11.0.12 officiel : ti-droplet).
 
 ### Ajouts du 06/11/2026
 

@@ -597,7 +597,7 @@ class PluginPrintgestionManualreading extends CommonDBTM {
     /** Pastille de couleur et icône d'un emplacement : on reconnaît le toner cyan avant de lire son nom. */
     private static function slotIcon(array $slot): string {
         $swatches = ['black' => '#1f2937', 'cyan' => '#06b6d4', 'magenta' => '#db2777', 'yellow' => '#eab308'];
-        $icons    = ['toner' => 'ti ti-droplet-filled', 'drum' => 'ti ti-cylinder'];
+        $icons    = ['toner' => 'ti ti-droplet', 'drum' => 'ti ti-cylinder']; // ti-droplet-filled absente de GLPI 11.0.12 officiel
         $others   = ['fuserkit' => 'ti ti-flame', 'transferkit' => 'ti ti-arrows-horizontal', 'wastetoner' => 'ti ti-trash', 'maintenancekit' => 'ti ti-tool'];
         if (isset($swatches[$slot['color']])) {
             return "<i class='" . $icons[$slot['kind']] . " me-1' style='color:" . $swatches[$slot['color']] . "'></i>";
