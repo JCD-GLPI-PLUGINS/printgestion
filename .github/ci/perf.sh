@@ -57,6 +57,13 @@ SELECT COUNT(*) AS cartouches_natives FROM glpi_cartridges WHERE printers_id > 1
 SELECT COUNT(*) AS demandes, (SELECT COUNT(*) FROM glpi_plugin_printgestion_demandelines) AS lignes,
     (SELECT SUM(cartridgeitems_id) FROM glpi_plugin_printgestion_demandelines) AS somme_refs FROM glpi_plugin_printgestion_demandes;
 SELECT COUNT(*) AS alertes_mail, SUM(level_percent) AS somme_niveaux_alertes FROM glpi_plugin_printgestion_alerts WHERE alert_type = 'low_toner';"
+echo "── Contrôles ──"
+lignes=$("${DB[@]}" -N -e "SELECT COUNT(*) FROM glpi_plugin_printgestion_alertview")
+if [ "$lignes" -lt 10000 ]; then echo "Vue des alertes incomplète : $lignes ligne(s) pour 10 000 toners."; fail=1; else echo "Vue des alertes : $lignes lignes."; fi
 echo "── Journal des erreurs PHP ──"
-if [ -s "$GLPI/files/_log/php-errors.log" ]; then grep -v "Test logger" "$GLPI/files/_log/php-errors.log" | tail -30; fi
+if [ -s "$GLPI/files/_log/php-errors.log" ]; then
+    grep -v "Test logger" "$GLPI/files/_log/php-errors.log" | tail -30
+    # Une erreur pendant une tâche est attrapée par le cron de GLPI : la tâche « réussit », le journal la garde.
+    if grep -qE "glpi\.(ERROR|CRITICAL|ALERT|EMERGENCY)" "$GLPI/files/_log/php-errors.log"; then echo "Erreur GLPI pendant les tâches."; fail=1; fi
+fi
 exit $fail
