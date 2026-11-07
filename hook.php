@@ -36,6 +36,8 @@ function plugin_printgestion_install() {
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_printer_thresholds', 'threshold_days_critical', 'int NULL DEFAULT NULL');
     // beta2 : ligne de demande annulée « reproposable tout de suite » (pas de blocage de 30 jours de la proposition).
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_demandelines', 'is_reproposable', 'tinyint NOT NULL DEFAULT 0');
+    // Index des requêtes fréquentes sur un gros parc, posés s'ils manquent (base installée avant leur ajout).
+    PluginPrintgestionSchema::ensureIndexes();
     // Colonnes par défaut des tableaux du plugin (préférences d'affichage natives, vue globale).
     PluginPrintgestionSchema::installDisplayPreferences();
 

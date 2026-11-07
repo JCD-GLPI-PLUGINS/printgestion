@@ -65,34 +65,21 @@ class PluginPrintgestionTonerreading extends CommonDBTM {
         // daily déclenche ON DUPLICATE KEY UPDATE et overwrite au lieu de doublonner.
         $now = date('Y-m-d 00:00:00');
 
-        // 1. Charge tous les derniers relevés connus en une seule requête
-        $latest = [];
-        foreach ($DB->request([
-            'SELECT' => [
-                'printers_id',
-                'property_name',
-                new \QueryExpression('MAX(reading_date) AS max_date'),
-            ],
-            'FROM'   => $table,
-            'GROUPBY'=> ['printers_id', 'property_name'],
-        ]) as $r) {
-            $key = $r['printers_id'] . '|' . $r['property_name'];
-            $latest[$key] = $r['max_date'];
-        }
+        // 1. Dernier relevé de chaque toner, en une requête : retrouvé par jointure sur sa date maximale (index
+        //    uniq_daily), et non par la liste de toutes les dernières dates, qui ramenait presque toute la table.
         $latest_levels = [];
         $latest_pages  = [];
-        if (!empty($latest)) {
-            foreach ($DB->request([
-                'SELECT' => ['printers_id', 'property_name', 'level_percent', 'reading_date', 'total_pages', 'bw_pages', 'color_pages'],
-                'FROM'   => $table,
-                'WHERE'  => ['reading_date' => ['IN', array_unique(array_values($latest))]],
-            ]) as $r) {
-                $key = $r['printers_id'] . '|' . $r['property_name'];
-                if (isset($latest[$key]) && $latest[$key] === $r['reading_date']) {
-                    $latest_levels[$key] = (int)$r['level_percent'];
-                    $latest_pages[$key]  = ['total' => (int)$r['total_pages'], 'bw' => (int)$r['bw_pages'], 'color' => (int)$r['color_pages']];
-                }
-            }
+        $result = $DB->doQuery(
+            "SELECT t.`printers_id`, t.`property_name`, t.`level_percent`, t.`total_pages`, t.`bw_pages`, t.`color_pages`"
+            . " FROM `{$table}` t"
+            . " INNER JOIN (SELECT `printers_id`, `property_name`, MAX(`reading_date`) AS `max_date` FROM `{$table}`"
+            . " GROUP BY `printers_id`, `property_name`) m"
+            . " ON m.`printers_id` = t.`printers_id` AND m.`property_name` = t.`property_name` AND m.`max_date` = t.`reading_date`"
+        );
+        while ($result && ($r = $DB->fetchAssoc($result))) {
+            $key = $r['printers_id'] . '|' . $r['property_name'];
+            $latest_levels[$key] = (int)$r['level_percent'];
+            $latest_pages[$key]  = ['total' => (int)$r['total_pages'], 'bw' => (int)$r['bw_pages'], 'color' => (int)$r['color_pages']];
         }
 
         // Rendement par imprimante (pages par cartouche) : seuil de détection d'un niveau figé.
@@ -106,63 +93,40 @@ class PluginPrintgestionTonerreading extends CommonDBTM {
             $printer_yields[(int)$r['printers_id']] = (int)$r['pages_per_cartridge'];
         }
 
-        // 2. Précharge les compteurs pages COURANTS (dernier printerlog) par imprimante.
-        //    Priorité : on prend le relevé avec la date la plus récente, et on calcule
-        //    total/bw/color selon la logique universelle (même que getCountersForPeriod).
+        // 2. Compteurs pages COURANTS (dernier relevé natif glpi_printerlogs) par imprimante, en une requête : jointure
+        //    sur la date maximale (clé unique itemtype, items_id, date). Total/bw/color selon la logique universelle
+        //    (même que printercoststab::getCountersForPeriod).
         $printer_counters = [];
-        // Sous-requête : dernier log par imprimante (max reading_date)
-        $latest_log_dates = [];
-        foreach ($DB->request([
-            'SELECT' => [
-                'items_id',
-                new \QueryExpression('MAX(`date`) AS max_date'),
-            ],
-            'FROM'   => 'glpi_printerlogs',
-            'WHERE'  => ['itemtype' => 'Printer'],
-            'GROUPBY'=> ['items_id'],
-        ]) as $r) {
-            $latest_log_dates[(int)$r['items_id']] = $r['max_date'];
-        }
-        // Résout les compteurs complets pour chaque (printer, max_date)
-        if (!empty($latest_log_dates)) {
-            foreach ($DB->request([
-                'SELECT' => [
-                    'items_id', 'date',
-                    'total_pages', 'bw_pages', 'color_pages',
-                    'bw_prints',  'color_prints',
-                    'bw_copies',  'color_copies',
-                ],
-                'FROM'   => 'glpi_printerlogs',
-                'WHERE'  => [
-                    'itemtype' => 'Printer',
-                    'date'     => ['IN', array_unique(array_values($latest_log_dates))],
-                ],
-            ]) as $row) {
-                $pid = (int)$row['items_id'];
-                if (!isset($latest_log_dates[$pid]) || $latest_log_dates[$pid] !== $row['date']) {
-                    continue;
-                }
-                // Logique universelle (identique à printercoststab::getCountersForPeriod)
-                $total_p   = (int)$row['total_pages'];
-                $bw_p      = (int)$row['bw_pages'];
-                $color_p   = (int)$row['color_pages'];
-                $bw_pr     = (int)$row['bw_prints'];
-                $color_pr  = (int)$row['color_prints'];
-                $bw_co     = (int)$row['bw_copies'];
-                $color_co  = (int)$row['color_copies'];
+        $result = $DB->doQuery(
+            "SELECT l.`items_id`, l.`total_pages`, l.`bw_pages`, l.`color_pages`, l.`bw_prints`, l.`color_prints`, l.`bw_copies`, l.`color_copies`"
+            . " FROM `glpi_printerlogs` l"
+            . " INNER JOIN (SELECT `items_id`, MAX(`date`) AS `max_date` FROM `glpi_printerlogs` WHERE `itemtype` = 'Printer'"
+            . " GROUP BY `items_id`) m"
+            . " ON m.`items_id` = l.`items_id` AND m.`max_date` = l.`date`"
+            . " WHERE l.`itemtype` = 'Printer'"
+        );
+        while ($result && ($row = $DB->fetchAssoc($result))) {
+            $pid = (int)$row['items_id'];
+            // Logique universelle (identique à printercoststab::getCountersForPeriod)
+            $total_p   = (int)$row['total_pages'];
+            $bw_p      = (int)$row['bw_pages'];
+            $color_p   = (int)$row['color_pages'];
+            $bw_pr     = (int)$row['bw_prints'];
+            $color_pr  = (int)$row['color_prints'];
+            $bw_co     = (int)$row['bw_copies'];
+            $color_co  = (int)$row['color_copies'];
 
-                $sum_gran = $bw_pr + $color_pr + $bw_co + $color_co;
-                $sum_agg  = $bw_p + $color_p;
-                $total    = max($total_p, $sum_agg, $sum_gran);
-                $color    = max($color_p, $color_pr + $color_co);
-                $bw       = max(0, $total - $color);
+            $sum_gran = $bw_pr + $color_pr + $bw_co + $color_co;
+            $sum_agg  = $bw_p + $color_p;
+            $total    = max($total_p, $sum_agg, $sum_gran);
+            $color    = max($color_p, $color_pr + $color_co);
+            $bw       = max(0, $total - $color);
 
-                $printer_counters[$pid] = [
-                    'total' => $total,
-                    'bw'    => $bw,
-                    'color' => $color,
-                ];
-            }
+            $printer_counters[$pid] = [
+                'total' => $total,
+                'bw'    => $bw,
+                'color' => $color,
+            ];
         }
 
         // 3. Niveaux lisibles de l'inventaire SNMP (sentinelles écartées, règles appliquées,

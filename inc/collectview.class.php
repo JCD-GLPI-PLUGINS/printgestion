@@ -58,8 +58,9 @@ class PluginPrintgestionCollectview extends CommonDBTM {
         $analysis = PluginPrintgestionCollect::analyze(false);
         $now      = date('Y-m-d H:i:s');
         $DB->truncate(self::getTable());
+        $records = [];
         foreach ($analysis['printers'] as $printer) {
-            $DB->insert(self::getTable(), [
+            $records[] = [
                 'printers_id'    => (int) $printer['id'],
                 'entities_id'    => (int) ($printer['entities_id'] ?? 0),
                 'is_recursive'   => (int) ($printer['is_recursive'] ?? 0),
@@ -69,8 +70,10 @@ class PluginPrintgestionCollectview extends CommonDBTM {
                 'agents_id'      => (int) ($printer['agents_id'] ?? 0),
                 'is_manual'      => (int) ($printer['is_manual'] ?? 0),
                 'date_compute'   => $now,
-            ]);
+            ];
         }
+        // Par paquets de 500 : 2 500 imprimantes en 5 requêtes.
+        PluginPrintgestionSchema::insertBulk(self::getTable(), $records);
         PluginPrintgestionAgentview::rebuild($analysis);
         return count($analysis['printers']);
     }

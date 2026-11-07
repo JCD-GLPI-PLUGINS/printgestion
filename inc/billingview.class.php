@@ -196,9 +196,11 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         // On efface uniquement les lignes de cet utilisateur (isolation par session).
         $DB->delete($table, ['users_id' => $users_id]);
 
+        // Lignes préparées puis insérées par paquets de 500 (2 500 imprimantes en 5 requêtes, pas 2 500).
+        $records = [];
         if ($view === 'client') {
             foreach ($rows as $r) {
-                $DB->insert($table, [
+                $records[] = [
                     'users_id'       => $users_id,
                     'view_mode'      => 'client',
                     'entities_id'    => (int) ($r['entities_id'] ?? 0),
@@ -216,11 +218,11 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'period_start'   => $start,
                     'period_end'     => $end,
                     'date_compute'   => $now,
-                ]);
+                ];
             }
         } else {
             foreach ($rows as $r) {
-                $DB->insert($table, [
+                $records[] = [
                     'users_id'       => $users_id,
                     'view_mode'      => 'printer',
                     'entities_id'    => (int) ($r['entities_id'] ?? 0),
@@ -238,9 +240,10 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'period_start'   => $start,
                     'period_end'     => $end,
                     'date_compute'   => $now,
-                ]);
+                ];
             }
         }
+        PluginPrintgestionSchema::insertBulk($table, $records);
     }
 
     /**

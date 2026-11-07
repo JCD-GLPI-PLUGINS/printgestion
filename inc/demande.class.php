@@ -529,6 +529,11 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         if (empty($open)) {
             return [];
         }
+        // Références de toutes les lignes en quelques requêtes (et non quatre par ligne).
+        PluginPrintgestionSnmpmapping::preloadResolutions(array_map(
+            static fn(array $line) => [(int) $line['printers_id'], (string) $line['toner_property']],
+            array_values($open)
+        ));
 
         $locks = PluginPrintgestionGuard::evaluateLive(
             array_map(static fn(array $line) => [
@@ -1673,6 +1678,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
     public static function proposeFromAlerts(): array {
         global $DB;
 
+        self::$coverage_memo = [];
         $stats = [
             'demandes_created'   => 0,
             'lines_added'        => 0,
@@ -1889,6 +1895,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         }
 
         [$demandes_id, $created] = self::findOrCreateProposed($group['entities_id'], $group['locations_id'], $rows[0]['_printer']);
+        $last_location           = [];
         $result['created']     = $created ? 1 : 0;
         $result['demandes_id'] = $demandes_id;
 
@@ -1903,7 +1910,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             }
             self::insertProposedLine($demandes_id, $printers_id, $property, (int) $ref['cartridgeitems_id'], [
                 // Lieu de livraison proposé : dernier sous-lieu choisi pour l'imprimante.
-                'locations_id' => PluginPrintgestionExpedition::getLastDeliveryLocation($printers_id, (int) ($row['_printer']['locations_id'] ?? 0)),
+                // (lu une fois par imprimante : ses toners partagent le même lieu)
+                'locations_id' => $last_location[$printers_id] ??= PluginPrintgestionExpedition::getLastDeliveryLocation($printers_id, (int) ($row['_printer']['locations_id'] ?? 0)),
                 'level'        => $row['level'],
                 'days'         => $row['days_remaining'],
             ]);
@@ -1963,8 +1971,14 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
      *
      * @param array $extra ['locations_id' => int, 'quantity' => int, 'level' => ?int, 'days' => ?int]
      */
+    /**
+     * Couverture contrat par imprimante, gardée le temps d'une proposition ou d'une mise en demande (plusieurs toners
+     * d'une même imprimante) : vidée au début de chacune.
+     */
+    private static array $coverage_memo = [];
+
     private static function insertProposedLine(int $demandes_id, int $printers_id, string $property, int $cartridgeitems_id, array $extra): void {
-        $coverage = PluginPrintgestionContractrate::getConsumablesCoverage($printers_id);
+        $coverage = self::$coverage_memo[$printers_id] ??= PluginPrintgestionContractrate::getConsumablesCoverage($printers_id);
         $line     = new PluginPrintgestionDemandeline();
         $line_id  = $line->add([
             PluginPrintgestionDemandeline::$items_id => $demandes_id,
@@ -2006,6 +2020,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
 
         $out   = ['added' => [], 'refused' => [], 'created' => []];
         $slots = [];
+        self::$coverage_memo = [];
         foreach ($items as $item) {
             $printers_id = (int) ($item['printers_id'] ?? 0);
             $property    = trim((string) ($item['property'] ?? ''));

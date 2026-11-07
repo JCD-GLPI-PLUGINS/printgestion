@@ -109,9 +109,11 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
      * Un seul calcul à la fois (verrou LOCK_NAME) : un recalcul complet déjà en cours fait sauter un autre complet ;
      * un recalcul partiel qui le croise devient une demande, traitée par la tâche dans la minute.
      *
+     * @param ?array $rows       calcul des alertes déjà fait (tâche horaire, recalcul complet seulement) : pas de second
+     *                           calcul pour la vue.
      * @return int Nombre de lignes matérialisées (0 si le calcul a été reporté).
      */
-    public static function rebuild(?array $printer_ids = null): int {
+    public static function rebuild(?array $printer_ids = null, ?array $rows = null): int {
         $ids = null;
         if ($printer_ids !== null) {
             $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids))));
@@ -131,7 +133,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         }
         $timer = microtime(true);
         try {
-            $count = self::doRebuild($ids);
+            $count = self::doRebuild($ids, $ids === null ? $rows : null);
         } finally {
             PluginPrintgestionLogger::releaseLock(self::LOCK_NAME);
         }
@@ -147,7 +149,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
     /** Verrou du calcul (Logger::lock()). */
     const LOCK_NAME = 'alertview';
 
-    private static function doRebuild(?array $ids): int {
+    private static function doRebuild(?array $ids, ?array $rows = null): int {
         global $DB, $GLPI_CACHE;
 
         $started = date('Y-m-d H:i:s');
@@ -157,7 +159,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         PluginPrintgestionManualreading::supersedeByInventory();
         // Calcul lourd, TOUTES entités : la table est lue ensuite avec la restriction
         // d'entité native (colonne entities_id) — ne jamais l'exposer sans elle.
-        $rows = PluginPrintgestionAlert::listAll(null, false, $ids);
+        $rows ??= PluginPrintgestionAlert::listAll(null, false, $ids);
         $now  = $_SESSION['glpi_currenttime'] ?? $started;
 
         $records = self::buildRecords($rows, $now);
@@ -167,9 +169,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         $DB->beginTransaction();
         try {
             $DB->delete($table, $ids === null ? [1] : ['printers_id' => $ids]);
-            foreach ($records as $record) {
-                $DB->insert($table, $record);
-            }
+            // Par paquets de 500 lignes : un parc de 10 000 toners en 20 requêtes, pas 10 000.
+            PluginPrintgestionSchema::insertBulk($table, $records);
             $DB->commit();
         } catch (Throwable $e) {
             $DB->rollBack();

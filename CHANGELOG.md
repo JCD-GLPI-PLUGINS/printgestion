@@ -4,8 +4,10 @@
 
 **Version de test.** Base : une colonne (`demandelines.is_reproposable`) et une table (`priority_mutes`, alertes
 masquées). Depuis la beta1 : après la copie des fichiers, cliquer « Mettre à jour » dans Configuration → Plugins (le
-plugin est désactivé tant que ce n'est pas fait), puis « Activer ». Base déjà passée en beta2 avant l'ajout de l'onglet
-Alertes (republication du 07/11) : rien à faire, la table se crée d'elle-même au premier usage.
+plugin est désactivé tant que ce n'est pas fait), puis « Activer ». Base déjà passée en beta2 (même numéro, GLPI ne propose pas « Mettre à jour ») : relancer
+l'installation en ligne de commande depuis le dossier de GLPI, qui pose la table des alertes masquées et les index
+manquants sans toucher aux données : `php bin/console plugin:install printgestion --username=glpi --force`, puis
+`php bin/console plugin:activate printgestion`.
 
 ### Retours en arrière
 
@@ -33,7 +35,54 @@ Alertes (republication du 07/11) : rien à faire, la table se crée d'elle-même
 - Chaque action a son bouton et son motif obligatoire, gardé dans les notes de l'expédition ou dans l'historique de
   la demande. Les Achats ne sont jamais prévenus d'une annulation : les fenêtres le rappellent.
 
+### Performances sur un gros parc (ajout du 07/11, beta2 republiée)
+
+Mesuré en CI sur un parc simulé de 2 500 imprimantes (10 000 toners, 1,2 million de relevés). Ce qui est calculé ne
+change pas — mêmes alertes, mêmes jours restants, mêmes verrous, cartouches et demandes, vérifiés au chiffre près entre
+l'ancien et le nouveau code ; seule la façon de lire la base change.
+
+| Tâche | Avant | Après |
+|---|---|---|
+| Calcul des alertes, chaque heure | 56 930 requêtes, 28 s, 821 Mo | 346 requêtes, 8 s, 155 Mo |
+| Proposition des demandes, chaque heure | 30 080 requêtes, 16,5 s, 757 Mo | 269 requêtes, 8,8 s, 140 Mo |
+| Relevé de nuit, chaque nuit | 41 871 requêtes, 16,5 s | 1 874 requêtes, 6,9 s |
+| Relevé de nuit, arrivée du parc (une fois : 10 000 cartouches natives créées par GLPI) | 469 505 requêtes | 419 496 requêtes |
+
+Avant, le calcul des alertes demandait 821 Mo : avec la limite PHP courante de 512 Mo, il s'arrêtait en erreur à
+2 500 imprimantes.
+
+- **Calcul des alertes** (tâche horaire, proposition des demandes) : par paquets de 100 imprimantes, mémoire bornée ;
+  relevés lus sur 160 jours (le calcul d'avant le graphique des cartouches, qui conserve 400 jours) et non sur toute la
+  table ; références des cartouches résolues en lot (quelques requêtes au lieu de 4 à 5 par toner) ; un seul calcul par
+  passage horaire pour les mails « toner bas » et la vue des alertes (il y en avait deux).
+- **Vue des alertes, imprimantes collectées, sondes, facturation** : lignes insérées par paquets de 500, et non une
+  requête par ligne.
+- **Relevé de nuit** : dernier relevé de chaque toner et dernier compteur de chaque imprimante par jointure sur la date
+  maximale ; la liste de toutes les dates relisait presque toute la table.
+- **Changements de cartouche** (nuit) : les deux derniers relevés de chaque toner en une requête, et non une par toner ;
+  cartouches natives initialisées avec références, cartouches actives et historique ouvert lus d'un coup.
+- **Mails** : anti-doublon des alertes « toner bas » et des rappels de pose, noms des imprimantes et des clients lus en
+  une requête chacun, et non par toner ou par envoi.
+- **À l'écran** : niveaux SNMP lus seulement pour les imprimantes concernées (une action sur une imprimante ne relit
+  plus tout le parc) ; références résolues en lot pour le clic droit des alertes toner, les contrôles d'une demande
+  d'envoi et l'aperçu d'une commande ; commandes non transmises et leurs expéditions en deux requêtes.
+- **Index** ajoutés : expéditions par statut et date d'expédition, lignes de demande par statut, alertes par type et
+  état, par type et date, par expédition. Posés à l'installation, ou par `plugin:install --force` sur une base en beta2.
+- Avertissements PHP 8.4 (paramètre implicitement nullable) des tâches automatiques corrigés.
+- **CI** : banc de charge (`.github/ci/perf_seed.sql`, `.github/ci/perf.sh`) — les vraies tâches automatiques sur ce
+  parc, requêtes comptées par MariaDB, durée, mémoire, puis toutes les pages parcourues avec ce parc ; plafond de
+  requêtes par tâche. Test d'équivalence de la résolution en lot (`.github/ci/test_resolution.php`).
+
+### Relevé manuel dans les onglets Cartouches et Compteurs de pages (ajout du 07/11, beta2 republiée)
+
+- La même barre dans les deux onglets, sans texte : « Saisir un relevé manuel » et, s'il y a des relevés,
+  « Historique (N) », qui ouvre la liste des relevés (date, contenu, auteur, commentaire, en vigueur ou dépassé par
+  la sonde) au lieu de les afficher sous l'onglet. Dans l'onglet Cartouches, la barre est sous le tableau des
+  propriétés inventoriées ; la phrase « Aucun relevé manuel… » est retirée.
+
 ### Onglet « Alertes » : agir sur une alerte (ajout du 07/11, beta2 republiée)
+
+- Bouton « ⋯ Actions » centré sur chaque carte (le même menu que le clic droit) ; plus de phrase d'aide au-dessus.
 
 - **Clic droit sur une alerte** (ou bouton « ⋯ » de la carte) :
   - **Ne plus alerter ›** pendant 3, 7, 15 ou 30 jours, une autre durée, ou définitivement. L'alerte masquée sort de

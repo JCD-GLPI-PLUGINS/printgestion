@@ -78,6 +78,10 @@ jobs:
       # Onglet Alertes : masquer une alerte (durée, définitivement, réactiver), marquer livrée ou posée, suivi du colis.
       - name: Onglet Alertes (tests sans base)
         run: php .github/ci/test_alertes.php inc
+      # Optimisations pour un gros parc : résolution des cartouches en lot = résolution unitaire, cas par cas ; niveaux
+      # lus pour quelques imprimantes = niveaux du parc entier.
+      - name: Résolution en lot, niveaux partiels (tests sans base)
+        run: php .github/ci/test_resolution.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}
@@ -184,6 +188,22 @@ jobs:
           php -S 127.0.0.1:8088 -t glpi/public glpi/public/index.php > server.log 2>&1 &
           for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8088/index.php && break; sleep 1; done
           python3 plugin/.github/ci/smoke.py http://127.0.0.1:8088 "$PLUGIN" glpi/files/_log
+
+      # Banc de charge : parc de 2 500 imprimantes (10 000 toners, 1,2 million de relevés), puis les vraies tâches
+      # automatiques (requêtes, durée, mémoire) et un nouveau parcours des pages avec ce parc. Plafond de requêtes par
+      # tâche : au-delà, une requête en boucle s'est glissée quelque part.
+      - name: Banc de charge (2 500 imprimantes)
+        if: matrix.scenario == 'installation'
+        env:
+          # Passages réguliers (chaque nuit, chaque heure) : 1 874, 346 et 269 requêtes mesurées le 07/11/2026.
+          PERF_MAX_QUERIES: 5000
+        run: |
+          bash plugin/.github/ci/perf.sh "$PWD/glpi" plugin/.github/ci "${PERF_MAX_QUERIES:-0}"
+          php -S 127.0.0.1:8089 -t glpi/public glpi/public/index.php > server-charge.log 2>&1 &
+          for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8089/index.php && break; sleep 1; done
+          debut=$(date +%s)
+          python3 plugin/.github/ci/smoke.py http://127.0.0.1:8089 "$PLUGIN" glpi/files/_log
+          echo "Pages parcourues avec le parc chargé : $(( $(date +%s) - debut )) s"
 
       - name: Journaux (en cas d'échec)
         if: failure()

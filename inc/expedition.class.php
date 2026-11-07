@@ -591,6 +591,8 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 $names[(int) $printer['id']] = (string) $printer['name'];
             }
         }
+        // Références de toutes les lignes de la commande en quelques requêtes.
+        PluginPrintgestionSnmpmapping::preloadResolutions(array_map(static fn(array $i) => [(int) $i['printers_id'], (string) $i['property']], $items));
         foreach ($items as $item) {
             $printers_id = (int) $item['printers_id'];
             $property    = (string) $item['property'];
@@ -1317,50 +1319,66 @@ class PluginPrintgestionExpedition extends CommonDBTM {
 
         $cutoff = date('Y-m-d H:i:s', strtotime("-{$reminder_days} days"));
 
-        $expeditions = $DB->request([
+        $expeditions = iterator_to_array($DB->request([
             'FROM'  => self::getTable(),
             'WHERE' => [
                 // « Livrée » n'est pas « posée » : le rappel continue jusqu'à la pose.
                 'statut'       => ['shipped', 'transit', 'delivered'],
                 'date_shipped' => ['<=', $cutoff],
             ],
-        ]);
+        ]), false);
+        if (empty($expeditions)) {
+            return 0;
+        }
+
+        // Anti-doublon 24 h, noms des imprimantes et des clients : trois requêtes pour tous les envois.
+        $recent = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'toner_property'],
+            'FROM'   => 'glpi_plugin_printgestion_alerts',
+            'WHERE'  => [
+                'alert_type' => 'no_install_reminder',
+                'date_alert' => ['>=', date('Y-m-d H:i:s', strtotime('-24 hours'))],
+            ],
+        ]) as $alert) {
+            $recent[(int) $alert['printers_id'] . '|' . mb_strtolower((string) $alert['toner_property'])] = true;
+        }
+        $printer_names = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'name'],
+            'FROM'   => 'glpi_printers',
+            'WHERE'  => ['id' => array_values(array_unique(array_map(static fn(array $e) => (int) $e['printers_id'], $expeditions)))],
+        ]) as $printer) {
+            $printer_names[(int) $printer['id']] = (string) $printer['name'];
+        }
+        $entity_names = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'completename'],
+            'FROM'   => 'glpi_entities',
+            'WHERE'  => ['id' => array_values(array_unique(array_map(static fn(array $e) => (int) $e['entities_id'], $expeditions)))],
+        ]) as $entity) {
+            $entity_names[(int) $entity['id']] = (string) $entity['completename'];
+        }
 
         // Collecte des expéditions en retard (anti-doublon 24h conservé par item)
         $items = [];
         foreach ($expeditions as $exp) {
-            $recent = $DB->request([
-                'FROM'  => 'glpi_plugin_printgestion_alerts',
-                'WHERE' => [
-                    'printers_id'    => (int)$exp['printers_id'],
-                    'toner_property' => (string)$exp['toner_property'],
-                    'alert_type'     => 'no_install_reminder',
-                    'date_alert'     => ['>=', date('Y-m-d H:i:s', strtotime('-24 hours'))],
-                ],
-                'LIMIT' => 1,
-            ])->current();
-            if (is_array($recent)) {
+            if (isset($recent[(int) $exp['printers_id'] . '|' . mb_strtolower((string) $exp['toner_property'])])) {
                 continue;
             }
-
-            $printer = new Printer();
-            if (!$printer->getFromDB((int)$exp['printers_id'])) {
+            if (!isset($printer_names[(int) $exp['printers_id']])) {
                 continue;
             }
 
             // Donnée commerciale : le client de l'envoi est l'entité figée à sa création.
-            $entity_name = '';
-            $entity = new Entity();
-            if ($entity->getFromDB((int)$exp['entities_id'])) {
-                $entity_name = (string)$entity->fields['completename'];
-            }
+            $entity_name = $entity_names[(int) $exp['entities_id']] ?? '';
 
             $items[] = [
                 'scope'       => ['entities_id' => (int)$exp['entities_id'], 'is_recursive' => (int)$exp['is_recursive']],
                 'printers_id' => (int)$exp['printers_id'],
                 'property'    => (string)$exp['toner_property'],
                 'level'       => (int)($exp['level_at_alert'] ?? 0),
-                'printer'     => (string)$printer->fields['name'],
+                'printer'     => $printer_names[(int) $exp['printers_id']],
                 'client'      => $entity_name,
                 'days'        => max(0, (int)((time() - strtotime((string)$exp['date_shipped'])) / 86400)),
             ];

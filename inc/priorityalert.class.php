@@ -125,10 +125,6 @@ class PluginPrintgestionPriorityalert {
         }
         $can_update = Session::haveRight('plugin_printgestion_expedition', UPDATE);
 
-        if (!empty($alerts) && $can_update) {
-            echo "<div class='text-muted small mb-2'><i class='ti ti-mouse me-1'></i>"
-                . self::esc(__('Clic droit sur une alerte (ou bouton ⋯) : ne plus alerter pendant…, marquer livrée ou posée, ouvrir l\'expédition.', 'printgestion')) . "</div>";
-        }
         if (empty($alerts)) {
             echo "<div class='text-muted mb-2'><i class='ti ti-bell-off me-1'></i>" . self::esc(__('Aucune alerte active : toutes les alertes en cours sont masquées.', 'printgestion')) . "</div>";
         }
@@ -142,7 +138,7 @@ class PluginPrintgestionPriorityalert {
                 . "</div>";
 
             if ($pa['kind'] === 'wrong_printer' && $can_update) {
-                echo "<div class='ms-3 d-flex gap-1'>";
+                echo "<div class='ms-3 d-flex gap-1 align-self-center'>";
                 // Confirmation portée par un attribut data-* entièrement échappé et lue par un gestionnaire délégué :
                 // aucun texte dynamique (nom d'imprimante issu du SNMP) dans un attribut on*.
                 $confirm_msg = sprintf(
@@ -166,8 +162,9 @@ class PluginPrintgestionPriorityalert {
                 echo "</div>";
             }
             if ($can_update) {
-                echo "<button type='button' class='btn btn-sm btn-ghost-secondary ms-2 px-2' data-pg-ctx-open='1' title='" . self::esc(__('Actions', 'printgestion')) . "'>"
-                    . "<i class='ti ti-dots'></i></button>";
+                // Bouton « Actions », centré dans la carte : le même menu que le clic droit.
+                echo "<button type='button' class='btn btn-sm btn-outline-secondary ms-3 align-self-center text-nowrap' data-pg-ctx-open='1'>"
+                    . "<i class='ti ti-dots me-1'></i>" . self::esc(__('Actions', 'printgestion')) . "</button>";
             }
             echo "</div></div></div>";
         }

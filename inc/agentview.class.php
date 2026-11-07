@@ -74,6 +74,7 @@ class PluginPrintgestionAgentview extends CommonDBTM {
         $now      = date('Y-m-d H:i:s');
         $count    = 0;
         $versions = [];
+        $records  = [];
         $DB->truncate(self::getTable());
         foreach ($DB->request([
             'SELECT' => ['id', 'entities_id', 'last_contact', 'version', 'itemtype', 'items_id'],
@@ -89,7 +90,7 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             }
             $agent_settings = $settings[$agents_id] ?? PluginPrintgestionAgentsetting::getSettings($agents_id);
             $compliance     = $probe !== null ? PluginPrintgestionAgentsetting::getCompliance($version, $agent_settings, $latest) : null;
-            $DB->insert(self::getTable(), [
+            $records[] = [
                 'agents_id'              => $agents_id,
                 'entities_id'            => (int) $agent['entities_id'],
                 'is_probe'               => $probe !== null ? 1 : 0,
@@ -101,7 +102,7 @@ class PluginPrintgestionAgentview extends CommonDBTM {
                 'update_declared'        => $declared,
                 'last_network_inventory' => $last_inventory[$agents_id] ?? null,
                 'date_compute'           => $now,
-            ]);
+            ];
             $versions[$agents_id] = [
                 'version'        => $version,
                 'is_probe'       => $probe !== null,
@@ -110,6 +111,8 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             ];
             $count++;
         }
+        // Par paquets de 500 lignes, et non une requête par sonde.
+        PluginPrintgestionSchema::insertBulk(self::getTable(), $records);
         // Sondes passées à une autre version de GLPI Agent : relèvent-elles encore ? Jamais bloquant pour la vue.
         try {
             PluginPrintgestionAgentversion::track($versions);

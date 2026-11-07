@@ -43,7 +43,7 @@ class PluginPrintgestionReminder extends CommonGLPI {
     /**
      * Cron 1 : snapshot SNMP + détection changements cartouches + bootstrap natif.
      */
-    static function cronPrintgestionSnapshotReadings(CronTask $task = null) {
+    static function cronPrintgestionSnapshotReadings(?CronTask $task = null) {
         if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
             return 0; // module désactivé → aucune ressource consommée
         }
@@ -66,7 +66,7 @@ class PluginPrintgestionReminder extends CommonGLPI {
      * Cron 2 : calcul alertes + envoi mails + rappels installation. Aucune réattribution
      * automatique « mauvaise imprimante » : elle reste une décision humaine.
      */
-    static function cronPrintgestionCheckAlerts(CronTask $task = null) {
+    static function cronPrintgestionCheckAlerts(?CronTask $task = null) {
         if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
             return 0; // module désactivé
         }
@@ -76,7 +76,12 @@ class PluginPrintgestionReminder extends CommonGLPI {
         // garantit une heure au pire, y compris là où personne n'ouvre d'écran.
         $delivered = PluginPrintgestionTracking::onGestionBlSigned();
 
-        $alerts_sent    = PluginPrintgestionAlert::sendPendingAlerts();
+        // Un seul calcul des alertes pour tout le passage : mails « toner bas » puis vue des alertes. Entre les deux,
+        // rien de ce qui suit ne change ce qu'il calcule (niveaux, relevés, envois en cours, verrous). Un relevé
+        // manuel rendu caduc par l'inventaire est retiré avant, comme le fait le recalcul de la vue.
+        PluginPrintgestionManualreading::supersedeByInventory();
+        $alert_rows     = PluginPrintgestionAlert::listAll(null, false);
+        $alerts_sent    = PluginPrintgestionAlert::sendPendingAlerts($alert_rows);
         $reminders_sent = PluginPrintgestionExpedition::sendInstallReminders();
         // Avancement des expéditions (poses détectées, réattributions) → demandes d'envoi.
         PluginPrintgestionDemande::syncFromExpeditions();
@@ -103,7 +108,8 @@ class PluginPrintgestionReminder extends CommonGLPI {
         // Invalide le cache dashboard alerts — force un recalcul frais au prochain fetch
         PluginPrintgestionAlert::invalidateCache();
         // Matérialise les alertes pour le tableau Search natif (Phase 3).
-        $materialized = PluginPrintgestionAlertview::rebuild();
+        $materialized = PluginPrintgestionAlertview::rebuild(null, $alert_rows);
+        unset($alert_rows);
         // Vues « Sondes » et « Imprimantes collectées » (état de la collecte, sondes) : même cadence.
         if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
             PluginPrintgestionCollectview::rebuild();
@@ -141,7 +147,7 @@ class PluginPrintgestionReminder extends CommonGLPI {
      * elle ne tourne jamais et ne coûte rien ; avec, sa dernière exécution prouve en quelques minutes que le cron
      * système passe (carte « Santé de la configuration »). Elle ne fait rien d'autre.
      */
-    static function cronPrintgestionTemoinCron(CronTask $task = null) {
+    static function cronPrintgestionTemoinCron(?CronTask $task = null) {
         if ($task !== null) {
             $task->log(__('Passage du cron système constaté.', 'printgestion'));
         }
@@ -166,7 +172,7 @@ class PluginPrintgestionReminder extends CommonGLPI {
      * tient à son quota, MBE garde en plus son propre délai minimal entre deux passages : remettre la tâche à l'heure
      * dans GLPI n'épuise pas le quota MBE de 500 appels par jour.
      */
-    static function cronPrintgestionTrackingUpdate(CronTask $task = null) {
+    static function cronPrintgestionTrackingUpdate(?CronTask $task = null) {
         if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
             return 0; // module désactivé
         }

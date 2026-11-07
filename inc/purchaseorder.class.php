@@ -200,17 +200,26 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
     public static function getNotSentForSession(): array {
         global $DB;
 
-        $out = [];
-        foreach ($DB->request([
+        $out    = [];
+        $orders = iterator_to_array($DB->request([
             'FROM'  => self::getTable(),
             'WHERE' => ['NOT' => ['status' => self::STATUS_SENT]],
             'ORDER' => ['date_creation ASC'],
-        ]) as $order) {
-            $expeditions = iterator_to_array($DB->request([
-                'SELECT' => ['entities_id', 'is_recursive', 'statut'],
-                'FROM'   => PluginPrintgestionExpedition::getTable(),
-                'WHERE'  => ['group_id' => (string) $order['group_id']],
-            ]), false);
+        ]), false);
+        if (empty($orders)) {
+            return $out;
+        }
+        // Expéditions de toutes ces commandes en une requête (la pastille de l'onglet Alertes la demande à chaque écran).
+        $by_group = [];
+        foreach ($DB->request([
+            'SELECT' => ['group_id', 'entities_id', 'is_recursive', 'statut'],
+            'FROM'   => PluginPrintgestionExpedition::getTable(),
+            'WHERE'  => ['group_id' => array_values(array_unique(array_map(static fn(array $o) => (string) $o['group_id'], $orders)))],
+        ]) as $expedition) {
+            $by_group[(string) $expedition['group_id']][] = $expedition;
+        }
+        foreach ($orders as $order) {
+            $expeditions = $by_group[(string) $order['group_id']] ?? [];
             $cancelled = count(array_filter($expeditions, static fn(array $e): bool => (string) $e['statut'] === PluginPrintgestionExpedition::STATUS_CANCELLED));
             if (!empty($expeditions) && $cancelled < count($expeditions)
                 && count(array_filter($expeditions, [PluginPrintgestionSecurity::class, 'canAccessRow'])) === count($expeditions)) {
