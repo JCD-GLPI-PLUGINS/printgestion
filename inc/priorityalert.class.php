@@ -5,10 +5,15 @@
  *
  *   - commandes enregistrées mais non transmises aux Achats (PluginPrintgestionPurchaseorder::showNotSentCard()) ;
  *   - alertes prioritaires (PluginPrintgestionAlert::listPriorityAlerts()) : mauvaise imprimante, livraison en retard,
- *     cartouche expédiée ou livrée mais toujours pas changée (interrupteur de la configuration).
+ *     cartouche expédiée ou livrée mais toujours pas posée (interrupteur de la configuration).
  *
- * Chaque alerte est une carte encadrée de rouge ; l'onglet porte le nombre d'alertes en pastille rouge, visible depuis
- * tous les écrans du module (PluginPrintgestionMenu::showTabBar()).
+ * Chaque alerte est une carte encadrée de rouge, avec un clic droit (et un bouton « ⋯ ») : ne plus alerter pendant…
+ * ou définitivement (PluginPrintgestionPrioritymute), marquer livrée ou posée, ouvrir l'expédition ou la fiche. Les
+ * alertes masquées restent listées en bas, d'où elles se réactivent. L'onglet porte le nombre d'alertes visibles en
+ * pastille rouge, visible depuis tous les écrans du module (PluginPrintgestionMenu::showTabBar()).
+ *
+ * Identifiant d'une carte pour le clic droit : expédition × 10 + code du type (KIND_CODES) — une même expédition peut
+ * porter deux alertes de types différents.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -16,6 +21,8 @@ if (!defined('GLPI_ROOT')) {
 }
 
 class PluginPrintgestionPriorityalert {
+
+    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3];
 
     /** Nombre d'alertes de l'onglet, pour sa pastille, calculé une fois par requête. */
     private static ?int $count = null;
@@ -25,12 +32,86 @@ class PluginPrintgestionPriorityalert {
             self::$count = (Session::haveRight(PluginPrintgestionPurchaseorder::$rightname, READ)
                     ? count(PluginPrintgestionPurchaseorder::getNotSentForSession()) : 0)
                 + (Session::haveRight('plugin_printgestion_expedition', READ)
-                    ? count(PluginPrintgestionAlert::listPriorityAlerts()) : 0);
+                    ? count(PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts())[0]) : 0);
         }
         return self::$count;
     }
 
-    /** Contenu de l'onglet : commandes non transmises, puis alertes prioritaires. Vrai s'il y avait quelque chose. */
+    /** Identifiant de carte (clic droit) : expédition × 10 + code du type. */
+    public static function cardId(array $pa): int {
+        return (int) ($pa['expedition_id'] ?? $pa['expeditions_id'] ?? 0) * 10 + (self::KIND_CODES[(string) $pa['kind']] ?? 0);
+    }
+
+    /** [type, expédition] d'un identifiant de carte ; type vide s'il n'est pas reconnu. */
+    public static function decodeCardId(int $id): array {
+        $kind = (string) (array_search($id % 10, self::KIND_CODES, true) ?: '');
+        return [$kind, intdiv($id, 10)];
+    }
+
+    private static function esc($value): string {
+        return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+    }
+
+    /**
+     * Où en est l'envoi, en clair, d'après son statut : « expédiée le 16/10/2026 », « en transit (expédiée le …) »,
+     * « livrée le … (expédiée le …) ».
+     */
+    public static function statusPhrase(string $statut, string $date_shipped, string $date_delivered = ''): string {
+        $shipped = $date_shipped !== '' ? Html::convDate(substr($date_shipped, 0, 10)) : '?';
+        return match ($statut) {
+            PluginPrintgestionExpedition::STATUS_TRANSIT   => sprintf(__('en transit (expédiée le %s)', 'printgestion'), $shipped),
+            PluginPrintgestionExpedition::STATUS_DELIVERED => $date_delivered !== ''
+                ? sprintf(__('livrée le %1$s (expédiée le %2$s)', 'printgestion'), Html::convDate(substr($date_delivered, 0, 10)), $shipped)
+                : sprintf(__('livrée (expédiée le %s)', 'printgestion'), $shipped),
+            default => sprintf(__('expédiée le %s', 'printgestion'), $shipped),
+        };
+    }
+
+    /** Titre, icône et texte (HTML échappé) d'une alerte. */
+    private static function describe(array $pa): array {
+        $printer = static fn(int $id, string $name) => "<a href='" . self::esc(Printer::getFormURLWithID($id)) . "'><strong>" . self::esc($name) . "</strong></a>";
+        $entity  = !empty($pa['entity_name']) ? ' — ' . self::esc($pa['entity_name']) : '';
+        $tracking = !empty($pa['tracking'])
+            ? ' — ' . ($pa['carrier'] !== '' ? strtoupper(self::esc($pa['carrier'])) . ' ' : '') . "<code>" . self::esc($pa['tracking']) . "</code>"
+            : '';
+
+        if ($pa['kind'] === 'wrong_printer') {
+            // Proposition à confirmer, jamais appliquée seule : l'envoi, les deux machines et les dates.
+            $sent_label = !empty($pa['date_delivered'])
+                ? sprintf(__('livré le %s', 'printgestion'), Html::convDateTime((string) $pa['date_delivered']))
+                : sprintf(__('expédié le %s', 'printgestion'), Html::convDateTime((string) $pa['date_shipped']));
+            return ['fa-solid fa-triangle-exclamation text-danger', __('Mauvaise imprimante', 'printgestion') . $entity, sprintf(
+                __('Envoi #%1$d « %2$s » (%3$s) prévu pour %4$s ; pose de la même référence détectée sur %5$s le %6$s. À vérifier sur place avant de réattribuer.', 'printgestion'),
+                (int) $pa['expeditions_id'],
+                self::esc($pa['toner_property']),
+                self::esc($sent_label),
+                $printer((int) $pa['intended_printers_id'], (string) $pa['intended_name']),
+                $printer((int) $pa['detected_printers_id'], (string) $pa['detected_name']),
+                self::esc(Html::convDateTime((string) $pa['date_detected']))
+            )];
+        }
+        if ($pa['kind'] === 'late_delivery') {
+            // Partie et toujours pas livrée au-delà du délai du transporteur : la ligne signale, elle ne conclut pas.
+            return ['fa-solid fa-truck-fast text-danger', __('Livraison en retard', 'printgestion') . $entity, sprintf(
+                __('Cartouche « %1$s » pour %2$s : %3$s, il y a %4$d jour(s) ouvré(s) ; aucune livraison constatée (délai %5$s : %6$d jour(s) ouvré(s))', 'printgestion'),
+                self::esc($pa['toner_property']),
+                $printer((int) $pa['printers_id'], (string) $pa['printer_name']),
+                self::esc(self::statusPhrase((string) $pa['statut'], (string) ($pa['date_shipped'] ?? ''))),
+                (int) $pa['days_since'],
+                $pa['carrier'] !== '' ? strtoupper(self::esc($pa['carrier'])) : __('par défaut', 'printgestion'),
+                (int) $pa['threshold']
+            ) . $tracking];
+        }
+        return ['fa-solid fa-clock text-warning', __('Cartouche toujours pas posée', 'printgestion') . $entity, sprintf(
+            __('Cartouche « %1$s » pour %2$s : %3$s, il y a %4$d jour(s) ; pas encore posée', 'printgestion'),
+            self::esc($pa['toner_property']),
+            $printer((int) $pa['printers_id'], (string) $pa['printer_name']),
+            self::esc(self::statusPhrase((string) $pa['statut'], (string) ($pa['date_shipped'] ?? ''), (string) ($pa['date_delivered'] ?? ''))),
+            (int) $pa['days_since']
+        ) . $tracking];
+    }
+
+    /** Contenu de l'onglet : commandes non transmises, alertes, puis alertes masquées. Vrai s'il y avait quelque chose. */
     public static function show(?int $entities_id = null): bool {
         PluginPrintgestionPurchaseorder::showNotSentCard();
         $shown = !empty(PluginPrintgestionPurchaseorder::getNotSentForSession())
@@ -38,149 +119,143 @@ class PluginPrintgestionPriorityalert {
         if (!Session::haveRight('plugin_printgestion_expedition', READ)) {
             return $shown;
         }
-        $alerts = PluginPrintgestionAlert::listPriorityAlerts($entities_id);
-        if (empty($alerts)) {
+        [$alerts, $muted] = PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts($entities_id));
+        if (empty($alerts) && empty($muted)) {
             return $shown;
         }
         $can_update = Session::haveRight('plugin_printgestion_expedition', UPDATE);
 
+        if (!empty($alerts) && $can_update) {
+            echo "<div class='text-muted small mb-2'><i class='ti ti-mouse me-1'></i>"
+                . self::esc(__('Clic droit sur une alerte (ou bouton ⋯) : ne plus alerter pendant…, marquer livrée ou posée, ouvrir l\'expédition.', 'printgestion')) . "</div>";
+        }
+        if (empty($alerts)) {
+            echo "<div class='text-muted mb-2'><i class='ti ti-bell-off me-1'></i>" . self::esc(__('Aucune alerte active : toutes les alertes en cours sont masquées.', 'printgestion')) . "</div>";
+        }
         foreach ($alerts as $pa) {
-            echo "<div class='card border-danger border-2 mb-2'><div class='card-body py-2'>";
+            [$icon, $title, $text] = self::describe($pa);
+            echo "<div class='card border-danger border-2 mb-2 pg-ctx-card' data-itemtype='PluginPrintgestionPriorityalert' data-id='" . self::cardId($pa) . "'>"
+                . "<div class='card-body py-2'><div class='d-flex align-items-start'>"
+                . "<i class='" . self::esc($icon) . " fa-lg me-3 mt-1'></i><div class='flex-grow-1'><strong>" . $title . "</strong><br>"
+                . "<span class='text-muted small'>" . $text . "</span>"
+                . ($pa['kind'] !== 'wrong_printer' ? PluginPrintgestionGlstracking::renderLineFor((int) ($pa['expedition_id'] ?? 0)) : '')
+                . "</div>";
 
-            if ($pa['kind'] === 'wrong_printer') {
-                $intended_url = Printer::getFormURLWithID($pa['intended_printers_id']);
-                $detected_url = Printer::getFormURLWithID($pa['detected_printers_id']);
-
-                echo "<div class='d-flex align-items-start'>";
-                echo "<i class='fa-solid fa-triangle-exclamation fa-lg me-3 mt-1 text-danger'></i>";
-                echo "<div class='flex-grow-1'>";
-                echo "<strong>" . __('Mauvaise imprimante', 'printgestion') . "</strong>";
-                if (!empty($pa['entity_name'])) {
-                    echo " — " . htmlspecialchars($pa['entity_name'], ENT_QUOTES, 'UTF-8');
-                }
-                echo "<br>";
-                // Proposition à confirmer, jamais appliquée seule : l'envoi, les deux machines et
-                // les dates, pour vérifier sur place avant de réattribuer.
-                $sent_label = !empty($pa['date_delivered'])
-                    ? sprintf(__('livré le %s', 'printgestion'), Html::convDateTime((string) $pa['date_delivered']))
-                    : sprintf(__('expédié le %s', 'printgestion'), Html::convDateTime((string) $pa['date_shipped']));
-                echo "<span class='text-muted small'>"
-                    . sprintf(
-                        __('Envoi #%1$d « %2$s » (%3$s) prévu pour %4$s ; pose de la même référence détectée sur %5$s le %6$s. À vérifier sur place avant de réattribuer.', 'printgestion'),
-                        (int) $pa['expeditions_id'],
-                        htmlspecialchars($pa['toner_property'], ENT_QUOTES, 'UTF-8'),
-                        htmlspecialchars($sent_label, ENT_QUOTES, 'UTF-8'),
-                        "<a href='" . htmlspecialchars($intended_url, ENT_QUOTES, 'UTF-8') . "'><strong>"
-                            . htmlspecialchars($pa['intended_name'], ENT_QUOTES, 'UTF-8') . "</strong></a>",
-                        "<a href='" . htmlspecialchars($detected_url, ENT_QUOTES, 'UTF-8') . "'><strong>"
-                            . htmlspecialchars($pa['detected_name'], ENT_QUOTES, 'UTF-8') . "</strong></a>",
-                        htmlspecialchars(Html::convDateTime((string) $pa['date_detected']), ENT_QUOTES, 'UTF-8')
-                    )
-                    . "</span>";
-                echo "</div>";
-
-                if ($can_update) {
-                    echo "<div class='ms-3 d-flex gap-1'>";
-                    // Confirmation portée par un attribut data-* entièrement échappé et
-                    // lue par un gestionnaire délégué (script en fin de bloc) : aucun
-                    // texte dynamique (nom d'imprimante issu du SNMP) dans un attribut on*.
-                    $confirm_msg = sprintf(
-                        __('Réattribuer l\'envoi #%1$d de %2$s à %3$s ? Il sera marqué posé sur %3$s.', 'printgestion'),
-                        (int) $pa['expeditions_id'],
-                        $pa['intended_name'],
-                        $pa['detected_name']
-                    );
-                    echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/ajax/reassign_expedition.php' class='d-inline'"
-                        . " data-pg-confirm=\"" . htmlspecialchars($confirm_msg, ENT_QUOTES, 'UTF-8') . "\">";
-                    echo Html::hidden('expedition_id', ['value' => $pa['expeditions_id']]);
-                    echo Html::hidden('new_printers_id', ['value' => $pa['detected_printers_id']]);
-                    echo "<button type='submit' class='btn btn-sm btn-primary'>"
-                        . "<i class='fa-solid fa-exchange-alt me-1'></i>"
-                        . htmlspecialchars(sprintf(__('Réattribuer à %s', 'printgestion'), $pa['detected_name']), ENT_QUOTES, 'UTF-8')
-                        . "</button>";
-                    Html::closeForm();
-
-                    echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/ajax/resolve_alert.php' class='d-inline'>";
-                    echo Html::hidden('alert_id', ['value' => $pa['alert_id']]);
-                    echo "<button type='submit' class='btn btn-sm btn-outline-secondary'>"
-                        . "<i class='fa-solid fa-xmark me-1'></i>" . __('Ignorer', 'printgestion') . "</button>";
-                    Html::closeForm();
-                    echo "</div>";
-                }
-                echo "</div>";
-            } elseif ($pa['kind'] === 'late_delivery') {
-                // Partie et toujours pas livrée au-delà du délai du transporteur. Aucun délai ne fait passer une
-                // expédition « livrée » : cette ligne signale, elle ne conclut pas.
-                $printer_url = Printer::getFormURLWithID($pa['printers_id']);
-                echo "<div class='d-flex align-items-start'>";
-                echo "<i class='fa-solid fa-truck-fast fa-lg me-3 mt-1 text-danger'></i>";
-                echo "<div class='flex-grow-1'>";
-                echo "<strong>" . __('Livraison en retard', 'printgestion') . "</strong>";
-                if (!empty($pa['entity_name'])) {
-                    echo " — " . htmlspecialchars($pa['entity_name'], ENT_QUOTES, 'UTF-8');
-                }
-                echo "<br>";
-                echo "<span class='text-muted small'>"
-                    . sprintf(
-                        __('Cartouche "%1$s" pour %2$s : partie depuis %3$d jour(s) ouvré(s), aucune livraison constatée (délai %4$s : %5$d jour(s) ouvré(s))', 'printgestion'),
-                        htmlspecialchars($pa['toner_property'], ENT_QUOTES, 'UTF-8'),
-                        "<a href='" . htmlspecialchars($printer_url, ENT_QUOTES, 'UTF-8') . "'><strong>"
-                            . htmlspecialchars($pa['printer_name'], ENT_QUOTES, 'UTF-8') . "</strong></a>",
-                        (int) $pa['days_since'],
-                        $pa['carrier'] !== '' ? strtoupper(htmlspecialchars($pa['carrier'], ENT_QUOTES, 'UTF-8')) : __('par défaut', 'printgestion'),
-                        (int) $pa['threshold']
-                    );
-                if (!empty($pa['tracking'])) {
-                    echo " — <code>" . htmlspecialchars($pa['tracking'], ENT_QUOTES, 'UTF-8') . "</code>";
-                }
-                echo "</span>";
-                echo PluginPrintgestionGlstracking::renderLineFor((int) ($pa['expedition_id'] ?? 0));
-                echo "</div>";
-                echo "</div>";
-            } else {
-                $printer_url = Printer::getFormURLWithID($pa['printers_id']);
-                echo "<div class='d-flex align-items-start'>";
-                echo "<i class='fa-solid fa-clock fa-lg me-3 mt-1 text-warning'></i>";
-                echo "<div class='flex-grow-1'>";
-                echo "<strong>" . __('Expédition en retard', 'printgestion') . "</strong>";
-                if (!empty($pa['entity_name'])) {
-                    echo " — " . htmlspecialchars($pa['entity_name'], ENT_QUOTES, 'UTF-8');
-                }
-                echo "<br>";
-                echo "<span class='text-muted small'>"
-                    . sprintf(
-                        __('Cartouche "%s" expédiée vers %s depuis %d jour(s) (pas encore installée)', 'printgestion'),
-                        htmlspecialchars($pa['toner_property'], ENT_QUOTES, 'UTF-8'),
-                        "<a href='" . htmlspecialchars($printer_url, ENT_QUOTES, 'UTF-8') . "'><strong>"
-                            . htmlspecialchars($pa['printer_name'], ENT_QUOTES, 'UTF-8') . "</strong></a>",
-                        $pa['days_since']
-                    );
-                if (!empty($pa['tracking'])) {
-                    echo " — " . strtoupper(htmlspecialchars($pa['carrier'], ENT_QUOTES, 'UTF-8'))
-                        . " <code>" . htmlspecialchars($pa['tracking'], ENT_QUOTES, 'UTF-8') . "</code>";
-                }
-                echo "</span>";
-                // Ligne de suivi GLS (rien sans clés, rien pour un autre transporteur).
-                echo PluginPrintgestionGlstracking::renderLineFor((int) ($pa['expedition_id'] ?? 0));
-                echo "</div>";
+            if ($pa['kind'] === 'wrong_printer' && $can_update) {
+                echo "<div class='ms-3 d-flex gap-1'>";
+                // Confirmation portée par un attribut data-* entièrement échappé et lue par un gestionnaire délégué :
+                // aucun texte dynamique (nom d'imprimante issu du SNMP) dans un attribut on*.
+                $confirm_msg = sprintf(
+                    __('Réattribuer l\'envoi #%1$d de %2$s à %3$s ? Il sera marqué posé sur %3$s.', 'printgestion'),
+                    (int) $pa['expeditions_id'],
+                    $pa['intended_name'],
+                    $pa['detected_name']
+                );
+                echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/ajax/reassign_expedition.php' class='d-inline'"
+                    . " data-pg-confirm=\"" . self::esc($confirm_msg) . "\">";
+                echo Html::hidden('expedition_id', ['value' => $pa['expeditions_id']]);
+                echo Html::hidden('new_printers_id', ['value' => $pa['detected_printers_id']]);
+                echo "<button type='submit' class='btn btn-sm btn-primary' data-pa-reassign='1'><i class='fa-solid fa-exchange-alt me-1'></i>"
+                    . self::esc(sprintf(__('Réattribuer à %s', 'printgestion'), $pa['detected_name'])) . "</button>";
+                Html::closeForm();
+                echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/ajax/resolve_alert.php' class='d-inline'>";
+                echo Html::hidden('alert_id', ['value' => $pa['alert_id']]);
+                echo "<button type='submit' class='btn btn-sm btn-outline-secondary' data-pa-ignore='1'><i class='fa-solid fa-xmark me-1'></i>"
+                    . __('Ignorer', 'printgestion') . "</button>";
+                Html::closeForm();
                 echo "</div>";
             }
-
-            echo "</div></div>";
+            if ($can_update) {
+                echo "<button type='button' class='btn btn-sm btn-ghost-secondary ms-2 px-2' data-pg-ctx-open='1' title='" . self::esc(__('Actions', 'printgestion')) . "'>"
+                    . "<i class='ti ti-dots'></i></button>";
+            }
+            echo "</div></div></div>";
         }
 
-        // Confirmation des formulaires portant data-pg-confirm : le message est lu via
-        // getAttribute(), jamais interprété comme du code ou du HTML.
-        echo "<script>
-    document.addEventListener('submit', function (e) {
-        var form = e.target;
-        if (form instanceof HTMLFormElement && form.hasAttribute('data-pg-confirm')
-            && !window.confirm(form.getAttribute('data-pg-confirm'))) {
-            e.preventDefault();
+        if (!empty($muted)) {
+            echo "<details class='mt-3'><summary class='text-muted'>" . self::esc(sprintf(__('Alertes masquées (%d)', 'printgestion'), count($muted))) . "</summary><div class='mt-2'>";
+            foreach ($muted as $pa) {
+                [$icon, $title, $text] = self::describe($pa);
+                echo "<div class='card mb-2'><div class='card-body py-2 d-flex align-items-start'>"
+                    . "<i class='" . self::esc($icon) . " me-3 mt-1 opacity-50'></i><div class='flex-grow-1'><strong>" . $title . "</strong><br>"
+                    . "<span class='text-muted small'>" . $text . "</span><br><span class='small'><i class='ti ti-bell-off me-1'></i>"
+                    . self::esc(sprintf(__('Masquée %s', 'printgestion'), PluginPrintgestionPrioritymute::describe($pa['mute']))) . "</span></div>";
+                if ($can_update) {
+                    echo "<button type='button' class='btn btn-sm btn-outline-primary ms-3' data-pa-unmute='" . self::esc($pa['kind']) . "' data-expedition='"
+                        . (int) ($pa['expedition_id'] ?? $pa['expeditions_id'] ?? 0) . "'><i class='ti ti-bell me-1'></i>" . self::esc(__('Réactiver', 'printgestion')) . "</button>";
+                }
+                echo "</div></div>";
+            }
+            echo "</div></details>";
         }
-    }, true);
-    </script>";
 
+        // Fenêtre « Modifier expédition » et jeton CSRF (PC_CONFIG), puis le clic droit des cartes.
+        PluginPrintgestionDashboardactions::renderSharedAssets('alerts');
+        PluginPrintgestionContextmenu::render(self::class);
+        echo PluginPrintgestionUi::jsonData('pa-config', [
+            'url' => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/priority_action.php',
+            'msg' => [
+                'days'      => __('Ne plus alerter pendant combien de jours ? (1 à 3650)', 'printgestion'),
+                'bad_days'  => __('Nombre de jours invalide : de 1 à 3650.', 'printgestion'),
+                'installed' => __('Marquer la cartouche posée ? L\'envoi sera clos.', 'printgestion'),
+                'error'     => __('Action impossible.', 'printgestion'),
+            ],
+        ], 'PA_CONFIG');
+        echo <<<'JS'
+<script>
+(function () {
+  var cfg = window.PA_CONFIG;
+  if (!cfg || window.PA_BOUND) { return; }
+  window.PA_BOUND = true;
+  function post(data) {
+    var fd = new FormData();
+    Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
+    return fetch(cfg.url, {
+      method: 'POST', body: fd, credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Glpi-Csrf-Token': window.PC_CONFIG ? window.PC_CONFIG.csrf : '' }
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (res) { if (res && res.ok) { window.location.reload(); } else { window.alert((res && res.error) || cfg.msg.error); } })
+      .catch(function () { window.alert(cfg.msg.error); });
+  }
+  // Entrées « plugin » du clic droit des cartes (PluginPrintgestionContextmenu).
+  document.addEventListener('pg:contextmenu', function (e) {
+    var d = e.detail || {};
+    if (d.itemtype !== 'PluginPrintgestionPriorityalert') { return; }
+    var c = d.context || {};
+    var base = { kind: c.kind, expedition_id: c.expedition_id };
+    var m = /^pa-mute-(\d+|forever|custom)$/.exec(d.action || '');
+    if (m) {
+      var days = m[1] === 'forever' ? 0 : (m[1] === 'custom' ? window.prompt(cfg.msg.days, '60') : m[1]);
+      if (days === null) { return; }
+      days = parseInt(days, 10);
+      if (isNaN(days) || days < 0 || days > 3650 || (m[1] === 'custom' && days === 0)) { window.alert(cfg.msg.bad_days); return; }
+      post(Object.assign(base, { action: 'mute', days: days }));
+    } else if (d.action === 'pa-delivered') {
+      post(Object.assign(base, { action: 'delivered' }));
+    } else if (d.action === 'pa-installed') {
+      if (window.confirm(cfg.msg.installed)) { post(Object.assign(base, { action: 'installed' })); }
+    } else if (d.action === 'pa-reassign' || d.action === 'pa-ignore') {
+      // Les boutons de la carte gardent leur formulaire et leur confirmation : le menu les déclenche.
+      var card = document.querySelector('.pg-ctx-card[data-id="' + d.id + '"]');
+      var btn = card && card.querySelector(d.action === 'pa-reassign' ? '[data-pa-reassign]' : '[data-pa-ignore]');
+      if (btn) { btn.click(); }
+    }
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pa-unmute]');
+    if (b) { post({ action: 'unmute', kind: b.getAttribute('data-pa-unmute'), expedition_id: b.getAttribute('data-expedition') }); }
+  });
+  // Confirmation des formulaires data-pg-confirm : message lu par getAttribute(), jamais interprété.
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (form instanceof HTMLFormElement && form.hasAttribute('data-pg-confirm') && !window.confirm(form.getAttribute('data-pg-confirm'))) {
+      e.preventDefault();
+    }
+  }, true);
+})();
+</script>
+JS;
         return true;
     }
 }

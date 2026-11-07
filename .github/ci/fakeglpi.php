@@ -17,6 +17,7 @@ define('GLPI_ROOT', __DIR__);
 define('READ', 1);
 define('UPDATE', 2);
 define('DAY_TIMESTAMP', 86400);
+define('HOUR_TIMESTAMP', 3600);
 
 function __($text, $domain = '') { return $text; }
 function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
@@ -216,6 +217,10 @@ class FakeDB {
         return true;
     }
 
+    public function delete(string $table, array $where): bool {
+        $this->tables[$table] = array_values(array_filter($this->tables[$table] ?? [], static fn(array $r) => !self::matches($r, $where)));
+        return true;
+    }
     public function tableExists(string $table): bool { return isset($this->tables[$table]); }
     public function beginTransaction(): void {
         if ($this->in_transaction) {
@@ -307,12 +312,14 @@ class Session {
 }
 class Html {
     static function convDateTime($date) { return $date; }
+    static function convDate($date) { return implode('/', array_reverse(explode('-', (string) $date))); }
     static function submit($label, $options = []) { return "<button>$label</button>"; }
     static function hidden($name, $options = []) { return ''; }
     static function closeForm($display = true) { return ''; }
 }
 class Dropdown { static function getDropdownName($table, $id) { return "$table#$id"; } }
 class Location { static function getTable() { return 'glpi_locations'; } }
+class PluginPrintgestionSchema { static function createIfMissing(string $table): void { global $DB; $DB->tables[$table] ??= []; } }
 class NotificationEvent {
     public static array $raised = [];
     static function raiseEvent($event, $item) { self::$raised[] = [$event, $item->getID()]; return true; }
@@ -392,7 +399,7 @@ class PluginPrintgestionGuard {
 }
 
 function fake_load_plugin(string $inc): void {
-    foreach (['demandeline', 'demande', 'expedition', 'purchaseorder'] as $name) {
+    foreach (['demandeline', 'demande', 'expedition', 'purchaseorder', 'delivery', 'prioritymute', 'priorityalert'] as $name) {
         require_once $inc . '/' . $name . '.class.php';
     }
 }

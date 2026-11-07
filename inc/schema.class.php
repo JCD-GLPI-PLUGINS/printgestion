@@ -523,6 +523,21 @@ class PluginPrintgestionSchema {
             KEY `is_recursive` (`is_recursive`),
             UNIQUE KEY `printers_id` (`printers_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        'glpi_plugin_printgestion_priority_mutes' => 'CREATE TABLE `glpi_plugin_printgestion_priority_mutes` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `kind` varchar(32) NOT NULL DEFAULT \'\',
+            `expeditions_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `mute_until` timestamp NULL DEFAULT NULL,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `is_recursive` tinyint NOT NULL DEFAULT 0,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uniq_alert` (`kind`, `expeditions_id`),
+            KEY `entities_id` (`entities_id`),
+            KEY `is_recursive` (`is_recursive`),
+            KEY `mute_until` (`mute_until`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_printerrates' => 'CREATE TABLE `glpi_plugin_printgestion_printerrates` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
             `printers_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,

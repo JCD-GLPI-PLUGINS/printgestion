@@ -788,6 +788,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 'e.transport_carrier',
                 'e.transport_number',
                 'e.date_shipped',
+                'e.date_delivered',
                 'p.name AS printer_name',
                 'e.entities_id',
                 'ei.completename AS entity_name',
@@ -829,6 +830,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 'carrier'          => (string)($e['transport_carrier'] ?? ''),
                 'tracking'         => (string)($e['transport_number'] ?? ''),
                 'days_since'       => $days_since,
+                'date_shipped'     => (string)($e['date_shipped'] ?? ''),
+                'date_delivered'   => (string)($e['date_delivered'] ?? ''),
             ];
         }
 
@@ -885,6 +888,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 'tracking'       => (string) ($e['transport_number'] ?? ''),
                 'days_since'     => $elapsed,
                 'threshold'      => $threshold,
+                'date_shipped'   => (string) ($e['date_shipped'] ?? ''),
             ];
         }
 

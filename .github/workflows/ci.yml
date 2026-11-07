@@ -75,6 +75,9 @@ jobs:
       # demande à la main, « reproposable tout de suite » ; base simulée avec les clés uniques anti-double-envoi.
       - name: Retours en arrière (tests sans base)
         run: php .github/ci/test_retours.php inc
+      # Onglet Alertes : masquer une alerte (durée, définitivement, réactiver), marquer livrée ou posée, suivi du colis.
+      - name: Onglet Alertes (tests sans base)
+        run: php .github/ci/test_alertes.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

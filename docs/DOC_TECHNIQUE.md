@@ -1895,6 +1895,29 @@ pastilles sur un même écran n'auraient rien apporté. `collect.php?state=` red
   imprimante, livraison en retard, cartouche toujours pas changée), chacune en carte encadrée de rouge. Pastille rouge
   du nombre sur l'onglet (`'badge'` d'un onglet dans `Menu::categories()`, rendue par `showTabBar()`), calculée une
   fois par requête. Ces cartes ne sont plus en tête de « Expéditions », « Demandes d'envoi » et « Export ».
+- **Agir sur une alerte (beta2 republiée)** : chaque carte porte `pg-ctx-card`, `data-itemtype="PluginPrintgestionPriorityalert"`
+  et `data-id` = expédition × 10 + type (`Priorityalert::KIND_CODES`, `cardId()` / `decodeCardId()` : une expédition
+  peut porter deux alertes). Le clic droit commun (`Contextmenu`, `priorityContext()` = `expeditionContext()` + type)
+  lit les cartes comme des lignes ; bouton « ⋯ » (`data-pg-ctx-open`) pour ouvrir le même menu au clic. Entrées
+  `plugin` traitées par le script de `Priorityalert::show()` → `ajax/priority_action.php` (JSON, jeton CSRF en en-tête,
+  droit Expéditions en modification, `Security::getAccessibleExpedition()`) : `mute` / `unmute`, `delivered`
+  (`Expedition::markDeliveredManually()` → `Delivery::markDelivered()`, source `SOURCE_MANUAL`), `installed`
+  (`Expedition::markInstalledManually()`). « Réattribuer » / « Ignorer » cliquent les boutons de la carte (même
+  formulaire, même confirmation) ; « Modifier l'expédition… » est la fenêtre de `Dashboardactions` (rendue aussi sur
+  l'onglet). `ajax/resolve_alert.php` et `ajax/reassign_expedition.php` ramènent sur l'onglet Alertes.
+- **Alertes masquées** (`inc/prioritymute.class.php`, table `priority_mutes` : `kind`, `expeditions_id`,
+  `mute_until` NULL = définitif, clé unique type + expédition) : `split()` sépare visibles et masquées (la pastille ne
+  compte que les visibles), section repliable « Alertes masquées (N) » avec « Réactiver ». Échéance passée : l'alerte
+  revient seule. Table créée par `Schema::createIfMissing()` au premier usage (base déjà en beta2 avant l'ajout).
+- **Textes** (`Priorityalert::statusPhrase()`) : statut réel et date (« expédiée le … », « en transit (expédiée le …) »,
+  « livrée le … ») au lieu de « partie depuis ». « En transit » ne retire pas « Livraison en retard » (pas livrée ;
+  délai compté depuis l'expédition).
+- **Autres entrées du clic droit** : Expéditions « Suivre le colis » (`Expedition::getCarrierTrackingUrl()`, GLS / UPS
+  / Chronopost, nouvel onglet : entrée `blank`), « Marquer livrée » / « Marquer posée » (`pg_delivered` /
+  `pg_installed`, `QUICK_ACTIONS`, sans motif) ; Alertes toner « Ouvrir la demande d'envoi en cours » (`has_demande`)
+  et `can_order` / `can_to_demande` faux quand un envoi ou une demande est en cours ; Demandes « Exporter vers les
+  Achats… » (`can_export`) ; Facturation « Coût page de l'imprimante » (`costs_url`). Testé par
+  `.github/ci/test_alertes.php`.
 - **Interrupteur « toujours pas changée »** (`Config::isInstallReminderEnabled()`, colonne `install_reminder`, 1 par
   défaut) : éteint, `listPriorityAlerts()` ne lit plus les expéditions en retard de pose et
   `Expedition::sendInstallReminders()` n'envoie rien.
