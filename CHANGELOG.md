@@ -9,6 +9,11 @@ l'installation en ligne de commande depuis le dossier de GLPI, qui pose la table
 manquants sans toucher aux données : `php bin/console plugin:install printgestion --username=glpi --force`, puis
 `php bin/console plugin:activate printgestion`.
 
+### Lien du plugin (08/11/2026)
+
+Dans Configuration → Plugins, le lien de Print Gestion mène à sa documentation en ligne (https://lrydark.github.io/printgestion/) au
+lieu du site de l'entreprise. Aucune modification de base : remplacer les fichiers suffit.
+
 ### Simplifications pour remplacer FMAudit (08/11/2026)
 
 Aucune modification de base : sur une instance déjà en beta2, remplacer les fichiers suffit (rien à relancer).
