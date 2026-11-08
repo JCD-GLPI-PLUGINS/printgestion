@@ -79,7 +79,7 @@ envoyer aux Achats…**). Cochez les demandes à envoyer.
 
 ![L'écran d'export des demandes validées](../images/demande_export.png)
 
-Les deux cases sous la liste sont **cochées d'avance** :
+Les deux cases sous la liste sont **cochées d'avance** (grisées si l'administrateur a coupé ce mail) :
 
 - **Prévenir la planification** : la logistique reçoit les cartouches à expédier ;
 - **Mail de courtoisie au client** : chaque client est prévenu que sa cartouche arrive (voir

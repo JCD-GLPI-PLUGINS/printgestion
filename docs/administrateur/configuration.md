@@ -92,6 +92,20 @@ commentaire de son lieu (voir [Clients, lieux et cartouches](referentiel.md#les-
 courtoisie partent de la même façon par les deux chemins de commande (envoi des demandes, « Commander »), cases
 cochées d'avance.
 
+### Les mails d'une commande : qui reçoit quoi
+
+| Notification GLPI | Destinataires à l'installation | À quoi elle sert |
+|---|---|---|
+| **Print Gestion - Commande aux Achats** | Rôle Achats, auteur de la commande | La commande, fichier Gesconso joint. C'est elle qui fait travailler les Achats : à garder active. |
+| **Print Gestion - Cartouche à expédier (planification)** et **… envoi groupé** | Rôle Planification, auteur de la commande | Prévenir la personne qui prépare le colis, si ce n'est pas celle qui reçoit la commande. |
+| **Print Gestion - Courtoisie client** | Contact des imprimantes | Prévenir le client que sa cartouche arrive. |
+
+Les destinataires se changent dans l'onglet **Destinataires** de chaque notification (rôles du plugin, auteur de la
+commande, ou n'importe quel utilisateur, groupe ou profil GLPI). Pour **couper** un mail, mettez **Activé** à
+**Non** : sa case est alors grisée dans la fenêtre « Commander » et sur l'écran d'envoi, avec la raison, et rien
+n'est signalé à l'envoi. Si ce sont les Achats qui font partir les colis, « Cartouche à expédier » leur ferait
+recevoir la même commande deux fois : désactivez-la.
+
 > **Regroupement**
 > Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
 > détail dans l'Excel joint), et un contact qui reçoit plusieurs cartouches reçoit **un** mail de courtoisie.

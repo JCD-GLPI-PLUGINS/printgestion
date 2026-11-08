@@ -54,6 +54,10 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
   donne). Le jour où un envoi de cartouche a été déclenché, un repère ▼ sur la courbe du toner et, au survol,
   « Envoi de cartouche déclenché » à côté de son niveau ce jour-là : on vérifie d'un coup d'œil à quel pourcentage la
   commande est partie. Un changement de cartouche se lit « cartouche changée » au survol.
+- **Mails qui suivent une commande, à la carte** : « Cartouche(s) à expédier » (planification) et « Courtoisie
+  client » se coupent dans Configuration → Notifications (Activé : Non). Leur case est alors grisée, avec la raison,
+  dans la fenêtre « Commander » et sur l'écran d'envoi des demandes, et l'envoi ne signale plus « mail non parti » à
+  chaque commande.
 - **« Saisir un relevé manuel »** : un seul bouton dans l'onglet Cartouches, et de nouveau dans l'onglet Compteurs de
   pages (une fois les deux onglets ouverts, le bouton des compteurs passait dans l'onglet Cartouches).
 - **Grille des droits lisible** : les colonnes habituelles de GLPI (Lecture, Mettre à jour, Créer, Supprimer

@@ -66,10 +66,13 @@ proposition automatique prépare le travail, elle ne commande jamais seule.
 Quand la commande part, les Achats reçoivent un mail avec le **fichier Gesconso** en pièce jointe : une ligne par
 cartouche, avec le client, la référence et le lieu de livraison. Ils n'ont pas besoin d'ouvrir GLPI.
 
-Les deux cases cochées d'avance au moment de l'envoi préviennent aussi :
+Vous recevez ce mail en copie. Les deux cases cochées d'avance au moment de l'envoi préviennent aussi :
 
-- la **planification** (« Cartouche à expédier »), si elle doit préparer un colis ;
+- la **planification** (« Cartouche à expédier »), si une autre personne prépare le colis ;
 - le **client**, par le [mail de courtoisie](mail-courtoisie.md) : sa cartouche arrive.
+
+Une case grisée « désactivé dans Configuration → Notifications » veut dire que l'administrateur a coupé ce mail :
+il ne partira pas, et c'est voulu.
 
 Dans GLPI, chaque cartouche devient une **expédition « En attente »** : la commande est passée, la cartouche n'est pas
 encore partie. Le toner est **pris en charge** : personne ne peut la recommander par erreur.
