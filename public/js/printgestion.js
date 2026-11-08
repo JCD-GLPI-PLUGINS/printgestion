@@ -791,15 +791,59 @@ window.pgTonerChart = function (config) {
         return (dark && color === '#1f2328') ? '#e9ecef' : color;
     }
 
+    function level(value) {
+        return value === null || value === undefined || value === '-' ? '—' : value + ' %';
+    }
+
+    function html(text) {
+        return element('span', '', text).innerHTML;
+    }
+
+    // Repères de chaque courbe par point de l'axe : changement de cartouche, envoi déclenché.
+    function notesByIndex(serie) {
+        var at = {};
+        serie.marks.forEach(function (mark) {
+            (at[mark[0]] = at[mark[0]] || {}).changed = true;
+        });
+        (serie.orders || []).forEach(function (order) {
+            (at[order[0]] = at[order[0]] || {}).sent = order;
+        });
+        return at;
+    }
+
     function customize(chart, card, data) {
-        var bg = background(card);
+        var bg    = background(card);
+        var notes = data.series.map(notesByIndex);
         chart.setOption({
             // Légende à la couleur de texte du thème : le widget natif l'écrit en noir, illisible sur fond sombre.
             legend: { textStyle: { color: window.getComputedStyle(card).color } },
             yAxis: { min: 0, max: 100, axisLabel: { formatter: '{value} %' } },
+            // Survol d'une date : le niveau de chaque toner, et ce qui s'est passé ce jour-là (envoi déclenché,
+            // cartouche changée). Textes échappés ; la pastille de couleur vient d'ECharts.
             tooltip: {
-                valueFormatter: function (value) {
-                    return value === null || value === undefined || value === '-' ? '—' : value + ' %';
+                formatter: function (params) {
+                    var list = Array.isArray(params) ? params : [params];
+                    if (list.length === 0) {
+                        return '';
+                    }
+                    var out = '<div style="font-weight:600;margin-bottom:4px">' + html(list[0].axisValueLabel || list[0].name || '') + '</div>';
+                    list.forEach(function (p) {
+                        var serie = data.series[p.seriesIndex];
+                        if (!serie) {
+                            return;
+                        }
+                        var note  = (notes[p.seriesIndex] || {})[p.dataIndex] || {};
+                        var extra = '';
+                        if (note.sent) {
+                            extra += ' <span style="font-weight:600;color:#206bc4">▼ ' + html(note.sent[3] ? config.messages.sent_cancelled : config.messages.sent) + '</span>';
+                        }
+                        if (note.changed) {
+                            extra += ' <span style="color:#2fb344">● ' + html(config.messages.replaced) + '</span>';
+                        }
+                        out += '<div>' + p.marker + '<span style="display:inline-block;min-width:8em">' + html(serie.name) + '</span>'
+                            + '<b style="display:inline-block;min-width:3em;text-align:right">' + html(level(p.value)) + '</b>' + extra + '</div>';
+                    });
+                    return out;
                 }
             },
             toolbox: { feature: { saveAsImage: { backgroundColor: bg.color, name: config.filename + '-' + state.period } } },
@@ -808,32 +852,28 @@ window.pgTonerChart = function (config) {
                 return {
                     color: color,
                     smoothMonotone: 'x',
+                    // Repères sans étiquette (la date est dans le survol) : ● cartouche changée, ▼ envoi déclenché.
                     markPoint: {
                         symbol: 'circle',
                         symbolSize: 12,
                         itemStyle: { color: color, borderColor: bg.color, borderWidth: 2 },
-                        // Étiquettes alternées au-dessus et au-dessous du point, et décalées d'un toner à
-                        // l'autre : deux changements proches ne se recouvrent plus.
-                        label: {
-                            show: true,
-                            position: index % 2 ? 'bottom' : 'top',
-                            distance: 8 + Math.floor(index / 2) * 14,
-                            fontSize: 11,
-                            fontWeight: 600,
-                            color: color,
-                            formatter: function (point) {
-                                return '↻ ' + point.name;
-                            }
-                        },
+                        label: { show: false },
                         tooltip: {
                             formatter: function (point) {
-                                var name = element('span', '', serie.name).outerHTML;
-                                return config.messages.changed + ' — ' + name + '<br>' + point.name;
+                                var sent = point.data && point.data.kind === 'sent';
+                                var what = sent ? (point.data.cancelled ? config.messages.sent_cancelled : config.messages.sent) : config.messages.changed;
+                                return html(what) + ' — ' + html(serie.name) + '<br>' + html(point.name)
+                                    + (sent ? ' : ' + html(level(point.value)) : '');
                             }
                         },
                         data: serie.marks.map(function (mark) {
-                            return { coord: [mark[0], mark[1]], value: mark[1], name: mark[2] };
-                        })
+                            return { coord: [mark[0], mark[1]], value: mark[1], name: mark[2], kind: 'changed' };
+                        }).concat((serie.orders || []).map(function (order) {
+                            return {
+                                coord: [order[0], order[1]], value: order[1], name: order[2], kind: 'sent', cancelled: order[3],
+                                symbol: 'triangle', symbolRotate: 180, symbolSize: 13
+                            };
+                        }))
                     }
                 };
             })
@@ -911,7 +951,7 @@ window.pgTonerChart = function (config) {
                     status.textContent = config.messages.summary
                         .replace('%1$d', String(donnees.count))
                         .replace('%2$s', donnees.from)
-                        .replace('%3$s', donnees.to);
+                        .replace('%3$s', donnees.to) + ' ' + config.messages.legend;
                     renderChanges(donnees, background(found.card).dark);
                 });
             })

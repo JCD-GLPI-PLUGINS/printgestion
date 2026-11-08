@@ -78,5 +78,13 @@ $check('hebdomadaire : dimanche de chaque semaine, la dernière ramenée à la f
 $check('mensuelle : dernier jour de chaque mois', PluginPrintgestionTonerchart::bucketDates('2026-09-20 00:00:00', '2026-11-05 00:00:00', 'monthly'),
     ['2026-09-30 23:59:59', '2026-10-31 23:59:59', '2026-11-05 23:59:59']);
 
+echo "── Envois déclenchés sur l'axe (placeOrders) ──\n";
+$orders = [['date' => '2026-10-01 10:00:00'], ['date' => '2026-10-07 09:30:00'], ['date' => '2026-10-20 08:00:00'], ['date' => '2026-11-09 10:00:00']];
+$check('date exacte (dynamique) ou première date qui la contient ; après la fin de l\'axe : pas placée', array_map(
+    static fn(array $p) => [$p[0], $p[1]['date']],
+    PluginPrintgestionTonerchart::placeOrders($orders, ['2026-10-01 10:00:00', '2026-10-06 23:59:59', '2026-10-07 23:59:59', '2026-10-20 08:00:00', '2026-11-05 23:59:59'])
+), [[0, '2026-10-01 10:00:00'], [2, '2026-10-07 09:30:00'], [3, '2026-10-20 08:00:00']]);
+$check('aucune date : rien de placé', PluginPrintgestionTonerchart::placeOrders($orders, []), []);
+
 echo $failures === 0 ? "Tous les tests passent.\n" : "$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

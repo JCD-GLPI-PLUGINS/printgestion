@@ -123,6 +123,10 @@ class PluginPrintgestionTonerchart {
                 'toner'   => __('Toner', 'printgestion'),
                 'change'  => __('Niveau', 'printgestion'),
                 'changed' => __('Changement de cartouche', 'printgestion'),
+                'replaced'       => __('cartouche changée', 'printgestion'),
+                'sent'           => __('Envoi de cartouche déclenché', 'printgestion'),
+                'sent_cancelled' => __('Envoi de cartouche déclenché (annulé depuis)', 'printgestion'),
+                'legend'         => __('Repères : ● cartouche changée, ▼ envoi de cartouche déclenché ; survolez un point pour le détail.', 'printgestion'),
             ],
         ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . ");</script>";
     }
@@ -142,8 +146,9 @@ class PluginPrintgestionTonerchart {
      * toners, changements de cartouche), plus le tableau des changements.
      *
      * @return array ['html' => string, 'chart_id' => string, 'series' => [['name', 'cartridge', 'color',
-     *                'marks' => [[index, niveau, date]]]], 'changes' => [['date', 'name', 'cartridge', 'color', 'from',
-     *                'to']], 'count' => int, 'from' => ?string, 'to' => ?string]
+     *                'marks' => [[index, niveau, date]], 'orders' => [[index, niveau, date, annulé]]]],
+     *                'changes' => [['date', 'name', 'cartridge', 'color', 'from', 'to']], 'count' => int,
+     *                'from' => ?string, 'to' => ?string]
      */
     public static function getData(Printer $printer, string $period, string $format): array {
         global $DB;
@@ -170,10 +175,18 @@ class PluginPrintgestionTonerchart {
             return $empty;
         }
 
-        // Dates du graphique : celles des relevés (distribution dynamique) ou une par jour, semaine, mois. array_values()
-        // avant l'éclatement : des clés texte (propriétés) seraient prises pour des arguments nommés.
-        $dates = $format === 'dynamic' || !isset(self::getFormats()[$format])
-            ? array_values(array_unique(array_merge(...array_values(array_map(static fn(array $s) => array_column($s['points'], 0), $timeline['series'])))))
+        // Envois de cartouche déclenchés (commandes) depuis le début de l'axe : repérés sur la courbe et dans le survol,
+        // pour vérifier d'un coup d'œil le niveau du toner le jour de la commande.
+        $orders  = self::ordersFor($printers_id, (string) $timeline['from']);
+        $dynamic = $format === 'dynamic' || !isset(self::getFormats()[$format]);
+
+        // Dates du graphique : celles des relevés et des commandes (distribution dynamique) ou une par jour, semaine,
+        // mois. array_values() avant l'éclatement : des clés texte (propriétés) seraient prises pour des arguments nommés.
+        $dates = $dynamic
+            ? array_values(array_unique(array_merge(
+                array_column($orders, 'date'),
+                ...array_values(array_map(static fn(array $s) => array_column($s['points'], 0), $timeline['series']))
+            )))
             : self::bucketDates((string) $timeline['from'], (string) $timeline['to'], $format);
         sort($dates);
 
@@ -222,13 +235,25 @@ class PluginPrintgestionTonerchart {
                     'to'        => $change['to'],
                 ];
             }
+            // Envois déclenchés pour ce toner : sur le point de leur date, au niveau tracé ce jour-là.
+            $values = self::levelsAt($readings[$property], $dates);
+            $sent   = [];
+            foreach (self::placeOrders(array_values(array_filter($orders, static fn(array $o) => $o['property'] === $property)), $dates) as [$index, $order]) {
+                $sent[] = [
+                    $index,
+                    $values[$index] ?? $order['level'],
+                    (string) $long->format(new DateTime($order['date'])),
+                    $order['statut'] === 'cancelled',
+                ];
+            }
             $series[] = [
                 'key'       => $property,
                 'name'      => $name,
                 'cartridge' => $cartridge,
                 'color'     => $hex,
-                'values'    => self::levelsAt($readings[$property], $dates),
+                'values'    => $values,
                 'marks'     => $marks,
+                'orders'    => $sent,
             ];
         }
         // Ordre habituel des toners : noir, cyan, magenta, jaune, puis les autres consommables par nom.
@@ -261,6 +286,60 @@ class PluginPrintgestionTonerchart {
             'from'     => (string) $long->format(new DateTime((string) $timeline['from'])),
             'to'       => (string) $long->format(new DateTime((string) $timeline['to'])),
         ];
+    }
+
+    /**
+     * Envois de cartouche déclenchés pour une imprimante depuis une date (date de la commande : `date_alert` de
+     * l'expédition), les plus anciens d'abord.
+     *
+     * @return array [['date' => 'Y-m-d H:i:s', 'property' => string, 'level' => ?int, 'statut' => string]]
+     */
+    private static function ordersFor(int $printers_id, string $from): array {
+        global $DB;
+
+        $where = ['printers_id' => $printers_id, 'NOT' => ['date_alert' => null]];
+        if ($from !== '') {
+            $where['date_alert'] = ['>=', $from];
+        }
+        $out = [];
+        foreach ($DB->request([
+            'SELECT' => ['date_alert', 'toner_property', 'level_at_alert', 'statut'],
+            'FROM'   => PluginPrintgestionExpedition::getTable(),
+            'WHERE'  => $where,
+            'ORDER'  => ['date_alert'],
+        ]) as $row) {
+            $out[] = [
+                'date'     => (string) $row['date_alert'],
+                'property' => (string) $row['toner_property'],
+                'level'    => $row['level_at_alert'] === null ? null : (int) $row['level_at_alert'],
+                'statut'   => (string) $row['statut'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Point de l'axe de chaque commande : la première date de l'échelle qui la contient (la date même en distribution
+     * dynamique, la fin du jour, de la semaine ou du mois sinon). Une commande après la fin de l'axe n'est pas placée.
+     * Sans base, testée par la CI.
+     *
+     * @param array $orders [['date' => 'Y-m-d H:i:s', …]] triés par date
+     * @param array $dates  dates triées
+     * @return array [[index, commande]]
+     */
+    public static function placeOrders(array $orders, array $dates): array {
+        $out = [];
+        $i   = 0;
+        $n   = count($dates);
+        foreach ($orders as $order) {
+            while ($i < $n && $dates[$i] < $order['date']) {
+                $i++;
+            }
+            if ($i < $n) {
+                $out[] = [$i, $order];
+            }
+        }
+        return $out;
     }
 
     /**
