@@ -32,71 +32,67 @@ class PluginPrintgestionProfile extends Profile {
         return [
             [
                 'itemtype' => 'PluginPrintgestionMenu',
-                'label'    => __('Contrats — dashboard & liste', 'printgestion'),
+                'label'    => __('Contrats — tableau de bord et liste (Mettre à jour : tarifs à la page)', 'printgestion'),
                 'field'    => 'plugin_printgestion_contrats',
-                'rights'   => [READ => __('Voir', 'printgestion'), UPDATE => __('Éditer les tarifs', 'printgestion')],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update')],
             ],
             [
                 // Module à part : mettre une imprimante sous contrat crée et relie des objets de GLPI (contrat,
                 // imprimante) ; les droits natifs sur eux sont contrôlés en plus (PluginPrintgestionPrint::processForm).
                 'itemtype' => 'PluginPrintgestionPrint',
-                'label'    => __('Mise en service', 'printgestion'),
+                'label'    => __('Mise en service (Créer : mettre une imprimante sous contrat)', 'printgestion'),
                 'field'    => self::RIGHT_MISEENSERVICE,
-                'rights'   => [CREATE => __('Mettre une imprimante sous contrat', 'printgestion')],
+                'rights'   => [CREATE => __('Create')],
             ],
             [
                 'itemtype' => 'PluginPrintgestionMenu',
-                'label'    => __('Alertes toner', 'printgestion'),
+                'label'    => __('Alertes toner (Mettre à jour : ne plus alerter, seuils, relevé manuel, recalculer)', 'printgestion'),
                 'field'    => 'plugin_printgestion_dashboard',
-                'rights'   => [READ => __('Voir', 'printgestion'), UPDATE => __('Agir (ne plus alerter, réactiver, recalculer, seuils par imprimante)', 'printgestion')],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update')],
             ],
             [
                 'itemtype' => 'PluginPrintgestionExpedition',
-                'label'    => __('Expéditions', 'printgestion'),
+                'label'    => __('Expéditions (Mettre à jour : statut, transporteur, annulation, réexpédition)', 'printgestion'),
                 'field'    => 'plugin_printgestion_expedition',
-                'rights'   => [READ => __('Voir', 'printgestion'), UPDATE => __('Éditer', 'printgestion'), CREATE => __('Créer', 'printgestion')],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update'), CREATE => __('Create')],
             ],
             [
                 // Distinct des alertes et des expéditions : la lecture des alertes suffit à
                 // voir la file des demandes, seul ce droit permet de modifier ou valider.
                 'itemtype' => 'PluginPrintgestionDemande',
-                'label'    => __('Demandes d\'envoi — validation', 'printgestion'),
+                'label'    => __('Demandes d\'envoi (Mettre à jour : modifier, valider, annuler, envoyer aux Achats, commander)', 'printgestion'),
                 'field'    => 'plugin_printgestion_validation',
-                'rights'   => [READ => __('Voir', 'printgestion'), UPDATE => __('Modifier, valider, annuler', 'printgestion')],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update')],
             ],
             [
                 // Techniciens et administrateur : état du rattachement des sondes et installeur
                 // pré-paramétré par entité (lecture), raccordement des imprimantes (modification).
                 'itemtype' => 'PluginPrintgestionMenu',
-                'label'    => __('Collecte SNMP / Déploiement Agent', 'printgestion'),
+                'label'    => __('Collecte SNMP / Déploiement Agent (Lecture : installeur ; Mettre à jour : raccorder ; Supprimer définitivement : retirer une sonde)', 'printgestion'),
                 'field'    => 'plugin_printgestion_deploiement',
                 // Retirer est un droit distinct d'installer : le fichier de retrait sert à supprimer une sonde du
                 // poste ET, depuis ce poste, dans GLPI. Qui peut le télécharger peut le faire — c'est le seul
                 // contrôle, la clé du fichier ne vaut que 24 heures et une seule fois.
-                'rights'   => [
-                    READ   => __('Voir, télécharger l\'installeur', 'printgestion'),
-                    UPDATE => __('Raccorder des imprimantes', 'printgestion'),
-                    PURGE  => __('Retirer une sonde : fichier de retrait, et suppression dans GLPI depuis le poste', 'printgestion'),
-                ],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update'), PURGE => __('Delete permanently')],
             ],
             [
                 // Distinct de la configuration du plugin : personne qui gère le référentiel.
                 'itemtype' => 'PluginPrintgestionSage',
-                'label'    => __('Référentiel Sage', 'printgestion'),
+                'label'    => __('Référentiel Sage (Mettre à jour : importer les fichiers)', 'printgestion'),
                 'field'    => 'plugin_printgestion_sage',
-                'rights'   => [READ => __('Voir', 'printgestion'), UPDATE => __('Importer, modifier les correspondances', 'printgestion')],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update')],
             ],
             [
                 'itemtype' => 'PluginPrintgestionBilling',
-                'label'    => __('Coût à la page', 'printgestion'),
+                'label'    => __('Coût à la page (Lecture : écran Facturation et onglet des imprimantes ; Créer : export Excel)', 'printgestion'),
                 'field'    => 'plugin_printgestion_billing',
-                'rights'   => [READ => __('Voir (dont l\'onglet des imprimantes)', 'printgestion'), CREATE => __('Exporter', 'printgestion')],
+                'rights'   => [READ => __('Read'), CREATE => __('Create')],
             ],
             [
                 'itemtype' => 'PluginPrintgestionConfig',
                 'label'    => __('Configuration', 'printgestion'),
                 'field'    => 'plugin_printgestion_config',
-                'rights'   => [READ => __('Voir', 'printgestion'), UPDATE => __('Modifier', 'printgestion')],
+                'rights'   => [READ => __('Read'), UPDATE => __('Update')],
             ],
         ];
     }

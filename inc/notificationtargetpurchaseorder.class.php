@@ -109,7 +109,7 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
                     $tags = array_merge($tags, [
                         '##printgestion.printer##'   => (string) ($r['printer_name'] ?? ''),
                         '##printgestion.client##'    => (string) ($r['client'] ?? ''),
-                        '##printgestion.toner##'     => (string) ($r['property'] ?? ''),
+                        '##printgestion.toner##'     => PluginPrintgestionManualreading::labelFor((string) ($r['property'] ?? '')),
                         '##printgestion.level##'     => (string) (int) ($r['level'] ?? 0),
                         '##printgestion.days##'      => isset($r['days']) && $r['days'] !== null ? (string) (int) $r['days'] : 'N/A',
                         '##printgestion.cartridge##' => (string) ($r['cartridge_name'] ?? ''),

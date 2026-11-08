@@ -1936,6 +1936,48 @@ Ce qui a changé :
   `expeditions (statut, date_shipped)`, `demandelines (statut)`, `alerts (alert_type, is_resolved)`,
   `alerts (alert_type, date_alert)`, `alerts (expeditions_id)`.
 
+- **Facturation** (`Billing::computeForPeriod()`) : plus aucune requête par imprimante. Contrats liés lus d'avance
+  (`Contractrate::preloadLinkedContracts()`, vidé après usage), compteurs de début et de fin en trois requêtes par
+  paquet de 500 (`PrinterCostsTab::getCountersForPrinters()`, jointure sur la date extrême de `glpi_printerlogs`, même
+  règle que pour une imprimante : dernier relevé avant le début, sinon premier à partir du début ; dernier jusqu'à la
+  fin de journée), noms des contrats en une requête. Mesuré sur GLPI 12 de test, 2 505 imprimantes et 375 000
+  compteurs : calcul du trimestre 7,8 s → 0,7 s, les 2 505 lignes identiques (pages, tarifs, contrats, montants).
+
+### Simplifications pour remplacer FMAudit (08/11/2026)
+
+Le parcours complet a été refait comme un utilisateur, sur des données fictives ; ce qui compliquait la tâche a été
+corrigé :
+
+- **Mêmes mails par les deux chemins de commande** : `Expedition::sendFollowUpMails($order_id, $planif, $courtesy)`
+  (planification, courtoisie client, avertissement pour chaque mail qui ne part pas) est appelé par
+  `createPurchaseOrder()` (« Commander » depuis les alertes) et par `Demande::exportDemandes()` (envoi des demandes),
+  une fois la commande transmise aux Achats. Les deux cases sont cochées par défaut, dans la fenêtre « Commander » et
+  sur l'écran d'envoi (`front/demande.export.php`, champs `send_planif`, `send_courtesy`).
+- **« Valider et envoyer aux Achats… »** sur la fiche demande (`validate_send` dans `front/demande.form.php`) : valide
+  puis ouvre l'écran d'envoi, cette demande cochée.
+- **Noms lisibles** : `Manualreading::labelFor()` partout où un emplacement est affiché — colonne Toner d'Alertes toner
+  et d'Expéditions (option de recherche `specific`, filtre par liste `Alertview::getTonerChoices()`), lignes de
+  demande, cartes de l'onglet Alertes, balises de mail `##printgestion.toner##` et `##line.toner##`, fiche cartouche
+  (le nom technique en petit). La colonne Cartouche d'Alertes toner porte la cartouche résolue
+  (`Demande::cartridgeLabel()` : « Toner noir C-EXV 54 (C-EXV54BK) »), noms lus en une requête.
+- **Relevé manuel** : seulement les emplacements que l'imprimante connaît (les quatre toners standard s'il n'en connaît
+  aucun) ; compteurs total, noir et blanc, couleur (couleur pour une imprimante couleur) ; les autres sous
+  « Autres compteurs ».
+- **Sans relevé** : une imprimante suivie à la main n'est muette qu'après `Collect::MANUAL_SILENT_DAYS` (35 jours,
+  `Collect::getManualCutoff()`), pas après le délai des sondes.
+- **Fiche demande** : une ligne « Livraison (Sage) » (`Sage::renderShortRule()` : code client et intitulé du site, en
+  rouge s'il en manque un, le détail replié). Rappels « référentiel Sage non importé » réservés à qui peut l'importer
+  (`plugin_printgestion_sage` en mise à jour).
+- **Montants** : `Billing::formatRate()` (« 0,008 € », 2 à 6 décimales) et `Billing::formatMoney()` (« 1 332,54 € »)
+  pour la facturation, les tarifs du contrat et l'onglet de l'imprimante.
+- **Verrous** : une couleur par motif (envoi en cours bleu, demande en cours violet, garde turquoise, ticket indigo).
+- **Droits** : colonnes standard de GLPI (Lecture, Mettre à jour, Créer, Supprimer définitivement) ; ce que chaque
+  niveau ouvre est dit sur la ligne. Seuls les libellés ont changé, pas les bits enregistrés.
+- Petits textes : premier calcul des alertes sans date vide, vouvoiement de la fiche cartouche, « Supprimer » au lieu de
+  « Delete », étiquettes du graphique des cartouches alternées (plus de chevauchement).
+
+Tests : `.github/ci/test_libelles.php` (noms, libellés de cartouche, formats, délai des imprimantes suivies à la main).
+
 ### Onglet « Alertes », graphique des cartouches, vignettes, tarif d'imprimante
 
 - **Onglet « Alertes »** (`front/alerts.php`, `inc/priorityalert.class.php`, clé `tn_prio`) : commandes non transmises

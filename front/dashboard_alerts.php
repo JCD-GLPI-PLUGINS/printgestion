@@ -114,7 +114,9 @@ $recompute_button = "<div class='d-flex align-items-center gap-2 flex-wrap justi
             . ($late ? "<i class='ti ti-alert-triangle me-1'></i>" : "<span class='spinner-border spinner-border-sm me-1'></span>")
             . $esc($late
                 ? sprintf(__('Recalcul demandé le %s, toujours en attente : la tâche « PrintgestionRebuildAlerts » ne passe pas (Configuration → Actions automatiques, carte Santé de la configuration).', 'printgestion'), Html::convDateTime($pending))
-                : sprintf(__('Recalcul en cours (demandé le %s)… Alertes du %s affichées.', 'printgestion'), Html::convDateTime($pending), Html::convDateTime($computed)))
+                : (empty($computed)
+                    ? sprintf(__('Premier calcul des alertes en cours (demandé le %s)…', 'printgestion'), Html::convDateTime($pending))
+                    : sprintf(__('Recalcul en cours (demandé le %s)… Alertes du %s affichées.', 'printgestion'), Html::convDateTime($pending), Html::convDateTime($computed))))
             . "</span>")
     . "</div>";
 

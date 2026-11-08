@@ -803,7 +803,7 @@ window.pgTonerChart = function (config) {
                 }
             },
             toolbox: { feature: { saveAsImage: { backgroundColor: bg.color, name: config.filename + '-' + state.period } } },
-            series: data.series.map(function (serie) {
+            series: data.series.map(function (serie, index) {
                 var color = tonerColor(serie.color, bg.dark);
                 return {
                     color: color,
@@ -812,10 +812,12 @@ window.pgTonerChart = function (config) {
                         symbol: 'circle',
                         symbolSize: 12,
                         itemStyle: { color: color, borderColor: bg.color, borderWidth: 2 },
+                        // Étiquettes alternées au-dessus et au-dessous du point, et décalées d'un toner à
+                        // l'autre : deux changements proches ne se recouvrent plus.
                         label: {
                             show: true,
-                            position: 'top',
-                            distance: 8,
+                            position: index % 2 ? 'bottom' : 'top',
+                            distance: 8 + Math.floor(index / 2) * 14,
                             fontSize: 11,
                             fontWeight: 600,
                             color: color,

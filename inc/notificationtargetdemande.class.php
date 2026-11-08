@@ -61,7 +61,7 @@ class PluginPrintgestionNotificationTargetDemande extends NotificationTarget {
         foreach ($lines as $line) {
             $this->data['lines'][] = [
                 '##line.printer##'   => (string) ($line['printer_name'] ?? ('#' . $line['printers_id'])),
-                '##line.toner##'     => (string) $line['toner_property'],
+                '##line.toner##'     => PluginPrintgestionManualreading::labelFor((string) $line['toner_property']),
                 '##line.cartridge##' => trim((string) $line['cartridge_ref'] . ' — ' . (string) $line['cartridge_name'], ' —'),
                 '##line.quantity##'  => (string) (int) $line['quantity'],
                 '##line.contract##'  => (int) $line['is_under_contract'] === 1 ? __('Sous contrat', 'printgestion') : __('Hors contrat', 'printgestion'),

@@ -302,7 +302,10 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                 if ($v <= 0) {
                     return '—';
                 }
-                return number_format($v, 6, ',', ' ') . ' €';
+                return PluginPrintgestionBilling::formatRate($v);
+
+            case 'total_cost':
+                return PluginPrintgestionBilling::formatMoney((float) ($values[$field] ?? 0));
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
     }
@@ -375,9 +378,12 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $tab[] = [
             'id'       => '8',
             'table'    => self::getTable(),
-            'field'    => 'total_cost',
-            'name'     => __('Coût total', 'printgestion'),
-            'datatype' => 'decimal',
+            'field'         => 'total_cost',
+            'name'          => __('Coût total', 'printgestion'),
+            // « 1 332,54 € » ; tri et filtre sur le nombre en base.
+            'datatype'      => 'specific',
+            'searchtype'    => ['contains', 'equals'],
+            'massiveaction' => false,
         ];
         $tab[] = [
             'id'       => '9',

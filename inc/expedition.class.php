@@ -324,7 +324,10 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             'table'    => self::getTable(),
             'field'    => 'toner_property',
             'name'     => __('Toner', 'printgestion'),
-            'datatype' => 'string',
+            // Nom lisible (« Toner noir ») à l'affichage et au filtre ; le nom technique reste en base, jamais modifié en masse.
+            'datatype'      => 'specific',
+            'searchtype'    => ['equals', 'notequals'],
+            'massiveaction' => false,
         ];
         $tab[] = [
             'id'       => '4',
@@ -449,6 +452,9 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 // Marqueur du menu clic droit : l'identité de la ligne quand la case native manque.
                 return $out . PluginPrintgestionContextmenu::rowMarker(self::class, (int) ($options['raw_data']['id'] ?? 0));
 
+            case 'toner_property':
+                return htmlspecialchars(PluginPrintgestionManualreading::labelFor((string) ($values[$field] ?? '')), ENT_QUOTES, 'UTF-8');
+
             case 'transport_carrier':
                 $v = trim((string) ($values[$field] ?? ''));
                 if ($v === '') {
@@ -468,6 +474,18 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 return $out;
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
+    }
+
+    static function getSpecificValueToSelect($field, $name = '', $values = '', array $options = []) {
+        if (!is_array($values)) {
+            $values = [$field => $values];
+        }
+        if ($field === 'toner_property') {
+            $options['display'] = false;
+            $options['value']   = $values[$field] ?? '';
+            return Dropdown::showFromArray($name, PluginPrintgestionAlertview::getTonerChoices(), $options);
+        }
+        return parent::getSpecificValueToSelect($field, $name, $values, $options);
     }
 
     /**
@@ -942,28 +960,8 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             }
 
             // ── 5. Mails complémentaires, seulement si la commande est transmise : non bloquants, mais jamais passés sous silence ──
-            $order = new PluginPrintgestionPurchaseorder();
-            $order->getFromDB($order_id);
-            if ($sent['ok'] && $send_planif && !self::sendOrderPlanifMail($order)) {
-                $result['warnings'][] = __('Commande envoyée aux Achats, mais le mail à la planification n\'est pas parti (notification inactive ou sans destinataire, ou erreur d\'envoi).', 'printgestion');
-            }
-            if ($sent['ok'] && $send_courtesy) {
-                $courtesy = self::sendOrderCourtesyMails($order);
-                if ($courtesy['no_template']) {
-                    $result['warnings'][] = __('Mail de courtoisie non envoyé : notification « Courtoisie client » inactive (Configuration → Notifications).', 'printgestion');
-                }
-                if ($courtesy['no_contact'] > 0) {
-                    $result['warnings'][] = sprintf(
-                        __('Mail de courtoisie non envoyé pour %d imprimante(s) : aucune adresse trouvée (commentaire du lieu de livraison ou d\'un lieu parent, utilisateur de la fiche imprimante, adresse de messagerie de l\'entité).', 'printgestion'),
-                        $courtesy['no_contact']
-                    );
-                }
-                if ($courtesy['failed'] > 0) {
-                    $result['warnings'][] = sprintf(
-                        __('Échec d\'envoi de %d mail(s) de courtoisie.', 'printgestion'),
-                        $courtesy['failed']
-                    );
-                }
+            if ($sent['ok']) {
+                $result['warnings'] = array_merge($result['warnings'], self::sendFollowUpMails($order_id, $send_planif, $send_courtesy));
             }
         } finally {
             // Fichier temporaire supprimé dans tous les cas : succès, échec ou exception.
@@ -1136,6 +1134,43 @@ class PluginPrintgestionExpedition extends CommonDBTM {
      * Destinataires : resolveCourtesyRecipients() (lieu de livraison, utilisateur de l'imprimante, entité).
      * Notification native « Courtoisie client » (balise ##printgestion.printers_list##), un envoi par contact.
      */
+    /**
+     * Mails qui suivent une commande transmise aux Achats, les mêmes quel que soit le chemin (Commander depuis les
+     * alertes, export des demandes) : planification (logistique) et courtoisie client. Non bloquants, jamais passés
+     * sous silence : chaque mail qui ne part pas donne un avertissement.
+     *
+     * @return string[] avertissements à montrer à l'auteur de la commande
+     */
+    public static function sendFollowUpMails(int $order_id, bool $send_planif, bool $send_courtesy): array {
+        $warnings = [];
+        $order    = new PluginPrintgestionPurchaseorder();
+        if ($order_id <= 0 || !$order->getFromDB($order_id)) {
+            return $warnings;
+        }
+        if ($send_planif && !self::sendOrderPlanifMail($order)) {
+            $warnings[] = __('Commande envoyée aux Achats, mais le mail à la planification n\'est pas parti (notification inactive ou sans destinataire, ou erreur d\'envoi).', 'printgestion');
+        }
+        if ($send_courtesy) {
+            $courtesy = self::sendOrderCourtesyMails($order);
+            if ($courtesy['no_template']) {
+                $warnings[] = __('Mail de courtoisie non envoyé : notification « Courtoisie client » inactive (Configuration → Notifications).', 'printgestion');
+            }
+            if ($courtesy['no_contact'] > 0) {
+                $warnings[] = sprintf(
+                    __('Mail de courtoisie non envoyé pour %d imprimante(s) : aucune adresse trouvée (commentaire du lieu de livraison ou d\'un lieu parent, utilisateur de la fiche imprimante, adresse de messagerie de l\'entité).', 'printgestion'),
+                    $courtesy['no_contact']
+                );
+            }
+            if ($courtesy['failed'] > 0) {
+                $warnings[] = sprintf(
+                    __('Échec d\'envoi de %d mail(s) de courtoisie.', 'printgestion'),
+                    $courtesy['failed']
+                );
+            }
+        }
+        return $warnings;
+    }
+
     protected static function sendOrderCourtesyMails(PluginPrintgestionPurchaseorder $order): array {
         // Bilan renvoyé à l'appelant : rien ne doit rester non signalé.
         $stats = ['sent' => 0, 'failed' => 0, 'no_contact' => 0, 'no_template' => false];

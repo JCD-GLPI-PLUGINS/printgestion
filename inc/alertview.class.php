@@ -189,16 +189,42 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         return count($rows);
     }
 
-    /** Lignes de la table, prêtes à insérer : référence de cartouche résolue pour les toners en alerte. */
+    /**
+     * Lignes de la table, prêtes à insérer : référence de cartouche résolue pour les toners en alerte. La colonne
+     * Cartouche porte ce qu'on commandera, lisible : « Toner noir C-EXV 54 (C-EXV54BK) », noms et références lus en
+     * une seule requête pour toutes les lignes.
+     */
     private static function buildRecords(array $rows, string $now): array {
-        $records = [];
-        foreach ($rows as $r) {
+        global $DB;
+
+        $resolved = [];
+        foreach ($rows as $i => $r) {
             // Référence : résolue pour les toners en alerte (ceux qu'on commande). Aucun stock :
             // il est dans Sage.
-            $ref_error = null;
             if ($r['status'] !== PluginPrintgestionAlert::STATUS_OK) {
-                $ref       = PluginPrintgestionSnmpmapping::resolveCartridge((int) $r['printers_id'], (string) $r['property']);
-                $ref_error = $ref['cartridgeitems_id'] > 0 ? null : (string) $ref['message'];
+                $resolved[$i] = PluginPrintgestionSnmpmapping::resolveCartridge((int) $r['printers_id'], (string) $r['property']);
+            }
+        }
+        $cartridges = [];
+        $ids        = array_values(array_unique(array_filter(array_map(static fn(array $ref) => (int) $ref['cartridgeitems_id'], $resolved))));
+        if (!empty($ids)) {
+            foreach ($DB->request(['SELECT' => ['id', 'name', 'ref'], 'FROM' => 'glpi_cartridgeitems', 'WHERE' => ['id' => $ids]]) as $item) {
+                $cartridges[(int) $item['id']] = PluginPrintgestionDemande::cartridgeLabel((string) $item['name'], (string) $item['ref']);
+            }
+        }
+
+        $records = [];
+        foreach ($rows as $i => $r) {
+            $ref_error = null;
+            $label     = (string) ($r['cartridge_type'] ?? '');
+            if (isset($resolved[$i])) {
+                $id        = (int) $resolved[$i]['cartridgeitems_id'];
+                $ref_error = $id > 0 ? null : (string) $resolved[$i]['message'];
+                $label     = $cartridges[$id] ?? $label;
+            }
+            // Sans cartouche connue, le libellé retombait sur le nom technique de l'emplacement : rien plutôt que lui.
+            if ($label === (string) ($r['property'] ?? '')) {
+                $label = '';
             }
             $lock = $r['lock'] ?? null;
 
@@ -210,7 +236,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 'level_percent'     => (int) ($r['level'] ?? 0),
                 'days_remaining'    => $r['days_remaining'] !== null ? (int) $r['days_remaining'] : null,
                 'status'            => $r['status'] ?? 'ok',
-                'cartridge_label'   => $r['cartridge_type'] ?? null,
+                'cartridge_label'   => $label !== '' ? $label : null,
                 'has_expedition'    => !empty($r['expedition']) ? 1 : 0,
                 'expedition_statut' => !empty($r['expedition']) ? (string) $r['expedition']['statut'] : null,
                 'is_snoozed'        => !empty($r['snoozed']) ? 1 : 0,
@@ -385,14 +411,16 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 // Toner sans cartouche liée : sa référence se saisit ici, la cartouche est créée à l'envoi.
                 echo PluginPrintgestionCartridgesnmp::renderQuickLink(PluginPrintgestionCartridgesnmp::getMissingReferences($items));
                 echo "<p class='text-muted small'>" . $esc(__('Une commande pour les toners cochés : fichier Gesconso envoyé aux Achats, une expédition par toner. Une cartouche sans référence, code client ou adresse de livraison est retirée de la commande, après confirmation à l\'envoi. Refusée en entier si une ligne est verrouillée (envoi ou demande en cours, garde, ticket) : rien n\'est alors enregistré.', 'printgestion')) . "</p>";
-                // Options de l'envoi, regroupées : chaque case à côté de son libellé.
+                // Options de l'envoi, regroupées : chaque case à côté de son libellé. Planification et courtoisie
+                // cochées par défaut, comme à l'export des demandes : un envoi prévient la logistique et le client.
                 echo "<div class='border rounded px-3 py-2 mb-3'>";
                 foreach ([
-                    'send_planif'       => ['pg-ma-planif', 'ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion')],
-                    'send_courtesy'     => ['pg-ma-courtesy', 'ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion')],
-                    'download_gesconso' => ['pg-ma-download', 'ti ti-file-spreadsheet', __('Télécharger le fichier Gesconso envoyé aux Achats', 'printgestion')],
-                ] as $name => [$id, $icon, $label]) {
-                    echo "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='{$name}' value='1' id='{$id}'>"
+                    'send_planif'       => ['pg-ma-planif', 'ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion'), true],
+                    'send_courtesy'     => ['pg-ma-courtesy', 'ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion'), true],
+                    'download_gesconso' => ['pg-ma-download', 'ti ti-file-spreadsheet', __('Télécharger le fichier Gesconso envoyé aux Achats', 'printgestion'), false],
+                ] as $name => [$id, $icon, $label, $checked]) {
+                    echo "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='{$name}' value='1' id='{$id}'"
+                        . ($checked ? ' checked' : '') . ">"
                         . "<label class='form-check-label' for='{$id}'><i class='{$icon} me-1'></i>" . $esc($label) . "</label></div>";
                 }
                 echo "</div></div>";
@@ -865,7 +893,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 continue;
             }
             if (isset($exclude[(int) $item->fields['printers_id'] . '|' . (string) $item->fields['toner_property']])) {
-                $excluded[] = Dropdown::getDropdownName('glpi_printers', (int) $item->fields['printers_id']) . ' — ' . $item->fields['toner_property'];
+                $excluded[] = Dropdown::getDropdownName('glpi_printers', (int) $item->fields['printers_id']) . ' — ' . PluginPrintgestionManualreading::labelFor((string) $item->fields['toner_property']);
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
                 continue;
             }
@@ -991,6 +1019,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         $esc   = static fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
         switch ($field) {
+            case 'toner_property':
+                return $esc(PluginPrintgestionManualreading::labelFor($value));
+
             case 'status':
                 $classes = ['critical' => 'bg-red text-red-fg', 'watch' => 'bg-orange text-orange-fg', 'ok' => 'bg-green text-green-fg'];
                 // Marqueur du menu clic droit : l'identité de la ligne quand la case native manque (lecture seule).
@@ -1002,7 +1033,15 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 if ($value === '') {
                     return "<span class='text-muted'>—</span>";
                 }
-                $class = $value === 'bypassed' ? 'bg-yellow-lt' : 'bg-secondary text-secondary-fg';
+                // Une couleur par motif : on distingue d'un coup d'œil un colis parti d'une demande en attente.
+                $classes = [
+                    PluginPrintgestionGuard::REASON_IN_PROGRESS => 'bg-azure text-azure-fg',
+                    PluginPrintgestionGuard::REASON_DEMANDE     => 'bg-purple text-purple-fg',
+                    PluginPrintgestionGuard::REASON_GUARD       => 'bg-teal text-teal-fg',
+                    PluginPrintgestionGuard::REASON_TICKET      => 'bg-indigo text-indigo-fg',
+                    'bypassed'                                  => 'bg-yellow-lt',
+                ];
+                $class = $classes[$value] ?? 'bg-secondary text-secondary-fg';
                 return "<span class='badge {$class}'>" . $esc(self::getLockLabels()[$value] ?? $value) . '</span>';
 
             case 'expedition_statut':
@@ -1024,8 +1063,24 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 return Dropdown::showFromArray($name, self::getStatusLabels(), $options);
             case 'lock_reason':
                 return Dropdown::showFromArray($name, self::getLockLabels(), $options);
+            case 'toner_property':
+                return Dropdown::showFromArray($name, self::getTonerChoices(), $options);
         }
         return parent::getSpecificValueToSelect($field, $name, $values, $options);
+    }
+
+    /** Emplacements proposés au filtre « Toner », avec leur nom lisible : toners, tambours, kits. */
+    public static function getTonerChoices(): array {
+        $choices = [];
+        foreach (['toner', 'drum', 'cartridge'] as $kind) {
+            foreach (['black', 'cyan', 'magenta', 'yellow'] as $color) {
+                $choices[$kind . $color] = PluginPrintgestionManualreading::labelFor($kind . $color);
+            }
+        }
+        foreach (['developer', 'wastetoner', 'fuserkit', 'transferkit', 'maintenancekit'] as $property) {
+            $choices[$property] = PluginPrintgestionManualreading::labelFor($property);
+        }
+        return $choices;
     }
 
     public function rawSearchOptions() {
@@ -1038,8 +1093,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                   'name' => _n('Imprimante', 'Imprimantes', 1, 'printgestion'), 'datatype' => 'itemlink', 'massiveaction' => false];
         $tab[] = ['id' => '80', 'table' => 'glpi_entities', 'field' => 'completename',
                   'name' => Entity::getTypeName(1), 'datatype' => 'dropdown', 'massiveaction' => false];
+        // Nom lisible (« Toner noir ») à l'affichage et au filtre ; le nom technique reste en base.
         $tab[] = ['id' => '2', 'table' => $table, 'field' => 'toner_property',
-                  'name' => __('Toner', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false];
+                  'name' => __('Toner', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
         $tab[] = ['id' => '3', 'table' => $table, 'field' => 'cartridge_label',
                   'name' => __('Cartouche', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false];
         $tab[] = ['id' => '4', 'table' => $table, 'field' => 'level_percent',

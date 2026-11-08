@@ -81,9 +81,9 @@ class PluginPrintgestionPriorityalert {
                 ? sprintf(__('livré le %s', 'printgestion'), Html::convDateTime((string) $pa['date_delivered']))
                 : sprintf(__('expédié le %s', 'printgestion'), Html::convDateTime((string) $pa['date_shipped']));
             return ['fa-solid fa-triangle-exclamation text-danger', __('Mauvaise imprimante', 'printgestion') . $entity, sprintf(
-                __('Envoi #%1$d « %2$s » (%3$s) prévu pour %4$s ; pose de la même référence détectée sur %5$s le %6$s. À vérifier sur place avant de réattribuer.', 'printgestion'),
+                __('Envoi #%1$d, %2$s (%3$s), prévu pour %4$s ; pose de la même référence détectée sur %5$s le %6$s. À vérifier sur place avant de réattribuer.', 'printgestion'),
                 (int) $pa['expeditions_id'],
-                self::esc($pa['toner_property']),
+                self::esc(PluginPrintgestionManualreading::labelFor((string) $pa['toner_property'])),
                 self::esc($sent_label),
                 $printer((int) $pa['intended_printers_id'], (string) $pa['intended_name']),
                 $printer((int) $pa['detected_printers_id'], (string) $pa['detected_name']),
@@ -93,8 +93,8 @@ class PluginPrintgestionPriorityalert {
         if ($pa['kind'] === 'late_delivery') {
             // Partie et toujours pas livrée au-delà du délai du transporteur : la ligne signale, elle ne conclut pas.
             return ['fa-solid fa-truck-fast text-danger', __('Livraison en retard', 'printgestion') . $entity, sprintf(
-                __('Cartouche « %1$s » pour %2$s : %3$s, il y a %4$d jour(s) ouvré(s) ; aucune livraison constatée (délai %5$s : %6$d jour(s) ouvré(s))', 'printgestion'),
-                self::esc($pa['toner_property']),
+                __('%1$s pour %2$s : %3$s, il y a %4$d jour(s) ouvré(s) ; aucune livraison constatée (délai %5$s : %6$d jour(s) ouvré(s))', 'printgestion'),
+                self::esc(PluginPrintgestionManualreading::labelFor((string) $pa['toner_property'])),
                 $printer((int) $pa['printers_id'], (string) $pa['printer_name']),
                 self::esc(self::statusPhrase((string) $pa['statut'], (string) ($pa['date_shipped'] ?? ''))),
                 (int) $pa['days_since'],
@@ -103,8 +103,8 @@ class PluginPrintgestionPriorityalert {
             ) . $tracking];
         }
         return ['fa-solid fa-clock text-warning', __('Cartouche toujours pas posée', 'printgestion') . $entity, sprintf(
-            __('Cartouche « %1$s » pour %2$s : %3$s, il y a %4$d jour(s) ; pas encore posée', 'printgestion'),
-            self::esc($pa['toner_property']),
+            __('%1$s pour %2$s : %3$s, il y a %4$d jour(s) ; pas encore posée', 'printgestion'),
+            self::esc(PluginPrintgestionManualreading::labelFor((string) $pa['toner_property'])),
             $printer((int) $pa['printers_id'], (string) $pa['printer_name']),
             self::esc(self::statusPhrase((string) $pa['statut'], (string) ($pa['date_shipped'] ?? ''), (string) ($pa['date_delivered'] ?? ''))),
             (int) $pa['days_since']

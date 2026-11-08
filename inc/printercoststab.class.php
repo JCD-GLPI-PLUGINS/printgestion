@@ -67,9 +67,9 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
         echo "<form method='post' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/printerrate.form.php') . "' class='border-top pt-3 mt-3'>";
         echo "<div class='fw-bold mb-1'><i class='ti ti-coin me-1'></i>" . $esc(__('Tarif propre à cette imprimante', 'printgestion')) . "</div>";
         echo "<p class='text-muted small mb-2'>" . $esc(sprintf(
-            __('Prioritaire sur le tarif du contrat (N&B %1$s €/page, couleur %2$s €/page). Laisser un champ vide pour garder le tarif du contrat.', 'printgestion'),
-            number_format((float) $contract['nb'], 6, ',', ' '),
-            number_format((float) $contract['color'], 6, ',', ' ')
+            __('Prioritaire sur le tarif du contrat (N&B %1$s/page, couleur %2$s/page). Laisser un champ vide pour garder le tarif du contrat.', 'printgestion'),
+            PluginPrintgestionBilling::formatRate((float) $contract['nb']),
+            PluginPrintgestionBilling::formatRate((float) $contract['color'])
         )) . "</p><div class='row g-2 align-items-end'>";
         foreach (['rate_nb' => [__('Tarif N&B (€/page)', 'printgestion'), $own['nb']], 'rate_color' => [__('Tarif Couleur (€/page)', 'printgestion'), $own['color']]] as $name => [$label, $rate]) {
             echo "<div class='col-md-3'><label class='form-label'>" . $esc($label) . "</label>"
@@ -155,9 +155,9 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             $line(__('Contrat lié', 'printgestion'), 'contract_name', $esc($contract_name)),
             // D'où vient chaque tarif : celui de l'imprimante, sinon celui du contrat (PluginPrintgestionPrinterrate).
             $line($rates['nb_own'] ? __('Tarif N&B (propre à l\'imprimante)', 'printgestion') : __('Tarif N&B (contrat)', 'printgestion'),
-                'rate_nb', number_format($rates['nb'], 6, ',', ' ') . " €/page"),
+                'rate_nb', PluginPrintgestionBilling::formatRate((float) $rates['nb']) . '/page'),
             $line($rates['color_own'] ? __('Tarif Couleur (propre à l\'imprimante)', 'printgestion') : __('Tarif Couleur (contrat)', 'printgestion'),
-                'rate_color', number_format($rates['color'], 6, ',', ' ') . " €/page"),
+                'rate_color', PluginPrintgestionBilling::formatRate((float) $rates['color']) . '/page'),
             $line(__('Compteur N&B début → fin', 'printgestion'), 'counter_nb',
                 number_format($counters['start_nb'], 0, '', ' ') . " → "
                 . number_format($counters['end_nb'], 0, '', ' ')
@@ -225,7 +225,7 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
 
   function fmtInt(n)  { return Number(n || 0).toLocaleString('fr-FR'); }
   function fmtCost(n) { return Number(n || 0).toLocaleString('fr-FR', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' €'; }
-  function fmtRate(n) { return Number(n || 0).toLocaleString('fr-FR', {minimumFractionDigits: 6, maximumFractionDigits: 6}) + ' €/page'; }
+  function fmtRate(n) { return Number(n || 0).toLocaleString('fr-FR', {minimumFractionDigits: 2, maximumFractionDigits: 6}) + ' €/page'; }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
   // La valeur est le <span data-pc-field> posé dans sa cellule par showCostTab (gabarit natif).
@@ -313,117 +313,92 @@ HTML;
      * GLPI 11 : glpi_printerlogs utilise `itemtype`='Printer' + `items_id`.
      */
     public static function getCountersForPeriod(int $printers_id, string $start, string $end): array {
+        return self::getCountersForPrinters([$printers_id], $start, $end)[$printers_id]
+            ?? ['start_nb' => 0, 'end_nb' => 0, 'start_color' => 0, 'end_color' => 0];
+    }
+
+    /**
+     * Compteurs de début et de fin de période de plusieurs imprimantes, en trois requêtes par paquet de 500 au lieu de
+     * deux ou trois par imprimante (écran Facturation : 2 500 imprimantes en moins d'une seconde). Même règle que pour
+     * une seule :
+     *   - début : dernier relevé strictement avant le début, sinon premier relevé à partir du début ;
+     *   - fin   : dernier relevé jusqu'à la fin de journée du dernier jour.
+     * Jointure sur la date extrême (clé unique itemtype, items_id, date de glpi_printerlogs).
+     *
+     * @return array printers_id => ['start_nb', 'end_nb', 'start_color', 'end_color']
+     */
+    public static function getCountersForPrinters(array $printer_ids, string $start, string $end): array {
         global $DB;
 
-        $out = [
-            'start_nb'    => 0,
-            'end_nb'      => 0,
-            'start_color' => 0,
-            'end_color'   => 0,
-        ];
-
-        if ($printers_id <= 0) {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids), static fn(int $id) => $id > 0)));
+        $out = [];
+        if (empty($ids)) {
             return $out;
         }
-
-        // Compteurs multi-sources : GLPI stocke brut ce que remonte l'agent, sans fusion.
-        // Selon la marque : bw_pages direct (Canon, certains Ricoh) OU sous-compteurs
-        // bw_prints+bw_copies (HP, Xerox) OU juste total_pages (inventaires partiels).
-        // Logique prioritaire ci-dessous dans extract().
-        $select = [
-            'total_pages', 'bw_pages', 'color_pages',
-            'bw_prints',   'color_prints',
-            'bw_copies',   'color_copies',
-            'date',
-        ];
-
-        // Compteur début : dernier log strictement avant start (fallback : premier log >= start)
-        $rowStart = $DB->request([
-            'SELECT' => $select,
-            'FROM'   => 'glpi_printerlogs',
-            'WHERE'  => [
-                'itemtype' => 'Printer',
-                'items_id' => $printers_id,
-                'date'     => ['<', $start],
-            ],
-            'ORDER'  => ['date DESC'],
-            'LIMIT'  => 1,
-        ])->current();
-
-        if (!is_array($rowStart)) {
-            $rowStart = $DB->request([
-                'SELECT' => $select,
-                'FROM'   => 'glpi_printerlogs',
-                'WHERE'  => [
-                    'itemtype' => 'Printer',
-                    'items_id' => $printers_id,
-                    'date'     => ['>=', $start],
-                ],
-                'ORDER'  => ['date ASC'],
-                'LIMIT'  => 1,
-            ])->current();
-        }
-
-        // Compteur fin : dernier log <= fin de journée du end (inclut le dernier jour)
-        $rowEnd = $DB->request([
-            'SELECT' => $select,
-            'FROM'   => 'glpi_printerlogs',
-            'WHERE'  => [
-                'itemtype' => 'Printer',
-                'items_id' => $printers_id,
-                'date'     => ['<=', $end . ' 23:59:59'],
-            ],
-            'ORDER'  => ['date DESC'],
-            'LIMIT'  => 1,
-        ])->current();
-
-        // Extraction compteurs N&B + Couleur — logique universelle pour toutes marques :
-        //
-        // 1. Détermination du TOTAL authoritative (max entre toutes les sources pour ne
-        //    rien rater) :
-        //      total = max(total_pages, bw_pages + color_pages, somme prints + copies)
-        //
-        // 2. Détermination de COULEUR (max entre color_pages et color_prints+color_copies)
-        //
-        // 3. N&B = TOTAL - COULEUR (garantit toujours total = bw + color, pas de double
-        //    comptage, fonctionne que le constructeur remonte bw_pages direct, prints/copies
-        //    séparés, ou total_pages seul).
-        $extract = function ($row) {
-            if (!is_array($row)) {
-                return ['nb' => 0, 'color' => 0];
+        $columns = 'l.`items_id`, l.`total_pages`, l.`bw_pages`, l.`color_pages`, l.`bw_prints`, l.`color_prints`, l.`bw_copies`, l.`color_copies`';
+        $fetch   = static function (array $chunk, string $extreme, string $condition) use ($DB, $columns): array {
+            $rows   = [];
+            $result = $DB->doQuery(
+                "SELECT {$columns} FROM `glpi_printerlogs` l"
+                . " INNER JOIN (SELECT `items_id`, {$extreme}(`date`) AS `d` FROM `glpi_printerlogs`"
+                . " WHERE `itemtype` = 'Printer' AND `items_id` IN (" . implode(',', $chunk) . ") AND {$condition}"
+                . " GROUP BY `items_id`) m ON m.`items_id` = l.`items_id` AND m.`d` = l.`date`"
+                . " WHERE l.`itemtype` = 'Printer'"
+            );
+            while ($result && ($row = $DB->fetchAssoc($result))) {
+                $rows[(int) $row['items_id']] ??= $row;
             }
-            $total_pages  = (int)($row['total_pages']  ?? 0);
-            $bw_pages     = (int)($row['bw_pages']     ?? 0);
-            $color_pages  = (int)($row['color_pages']  ?? 0);
-            $bw_prints    = (int)($row['bw_prints']    ?? 0);
-            $color_prints = (int)($row['color_prints'] ?? 0);
-            $bw_copies    = (int)($row['bw_copies']    ?? 0);
-            $color_copies = (int)($row['color_copies'] ?? 0);
-
-            // Somme des sous-compteurs prints+copies (si détaillés par l'agent)
-            $sum_granular = $bw_prints + $color_prints + $bw_copies + $color_copies;
-            // Somme des compteurs agrégés bw+color (si présents)
-            $sum_aggregate = $bw_pages + $color_pages;
-
-            // TOTAL authoritative : le plus grand des 3
-            $total = max($total_pages, $sum_aggregate, $sum_granular);
-
-            // COULEUR : max entre color_pages direct et agrégation prints+copies couleur
-            $color = max($color_pages, $color_prints + $color_copies);
-
-            // N&B = TOTAL - COULEUR (garantit total = bw + color)
-            $bw = max(0, $total - $color);
-
-            return ['nb' => $bw, 'color' => $color];
+            return $rows;
         };
+        $before = '`date` < ' . $DB->quoteValue($start);
+        $from   = '`date` >= ' . $DB->quoteValue($start);
+        $until  = '`date` <= ' . $DB->quoteValue($end . ' 23:59:59');
 
-        $s = $extract($rowStart);
-        $e = $extract($rowEnd);
-        $out['start_nb']    = $s['nb'];
-        $out['start_color'] = $s['color'];
-        $out['end_nb']      = $e['nb'];
-        $out['end_color']   = $e['color'];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $starts  = $fetch($chunk, 'MAX', $before);
+            $missing = array_values(array_diff($chunk, array_keys($starts)));
+            if (!empty($missing)) {
+                $starts += $fetch($missing, 'MIN', $from);
+            }
+            $ends = $fetch($chunk, 'MAX', $until);
+            foreach ($chunk as $printers_id) {
+                $s = self::extractCounters($starts[$printers_id] ?? null);
+                $e = self::extractCounters($ends[$printers_id] ?? null);
+                $out[$printers_id] = [
+                    'start_nb'    => $s['nb'],
+                    'end_nb'      => $e['nb'],
+                    'start_color' => $s['color'],
+                    'end_color'   => $e['color'],
+                ];
+            }
+        }
         return $out;
+    }
+
+    /**
+     * Compteurs N&B et couleur d'un relevé natif — logique universelle pour toutes marques. GLPI stocke brut ce que
+     * remonte l'agent, sans fusion : selon la marque, bw_pages direct (Canon, certains Ricoh), sous-compteurs
+     * bw_prints + bw_copies (HP, Xerox) ou juste total_pages (inventaires partiels).
+     *
+     * 1. TOTAL : le plus grand des trois, pour ne rien rater — total_pages, bw_pages + color_pages, prints + copies ;
+     * 2. COULEUR : le plus grand de color_pages et color_prints + color_copies ;
+     * 3. N&B = TOTAL − COULEUR (toujours total = N&B + couleur, sans double comptage).
+     */
+    private static function extractCounters(?array $row): array {
+        if (!is_array($row)) {
+            return ['nb' => 0, 'color' => 0];
+        }
+        $total_pages  = (int) ($row['total_pages']  ?? 0);
+        $bw_pages     = (int) ($row['bw_pages']     ?? 0);
+        $color_pages  = (int) ($row['color_pages']  ?? 0);
+        $bw_prints    = (int) ($row['bw_prints']    ?? 0);
+        $color_prints = (int) ($row['color_prints'] ?? 0);
+        $bw_copies    = (int) ($row['bw_copies']    ?? 0);
+        $color_copies = (int) ($row['color_copies'] ?? 0);
+
+        $total = max($total_pages, $bw_pages + $color_pages, $bw_prints + $color_prints + $bw_copies + $color_copies);
+        $color = max($color_pages, $color_prints + $color_copies);
+        return ['nb' => max(0, $total - $color), 'color' => $color];
     }
 
     static function install(Migration $migration) { return true; }

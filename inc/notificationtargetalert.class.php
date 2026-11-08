@@ -44,10 +44,10 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
             $row = $pending[0]['row'];
             $tags['##printgestion.printer##']   = (string) $row['printer_name'];
             $tags['##printgestion.client##']    = (string) $row['entity_name'];
-            $tags['##printgestion.toner##']     = (string) $row['property'];
+            $tags['##printgestion.toner##']     = PluginPrintgestionManualreading::labelFor((string) $row['property']);
             $tags['##printgestion.level##']     = (string) $row['level'];
             $tags['##printgestion.days##']      = $row['days_remaining'] !== null ? (string) $row['days_remaining'] : 'N/A';
-            $tags['##printgestion.cartridge##'] = (string) ($row['cartridge_type'] ?? $row['property']);
+            $tags['##printgestion.cartridge##'] = (string) ($row['cartridge_type'] ?? PluginPrintgestionManualreading::labelFor((string) $row['property']));
         } elseif (count($pending) > 1) {
             // Envoi multi : agrégats et liste détaillée, plafonnée.
             $max   = PluginPrintgestionExpedition::MAIL_LIST_MAX;
@@ -56,7 +56,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 $row      = $p['row'];
                 $days_txt = $row['days_remaining'] !== null ? ($row['days_remaining'] . ' j') : 'N/A';
                 $lines[]  = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
-                    . ' — ' . $esc($row['property']) . ' — ' . (int) $row['level'] . '% — ' . $esc($days_txt);
+                    . ' — ' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['property'])) . ' — ' . (int) $row['level'] . '% — ' . $esc($days_txt);
             }
             $clients   = array_values(array_unique(array_map(static fn($p) => (string) $p['row']['entity_name'], $pending)));
             $printers  = array_values(array_unique(array_map(static fn($p) => (string) $p['row']['printer_name'], $pending)));

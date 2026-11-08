@@ -9,6 +9,40 @@ l'installation en ligne de commande depuis le dossier de GLPI, qui pose la table
 manquants sans toucher aux données : `php bin/console plugin:install printgestion --username=glpi --force`, puis
 `php bin/console plugin:activate printgestion`.
 
+### Simplifications pour remplacer FMAudit (08/11/2026)
+
+Aucune modification de base : sur une instance déjà en beta2, remplacer les fichiers suffit (rien à relancer).
+
+- **Les mêmes mails, quel que soit le chemin de commande.** L'envoi des demandes d'envoi aux Achats prévient
+  maintenant aussi la planification et le client (mail de courtoisie), comme « Commander » depuis les alertes. Les
+  deux cases sont cochées par défaut, partout.
+- **« Valider et envoyer aux Achats… »** sur la fiche demande : la demande est validée et l'écran d'envoi s'ouvre,
+  cette demande cochée ; un clic de plus et c'est parti.
+- **Des noms qu'on comprend** : « Toner noir » au lieu de `tonerblack` dans Alertes toner, Expéditions, les demandes,
+  l'onglet Alertes et les mails (mail de courtoisie au client compris) ; la colonne Cartouche d'Alertes toner montre
+  la cartouche qui sera commandée, avec sa référence.
+- **Relevé manuel allégé** : seulement les toners de l'imprimante (un seul pour une noir et blanc) et trois compteurs
+  (total, noir et blanc, couleur) ; les autres compteurs sont repliés.
+- **« Sans relevé » juste** : une imprimante suivie à la main n'y entre qu'après 35 jours sans relevé (un relevé par
+  mois suffit), plus après le délai des sondes.
+- **Facturation 10 fois plus rapide** sur un gros parc : 2 505 imprimantes calculées en 0,7 s au lieu de 7,8 s,
+  résultats identiques ligne à ligne. Montants lisibles : « 1 332,54 € », tarifs « 0,008 € ». La liste des périodes
+  ne déborde plus sur la liste des clients.
+- **Fiche demande plus claire** : une ligne « Livraison (Sage) » (code client et intitulé de livraison, en rouge s'il
+  en manque un), le détail replié ; les rappels « référentiel Sage non importé » ne s'affichent plus qu'à qui peut
+  l'importer.
+- **Verrous en couleur** dans Alertes toner : envoi en cours en bleu, demande en cours en violet, garde après pose en
+  turquoise, ticket récent en indigo.
+- **Grille des droits lisible** : les colonnes habituelles de GLPI (Lecture, Mettre à jour, Créer, Supprimer
+  définitivement) au lieu de quatorze ; ce que chaque case ouvre est dit sur la ligne. Les droits déjà donnés ne
+  changent pas.
+- Petites corrections : « Supprimer » au lieu de « Delete » et badge « Oui » lisible dans les tarifs du contrat, fiche
+  cartouche au vouvoiement et en noms lisibles, plus de « Alertes du  affichées » au premier calcul, dates du
+  graphique des cartouches qui ne se chevauchent plus.
+- **Documentation** : site avec guide utilisateur, guide administrateur et documentation développeur
+  (<https://lrydark.github.io/printgestion/>), captures sur des données fictives.
+- Tests sans base des libellés et formats (`.github/ci/test_libelles.php`).
+
 ### Retours en arrière
 
 - **Colis revenu : réexpédier** (Expéditions, clic droit ou « Actions ») : une expédition partie (expédiée, en

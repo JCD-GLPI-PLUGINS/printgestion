@@ -138,6 +138,28 @@ class PluginPrintgestionSage extends CommonGLPI {
         ];
     }
 
+    /**
+     * La règle en une ligne, pour une demande d'envoi : code client et intitulé de livraison du site (Code du lieu ou
+     * de son parent, sinon commentaires de l'entité), en rouge s'ils manquent ; le détail (d'où ils viennent) replié.
+     */
+    public static function renderShortRule(int $entities_id, int $locations_id): string {
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $location = $locations_id > 0 ? PluginPrintgestionDeliverylocation::describe($locations_id, $entities_id) : null;
+        $rule     = self::describeRule($entities_id, $location);
+        $missing  = static fn(string $text) => "<span class='text-danger'><i class='ti ti-ban me-1'></i>" . $esc($text) . '</span>';
+
+        $code  = $rule['client'] === null
+            ? $missing(__('code client manquant : export bloqué', 'printgestion'))
+            : $esc(__('Code client', 'printgestion')) . ' <strong>' . $esc($rule['client']['code']) . '</strong>';
+        $label = $rule['client'] === null ? '' : ($rule['label'] === ''
+            ? ' · ' . $missing(__('intitulé de livraison manquant : export bloqué', 'printgestion'))
+            : ' · ' . $esc(__('intitulé de livraison', 'printgestion')) . ' <strong>' . $esc($rule['label']) . '</strong>');
+
+        return $code . $label
+            . "<details class='small text-muted mt-1'><summary>" . $esc(__('D\'où viennent ces valeurs ?', 'printgestion')) . '</summary>'
+            . self::renderRule($entities_id) . '</details>';
+    }
+
     /** La règle, lisible : d'où viennent le code client et l'intitulé, et ce qui bloque. HTML. */
     public static function renderRule(int $entities_id): string {
         $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');

@@ -1443,10 +1443,13 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
      * Refus de l'export entier : demande non validée ou hors droits, ligne en défaut
      * (contrôles avant export), et à l'envoi, verrou anti-double-envoi bloquant.
      *
+     * Une fois l'envoi transmis, les mêmes mails que « Commander » depuis les alertes : planification et courtoisie
+     * client (Expedition::sendFollowUpMails()), cochés par défaut sur l'écran d'export.
+     *
      * @return array ['ok' => bool, 'errors' => string[], 'warnings' => string[],
      *                'documents_id' => int, 'lines' => int]
      */
-    public static function exportDemandes(array $demandes_ids, bool $send): array {
+    public static function exportDemandes(array $demandes_ids, bool $send, bool $send_planif = false, bool $send_courtesy = false): array {
         $out = ['ok' => false, 'errors' => [], 'warnings' => [], 'documents_id' => 0, 'lines' => 0];
 
         $demandes = [];
@@ -1612,6 +1615,11 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                 $sent = PluginPrintgestionPurchaseorder::send($order_id);
                 if (!$sent['ok']) {
                     $out['not_sent'] = PluginPrintgestionPurchaseorder::getNotSentMessage($sent['error']);
+                } else {
+                    $out['warnings'] = array_merge(
+                        $out['warnings'],
+                        PluginPrintgestionExpedition::sendFollowUpMails($order_id, $send_planif, $send_courtesy)
+                    );
                 }
             }
         } catch (Throwable $e) {
@@ -2294,8 +2302,13 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         ) . "</div>";
         echo "<button type='submit' name='update' value='1' class='btn btn-outline-primary'>"
             . "<i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>";
-        echo "<button type='submit' name='validate' value='1' class='btn btn-success'>"
+        echo "<button type='submit' name='validate' value='1' class='btn btn-outline-success'>"
             . "<i class='ti ti-check me-1'></i>" . $esc(__('Valider la demande', 'printgestion')) . "</button>";
+        // Le chemin le plus court : valider, puis l'écran d'envoi aux Achats avec cette demande cochée.
+        if (self::canUpdate()) {
+            echo "<button type='submit' name='validate_send' value='1' class='btn btn-success'>"
+                . "<i class='ti ti-send me-1'></i>" . $esc(__('Valider et envoyer aux Achats…', 'printgestion')) . "</button>";
+        }
         echo "</div></div>";
     }
 
@@ -2349,8 +2362,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             __('Site de livraison', 'printgestion'),
             $site !== '' ? $esc($site) : "<span class='text-warning'>" . $esc(__('Imprimantes sans lieu', 'printgestion')) . '</span>'
         );
-        // Règle Gesconso appliquée à l'entité : d'où viennent le code client et l'intitulé de livraison, et ce qui bloque.
-        $field(__('Export Gesconso (Sage)', 'printgestion'), PluginPrintgestionSage::renderRule((int) $f['entities_id']), 'col-12');
+        // Ce que le fichier de commande portera : code client et intitulé de livraison du site, le détail replié.
+        $field(__('Livraison (Sage)', 'printgestion'), PluginPrintgestionSage::renderShortRule((int) $f['entities_id'], (int) $f['locations_id']), 'col-12');
         if ($editable) {
             $field(__('Mode de livraison', 'printgestion'), Dropdown::showFromArray(
                 'delivery_mode',
@@ -2392,6 +2405,16 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         }
 
         echo "</div></div></div>";
+    }
+
+    /** Libellé d'une cartouche : « Toner noir C-EXV 54 (C-EXV54BK) », la référence seulement si le nom ne la porte pas. */
+    public static function cartridgeLabel(string $name, string $ref): string {
+        $name = trim($name);
+        $ref  = trim($ref);
+        if ($name === '') {
+            return $ref;
+        }
+        return $ref !== '' && !str_contains($name, $ref) ? $name . ' (' . $ref . ')' : $name;
     }
 
     private function showLinesCard(array $lines, array $checks, bool $editable): void {
@@ -2444,7 +2467,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             }
 
             $cartridge = (int) $line['cartridgeitems_id'] > 0
-                ? $esc(trim((string) $line['cartridge_ref']) . ' — ' . (string) $line['cartridge_name'])
+                ? $esc(self::cartridgeLabel((string) $line['cartridge_name'], (string) $line['cartridge_ref']))
                 : "<span class='text-danger'>" . $esc(__('Non résolue', 'printgestion')) . '</span>';
 
             $proposal = $line['level_at_proposal'] !== null ? (int) $line['level_at_proposal'] . ' %' : '—';
@@ -2510,14 +2533,14 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             // le td. Propriété du toner en texte, échappée par le gabarit.
             $entries[] = [
                 'printer'        => $printer,
-                'toner_property' => (string) $line['toner_property'],
+                'toner_property' => PluginPrintgestionManualreading::labelFor((string) $line['toner_property']),
                 'cartridge'      => $cartridge,
                 'proposal'       => $proposal,
                 'contract'       => $contract,
                 'quantity'       => "<div class='text-end'>{$quantity}</div>",
                 'price'          => "<div class='text-end'>{$price}</div>",
                 'status'         => self::getStatusBadge((string) $line['statut']),
-                'controls'       => "<div style='min-width:16rem'>{$controls}</div>",
+                'controls'       => "<div style='min-width:11rem'>{$controls}</div>",
                 'cancel'         => "<div class='text-center'>{$cancel}</div>",
             ];
         }

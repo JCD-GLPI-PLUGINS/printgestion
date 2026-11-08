@@ -42,6 +42,9 @@ class PluginPrintgestionCollect extends CommonGLPI {
     static string $rightname = 'plugin_printgestion_dashboard';
 
     const STATE_NO_INVENTORY = 'no_inventory';
+    /** Imprimante suivie à la main (relevés saisis) : muette après ce délai, pas celui des sondes, quotidiennes. */
+    const MANUAL_SILENT_DAYS = 35;
+
     const STATE_STALE        = 'stale';
     const STATE_NO_LEVEL     = 'no_level';
     const STATE_OK           = 'ok';
@@ -82,6 +85,14 @@ class PluginPrintgestionCollect extends CommonGLPI {
     /** Limite « muette » d'une imprimante : délai global, porté à la fréquence de relevé de son entité plus un jour. */
     public static function getPrinterCutoff(int $entities_id, string $format = 'Y-m-d H:i:s'): string {
         return date($format, time() - PluginPrintgestionCollectfrequency::getSilentDaysForEntity($entities_id) * DAY_TIMESTAMP);
+    }
+
+    /**
+     * Limite de silence d'une imprimante suivie à la main : la plus ancienne de celle de son entité et de
+     * MANUAL_SILENT_DAYS avant maintenant (un relevé saisi une fois par mois ne la rend pas « muette »).
+     */
+    public static function getManualCutoff(string $entity_cutoff, int $now): string {
+        return min($entity_cutoff, date('Y-m-d H:i:s', $now - self::MANUAL_SILENT_DAYS * DAY_TIMESTAMP));
     }
 
     /** Méthodes du journal d'import GLPI qui correspondent à un inventaire réseau (SNMP). */
@@ -341,8 +352,13 @@ class PluginPrintgestionCollect extends CommonGLPI {
                 $is_manual = 1;
             }
 
-            // Seuil de l'entité de l'imprimante : une entité relevée moins souvent n'est pas muette plus tôt.
-            $state = self::getState($snmp, self::hasReadableLevel($levels[$pid] ?? []), self::getPrinterCutoff((int) $printer['entities_id']));
+            // Seuil de l'entité de l'imprimante : une entité relevée moins souvent n'est pas muette plus tôt. Une
+            // imprimante suivie à la main (relevé une fois par mois au plus) ne l'est qu'après MANUAL_SILENT_DAYS.
+            $cutoff_printer = self::getPrinterCutoff((int) $printer['entities_id']);
+            if ($is_manual) {
+                $cutoff_printer = self::getManualCutoff($cutoff_printer, time());
+            }
+            $state = self::getState($snmp, self::hasReadableLevel($levels[$pid] ?? []), $cutoff_printer);
 
             $agents_id = $is_manual ? 0 : (int) ($dates[$pid]['agents_id'] ?? 0);
             if (isset($agents[$agents_id])) {
