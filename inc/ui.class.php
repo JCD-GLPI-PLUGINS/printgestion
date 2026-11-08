@@ -278,14 +278,8 @@ class PluginPrintgestionUi {
         }
 
         if (!empty($more)) {
-            // Tout à droite : le bouton qui ouvre ou ferme le volet des autres compteurs (Ui::statsPanel(), que la page
-            // place à droite de son tableau).
-            $panel = ($id !== '' ? $id : 'pg-stats') . '-panel';
-            self::$more_cards[$panel] = $more;
-            echo "<button type='button' class='btn btn-sm btn-outline-secondary " . ($actions !== '' ? 'ms-2' : 'ms-auto')
-                . " flex-shrink-0' data-pg-stats-panel='" . $esc($panel) . "' aria-expanded='false' aria-controls='" . $esc($panel) . "'>"
-                . "<i class='ti ti-layout-sidebar-right-expand me-1'></i>" . $esc(sprintf(__('%d autres', 'printgestion'), count($more)))
-                . "</button>";
+            // Les compteurs secondaires vont dans le volet que la page place à gauche de son tableau (Ui::statsPanel()).
+            self::$more_cards[($id !== '' ? $id : 'pg-stats') . '-panel'] = $more;
         }
 
         echo "</div></div>";
@@ -295,10 +289,10 @@ class PluginPrintgestionUi {
     private static array $more_cards = [];
 
     /**
-     * Volet des compteurs secondaires d'une barre (cartes « more » => true de statsBar()), à placer par la page dans la
-     * rangée de son tableau, à droite : une colonne que le bouton « N autres » de la barre ouvre ou ferme. Fermé par
-     * défaut ; ouvert ou fermé, c'est retenu par barre dans ce navigateur (confort, jamais indispensable). Sur un petit
-     * écran, le volet passe sous le tableau.
+     * Volet des compteurs secondaires d'une barre (cartes « more » => true de statsBar()), que la page place dans la
+     * rangée de son tableau, À GAUCHE. Plié (par défaut) : une colonne d'icônes seules, le nom et le nombre en
+     * infobulle. Déplié : icône, nombre et libellé, aussi courts que dans la barre du haut (l'explication en ⓘ). Le
+     * bouton du bas plie ou déplie, comme « Réduire le menu » de GLPI ; l'état est retenu par barre dans ce navigateur.
      */
     public static function statsPanel(string $bar_id): string {
         $panel = ($bar_id !== '' ? $bar_id : 'pg-stats') . '-panel';
@@ -307,28 +301,41 @@ class PluginPrintgestionUi {
             return '';
         }
         $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $html = "<div class='col-12 col-lg-auto d-none' id='" . $esc($panel) . "'><div class='card' style='width:18rem'>"
-            . "<div class='card-header py-2 d-flex align-items-center'>"
-            . "<h3 class='card-title mb-0'>" . $esc(__('Autres compteurs', 'printgestion')) . "</h3>"
-            . "<button type='button' class='btn-close ms-auto' data-pg-stats-panel='" . $esc($panel) . "' aria-label='"
-            . $esc(__('Fermer', 'printgestion')) . "'></button></div>"
+        $html = "<style>"
+            . ".pg-stats-side .card { width: 3.6rem; transition: width .15s; }"
+            . ".pg-stats-side.is-open .card { width: 14rem; }"
+            . ".pg-stats-side:not(.is-open) .pg-side-text { display: none !important; }"
+            . ".pg-stats-side .list-group-item { padding: .5rem .55rem; }"
+            . "</style>"
+            . "<div class='col-auto align-self-start pg-stats-side mb-3' id='" . $esc($panel) . "'>"
+            . "<div class='card d-flex flex-column'>"
             . "<div class='list-group list-group-flush'>";
         foreach ($cards as $c) {
             $url     = trim((string) ($c['url'] ?? ''));
             $tag     = $url !== '' ? 'a' : 'div';
             $href    = $url !== '' ? " href='" . $esc($url) . "'" : '';
             $explain = trim((string) ($c['tooltip'] ?? ''));
-            $html   .= "<{$tag}{$href} class='list-group-item list-group-item-action d-flex align-items-start gap-2'>"
+            $label   = (string) ($c['label'] ?? '');
+            $html   .= "<{$tag}{$href} class='list-group-item list-group-item-action d-flex align-items-center gap-2 border-0'"
+                . " title='" . $esc($label . ' : ' . ($c['count'] ?? '')) . "'>"
                 . "<span class='avatar avatar-sm bg-" . $esc($c['color'] ?? 'secondary') . "-lt flex-shrink-0'><i class='"
                 . $esc($c['icon'] ?? 'ti ti-point') . "'></i></span>"
-                . "<span class='d-flex flex-column lh-sm'>"
-                . "<span><span class='h3 fw-bold me-1'>" . $esc($c['count'] ?? '') . "</span>" . $esc($c['label'] ?? '') . "</span>"
-                . ($explain !== '' ? "<span class='text-muted small mt-1'>" . $esc($explain) . "</span>" : '')
-                . "</span></{$tag}>";
+                . "<span class='pg-side-text d-flex flex-column lh-sm text-nowrap'>"
+                . "<span class='h3 fw-bold mb-0'>" . $esc($c['count'] ?? '') . "</span>"
+                . "<span class='text-muted small'>" . $esc($label)
+                . ($explain !== ''
+                    ? " <i class='ti ti-info-circle text-info' data-bs-toggle='tooltip' title='" . $esc($explain) . "' aria-label='" . $esc($explain) . "'></i>"
+                    : '')
+                . "</span></span></{$tag}>";
         }
-        $html .= "</div></div></div>";
-        // Bouton de la barre et croix du volet : ouvrir ou fermer, état retenu par barre. GLPI peut recharger la zone
-        // du tableau, ce qui rejoue ce script : un seul écouteur pour la page (délégation), l'état ré-appliqué au volet.
+        $html .= "</div>"
+            . "<button type='button' class='btn btn-sm btn-ghost-secondary m-2 d-flex align-items-center justify-content-center'"
+            . " data-pg-stats-panel='" . $esc($panel) . "' aria-expanded='false'"
+            . " title='" . $esc(__('Plier ou déplier les autres compteurs', 'printgestion')) . "'>"
+            . "<i class='ti ti-chevrons-right'></i><span class='pg-side-text ms-1'>" . $esc(__('Réduire', 'printgestion')) . "</span>"
+            . "</button></div></div>";
+        // Plier / déplier, état retenu par barre. GLPI peut recharger la zone du tableau, ce qui rejoue ce script : un
+        // seul écouteur pour la page (délégation), l'état ré-appliqué au volet.
         $html .= "<script>(function () {\n"
             . "  var id = " . json_encode($panel) . ", key = 'pg-stats-open-' + id;\n"
             . "  var all = window.pgStatsPanels = window.pgStatsPanels || {};\n"
@@ -345,13 +352,10 @@ class PluginPrintgestionUi {
             . "  }\n"
             . "  all[id].show = function () {\n"
             . "    var open = all[id].open, panel = document.getElementById(id);\n"
-            . "    if (panel) { panel.classList.toggle('d-none', !open); }\n"
-            . "    document.querySelectorAll('[data-pg-stats-panel]').forEach(function (b) {\n"
-            . "      if (b.getAttribute('data-pg-stats-panel') !== id) { return; }\n"
-            . "      b.setAttribute('aria-expanded', open ? 'true' : 'false');\n"
-            . "      var i = b.querySelector('i');\n"
-            . "      if (i) { i.className = (open ? 'ti ti-layout-sidebar-right-collapse' : 'ti ti-layout-sidebar-right-expand') + ' me-1'; }\n"
-            . "    });\n"
+            . "    if (!panel) { return; }\n"
+            . "    panel.classList.toggle('is-open', open);\n"
+            . "    var b = panel.querySelector('[data-pg-stats-panel]');\n"
+            . "    if (b) { b.setAttribute('aria-expanded', open ? 'true' : 'false'); b.querySelector('i').className = open ? 'ti ti-chevrons-left' : 'ti ti-chevrons-right'; }\n"
             . "  };\n"
             . "  all[id].show();\n"
             . "})();</script>";

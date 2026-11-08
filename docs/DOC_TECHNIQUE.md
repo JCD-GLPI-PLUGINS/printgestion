@@ -1983,10 +1983,10 @@ corrigé :
   affichage), « Critiques (tous) ». Colonne `lock_reason` renommée « Pris en charge ». Accueil : « Toners critiques à
   traiter », même règle.
 - **Barres de compteurs** (`Ui::statsBar()`) : un compteur `'more' => true` passe dans le volet que la page place à
-  droite de son tableau (`Ui::statsPanel($id_de_la_barre)`, colonne de la rangée `search_page`), ouvert ou fermé par
-  le bouton « N autres » tout à droite de la barre ou la croix du volet. État gardé par barre dans le `localStorage`
-  (jamais indispensable) ; un seul écouteur par page (délégation), car GLPI peut recharger la zone du tableau et
-  rejouer le script. Alertes toner :
+  gauche de son tableau (`Ui::statsPanel($id_de_la_barre)`, première colonne de la rangée `search_page`). Plié : icônes
+  seules (nom et nombre en infobulle) ; déplié : icône, nombre et libellé, aussi courts que dans la barre. Bouton en bas
+  du volet pour plier / déplier ; état gardé par barre dans le `localStorage` (jamais indispensable) ; un seul écouteur
+  par page (délégation), car GLPI peut recharger la zone du tableau et rejouer le script. Alertes toner :
   Critiques (tous), À traiter, À surveiller, Pris en charge en avant ; Verrouillés, Sans référence, Niveaux figés
   suspects, Sans relevé repliés. « Toutes » en tête des Demandes d'envoi et des Expéditions (recherche « contient »
   vide sur le statut).

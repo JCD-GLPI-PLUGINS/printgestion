@@ -34,7 +34,7 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
 - **Alertes toner s'ouvre sur ce qui est à vous** : les critiques dont personne ne s'occupe encore (« À traiter »).
   Quatre compteurs courts en avant : « Critiques (tous) », « À traiter », « À surveiller », « Pris en charge » (géré
   par les Achats, l'expédition ou le transporteur ; colonne « Pris en charge » au lieu de « Verrou »). Les autres
-  dans un volet à droite du tableau, ouvert ou fermé par le bouton « 4 autres » tout à droite : « Verrouillés »
+  dans un volet à gauche du tableau, plié en icônes, déplié avec leur nombre et leur libellé : « Verrouillés »
   (alerte coupée par « Ne plus alerter pendant… », statut « Verrouillé »), « Sans référence », « Niveaux figés
   suspects », « Sans relevé ». L'accueil compte les « Toners critiques à traiter ».
 - **« Toutes »** en tête des compteurs des Demandes d'envoi et des Expéditions : tout revoir d'un clic.
