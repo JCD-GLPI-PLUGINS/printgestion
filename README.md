@@ -1,113 +1,55 @@
-# Print Gestion — Gestion de flotte d'impression pour GLPI 11
+# Print Gestion
 
-Plugin GLPI de gestion complète d'un parc d'impression sous contrat : suivi des contrats,
-alertes toner intelligentes basées sur l'inventaire SNMP, cycle d'expédition des cartouches
-avec notifications regroupées, commandes fournisseur avec export Excel, et coût à la page.
+[![Documentation](https://img.shields.io/badge/documentation-en%20ligne-1f6feb?style=for-the-badge)](https://lrydark.github.io/printgestion/) ![GLPI](https://img.shields.io/badge/GLPI-11%20%7C%2012-0e8a16) ![Licence](https://img.shields.io/badge/licence-GPL%20v3%2B-6e7781)
 
-> Copyright (C) 2026 JCD Groupe — Auteur : Joris Reinert · Licence **GPL v3+** · GLPI **11.0.x**
+> 📖 **Documentation complète : [lrydark.github.io/printgestion](https://lrydark.github.io/printgestion/)**
+>
+> Guide utilisateur pas à pas, guide administrateur et documentation développeur, avec des captures.
 
----
+Print Gestion est un plugin pour GLPI qui suit un parc d'imprimantes sous contrat : il **voit les toners qui baissent**, **prépare l'envoi des cartouches**, **suit les colis** jusqu'à la pose, et **calcule le coût à la page** de chaque client.
 
-## Fonctionnalités
+![Accueil du plugin](https://lrydark.github.io/printgestion/images/accueil.png)
 
-Trois modules indépendants, activables par interrupteur dans la configuration. Sur l'accueil du plugin, chaque
-utilisateur range les cartes des modules dans l'ordre qu'il veut (glisser-déposer) :
+## Ce que fait le plugin
 
-### Gestion contractuelle
-- Dashboard des contrats d'impression : tuiles de synthèse, graphiques (statuts, échéances),
-  liste avec le moteur de recherche natif GLPI (tri, filtres, colonnes, export).
-- Périmètre automatique : seuls les contrats liés à au moins une imprimante sont affichés.
-- Module « Mise en service » : mettre une imprimante sous contrat en un écran (création ou association), droit GLPI à part, droits natifs de GLPI respectés
-  (contrat neuf ou existant × imprimante neuve ou existante).
-- Tarifs €/page N&B et Couleur par contrat (onglet sur la fiche contrat).
+- **Toners** : les niveaux relevés par l'inventaire de GLPI, et une alerte avant la panne, calculée sur la consommation réelle.
+- **Demandes d'envoi** : les cartouches à envoyer, regroupées par client et par lieu de livraison, et le fichier de commande pour les achats.
+- **Expéditions** : chaque colis suivi jusqu'à la pose de la cartouche (transporteurs, bons de livraison signés).
+- **Contrats** : le tableau de bord des contrats d'impression, et la mise en service d'une imprimante en un écran.
+- **Coût à la page** : par imprimante ou par client, sur la période de votre choix.
+- **Mails regroupés** : un mail par circuit, jamais de rafale.
 
-### Gestion toner & expéditions
-- Relevés horodatés des niveaux toner depuis l'inventaire SNMP natif de GLPI 11.
-- Alertes intelligentes : vitesse de consommation calculée sur 30 jours → estimation des jours
-  restants, seuils globaux et par imprimante, snooze par toner ou par imprimante.
-- Détection automatique des changements de cartouche (hausse de niveau) → clôture des expéditions.
-- Cycle d'expédition complet : `pending → shipped → transit → delivered`, anti-doublon,
-  réassignation, suivi transporteurs (UPS / GLS / Chronopost) et liaison BL signés
-  (plugin Gestion).
-- Commandes fournisseur : fichier **Gesconso** (9 colonnes, code client et adresse de livraison Sage,
-  référence article), envoyé aux achats — mono ou multi-imprimantes/clients ; aucune ligne incomplète.
-  Export des demandes validées, téléchargement de test sans envoi, archivage de chaque fichier en Document.
-- Demandes d'envoi : regroupement par client et site de livraison, lignes sous contrat / hors contrat,
-  contrôles avant validation (référence, contrat, prix, verrous anti-double-envoi), aucune suppression,
-  historique GLPI natif. Droit dédié `plugin_printgestion_validation`.
-- Référentiel Sage importé par dépôt de fichier (clients, adresses de livraison, articles), avec
-  prévisualisation et rapport d'écarts. Aucune connexion directe à Sage.
+## Versions
 
-### Coût à la page
-- Calcul par imprimante ou par client sur une période choisie (compteurs `printerlogs`
-  × tarifs contrat), restitué dans le moteur de recherche natif (tri/export).
-- Onglet « Coût à la page » sur la fiche imprimante.
+| GLPI | Branche | Version du plugin | Téléchargement |
+|---|---|---|---|
+| 12.0.x | [`GLPI_12`](https://github.com/LRYDark/printgestion/tree/GLPI_12) | 1.1.0_beta2 | [PrintGestion_GLPI12_1.1.0_beta2](https://github.com/LRYDark/printgestion/releases/tag/PrintGestion_GLPI12_1.1.0_beta2) (pré-version) |
+| 11.0.x | [`GLPI_11`](https://github.com/LRYDark/printgestion/tree/GLPI_11) | 1.0.0_beta2 | [PrintGestion_GLPI11_1.0.0_beta2](https://github.com/LRYDark/printgestion/releases/tag/PrintGestion_GLPI11_1.0.0_beta2) (pré-version) |
 
-### Notifications mail (regroupées par conception)
-- 3 rôles configurables (planification, achats, commercial) + courtoisie client + demandeur en copie.
-- **Aucune rafale de mails** : envois multi regroupés (1 mail avec liste plafonnée à 20 lignes,
-  détail complet dans l'Excel joint), courtoisie regroupée par contact, crons en digest
-  (1 mail par exécution).
-- 7 gabarits HTML responsive créés automatiquement, un par circuit, sur des notifications natives de GLPI
-  (Configuration → Notifications) ; aperçu dans `docs/apercu_gabarits.html`.
-
----
+Prenez la version qui correspond à votre GLPI : une version prévue pour une série de GLPI ne s'installe pas sur une autre.
+Print Gestion est encore en pré-version (bêta) sur les deux séries.
 
 ## Prérequis
 
-| Composant | Version |
-|---|---|
-| GLPI | 11.0.x (testé de 11.0.8 à 11.0.12 ; la série 11.1 n'est pas testée, `setup.php` la refuse) |
-| PHP | 8.2 ou plus récent (testé 8.3), extensions zip, mbstring, intl |
-| GLPI Inventory | 1.6.0 ou plus récent, série 1.6 (testé 1.6.12) : indispensable au module de collecte, sans effet sur les autres. La 1.7 est réservée à GLPI 12 |
-| GLPI Agent | 1.20 validée (1.21 contrôlée compatible) ; toute autre version est contrôlée avant d'être servie (page « Installeur ») |
-| Optionnel | Plugin Gestion (BL signés → expédition livrée), identifiant et secret GLS (suivi des colis), identifiant et passphrase MBE (intermédiaire de transport, test de connexion seulement pour l'instant) |
-
----
+- GLPI : la série indiquée dans le tableau des versions, avec la version de PHP qu'elle demande (extensions zip, mbstring et intl).
+- **GLPI Inventory** et **GLPI Agent**, pour le relevé des toners par le réseau.
+- Facultatif : le plugin **Gestion** (bons de livraison signés), les accès aux suivis des transporteurs.
 
 ## Installation
 
-1. Copier le dossier dans `plugins/printgestion/`.
-2. GLPI → Configuration → Plugins → **Installer** puis **Activer** « Print Gestion ».
-3. Configuration → Plugins → Print Gestion (ou Configuration → onglet Print Gestion) :
-   - activer les modules souhaités (contrats / toner / coût) ;
-   - configurer les rôles de notification (groupe GLPI ou utilisateurs) ;
-   - vérifier seuils d'alerte et délai de rappel ;
-   - cocher les types de contrat « consommables inclus » (sans eux, toute ligne est hors contrat).
-4. Attribuer les droits par profil : Administration → Profils → onglet Print Gestion.
-5. Vérifier les actions automatiques (`PrintgestionSnapshotReadings`, `PrintgestionCheckAlerts`,
-   `PrintgestionTrackingUpdate`). `PrintgestionProposeDemandes` (demandes d'envoi proposées) est installée
-   désactivée : ne l'activer qu'avec l'export des demandes validées vers les Achats.
-6. Configuration → Notifications : choisir les destinataires des notifications « Demande d'envoi »
-   (créées inactives), puis les activer. Alertes de fin de contrat : bouton « Activer les alertes de
-   contrat natives » dans la configuration du plugin.
-7. Importer le référentiel Sage (Print Gestion → Référentiel Sage) avant la première commande : sans code
-   client, adresse de livraison et référence article, aucun fichier Gesconso n'est produit.
+1. Téléchargez l'archive de la version qui correspond à votre GLPI (tableau ci-dessus).
+2. Décompressez-la dans le dossier `plugins` de GLPI : le dossier doit s'appeler `printgestion`.
+3. Dans GLPI, ouvrez **Configuration > Plugins**, cliquez sur **Installer**, puis sur **Activer**.
 
-La mise à jour se fait en remplaçant les fichiers puis « Mettre à jour » dans la liste des
-plugins (installation idempotente — les données sont conservées).
-
----
+Pour une mise à jour, les droits et les réglages, suivez le [guide administrateur](https://lrydark.github.io/printgestion/administrateur/).
 
 ## Documentation
 
-**Site de la documentation : <https://lrydark.github.io/printgestion/>** (captures sur des données fictives).
-
-| Document | Pour qui | Contenu |
-|---|---|---|
-| [Guide utilisateur](docs/utilisateur/index.md) | Utilisateurs (non administrateurs) | Alertes toner, relevé manuel, demandes d'envoi, expéditions, mail de courtoisie, coût à la page, contrats — pas à pas, avec captures |
-| [Guide administrateur](docs/administrateur/index.md) | Administrateurs | Installation et mise à jour, droits par profil, configuration, clients / lieux / cartouches, tâches automatiques, dépannage |
-| [docs/DOC_TECHNIQUE.md](docs/DOC_TECHNIQUE.md) | Développeurs | Fonctionnement interne : architecture, modèle de données, flux toner, cycle d'expédition, circuits mail, crons, intégration moteur de recherche |
-| [docs/DOC_MAINTENANCE.md](docs/DOC_MAINTENANCE.md) | Développeurs, administrateurs | Maintenance : procédure de mise à jour, évolution du schéma, gabarits mail, règles d'envoi, gotchas GLPI 11, dépannage, checklist |
-| [docs/apercu_gabarits.html](docs/apercu_gabarits.html) | Tous | Aperçu visuel des gabarits mail (régénérable : `php tools/generate_apercu.php`) |
-
----
+- [Guide utilisateur](https://lrydark.github.io/printgestion/utilisateur/) : toners, demandes d'envoi, colis, mail de courtoisie, coût à la page, contrats
+- [Guide administrateur](https://lrydark.github.io/printgestion/administrateur/) : installation, droits, réglages, clients, lieux et cartouches, tâches automatiques, dépannage
+- [Documentation développeur](https://lrydark.github.io/printgestion/developpeur/) : fonctionnement interne, maintenance, tests, versions
+- [Journal des modifications](CHANGELOG.md)
 
 ## Licence
 
-Copyright (C) 2026 JCD Groupe — Auteur : Joris Reinert.
-
-Ce plugin est distribué sous licence [GPL v3+](https://www.gnu.org/licenses/gpl-3.0.html) ; le texte intégral de la
-GPL v3 est dans le fichier `LICENSE` à la racine du plugin.
-
-© JCD Groupe — Joris Reinert · https://www.jcd-groupe.fr
+Distribué sous licence GNU GPL v3 ou ultérieure. © 2026 JCD Groupe — Joris Reinert. Le texte complet est dans le fichier [LICENSE](LICENSE).
