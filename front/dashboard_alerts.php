@@ -198,11 +198,11 @@ $params['target'] = $page;
 // Colonnes : préférences d'affichage natives (vue globale posée à l'installation, Schema::DISPLAY_PREFERENCES), gardées au tri et au filtre.
 
 echo "<div class='search_page row'>";
+// Volet des autres compteurs (Verrouillés, Sans référence…), à gauche du tableau : plié en icônes, déplié avec le texte.
+echo PluginPrintgestionUi::statsPanel('printgestionAlertsStatsBar');
 echo "<div class='col search-container' data-glpi-search-container>";
 Search::showList($itemtype, $params);
 echo "</div>";
-// Volet des autres compteurs (Verrouillés, Sans référence…), à droite du tableau, ouvert par « N autres ».
-echo PluginPrintgestionUi::statsPanel('printgestionAlertsStatsBar');
 echo "</div>";
 
 echo "<p class='text-muted small mt-2'><i class='ti ti-info-circle me-1'></i>"
