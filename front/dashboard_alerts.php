@@ -56,6 +56,11 @@ $counts = $DB->request([
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`status` = 'critical'), 0) AS `critical`"),
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`status` = 'watch'), 0) AS `watch`"),
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`status` <> 'ok' AND `lock_reason` IS NOT NULL AND `lock_reason` <> 'bypassed'), 0) AS `locked`"),
+        // À traiter : en alerte, personne ne s'en occupe (ni envoi ni demande en cours, ni garde, ni ticket ; le
+        // contournement reste commandable). Verrouillés : « Ne plus alerter » en cours.
+        new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`status` = 'critical' AND (`lock_reason` IS NULL OR `lock_reason` = 'bypassed')), 0) AS `critical_todo`"),
+        new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`status` = 'watch' AND (`lock_reason` IS NULL OR `lock_reason` = 'bypassed')), 0) AS `watch_todo`"),
+        new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`is_snoozed` = 1), 0) AS `snoozed`"),
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`status` <> 'ok' AND `ref_error` IS NOT NULL), 0) AS `unresolved`"),
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`level_suspect` = 1), 0) AS `suspect`"),
         new \Glpi\DBAL\QueryExpression("MAX(`date_compute`) AS `computed`"),
@@ -78,6 +83,11 @@ foreach (array_keys(PluginPrintgestionAlertview::getLockLabels()) as $reason) {
     }
 }
 $locked_url     = $filter_url([$in_alert, ['link' => 'AND', 'criteria' => $lock_group]]);
+// À traiter : sans prise en charge (colonne vide) ou contournement (commandable) — la vue par défaut, pour les critiques.
+$todo_group        = PluginPrintgestionAlertview::getTodoCriteria();
+$critical_todo_url = $filter_url([['field' => 6, 'searchtype' => 'equals', 'value' => PluginPrintgestionAlert::STATUS_CRITICAL], ['link' => 'AND', 'criteria' => $todo_group]]);
+$watch_todo_url    = $filter_url([['field' => 6, 'searchtype' => 'equals', 'value' => PluginPrintgestionAlert::STATUS_WATCH], ['link' => 'AND', 'criteria' => $todo_group]]);
+$snoozed_url       = $filter_url([['field' => 9, 'searchtype' => 'equals', 'value' => 1]]);
 $unresolved_url = $filter_url([$in_alert, ['link' => 'AND', 'field' => 13, 'searchtype' => 'notcontains', 'value' => 'NULL']]);
 $suspect_url    = $filter_url([['field' => 15, 'searchtype' => 'equals', 'value' => 1]]);
 $guard_days     = (int) (PluginPrintgestionConfig::getInstance()->fields['guard_days'] ?? 5);
@@ -123,23 +133,33 @@ $recompute_button = "<div class='d-flex align-items-center gap-2 flex-wrap justi
 PluginPrintgestionMenu::showTabBar('tn_alerts', false, '', $recompute_button);
 
 PluginPrintgestionUi::statsBar([
-    ['count' => (int) ($counts['critical'] ?? 0), 'label' => __('Critiques', 'printgestion'),
-     'icon' => 'ti ti-alert-triangle', 'color' => 'red', 'url' => $status_url(PluginPrintgestionAlert::STATUS_CRITICAL)],
-    ['count' => (int) ($counts['watch'] ?? 0), 'label' => __('À surveiller', 'printgestion'),
-     'icon' => 'ti ti-eye', 'color' => 'orange', 'url' => $status_url(PluginPrintgestionAlert::STATUS_WATCH)],
-    ['count' => (int) ($counts['locked'] ?? 0), 'label' => __('En alerte mais verrouillés', 'printgestion'),
+    // En avant : tous les critiques, ceux à traiter (vue par défaut du tableau), à surveiller, déjà pris en charge.
+    ['count' => (int) ($counts['critical'] ?? 0), 'label' => __('Critiques (tous)', 'printgestion'),
+     'tooltip' => __('Tous les toners critiques, pris en charge ou non.', 'printgestion'),
+     'icon' => 'ti ti-list', 'color' => 'red', 'url' => $status_url(PluginPrintgestionAlert::STATUS_CRITICAL)],
+    ['count' => (int) ($counts['critical_todo'] ?? 0), 'label' => __('À traiter', 'printgestion'),
+     'tooltip' => __('Toners critiques dont personne ne s\'occupe encore : ni envoi ni demande d\'envoi en cours, ni alerte coupée. C\'est la vue par défaut.', 'printgestion'),
+     'icon' => 'ti ti-alert-triangle', 'color' => 'red', 'url' => $critical_todo_url],
+    ['count' => (int) ($counts['watch_todo'] ?? 0), 'label' => __('À surveiller', 'printgestion'),
+     'tooltip' => __('Toners qui baissent, dont personne ne s\'occupe encore.', 'printgestion'),
+     'icon' => 'ti ti-eye', 'color' => 'orange', 'url' => $watch_todo_url],
+    ['count' => (int) ($counts['locked'] ?? 0), 'label' => __('Pris en charge', 'printgestion'),
      'tooltip' => sprintf(
-         __('Toners en alerte qu\'on ne peut pas commander pour l\'instant, pour éviter un double envoi : un envoi ou une demande d\'envoi est déjà en cours, une cartouche vient d\'être posée (garde de %d jour(s) après la pose), ou un ticket récent existe sur l\'imprimante. Le motif est dans la colonne « Verrou ».', 'printgestion'),
+         __('Toners en alerte dont quelqu\'un s\'occupe déjà : envoi ou demande d\'envoi en cours (Achats, expédition, transporteur), cartouche posée il y a moins de %d jour(s), ou ticket ouvert sur l\'imprimante. Rien à faire de votre côté ; le détail est dans la colonne « Pris en charge ».', 'printgestion'),
          $guard_days
      ),
-     'icon' => 'ti ti-lock', 'color' => 'secondary', 'url' => $locked_url],
-    ['count' => (int) ($counts['unresolved'] ?? 0), 'label' => __('Sans référence', 'printgestion'),
+     'icon' => 'ti ti-truck-delivery', 'color' => 'azure', 'url' => $locked_url],
+    // Repliés derrière « › » : utiles, mais pas au quotidien.
+    ['count' => (int) ($counts['snoozed'] ?? 0), 'label' => __('Verrouillés', 'printgestion'), 'more' => true,
+     'tooltip' => __('Toners dont vous avez coupé l\'alerte (« Ne plus alerter pendant… ») : plus d\'alerte jusqu\'à la date choisie. Clic droit → « Réactiver les alertes » pour les retrouver.', 'printgestion'),
+     'icon' => 'ti ti-lock', 'color' => 'secondary', 'url' => $snoozed_url],
+    ['count' => (int) ($counts['unresolved'] ?? 0), 'label' => __('Sans référence', 'printgestion'), 'more' => true,
      'tooltip' => __('Toners en alerte dont la cartouche n\'est pas résolue : non commandables (colonne Référence non résolue)', 'printgestion'),
      'icon' => 'ti ti-help-hexagon', 'color' => 'purple', 'url' => $unresolved_url],
-    ['count' => (int) ($counts['suspect'] ?? 0), 'label' => __('Niveaux figés suspects', 'printgestion'),
+    ['count' => (int) ($counts['suspect'] ?? 0), 'label' => __('Niveaux figés suspects', 'printgestion'), 'more' => true,
      'tooltip' => __('Niveau inchangé alors que l\'imprimante imprime : estimation approximative', 'printgestion'),
      'icon' => 'ti ti-snowflake', 'color' => 'azure', 'url' => $suspect_url],
-    ['count' => $silent, 'label' => __('Sans relevé', 'printgestion'),
+    ['count' => $silent, 'label' => __('Sans relevé', 'printgestion'), 'more' => true,
      'tooltip' => __('Imprimantes muettes (plus de remontée récente) ou illisibles (niveaux non lus) : aucune alerte possible sans relevé. Voir « Imprimantes collectées » (module Collecte SNMP / Déploiement Agent).', 'printgestion'),
      'icon' => 'ti ti-wifi-off', 'color' => 'dark',
      // Page d'un autre module, à droit distinct : lien seulement pour qui y a accès.
@@ -183,7 +203,7 @@ Search::showList($itemtype, $params);
 echo "</div></div>";
 
 echo "<p class='text-muted small mt-2'><i class='ti ti-info-circle me-1'></i>"
-    . $esc(__('Clic droit sur une ligne, ou cases cochées puis « Actions » : Commander (droit de validation), Ne plus alerter pendant…, Réactiver les alertes, Seuils d\'alerte de l\'imprimante…, Niveau figé suspect…, Annuler l\'envoi en cours…, fiche imprimante, cartouche, expédition en cours. Les alertes se règlent imprimante par imprimante (en % et en jours restants), les motifs de verrou et de référence non résolue figurent dans les colonnes du même nom.', 'printgestion'))
+    . $esc(__('Clic droit sur une ligne, ou cases cochées puis « Actions » : Commander (droit de validation), Ne plus alerter pendant…, Réactiver les alertes, Seuils d\'alerte de l\'imprimante…, Niveau figé suspect…, Annuler l\'envoi en cours…, fiche imprimante, cartouche, expédition en cours. Les alertes se règlent imprimante par imprimante (en % et en jours restants), qui s\'en occupe déjà et la référence non résolue figurent dans les colonnes « Pris en charge » et « Référence non résolue ».', 'printgestion'))
     . "</p>";
 echo "</div>"; // container-fluid
 // Menu clic droit par-dessus le tableau natif, et les fenêtres qu'il peut appeler (expédition en cours).

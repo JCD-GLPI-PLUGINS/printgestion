@@ -55,15 +55,16 @@ if (PluginPrintgestionConfig::isFeatureEnabled('toner')
     $av_table   = 'glpi_plugin_printgestion_alertview';
     $toner_crit = $DB->tableExists($av_table)
         ? countElementsInTable($av_table, array_merge(
-            ['status' => 'critical'],
+            // À traiter : personne ne s'en occupe (ni envoi ni demande en cours, ni garde, ni ticket).
+            ['status' => 'critical', 'OR' => [['lock_reason' => null], ['lock_reason' => 'bypassed']]],
             // Pas de clause « récursif » : la table n'a pas de colonne is_recursive
             // (la demander provoquait une erreur SQL dès qu'une entité parente existait).
             getEntitiesRestrictCriteria($av_table, '', '', false)
         ))
         : 0;
     $stat_cards[] = ['url' => $base . '/front/dashboard_alerts.php', 'count' => (int) $toner_crit,
-        'label'   => __('Toners critiques', 'printgestion'),
-        'tooltip' => __('Toners au niveau critique sur les imprimantes supervisées', 'printgestion'),
+        'label'   => __('Toners critiques à traiter', 'printgestion'),
+        'tooltip' => __('Toners critiques dont personne ne s\'occupe encore (ni envoi ni demande d\'envoi en cours)', 'printgestion'),
         'icon' => 'ti ti-droplet', 'color' => 'red'];
 }
 

@@ -225,12 +225,26 @@ class PluginPrintgestionUi {
         echo "<div class='card mb-3'{$id_attr}>";
         echo "<div class='card-body py-2 px-3 d-flex flex-wrap align-items-center'>";
 
-        $first = true;
-        foreach ($cards as $c) {
-            if (!$first) {
+        // Compteurs secondaires (« more » => true) : repliés derrière « › », dépliés à la demande. Les principaux
+        // restent seuls en vue : moins d'informations à lire, moins de risque de se tromper de filtre.
+        $main  = array_values(array_filter($cards, static fn(array $c) => empty($c['more'])));
+        $more  = array_values(array_filter($cards, static fn(array $c) => !empty($c['more'])));
+        $cards = array_merge($main, $more);
+        $uid   = 'pg-stats-' . mt_rand();
+
+        foreach ($cards as $index => $c) {
+            if ($index === count($main) && !empty($more)) {
+                // Début des secondaires : le bouton « › », puis les compteurs dans un bloc replié.
+                echo "<button type='button' class='btn btn-sm btn-ghost-secondary ms-2' id='{$uid}-toggle' aria-expanded='false'"
+                    . " title='" . htmlspecialchars(__('Autres compteurs', 'printgestion'), ENT_QUOTES, 'UTF-8') . "'>"
+                    . "<i class='ti ti-chevron-right'></i><span class='ms-1 small'>"
+                    . htmlspecialchars(sprintf(__('%d autres', 'printgestion'), count($more)), ENT_QUOTES, 'UTF-8') . "</span></button>";
+                echo "<span class='d-none flex-wrap align-items-center' id='{$uid}-more'>";
+            }
+            // Séparateur entre deux compteurs voisins, jamais en tête des compteurs repliés.
+            if ($index > 0 && $index !== count($main)) {
                 echo "<div class='vr mx-3 my-1'></div>";
             }
-            $first = false;
 
             /*
              * L'infobulle doit se suffire à elle-même : un libellé abrégé pour
@@ -274,6 +288,23 @@ class PluginPrintgestionUi {
                 . "</span></{$tag}>";
         }
 
+        if (!empty($more)) {
+            echo "</span>";
+            // Dépliés ou non : retenu par barre, dans ce navigateur (confort, jamais indispensable).
+            $key = $id !== '' ? $id : 'stats';
+            echo "<script>(function () {\n"
+                . "  var toggle = document.getElementById('{$uid}-toggle'), more = document.getElementById('{$uid}-more');\n"
+                . "  var key = 'pg-stats-more-' + " . json_encode($key) . ";\n"
+                . "  function show(open) {\n"
+                . "    more.classList.toggle('d-none', !open); more.classList.toggle('d-flex', open);\n"
+                . "    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');\n"
+                . "    toggle.querySelector('i').className = open ? 'ti ti-chevron-left' : 'ti ti-chevron-right';\n"
+                . "  }\n"
+                . "  var open = false; try { open = window.localStorage.getItem(key) === '1'; } catch (e) {}\n"
+                . "  show(open);\n"
+                . "  toggle.addEventListener('click', function () { open = !open; show(open); try { window.localStorage.setItem(key, open ? '1' : '0'); } catch (e) {} });\n"
+                . "})();</script>";
+        }
         if ($actions !== '') {
             echo "<div class='ms-auto ps-3 py-1 d-flex align-items-center gap-2 flex-shrink-0'>{$actions}</div>";
         }

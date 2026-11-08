@@ -43,6 +43,7 @@ PluginPrintgestionMenu::showTabBar('tn_dem', false, $propose_info);
 $table = PluginPrintgestionDemande::getTable();
 $crow  = $DB->request([
     'SELECT' => [
+        new \Glpi\DBAL\QueryExpression("COUNT(*) AS `total`"),
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`statut` = 'proposed'), 0) AS `proposed`"),
         new \Glpi\DBAL\QueryExpression("COALESCE(SUM(`statut` = 'validated'), 0) AS `validated`"),
     ],
@@ -65,7 +66,16 @@ $export_button = Session::haveRight('plugin_printgestion_validation', UPDATE)
         . htmlspecialchars(__('Exporter les demandes validées (Gesconso)', 'printgestion'), ENT_QUOTES, 'UTF-8') . "</a>"
     : '';
 
+// « Toutes » : toutes les demandes, quel que soit leur statut (recherche « contient » vide sur le statut).
+$all_url = PluginPrintgestionDemande::getSearchURL() . '?' . http_build_query([
+    'criteria' => [['field' => 3, 'searchtype' => 'contains', 'value' => '']],
+    'reset'    => 'reset',
+]);
+
 PluginPrintgestionUi::statsBar([
+    ['count' => (int) ($crow['total'] ?? 0), 'label' => __('Toutes', 'printgestion'),
+     'tooltip' => __('Toutes les demandes d\'envoi, quel que soit leur statut (à valider, validées, exportées, annulées).', 'printgestion'),
+     'icon' => 'ti ti-list', 'color' => 'secondary', 'url' => $all_url],
     ['count' => (int) ($crow['proposed'] ?? 0), 'label' => __('À valider', 'printgestion'),
      'tooltip' => __('Demandes proposées par la tâche automatique, en attente de validation', 'printgestion'),
      'icon' => 'ti ti-clipboard-list', 'color' => 'orange', 'url' => $status_url(PluginPrintgestionDemande::STATUS_PROPOSED)],
