@@ -3,8 +3,6 @@
  * Enregistre le tarif à la page propre à une imprimante (onglet « Coût à la page » de la fiche imprimante), puis
  * revient à la fiche. Jeton CSRF vérifié par GLPI avant ce fichier.
  */
-include('../../../inc/includes.php');
-
 Session::checkLoginUser();
 
 if (!PluginPrintgestionConfig::isFeatureEnabled('cout')) {

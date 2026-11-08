@@ -5,8 +5,6 @@
  * cartouche détectés.
  */
 
-include('../../../inc/includes.php');
-
 Session::checkLoginUser();
 
 header('Content-Type: application/json; charset=utf-8');

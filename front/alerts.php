@@ -4,8 +4,6 @@
  * imprimante, livraison en retard, cartouche toujours pas changée), chacune encadrée de rouge
  * (PluginPrintgestionPriorityalert).
  */
-include('../../../inc/includes.php');
-
 Session::checkLoginUser();
 if (!Session::haveRight('plugin_printgestion_expedition', READ) && !Session::haveRight('plugin_printgestion_validation', READ)) {
     throw new \Glpi\Exception\Http\AccessDeniedHttpException();
