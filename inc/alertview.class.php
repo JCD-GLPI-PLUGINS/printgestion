@@ -80,15 +80,41 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         return $dir . '/front/dashboard_alerts.php';
     }
 
-    /** Par défaut : toners en alerte (critique ou à surveiller), les plus urgents d'abord. */
+    /**
+     * Par défaut : les toners critiques dont personne ne s'occupe (ni envoi ni demande en cours, ni garde, ni ticket ;
+     * une alerte coupée est « Bon »), les plus urgents d'abord. Le reste, d'un clic sur les compteurs.
+     */
     public static function getDefaultSearchRequest(): array {
         return [
             'criteria' => [
-                ['field' => 6, 'searchtype' => 'notequals', 'value' => PluginPrintgestionAlert::STATUS_OK],
+                ['field' => 6, 'searchtype' => 'equals', 'value' => PluginPrintgestionAlert::STATUS_CRITICAL],
+                ['link' => 'AND', 'criteria' => self::getTodoCriteria()],
             ],
             'sort'  => 5,
             'order' => 'ASC',
         ];
+    }
+
+    /** Critères « à traiter » : aucune prise en charge (colonne vide) ou contournement (commandable). */
+    public static function getTodoCriteria(): array {
+        return [
+            ['link' => 'AND', 'field' => 11, 'searchtype' => 'contains', 'value' => 'NULL'],
+            ['link' => 'OR', 'field' => 11, 'searchtype' => 'equals', 'value' => 'bypassed'],
+        ];
+    }
+
+    /** Lignes de toners à l'alerte coupée (« Ne plus alerter »), lues une fois par affichage : id => true. */
+    private static ?array $snoozed_rows = null;
+
+    private static function isSnoozedRow(int $id): bool {
+        global $DB;
+        if (self::$snoozed_rows === null) {
+            self::$snoozed_rows = [];
+            foreach ($DB->request(['SELECT' => ['id'], 'FROM' => self::getTable(), 'WHERE' => ['is_snoozed' => 1]]) as $row) {
+                self::$snoozed_rows[(int) $row['id']] = true;
+            }
+        }
+        return isset(self::$snoozed_rows[$id]);
     }
 
     // La table est créée par le schéma versionné (PluginPrintgestionSchema).
@@ -1022,6 +1048,11 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 return $esc(PluginPrintgestionManualreading::labelFor($value));
 
             case 'status':
+                // Alerte coupée (« Ne plus alerter ») : « Verrouillé », pas « Bon ».
+                if ($value === PluginPrintgestionAlert::STATUS_OK && self::isSnoozedRow((int) ($options['raw_data']['id'] ?? 0))) {
+                    return "<span class='badge bg-secondary text-secondary-fg'><i class='ti ti-lock me-1'></i>" . $esc(__('Verrouillé', 'printgestion')) . '</span>'
+                        . PluginPrintgestionContextmenu::rowMarker(self::class, (int) ($options['raw_data']['id'] ?? 0));
+                }
                 $classes = ['critical' => 'bg-red text-red-fg', 'watch' => 'bg-orange text-orange-fg', 'ok' => 'bg-green text-green-fg'];
                 // Marqueur du menu clic droit : l'identité de la ligne quand la case native manque (lecture seule).
                 return "<span class='badge " . ($classes[$value] ?? 'bg-secondary text-secondary-fg') . "'>"
@@ -1108,13 +1139,13 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         $tab[] = ['id' => '8', 'table' => $table, 'field' => 'has_expedition',
                   'name' => __('Expédition en cours', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
         $tab[] = ['id' => '9', 'table' => $table, 'field' => 'is_snoozed',
-                  'name' => __('Alertes suspendues', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
+                  'name' => __('Verrouillé (ne plus alerter)', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
         $tab[] = ['id' => '10', 'table' => $table, 'field' => 'date_compute',
                   'name' => __('Calculé le', 'printgestion'), 'datatype' => 'datetime', 'massiveaction' => false];
         $tab[] = ['id' => '11', 'table' => $table, 'field' => 'lock_reason',
-                  'name' => __('Verrou', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
+                  'name' => __('Pris en charge', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals', 'contains'], 'massiveaction' => false];
         $tab[] = ['id' => '12', 'table' => $table, 'field' => 'lock_message',
-                  'name' => __('Motif du verrou', 'printgestion'), 'datatype' => 'text', 'massiveaction' => false];
+                  'name' => __('Pris en charge : détail', 'printgestion'), 'datatype' => 'text', 'massiveaction' => false];
         $tab[] = ['id' => '13', 'table' => $table, 'field' => 'ref_error',
                   'name' => __('Référence non résolue', 'printgestion'), 'datatype' => 'text', 'massiveaction' => false];
         $tab[] = ['id' => '15', 'table' => $table, 'field' => 'level_suspect',

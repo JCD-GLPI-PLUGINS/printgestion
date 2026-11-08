@@ -31,8 +31,14 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
 - **Fiche demande plus claire** : une ligne « Livraison (Sage) » (code client et intitulé de livraison, en rouge s'il
   en manque un), le détail replié ; les rappels « référentiel Sage non importé » ne s'affichent plus qu'à qui peut
   l'importer.
-- **Verrous en couleur** dans Alertes toner : envoi en cours en bleu, demande en cours en violet, garde après pose en
-  turquoise, ticket récent en indigo.
+- **Alertes toner s'ouvre sur ce qui est à vous** : les critiques dont personne ne s'occupe encore (« À traiter »).
+  Quatre compteurs courts en avant : « Critiques (tous) », « À traiter », « À surveiller », « Pris en charge » (géré
+  par les Achats, l'expédition ou le transporteur ; colonne « Pris en charge » au lieu de « Verrou »). Les autres
+  derrière « › » : « Verrouillés » (alerte coupée par « Ne plus alerter pendant… », statut « Verrouillé »), « Sans
+  référence », « Niveaux figés suspects », « Sans relevé ». L'accueil compte les « Toners critiques à traiter ».
+- **« Toutes »** en tête des compteurs des Demandes d'envoi et des Expéditions : tout revoir d'un clic.
+- **Prise en charge en couleur** dans Alertes toner : envoi en cours en bleu, demande en cours en violet, garde après
+  pose en turquoise, ticket récent en indigo.
 - **Grille des droits lisible** : les colonnes habituelles de GLPI (Lecture, Mettre à jour, Créer, Supprimer
   définitivement) au lieu de quatorze ; ce que chaque case ouvre est dit sur la ligne. Les droits déjà donnés ne
   changent pas.

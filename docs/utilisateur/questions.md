@@ -18,8 +18,8 @@ elle n'a pas de sonde, faites des [relevés manuels](releve-manuel.md) : un par 
 comptée « sans relevé ».
 
 **Le menu « Commander » ou « Mettre en demande d'envoi » n'apparaît pas sur une ligne.**
-La ligne est verrouillée : une cartouche est déjà en route ou déjà demandée (colonne **Verrou**). C'est voulu : le
-plugin évite d'envoyer deux fois la même cartouche.
+Le toner est déjà pris en charge : une cartouche est déjà en route ou déjà demandée (colonne **Pris en charge**).
+C'est voulu : le plugin évite d'envoyer deux fois la même cartouche.
 
 **« Réf. non résolue » ou « Sans référence ».**
 Le plugin ne sait pas quelle cartouche correspond à ce toner pour ce modèle d'imprimante. C'est un réglage du
@@ -46,7 +46,8 @@ Vérifiez qu'une adresse est écrite dans le commentaire du lieu de l'imprimante
 | **Relevé** | Les niveaux de toner et les compteurs de pages d'une imprimante, à une date. |
 | **Toner noir, cyan, magenta, jaune** | Les quatre emplacements de cartouche. Leur nom technique (`tonerblack`, `tonercyan`…) n'apparaît plus qu'en petit sur la fiche des cartouches, pour l'administrateur. |
 | **Jours restants** | L'estimation du nombre de jours avant que le toner soit vide, d'après la consommation habituelle. |
-| **Verrou** | Ce qui empêche de commander une cartouche : envoi en cours, demande en cours, cartouche posée il y a peu, ticket récent. |
+| **Pris en charge** | Quelqu'un s'occupe déjà du toner : envoi en cours, demande en cours, cartouche posée il y a peu, ticket récent. On ne peut pas le recommander. |
+| **Verrouillé** | Toner dont l'alerte a été coupée avec « Ne plus alerter pendant… », jusqu'à la date choisie. |
 | **Sous contrat / hors contrat** | Sous contrat : la cartouche est comprise dans le contrat du client (prix 0). Hors contrat : elle est facturée. |
 | **Gesconso** | Le fichier de commande envoyé aux Achats, lu par le logiciel de gestion. |
 | **Lieu / sous-lieu** | Le site du client (*Hôtel de ville*) et ses parties (*État civil, 1er étage*). Le lieu décide de l'adresse de livraison et du contact du mail de courtoisie. |

@@ -1976,7 +1976,19 @@ corrigé :
   (`plugin_printgestion_sage` en mise à jour).
 - **Montants** : `Billing::formatRate()` (« 0,008 € », 2 à 6 décimales) et `Billing::formatMoney()` (« 1 332,54 € »)
   pour la facturation, les tarifs du contrat et l'onglet de l'imprimante.
-- **Verrous** : une couleur par motif (envoi en cours bleu, demande en cours violet, garde turquoise, ticket indigo).
+- **Alertes toner, vue par défaut** : `Alertview::getDefaultSearchRequest()` = critiques « à traiter »
+  (`getTodoCriteria()` : colonne `lock_reason` vide — recherche native « contient NULL » — ou contournement). Vignettes
+  « Critiques à traiter », « À surveiller » (à traiter), « Déjà pris en charge » (verrou bloquant), « Verrouillés »
+  (`is_snoozed`, « Ne plus alerter » ; statut affiché « Verrouillé » au lieu de « Bon », lignes lues une fois par
+  affichage), « Critiques (tous) ». Colonne `lock_reason` renommée « Pris en charge ». Accueil : « Toners critiques à
+  traiter », même règle.
+- **Barres de compteurs** (`Ui::statsBar()`) : un compteur `'more' => true` passe derrière un bouton « › N autres »,
+  déplié à la demande (état gardé par barre dans le `localStorage` du navigateur, jamais indispensable). Alertes toner :
+  Critiques (tous), À traiter, À surveiller, Pris en charge en avant ; Verrouillés, Sans référence, Niveaux figés
+  suspects, Sans relevé repliés. « Toutes » en tête des Demandes d'envoi et des Expéditions (recherche « contient »
+  vide sur le statut).
+- **Prise en charge en couleur** : une couleur par motif (envoi en cours bleu, demande en cours violet, garde
+  turquoise, ticket indigo).
 - **Droits** : colonnes standard de GLPI (Lecture, Mettre à jour, Créer, Supprimer définitivement) ; ce que chaque
   niveau ouvre est dit sur la ligne. Seuls les libellés ont changé, pas les bits enregistrés.
 - Petits textes : premier calcul des alertes sans date vide, vouvoiement de la fiche cartouche, « Supprimer » au lieu de

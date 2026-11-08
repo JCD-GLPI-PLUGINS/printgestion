@@ -70,7 +70,15 @@ $status_url = static fn(string $status): string => PLUGIN_PRINTGESTION_WEBDIR . 
     'criteria' => [['field' => 5, 'searchtype' => 'contains', 'value' => '^' . $status . '$']],
     'reset'    => 'reset',
 ]);
+// « Toutes » : toutes les expéditions, quel que soit leur statut (recherche « contient » vide sur le statut).
+$all_url = PLUGIN_PRINTGESTION_WEBDIR . '/front/dashboard_expeditions.php?' . http_build_query([
+    'criteria' => [['field' => 5, 'searchtype' => 'contains', 'value' => '']],
+    'reset'    => 'reset',
+]);
 PluginPrintgestionUi::statsBar([
+    ['count' => (int) array_sum($status_counts), 'label' => __('Toutes', 'printgestion'),
+     'tooltip' => __('Toutes les expéditions, quel que soit leur statut (annulées comprises).', 'printgestion'),
+     'icon' => 'ti ti-list', 'color' => 'secondary', 'url' => $all_url],
     ['count' => (int) $status_counts['pending'],   'label' => __('En attente', 'printgestion'),
      'icon' => 'ti ti-hourglass', 'color' => 'orange', 'url' => $status_url('pending')],
     ['count' => (int) $status_counts['shipped'],   'label' => __('Expédiées', 'printgestion'),

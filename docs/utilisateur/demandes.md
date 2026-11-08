@@ -32,7 +32,7 @@ plusieurs toners et utiliser le bouton **Actions** pour tout mettre en demande d
 ## 2. Retrouver les demandes
 
 **Print Gestion → Gestion toner & expéditions → Demandes d'envoi.** Le compteur **À valider** indique combien de
-demandes attendent une validation.
+demandes attendent une validation ; **Toutes** remontre toutes les demandes, quel que soit leur statut.
 
 ![La liste des demandes d'envoi](../images/demandes_liste.png)
 

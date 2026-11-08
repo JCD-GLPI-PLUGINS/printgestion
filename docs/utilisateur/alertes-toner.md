@@ -12,13 +12,25 @@ nav_order: 1
 
 ## Ce que montre l'écran
 
-En haut, des compteurs. Un clic sur un compteur filtre le tableau.
+**À l'ouverture, le tableau ne montre que ce qui est à vous : les toners critiques dont personne ne s'occupe
+encore.** Ce qui est déjà parti chez les Achats, l'expédition ou le transporteur n'encombre pas la vue.
+
+En haut, quatre compteurs. Un clic sur un compteur filtre le tableau.
 
 | Compteur | Ce que cela veut dire |
 |---|---|
-| **Critiques** | Toner presque vide : il faut envoyer une cartouche maintenant. |
-| **À surveiller** | Toner qui baisse : il sera critique dans les semaines qui viennent. |
-| **En alerte mais verrouillés** | Une cartouche est déjà en route ou déjà demandée : rien à faire, le plugin évite le double envoi. |
+| **Critiques (tous)** | Tous les toners critiques, pris en charge ou non : pour tout voir d'un coup. |
+| **À traiter** | Toner critique, et personne ne s'en occupe : il faut envoyer une cartouche maintenant. **C'est la vue par défaut.** |
+| **À surveiller** | Toner qui baisse, dont personne ne s'occupe encore : il sera critique dans les semaines qui viennent. |
+| **Pris en charge** | Une cartouche est déjà en route, déjà demandée, vient d'être posée, ou un ticket est ouvert sur l'imprimante : rien à faire de votre côté. |
+
+La flèche **› 4 autres**, à droite, déplie les compteurs moins utiles au quotidien :
+
+![Les compteurs dépliés](../images/alertes_toner_plus.png)
+
+| Compteur | Ce que cela veut dire |
+|---|---|
+| **Verrouillés** | Les toners dont vous avez coupé l'alerte avec **Ne plus alerter pendant…** : plus d'alerte jusqu'à la date choisie. |
 | **Sans référence** | Le plugin ne sait pas quelle cartouche commander pour ce toner : à signaler à l'administrateur. |
 | **Niveaux figés suspects** | Le niveau ne bouge plus alors que l'imprimante imprime : l'estimation est approximative. |
 | **Sans relevé** | Imprimante qui ne donne plus de nouvelles : sans relevé, pas d'alerte possible. Une imprimante suivie à la main n'y entre qu'après 35 jours sans relevé. |
@@ -30,9 +42,9 @@ Dans le tableau, une ligne par toner en alerte :
 - **Niveau** : le dernier niveau connu, en %.
 - **Jours restants** : l'estimation du plugin, d'après ce que l'imprimante consomme d'habitude.
 - **Statut** : *Critique* (rouge) ou *À surveiller* (orange).
-- **Verrou** : pourquoi la ligne ne peut pas être commandée en ce moment, une couleur par raison :
-  *Envoi en cours* en bleu (une cartouche est partie), *Demande en cours* en violet (elle est déjà dans une demande
-  d'envoi), *Garde après pose* en turquoise (une cartouche vient d'être posée), *Ticket récent* en indigo.
+- **Pris en charge** : qui s'en occupe déjà, une couleur par cas : *Envoi en cours* en bleu (une cartouche est
+  partie), *Demande en cours* en violet (elle est déjà dans une demande d'envoi), *Garde après pose* en turquoise (une
+  cartouche vient d'être posée), *Ticket récent* en indigo. Vide : personne, c'est à vous.
 - **Envoi en cours** : où en est le colis, s'il y en a un.
 
 Le tableau est un tableau GLPI classique : tri en cliquant sur un titre de colonne, recherche, export.
@@ -59,7 +71,11 @@ Pour agir sur **plusieurs lignes à la fois**, cochez-les puis utilisez le bouto
 
 ## Une alerte qui n'a pas lieu d'être ?
 
-- Le client a déjà une cartouche d'avance : **Alerte › Ne plus alerter pendant…**, et choisissez une durée.
+- Le client a déjà une cartouche d'avance : **Alerte › Ne plus alerter pendant…**, et choisissez une durée. Le toner
+  passe dans **Verrouillés** (statut *Verrouillé*) ; clic droit → **Réactiver les alertes** pour le faire revenir.
+
+  ![La vue Verrouillés](../images/alertes_verrouilles.png)
+
 - Cette imprimante imprime peu et alerte trop tôt : **Alerte › Seuils d'alerte de l'imprimante…**, puis baissez
   le seuil (en % ou en jours restants) pour elle seule.
 - Le niveau affiché est faux, parce que l'imprimante ne remonte plus rien : faites un [relevé manuel](releve-manuel.md).

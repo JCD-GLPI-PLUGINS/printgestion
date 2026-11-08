@@ -22,10 +22,10 @@ nav_order: 4
 | **Annulée** | L'envoi a été annulé (motif gardé). | Vous (**Annuler l'expédition…**). |
 
 Les compteurs en haut de l'écran donnent le nombre d'expéditions à chaque étape ; un clic sur un compteur filtre le
-tableau.
+tableau, et **Toutes** les remontre toutes.
 
 > **Ce qui se passe en coulisses**
-> Tant qu'une expédition n'est ni **posée** ni **annulée**, le toner de cette imprimante est **verrouillé** : impossible
+> Tant qu'une expédition n'est ni **posée** ni **annulée**, le toner de cette imprimante est **pris en charge** : impossible
 > de recommander la même cartouche par erreur. Quand la sonde voit le niveau remonter, le plugin passe l'expédition
 > à « posée » tout seul et libère le toner.
 

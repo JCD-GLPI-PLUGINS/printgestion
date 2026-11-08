@@ -19,7 +19,7 @@ faisant glisser par la poignée ⠿ en haut à droite de chaque carte.
 ![Où trouver Print Gestion](../images/accueil.png)
 
 En haut de l'accueil, quatre chiffres résument la situation : contrats en cours, contrats dépassés, contrats en
-préavis et **toners critiques**.
+préavis et **toners critiques à traiter** (ceux dont personne ne s'occupe encore).
 
 ## Ce que vous voyez selon vos droits
 
