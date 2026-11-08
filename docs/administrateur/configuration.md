@@ -1,0 +1,123 @@
+---
+title: Configuration du plugin
+parent: Guide administrateur
+nav_order: 3
+---
+
+# Configuration du plugin
+
+**Où :** Configuration → Plugins → Print Gestion (ou Configuration → Générale → onglet **Print Gestion**).
+La page est longue : le **sommaire** en haut mène à chaque partie. Chaque champ a une bulle **i** qui l'explique.
+
+## Santé de la configuration
+
+![La carte Santé de la configuration](../images/admin_sante.png)
+
+La première carte vérifie la configuration et liste ce qui manque ou n'a jamais été confirmé par le réel :
+notifications inactives, tâches automatiques arrêtées, inventaire GLPI désactivé, types de document absents… Chaque
+point mène à l'écran où le corriger. **C'est la carte à ouvrir en premier** quand quelque chose ne marche pas.
+
+## Modules
+
+![Activation des modules](../images/admin_modules.png)
+
+N'allumez que ce que vous utilisez : un module éteint n'a ni menu, ni onglet, ni tâche automatique.
+
+| Module | Sert à |
+|---|---|
+| Gestion contractuelle | Tableau de bord et liste des contrats, tarifs à la page |
+| Mise en service | Mettre une imprimante sous contrat en un écran |
+| Gestion toner & expéditions | Alertes toner, demandes d'envoi, expéditions, onglet Alertes |
+| Coût à la page | Écran Facturation et onglet de l'imprimante |
+| Collecte SNMP / Déploiement Agent | Sondes chez les clients, raccordement des imprimantes |
+| Référentiel Sage | Import des fichiers Sage |
+
+## Seuils d'alerte
+
+![Les seuils d'alerte](../images/admin_seuils.png)
+
+| Réglage | Effet | Défaut |
+|---|---|---|
+| À surveiller sous (jours restants) | Un toner passe « à surveiller » | 30 jours |
+| Critique sous (%) | Un toner passe « critique » sous ce niveau | 15 % |
+| Critique sous (jours restants) | … ou s'il lui reste moins de ces jours | 7 jours |
+| Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel) | 7 jours |
+| Alerte « toujours pas changée » | Active ou coupe ce signalement | Activée |
+| Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » | 20 % |
+| Rendement par défaut (pages/cartouche) | Utilisé tant que le rendement réel n'est pas mesuré | 5 000 |
+
+Ce sont des valeurs **globales**. Chaque imprimante peut avoir les siennes : onglet **Seuils d'alerte** de sa fiche,
+ou action *Seuils d'alerte de l'imprimante…* dans Alertes toner.
+
+## Anti-double-envoi
+
+![Les réglages anti-double-envoi](../images/admin_antidoublon.png)
+
+Un envoi en cours bloque **toujours** une nouvelle commande pour la même machine et le même toner, jusqu'à la pose ou
+l'annulation. Deux verrous temporaires s'y ajoutent :
+
+- **Garde après pose** : pendant N jours après la pose d'une cartouche, on ne recommande pas ;
+- **Ticket récent** : un ticket ouvert récemment sur la machine bloque la commande (0 = désactivé).
+
+Ces deux verrous sautent si le niveau mesuré passe sous le **seuil de contournement** (consommation anormale).
+
+## Contrats consommables inclus
+
+![Types de contrat consommables inclus](../images/admin_consommables.png)
+
+Choisissez les **types de contrat** GLPI qui incluent les cartouches. Une imprimante liée à un contrat **en cours** de
+l'un de ces types a ses cartouches **sous contrat** (prix 0). Sinon elles sont **hors contrat** : le prix est à
+saisir. **Sans type choisi, tout est hors contrat.**
+
+## Rôles et notifications
+
+![Rôles et notifications](../images/admin_roles.png)
+
+Les mails du plugin sont des **notifications natives de GLPI** : gabarit, activation et destinataires se règlent
+dans *Configuration → Notifications*. Le plugin définit trois **rôles** que l'on retrouve comme destinataires
+(« Rôle … (Print Gestion) ») :
+
+| Rôle | Reçoit |
+|---|---|
+| **Planification** (logistique) | Les cartouches à expédier, les rappels de pose |
+| **Achats** | La commande, avec le fichier Gesconso joint |
+| **Commercial** | Les alertes toner (un mail récapitulatif par passage), le suivi des colis |
+
+Pour chaque rôle : un **groupe GLPI**, ou des **utilisateurs** choisis un par un (interrupteur). La ligne *Adresses
+résolues* montre à qui le mail partira vraiment. Le tableau **Notifications du plugin**, en dessous, liste chaque
+envoi avec son état et ses destinataires : un clic sur son nom ouvre la notification GLPI.
+
+Le **mail de courtoisie** au client n'a pas de rôle : il part au contact de chaque imprimante, trouvé dans le
+commentaire de son lieu (voir [Clients, lieux et cartouches](referentiel.md#les-lieux)).
+
+> **Regroupement**
+> Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
+> détail dans l'Excel joint), et un contact qui reçoit plusieurs cartouches reçoit **un** mail de courtoisie.
+
+## Proposition automatique des demandes d'envoi
+
+![Proposition automatique](../images/admin_proposition.png)
+
+**Coupée** (par défaut) : les demandes se créent à la main, depuis Alertes toner. **Activée** : chaque heure, le
+plugin crée lui-même les demandes pour les toners critiques, une par client et par site. Il ne reste qu'à valider.
+
+À savoir avant d'activer : une ligne proposée **bloque** la commande directe de sa cartouche jusqu'à son export ou son
+annulation. Le travail passe des Alertes aux Demandes : n'activez qu'une fois le circuit d'export vers les Achats en
+place.
+
+## Transport
+
+- **Suivi GLS** : identifiant client et secret de l'API GLS. Avec des clés valides, les expéditions GLS passent
+  seules à « en transit » puis « livrée ». Bouton **Tester la connexion**.
+- **MBE** : identifiants de l'intermédiaire de transport (test de connexion seulement pour l'instant).
+- **Pages de suivi publiques (UPS, GLS)** : en complément, le plugin lit les pages de suivi publiques comme le
+  ferait le destinataire.
+- **Liaison avec le plugin Gestion** : un bon de livraison signé fait passer l'expédition à « livrée ».
+
+## Collecte SNMP
+
+![Collecte SNMP](../images/admin_collecte.png)
+
+**Imprimante muette après (jours)** : au-delà, une imprimante sans nouvelle relève est comptée « sans relevé ». Les
+réglages des sondes elles-mêmes (version, mise à jour automatique) sont sur la page **Installeur GLPI Agent** du
+module. Le déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).

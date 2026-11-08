@@ -1,0 +1,38 @@
+---
+title: Guide administrateur
+nav_order: 3
+has_children: true
+permalink: /administrateur/
+---
+
+# Guide administrateur
+
+Ce guide s'adresse à la personne qui **installe**, **règle** et **ouvre les droits** de Print Gestion. Il suppose
+de connaître GLPI (profils, entités, lieux, notifications, actions automatiques).
+
+## Mise en route, dans l'ordre
+
+| Étape | Où | Détail |
+|---|---|---|
+| 1. Installer et activer le plugin | Configuration → Plugins | [Installation et mise à jour](installation.md) |
+| 2. Ouvrir les droits aux profils | Administration → Profils → onglet Print Gestion | [Droits](droits.md) |
+| 3. Allumer les modules utiles | Configuration → Print Gestion | [Configuration](configuration.md#modules) |
+| 4. Déclarer les clients et leurs lieux | Entités, Lieux | [Clients, lieux et cartouches](referentiel.md) |
+| 5. Déclarer les cartouches et leurs modèles | Gestion → Cartouches | [Clients, lieux et cartouches](referentiel.md#les-cartouches) |
+| 6. Choisir les types de contrat « consommables inclus » | Configuration → Print Gestion | [Configuration](configuration.md#contrats-consommables-inclus) |
+| 7. Choisir qui reçoit les mails | Configuration → Print Gestion → Rôles & notifications | [Notifications](configuration.md) |
+| 8. Vérifier les tâches automatiques | Configuration → Actions automatiques | [Tâches automatiques](taches.md) |
+| 9. Déployer les sondes chez les clients | Print Gestion → Collecte SNMP / Déploiement Agent | [Doc de maintenance](../DOC_MAINTENANCE.md) |
+| 10. Lire la carte « Santé de la configuration » | Configuration → Print Gestion | [Configuration](configuration.md) |
+
+La carte **Santé de la configuration**, en haut de la configuration du plugin, vérifie tout cela pour vous et dit ce
+qui manque.
+
+## Les pages de ce guide
+
+- [Installation et mise à jour](installation.md)
+- [Droits par profil](droits.md)
+- [Configuration du plugin](configuration.md)
+- [Clients, lieux et cartouches](referentiel.md)
+- [Tâches automatiques](taches.md)
+- [Dépannage](depannage.md)

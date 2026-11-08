@@ -1,3 +1,9 @@
+---
+title: Documentation de maintenance
+parent: Documentation développeur
+nav_order: 2
+---
+
 # Print Gestion — Documentation de maintenance
 
 > Comment maintenir, mettre à jour et dépanner le plugin sans casser l'existant.
@@ -9,20 +15,34 @@
 
 ---
 
-## 1. Installer la 1.0.0 (et ce qu'il n'y a pas : de mise à jour)
+## 1. Installer et mettre à jour
 
-La 1.0.0 s'installe sur une **base vierge du plugin**. Il n'y a pas de chemin de mise à jour depuis les versions de
-développement (1.4 à 1.6.x) : une base qui porte une autre version est **refusée** à l'installation, avec le message
-« Désinstallez d'abord le plugin ». La désinstallation supprime toutes les données du plugin (§2) : l'exporter avant si
-elle contient quelque chose à garder.
+Le plugin porte deux numéros :
 
-1. Configuration → Plugins → Print Gestion → **Désinstaller** (si une version de développement est en place).
-2. Déployer les fichiers dans `plugins/printgestion/` (remplacer le dossier).
-3. Configuration → Plugins → Print Gestion → **Installer**, puis **Activer**.
-4. Vérifier la carte « Santé de la configuration » (§6) et le tableau **« Notifications du plugin »** (Rôles & notifications).
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta2` sur GLPI 11,
+  `1.1.0_beta2` sur GLPI 12 ;
+- la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta.
 
-Réinstaller par-dessus une base déjà en 1.0.0 (« Mettre à jour » après un redéploiement de la même version) est sans
-effet sur les données : tables existantes gardées, gabarits existants jamais réécrits (§3), tâches réenregistrées.
+**Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
+**Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
+**« Notifications du plugin »** (Rôles & notifications).
+
+**Base en schéma 1.0.0** (toute version bêta) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
+`ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits (§3). Aucune donnée n'est perdue.
+
+**Même numéro, fichiers corrigés** : GLPI ne propose pas « Mettre à jour » ; rejouer l'installation en ligne de
+commande (`--force` repasse sur la base existante) :
+
+```bash
+cd /var/www/html/glpi11   # ou glpi12
+sudo -u www-data php bin/console plugin:install printgestion --username=glpi --force
+sudo -u www-data php bin/console plugin:activate printgestion
+```
+
+**Autre schéma** (versions de développement 1.4 à 1.6.x, ou installation sans numéro) : l'installation est
+**refusée** avec le message « Désinstallez d'abord le plugin ». La désinstallation supprime toutes les données du
+plugin (§2) : l'exporter avant si elle contient quelque chose à garder.
 
 Jeton anti-cache des ressources : si `public/css/*` ou `public/js/*` change, incrémenter `$cb = '?b=N'` dans
 `setup.php`, sinon les navigateurs gardent l'ancien JS/CSS.
@@ -48,9 +68,13 @@ le vérifie à chaque passe.
   dépendent), les plages, identifiants et tâches créés dans GLPI Inventory par les raccordements (la collecte
   continue), l'historique natif des entités, les documents (archives Gesconso envoyées aux Achats : seuls leurs liens
   vers les objets du plugin sont retirés).
-- **Faire évoluer le schéma après la 1.0.0** : la 1.0.0 est le point de départ ; la première évolution réintroduira une
-  étape de migration versionnée depuis 1.0.0, avec sa preuve par comparaison. Jamais d'`ALTER TABLE` à la main sur une
-  instance, jamais de désinstallation pour faire évoluer un schéma (destructif).
+- **Faire évoluer le schéma pendant la bêta** : la colonne, la table ou l'index s'ajoute aux deux endroits — dans
+  `Schema::TABLES` (`CREATE TABLE` d'une installation neuve) et dans `plugin_printgestion_install()` par
+  `Schema::ensureColumn()`, `Schema::createIfMissing()` ou la constante `Schema::INDEXES` (base déjà installée). Le
+  scénario « mise-a-jour » de la CI installe la version précédente, met à jour, et vérifie le résultat.
+- **Après la 1.0.0 définitive** : la première évolution réintroduira une étape de migration versionnée, avec sa preuve
+  par comparaison. Jamais d'`ALTER TABLE` à la main sur une instance, jamais de désinstallation pour faire évoluer un
+  schéma (destructif).
 
 ---
 

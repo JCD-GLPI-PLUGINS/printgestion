@@ -57,7 +57,7 @@ utilisateur range les cartes des modules dans l'ordre qu'il veut (glisser-dépos
 
 | Composant | Version |
 |---|---|
-| GLPI | 11.0.x (testé 11.0.8 ; la série 11.1 n'est pas testée, `setup.php` la refuse) |
+| GLPI | 11.0.x (testé de 11.0.8 à 11.0.12 ; la série 11.1 n'est pas testée, `setup.php` la refuse) |
 | PHP | 8.2 ou plus récent (testé 8.3), extensions zip, mbstring, intl |
 | GLPI Inventory | 1.6.0 ou plus récent, série 1.6 (testé 1.6.12) : indispensable au module de collecte, sans effet sur les autres. La 1.7 est réservée à GLPI 12 |
 | GLPI Agent | 1.20 validée (1.21 contrôlée compatible) ; toute autre version est contrôlée avant d'être servie (page « Installeur ») |
@@ -91,11 +91,15 @@ plugins (installation idempotente — les données sont conservées).
 
 ## Documentation
 
-| Document | Contenu |
-|---|---|
-| [docs/DOC_TECHNIQUE.md](docs/DOC_TECHNIQUE.md) | Fonctionnement interne : architecture, modèle de données, flux toner, cycle d'expédition, circuits mail, crons, intégration moteur de recherche |
-| [docs/DOC_MAINTENANCE.md](docs/DOC_MAINTENANCE.md) | Maintenance : procédure de mise à jour, évolution du schéma, gabarits mail, règles d'envoi, gotchas GLPI 11, dépannage, checklist |
-| [docs/apercu_gabarits.html](docs/apercu_gabarits.html) | Aperçu visuel des gabarits mail (régénérable : `php tools/generate_apercu.php`) |
+**Site de la documentation : <https://lrydark.github.io/printgestion/>** (captures sur des données fictives).
+
+| Document | Pour qui | Contenu |
+|---|---|---|
+| [Guide utilisateur](docs/utilisateur/index.md) | Utilisateurs (non administrateurs) | Alertes toner, relevé manuel, demandes d'envoi, expéditions, mail de courtoisie, coût à la page, contrats — pas à pas, avec captures |
+| [Guide administrateur](docs/administrateur/index.md) | Administrateurs | Installation et mise à jour, droits par profil, configuration, clients / lieux / cartouches, tâches automatiques, dépannage |
+| [docs/DOC_TECHNIQUE.md](docs/DOC_TECHNIQUE.md) | Développeurs | Fonctionnement interne : architecture, modèle de données, flux toner, cycle d'expédition, circuits mail, crons, intégration moteur de recherche |
+| [docs/DOC_MAINTENANCE.md](docs/DOC_MAINTENANCE.md) | Développeurs, administrateurs | Maintenance : procédure de mise à jour, évolution du schéma, gabarits mail, règles d'envoi, gotchas GLPI 11, dépannage, checklist |
+| [docs/apercu_gabarits.html](docs/apercu_gabarits.html) | Tous | Aperçu visuel des gabarits mail (régénérable : `php tools/generate_apercu.php`) |
 
 ---
 

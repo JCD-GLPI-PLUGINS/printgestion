@@ -1,3 +1,9 @@
+---
+title: "Déploiement des sondes, résumé"
+parent: Documentation développeur
+nav_order: 3
+---
+
 # Module « Déploiement Agent » — résumé de ce qui a été fait
 
 Plugin Print Gestion **1.6.4**, livré sur le serveur (`789cef2`). Rien n'est modifié dans GLPI lui-même : tout est dans le plugin.

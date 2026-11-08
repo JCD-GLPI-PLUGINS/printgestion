@@ -1,3 +1,9 @@
+---
+title: Documentation technique
+parent: Documentation développeur
+nav_order: 1
+---
+
 # Print Gestion — Documentation technique (fonctionnement)
 
 > Plugin GLPI 11 de gestion de flotte d'impression — JCD Groupe.

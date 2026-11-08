@@ -1,0 +1,52 @@
+---
+title: Questions fréquentes
+parent: Guide utilisateur
+nav_order: 9
+---
+
+# Questions fréquentes et petit lexique
+
+## Questions fréquentes
+
+**Je ne vois pas le menu Print Gestion, ou il me manque un écran.**
+Vos droits ne l'ouvrent pas. Le tableau [Ce que vous voyez selon vos droits](index.md#ce-que-vous-voyez-selon-vos-droits)
+dit quel droit demander à votre administrateur.
+
+**Une imprimante n'apparaît jamais dans les alertes.**
+Elle n'a probablement pas de relevé : regardez le compteur **Sans relevé** d'[Alertes toner](alertes-toner.md). Si
+elle n'a pas de sonde, faites des [relevés manuels](releve-manuel.md).
+
+**Le menu « Commander » ou « Mettre en demande d'envoi » n'apparaît pas sur une ligne.**
+La ligne est verrouillée : une cartouche est déjà en route ou déjà demandée (colonne **Verrou**). C'est voulu : le
+plugin évite d'envoyer deux fois la même cartouche.
+
+**« Réf. non résolue » ou « Sans référence ».**
+Le plugin ne sait pas quelle cartouche correspond à ce toner pour ce modèle d'imprimante. C'est un réglage du
+référentiel des cartouches : à signaler à l'administrateur.
+
+**Le client a reçu la cartouche, mais l'expédition reste « livrée ».**
+Elle passera à « posée » toute seule quand la sonde verra le niveau remonter. Si le client l'a posée et qu'il n'y a
+pas de sonde : **Marquer posée** dans [Expéditions](expeditions.md), ou faites un [relevé manuel](releve-manuel.md)
+avec le nouveau niveau.
+
+**J'ai annulé une demande ou une expédition par erreur.**
+Rien n'est supprimé : clic droit → **Rouvrir…** (voir la fin des pages [Demandes](demandes.md) et
+[Expéditions](expeditions.md)).
+
+**Le client n'a pas reçu le mail de courtoisie.**
+Vérifiez qu'une adresse est écrite dans le commentaire du lieu de l'imprimante : voir
+[Faire partir le mail de courtoisie](mail-courtoisie.md).
+
+## Petit lexique
+
+| Mot | Ce qu'il veut dire |
+|---|---|
+| **Sonde** | Petit programme (GLPI Agent) installé sur un PC chez le client. Il relève chaque jour les imprimantes du réseau. |
+| **Relevé** | Les niveaux de toner et les compteurs de pages d'une imprimante, à une date. |
+| **Toner noir, cyan, magenta, jaune** | Les quatre emplacements de cartouche. Certains écrans les nomment encore `tonerblack`, `tonercyan`, `tonermagenta`, `toneryellow`. |
+| **Jours restants** | L'estimation du nombre de jours avant que le toner soit vide, d'après la consommation habituelle. |
+| **Verrou** | Ce qui empêche de commander une cartouche : envoi en cours, demande en cours, cartouche posée il y a peu, ticket récent. |
+| **Sous contrat / hors contrat** | Sous contrat : la cartouche est comprise dans le contrat du client (prix 0). Hors contrat : elle est facturée. |
+| **Gesconso** | Le fichier de commande envoyé aux Achats, lu par le logiciel de gestion. |
+| **Lieu / sous-lieu** | Le site du client (*Hôtel de ville*) et ses parties (*État civil, 1er étage*). Le lieu décide de l'adresse de livraison et du contact du mail de courtoisie. |
+| **Entité** | Le client, dans GLPI. |

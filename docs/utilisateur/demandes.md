@@ -1,0 +1,85 @@
+---
+title: Demander l'envoi d'une cartouche
+parent: Guide utilisateur
+nav_order: 3
+---
+
+# Demander l'envoi d'une cartouche
+
+Une **demande d'envoi** regroupe les cartouches à envoyer à un même client, sur un même site de livraison. Elle est
+d'abord **proposée**, puis **validée** par une personne habilitée, puis **envoyée aux Achats** qui expédient.
+
+```mermaid
+flowchart LR
+    A["Proposée<br/>(à valider)"] --> B["Validée"] --> C["Exportée<br/>vers les Achats"] --> D["Expédition<br/>créée"]
+```
+
+## 1. Mettre une cartouche en demande
+
+Dans [Alertes toner](alertes-toner.md), **clic droit** sur la ligne du toner → **Mettre en demande d'envoi…**, puis
+cliquez sur **Mettre en demande**.
+
+![La fenêtre « Mettre en demande d'envoi »](../images/demande_mettre_en_demande.png)
+
+Le message « Mis en demande d'envoi : demande #1, à valider » confirme l'ajout. Si une demande existe déjà pour ce
+client et ce site, la cartouche y est **ajoutée** ; sinon une nouvelle demande est créée. Vous pouvez cocher
+plusieurs toners et utiliser le bouton **Actions** pour tout mettre en demande d'un coup.
+
+> **À savoir**
+> Selon le réglage de votre administrateur, le plugin peut aussi **proposer les demandes tout seul**, chaque heure,
+> pour les toners critiques. Vous n'avez alors plus qu'à les valider.
+
+## 2. Retrouver les demandes
+
+**Print Gestion → Gestion toner & expéditions → Demandes d'envoi.** Le compteur **À valider** indique combien de
+demandes attendent une validation.
+
+![La liste des demandes d'envoi](../images/demandes_liste.png)
+
+## 3. Vérifier et valider une demande
+
+*Réservé au droit « Demandes d'envoi → Modifier, valider, annuler ».*
+
+Cliquez sur le nom d'une demande pour l'ouvrir.
+
+![Une demande d'envoi ouverte](../images/demande_fiche.png)
+
+Vérifiez, ligne par ligne :
+
+- **Cartouche** : la référence qui sera commandée.
+- **Contrat** : *Sous contrat* (la cartouche est comprise dans le contrat, prix 0) ou *Hors contrat* (saisissez le
+  prix unitaire).
+- **Quantité** : 1 par défaut.
+- **Contrôles** : *OK* en vert, sinon le motif du blocage (référence inconnue, envoi déjà en cours…).
+
+Si besoin, complétez le **mode de livraison**, le **contact** et le **commentaire de livraison**. Pour retirer une
+ligne, cochez sa case **Annuler** (au bout de la ligne). Cliquez enfin sur **Valider la demande**.
+
+> **Ce qui se passe en coulisses**
+> Les contrôles sont refaits au moment de la validation. Une cartouche qui est déjà dans une autre demande, ou déjà
+> en route, est refusée : **le plugin empêche le double envoi**, même si deux personnes cliquent en même temps.
+
+## 4. Envoyer aux Achats
+
+Sur la liste des demandes, bouton **Exporter les demandes validées (Gesconso)**. Cochez les demandes à envoyer.
+
+![L'écran d'export des demandes validées](../images/demande_export.png)
+
+- **Envoyer aux Achats** : le fichier de commande part par mail aux Achats, les demandes passent à « exportée » et
+  une **expédition** est créée pour chaque cartouche. Vous la suivez dans [Expéditions](expeditions.md).
+- **Télécharger le fichier (test, sans envoi)** : produit le même fichier, sans mail et sans rien changer. Pratique
+  pour un essai.
+
+## Revenir en arrière
+
+Rien n'est jamais supprimé : une demande annulée reste consultable avec son motif.
+
+| Vous voulez… | Comment |
+|---|---|
+| Annuler toute une demande | Bas de la demande : **Annuler la demande**, motif obligatoire. |
+| Retirer une seule cartouche | Cochez **Annuler** sur sa ligne, puis **Enregistrer**. |
+| Remettre une demande validée « à valider » | Clic droit sur la demande dans la liste → **Repasser à valider**. |
+| Rouvrir une demande annulée par erreur | Clic droit sur la demande → **Rouvrir la demande annulée**. |
+
+La case **« reproposable tout de suite »**, proposée à chaque annulation, laisse la proposition automatique
+reproposer la cartouche sans attendre. Sinon, elle n'est plus proposée automatiquement pendant 30 jours.

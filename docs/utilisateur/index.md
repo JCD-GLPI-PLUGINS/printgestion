@@ -1,0 +1,61 @@
+---
+title: Guide utilisateur
+nav_order: 2
+has_children: true
+permalink: /utilisateur/
+---
+
+# Guide utilisateur
+
+Ce guide explique, pas à pas, ce que vous pouvez faire avec Print Gestion. Chaque page tient en quelques minutes.
+Vous n'avez rien à installer ni à régler : c'est le travail de l'administrateur.
+
+## Où trouver le plugin
+
+Dans le menu de GLPI : **Gestion → Print Gestion**. L'accueil du plugin affiche des cartes, une par module. Vous ne
+voyez que les cartes auxquelles vos droits donnent accès. Vous pouvez les ranger dans l'ordre que vous voulez en les
+faisant glisser par la poignée ⠿ en haut à droite de chaque carte.
+
+![Où trouver Print Gestion](../images/accueil.png)
+
+En haut de l'accueil, quatre chiffres résument la situation : contrats en cours, contrats dépassés, contrats en
+préavis et **toners critiques**.
+
+## Ce que vous voyez selon vos droits
+
+Vos droits sont réglés par l'administrateur, dans votre profil GLPI. Si un écran de ce guide n'apparaît pas chez vous,
+c'est qu'il ne vous a pas été ouvert : demandez-le à votre administrateur.
+
+| Vous pouvez… | Écran | Il vous faut le droit… |
+|---|---|---|
+| Voir les toners qui baissent | [Alertes toner](alertes-toner.md) | Alertes toner → Voir |
+| Saisir un relevé à la main, faire taire une alerte | [Relevé manuel](releve-manuel.md), Alertes toner | Alertes toner → Agir |
+| Voir les demandes d'envoi | [Demandes d'envoi](demandes.md) | Alertes toner → Voir, ou Demandes d'envoi → Voir |
+| Modifier, valider, annuler une demande ; commander | [Demandes d'envoi](demandes.md) | Demandes d'envoi → Modifier, valider, annuler |
+| Suivre les colis | [Expéditions](expeditions.md) | Expéditions → Voir |
+| Changer le statut d'un colis (livré, posé, annulé…) | [Expéditions](expeditions.md) | Expéditions → Éditer |
+| Voir ce qui demande une action | [Alertes](alertes.md) | Expéditions → Voir, ou Demandes d'envoi → Voir |
+| Voir le coût à la page, l'exporter en Excel | [Coût à la page](cout-page.md) | Coût à la page → Voir, Exporter |
+| Voir les contrats, régler les tarifs | [Contrats](contrats.md) | Contrats → Voir, Éditer les tarifs |
+| Mettre une imprimante sous contrat | [Contrats](contrats.md#mettre-une-imprimante-sous-contrat) | Mise en service |
+
+## Les pages de ce guide
+
+1. [Voir les toners qui baissent](alertes-toner.md)
+2. [Saisir un relevé à la main](releve-manuel.md) (imprimante sans sonde)
+3. [Demander l'envoi d'une cartouche](demandes.md)
+4. [Suivre un colis jusqu'à la pose](expeditions.md)
+5. [Traiter ce qui demande une action](alertes.md)
+6. [Faire partir le mail de courtoisie au bon contact](mail-courtoisie.md)
+7. [Le coût à la page et l'export Excel](cout-page.md)
+8. [Les contrats](contrats.md)
+9. [Questions fréquentes et petit lexique](questions.md)
+
+## Une astuce qui sert partout : le clic droit
+
+Dans presque tous les tableaux du plugin, un **clic droit sur une ligne** ouvre un menu avec les actions possibles
+pour cette ligne. Les entrées marquées d'une flèche **›** ouvrent un sous-menu quand vous passez la souris dessus.
+Faites le clic droit sur une case de texte de la ligne, pas sur un lien : sur un lien, c'est le menu habituel du
+navigateur qui s'ouvre.
+
+Le bouton **⋯ Actions** au bout d'une carte ou d'une ligne ouvre le même menu.

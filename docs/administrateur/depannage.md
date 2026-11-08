@@ -1,0 +1,30 @@
+---
+title: Dépannage
+parent: Guide administrateur
+nav_order: 6
+---
+
+# Dépannage
+
+## Par où commencer
+
+1. **La carte « Santé de la configuration »** (en haut de la configuration du plugin) : elle liste ce qui manque et
+   mène à l'écran où le corriger.
+2. **Le journal du plugin** : `files/_log/printgestion.log` dans GLPI. Chaque calcul, envoi, refus et erreur y est
+   écrit, avec sa durée.
+3. **Le journal PHP de GLPI** : `files/_log/php-errors.log`.
+
+## Les cas les plus courants
+
+| Symptôme | Cause probable | Que faire |
+|---|---|---|
+| Aucun mail ne part | Notifications GLPI désactivées, notification du plugin inactive, rôle sans destinataire | Configuration → Notifications (suivi activé) ; tableau *Notifications du plugin* (état, destinataires) |
+| Le mail de courtoisie ne part pas | Aucune adresse dans le commentaire du lieu, ni utilisateur sur l'imprimante, ni adresse de l'entité | Ajouter l'adresse dans le lieu : [Clients, lieux et cartouches](referentiel.md#les-lieux) |
+| Alertes toner vides | Pas de relevé (sondes muettes), tâches automatiques arrêtées | Compteur *Sans relevé* ; Configuration → Actions automatiques ; cron système |
+| « Réf. non résolue » | Modèle absent, cartouche non compatible ou non liée à l'emplacement | [Les cartouches](referentiel.md#les-cartouches) |
+| Aucune demande proposée | Proposition automatique coupée (réglage par défaut) | [Configuration](configuration.md) → Proposition automatique |
+| Commande « non transmise aux Achats » | Le mail aux Achats n'est pas parti | Onglet Alertes : renvoyer le fichier d'origine, **ne pas recommander** |
+| Expédition GLS qui n'avance pas | Clés API GLS absentes ou expirées | Configuration → Transport → *Tester la connexion* |
+
+La [documentation de maintenance](../DOC_MAINTENANCE.md) détaille chacun de ces cas, ainsi que le déploiement des
+sondes, la fréquence des relevés et l'import Sage.

@@ -1,3 +1,9 @@
+---
+title: Signalement GLPI Agent / Toolbox
+parent: Documentation développeur
+nav_order: 4
+---
+
 # Signalement à préparer : la ToolBox de GLPI Agent ne lance pas sa tâche toute seule
 
 Ce fichier garde les faits mesurés chez un client le 25/09/2026, et le texte prêt à publier chez Teclib'. Il
