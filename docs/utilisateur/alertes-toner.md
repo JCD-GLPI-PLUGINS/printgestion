@@ -24,9 +24,9 @@ En haut, quatre compteurs. Un clic sur un compteur filtre le tableau.
 | **À surveiller** | Toner qui baisse, dont personne ne s'occupe encore : il sera critique dans les semaines qui viennent. |
 | **Pris en charge** | Une cartouche est déjà en route, déjà demandée, vient d'être posée, ou un ticket est ouvert sur l'imprimante : rien à faire de votre côté. |
 
-À gauche du tableau, un volet réunit les compteurs moins utiles au quotidien. Plié, il ne montre que leurs icônes
-(survolez une icône pour voir son nom et son nombre) ; le bouton **»** en bas le déplie, **« Réduire** le replie. Le
-navigateur se souvient de votre choix.
+À gauche du tableau, un volet réunit les compteurs moins utiles au quotidien. Plié, il montre leurs icônes et leur
+nombre (en gras s'il y a quelque chose ; survolez une icône pour voir son nom) ; le bouton **»** en bas le déplie,
+**« Réduire** le replie. Le navigateur se souvient de votre choix.
 
 ![Le volet déplié, à gauche du tableau](../images/alertes_toner_plus.png)
 

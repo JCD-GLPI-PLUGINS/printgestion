@@ -306,6 +306,11 @@ class PluginPrintgestionUi {
             . ".pg-stats-side.is-open .card { width: 14rem; }"
             . ".pg-stats-side:not(.is-open) .pg-side-text { display: none !important; }"
             . ".pg-stats-side .list-group-item { padding: .5rem .55rem; }"
+            // Plié : icône centrée, son nombre dessous (on voit tout de suite s'il y a quelque chose) ; déplié : le nombre
+            // est dans le texte.
+            . ".pg-stats-side:not(.is-open) .list-group-item { flex-direction: column; justify-content: center; gap: .2rem !important; }"
+            . ".pg-stats-side.is-open .pg-side-count { display: none !important; }"
+            . ".pg-side-count { font-size: .8rem; line-height: 1; }"
             . "</style>"
             . "<div class='col-auto align-self-start pg-stats-side mb-3' id='" . $esc($panel) . "'>"
             . "<div class='card d-flex flex-column'>"
@@ -320,6 +325,7 @@ class PluginPrintgestionUi {
                 . " title='" . $esc($label . ' : ' . ($c['count'] ?? '')) . "'>"
                 . "<span class='avatar avatar-sm bg-" . $esc($c['color'] ?? 'secondary') . "-lt flex-shrink-0'><i class='"
                 . $esc($c['icon'] ?? 'ti ti-point') . "'></i></span>"
+                . "<span class='pg-side-count " . ((int) ($c['count'] ?? 0) > 0 ? 'fw-bold' : 'text-muted') . "'>" . $esc($c['count'] ?? '') . "</span>"
                 . "<span class='pg-side-text d-flex flex-column lh-sm text-nowrap'>"
                 . "<span class='h3 fw-bold mb-0'>" . $esc($c['count'] ?? '') . "</span>"
                 . "<span class='text-muted small'>" . $esc($label)
