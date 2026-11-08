@@ -295,7 +295,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "<div class='col-md-3'>"
             . $label_with_tip(
                 __('Délai rappel (jours)', 'printgestion'),
-                __("Nombre de jours après l'envoi d'une cartouche avant de déclencher un rappel automatique (mail + alerte dashboard) si l'installation n'a pas été détectée. Permet d'éviter les cartouches expédiées mais jamais posées.", 'printgestion')
+                __("Nombre de jours après l'envoi d'une cartouche avant de déclencher un rappel automatique (mail + alerte dashboard) si l'installation n'a pas été détectée. Permet d'éviter les cartouches expédiées mais jamais posées. Sert aussi à « Commande sans nouvelles » (onglet Alertes) : une commande toujours « En attente » après ce délai, ni expédiée depuis notre stock ni livrée en direct par le grossiste.", 'printgestion')
             );
         echo "<input type='number' min='1' class='form-control' name='reminder_days' value='"
             . max(1, (int)($config->fields['reminder_days'] ?? 7)) . "'></div>";

@@ -21,7 +21,7 @@ class PluginPrintgestionPrioritymute {
     const TABLE = 'glpi_plugin_printgestion_priority_mutes';
 
     /** Types d'alertes prioritaires qu'on peut masquer (Alert::listPriorityAlerts()). */
-    const KINDS = ['wrong_printer', 'late_shipment', 'late_delivery'];
+    const KINDS = ['wrong_printer', 'late_shipment', 'late_delivery', 'stale_order'];
 
     /** Durée maximale d'un masquage daté ; au-delà, « définitivement ». */
     const MAX_DAYS = 3650;

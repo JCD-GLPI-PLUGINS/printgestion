@@ -5,7 +5,8 @@
  *
  *   - commandes enregistrées mais non transmises aux Achats (PluginPrintgestionPurchaseorder::showNotSentCard()) ;
  *   - alertes prioritaires (PluginPrintgestionAlert::listPriorityAlerts()) : mauvaise imprimante, livraison en retard,
- *     cartouche expédiée ou livrée mais toujours pas posée (interrupteur de la configuration).
+ *     cartouche expédiée ou livrée mais toujours pas posée (interrupteur de la configuration), commande sans nouvelles
+ *     (toujours « En attente » après le délai de rappel : ni départ de notre stock ni livraison directe enregistrés).
  *
  * Chaque alerte est une carte encadrée de rouge, avec un clic droit (et un bouton « ⋯ ») : ne plus alerter pendant…
  * ou définitivement (PluginPrintgestionPrioritymute), marquer livrée ou posée, ouvrir l'expédition ou la fiche. Les
@@ -22,7 +23,7 @@ if (!defined('GLPI_ROOT')) {
 
 class PluginPrintgestionPriorityalert {
 
-    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3];
+    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3, 'stale_order' => 4];
 
     /** Nombre d'alertes de l'onglet, pour sa pastille, calculé une fois par requête. */
     private static ?int $count = null;
@@ -88,6 +89,16 @@ class PluginPrintgestionPriorityalert {
                 $printer((int) $pa['intended_printers_id'], (string) $pa['intended_name']),
                 $printer((int) $pa['detected_printers_id'], (string) $pa['detected_name']),
                 self::esc(Html::convDateTime((string) $pa['date_detected']))
+            )];
+        }
+        if ($pa['kind'] === 'stale_order') {
+            // Commandée, toujours « En attente » : personne n'a dit comment elle partait. La carte dit quoi faire.
+            return ['fa-solid fa-hourglass-half text-warning', __('Commande sans nouvelles', 'printgestion') . $entity, sprintf(
+                __('%1$s pour %2$s : commandée le %3$s, il y a %4$d jour(s), toujours « En attente ». Demandez aux Achats où elle en est, puis indiquez-le par le bouton Actions : expédiée depuis notre stock (numéro de suivi) ou livrée en direct par le grossiste.', 'printgestion'),
+                self::esc(PluginPrintgestionManualreading::labelFor((string) $pa['toner_property'])),
+                $printer((int) $pa['printers_id'], (string) $pa['printer_name']),
+                self::esc(Html::convDate(substr((string) ($pa['date_ordered'] ?? ''), 0, 10))),
+                (int) $pa['days_since']
             )];
         }
         if ($pa['kind'] === 'late_delivery') {
@@ -195,6 +206,10 @@ class PluginPrintgestionPriorityalert {
                 'days'      => __('Ne plus alerter pendant combien de jours ? (1 à 3650)', 'printgestion'),
                 'bad_days'  => __('Nombre de jours invalide : de 1 à 3650.', 'printgestion'),
                 'installed' => __('Marquer la cartouche posée ? L\'envoi sera clos.', 'printgestion'),
+                'direct'    => __('Livrée en direct par le grossiste ? L\'expédition passe « Expédiée » (sans numéro de suivi) et reste en cours jusqu\'à la pose, que GLPI constate seul au relevé suivant.', 'printgestion'),
+                'cancel'    => __('Motif de l\'annulation (obligatoire, gardé dans les notes). Les Achats ne sont pas prévenus : si la commande leur a été transmise, signalez-leur l\'annulation.', 'printgestion'),
+                'requeue'   => __('Motif (obligatoire, gardé dans les notes) : l\'expédition est annulée et la cartouche ajoutée à la demande d\'envoi à valider du client. Les Achats ne sont pas prévenus de l\'annulation.', 'printgestion'),
+                'no_reason' => __('Motif obligatoire : rien n\'a été modifié.', 'printgestion'),
                 'error'     => __('Action impossible.', 'printgestion'),
             ],
         ], 'PA_CONFIG');
@@ -232,6 +247,13 @@ class PluginPrintgestionPriorityalert {
       post(Object.assign(base, { action: 'delivered' }));
     } else if (d.action === 'pa-installed') {
       if (window.confirm(cfg.msg.installed)) { post(Object.assign(base, { action: 'installed' })); }
+    } else if (d.action === 'pa-direct') {
+      if (window.confirm(cfg.msg.direct)) { post(Object.assign(base, { action: 'direct' })); }
+    } else if (d.action === 'pa-cancel' || d.action === 'pa-requeue') {
+      var reason = window.prompt(d.action === 'pa-cancel' ? cfg.msg.cancel : cfg.msg.requeue, '');
+      if (reason === null) { return; }
+      if (reason.trim() === '') { window.alert(cfg.msg.no_reason); return; }
+      post(Object.assign(base, { action: d.action === 'pa-cancel' ? 'cancel' : 'requeue', reason: reason.trim() }));
     } else if (d.action === 'pa-reassign' || d.action === 'pa-ignore') {
       // Les boutons de la carte gardent leur formulaire et leur confirmation : le menu les déclenche.
       var card = document.querySelector('.pg-ctx-card[data-id="' + d.id + '"]');

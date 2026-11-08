@@ -22,6 +22,8 @@ define('HOUR_TIMESTAMP', 3600);
 function __($text, $domain = '') { return $text; }
 function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
 function getUserName($id) { return 'Technicien'; }
+// Cloisonnement client : même règle que PluginPrintgestionSecurity ci-dessous (entité 99 = hors périmètre).
+function getEntitiesRestrictCriteria($table = '', $field = '', $value = '', $is_recursive = false) { return [($table !== '' ? $table . '.' : '') . 'entities_id' => ['!=', 99]]; }
 function countElementsInTable($table, $where = []) { global $DB; return count($DB->request(['FROM' => $table, 'WHERE' => $where])->rows()); }
 
 eval('namespace Glpi\Search; interface DefaultSearchRequestInterface {}');
@@ -72,6 +74,13 @@ class FakeDB {
             $base = '_';
         }
         foreach ($where as $key => $value) {
+            // Critères imbriqués sans nom ($criteria['WHERE'][] = [...]) : tous doivent être vrais.
+            if (is_int($key) && is_array($value)) {
+                if (!self::matches($row, $value, $base)) {
+                    return false;
+                }
+                continue;
+            }
             if ($key === 'NOT') {
                 if (self::matches($row, $value, $base)) {
                     return false;
@@ -348,6 +357,7 @@ class PluginPrintgestionAlert {
 }
 class PluginPrintgestionAlertview {
     public static array $rebuilt = [];
+    static function getTable() { return 'glpi_plugin_printgestion_alertviews'; }
     static function rebuild(?array $printer_ids = null): int { self::$rebuilt = array_merge(self::$rebuilt, $printer_ids ?? []); return 0; }
 }
 // Résolution des cartouches simulée (référence 900), sauf pour le test qui charge la vraie classe (test_resolution.php).
