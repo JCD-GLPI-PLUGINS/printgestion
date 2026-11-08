@@ -225,24 +225,14 @@ class PluginPrintgestionUi {
         echo "<div class='card mb-3'{$id_attr}>";
         echo "<div class='card-body py-2 px-3 d-flex flex-wrap align-items-center'>";
 
-        // Compteurs secondaires (« more » => true) : repliés derrière « › », dépliés à la demande. Les principaux
-        // restent seuls en vue : moins d'informations à lire, moins de risque de se tromper de filtre.
-        $main  = array_values(array_filter($cards, static fn(array $c) => empty($c['more'])));
-        $more  = array_values(array_filter($cards, static fn(array $c) => !empty($c['more'])));
-        $cards = array_merge($main, $more);
-        $uid   = 'pg-stats-' . mt_rand();
+        // Compteurs secondaires (« more » => true) : dans une liste, derrière le bouton « N autres » tout à droite. Les
+        // principaux restent seuls en vue : moins d'informations à lire, moins de risque de se tromper de filtre.
+        $main = array_values(array_filter($cards, static fn(array $c) => empty($c['more'])));
+        $more = array_values(array_filter($cards, static fn(array $c) => !empty($c['more'])));
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
-        foreach ($cards as $index => $c) {
-            if ($index === count($main) && !empty($more)) {
-                // Début des secondaires : le bouton « › », puis les compteurs dans un bloc replié.
-                echo "<button type='button' class='btn btn-sm btn-ghost-secondary ms-2' id='{$uid}-toggle' aria-expanded='false'"
-                    . " title='" . htmlspecialchars(__('Autres compteurs', 'printgestion'), ENT_QUOTES, 'UTF-8') . "'>"
-                    . "<i class='ti ti-chevron-right'></i><span class='ms-1 small'>"
-                    . htmlspecialchars(sprintf(__('%d autres', 'printgestion'), count($more)), ENT_QUOTES, 'UTF-8') . "</span></button>";
-                echo "<span class='d-none flex-wrap align-items-center' id='{$uid}-more'>";
-            }
-            // Séparateur entre deux compteurs voisins, jamais en tête des compteurs repliés.
-            if ($index > 0 && $index !== count($main)) {
+        foreach ($main as $index => $c) {
+            if ($index > 0) {
                 echo "<div class='vr mx-3 my-1'></div>";
             }
 
@@ -259,57 +249,113 @@ class PluginPrintgestionUi {
             // Une explication se voit : icône ⓘ à côté du libellé (bulle Bootstrap native de GLPI), pas seulement un
             // survol de la vignette que rien ne signale.
             $info    = $explain !== ''
-                ? " <i class='ti ti-info-circle text-info' data-bs-toggle='tooltip' title='" . htmlspecialchars($explain, ENT_QUOTES, 'UTF-8')
-                    . "' aria-label='" . htmlspecialchars($explain, ENT_QUOTES, 'UTF-8') . "'></i>"
+                ? " <i class='ti ti-info-circle text-info' data-bs-toggle='tooltip' title='" . $esc($explain)
+                    . "' aria-label='" . $esc($explain) . "'></i>"
                 : '';
 
             // Compteurs peuplés en JS (dashboards AJAX) : on pose leurs attributs.
             $count_attrs = '';
             foreach (($c['count_attrs'] ?? []) as $name => $value) {
-                $count_attrs .= ' ' . $name . "='" . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . "'";
+                $count_attrs .= ' ' . $name . "='" . $esc($value) . "'";
             }
 
             $url  = trim((string) ($c['url'] ?? ''));
             $tag  = $url !== '' ? 'a' : 'div';
-            $href = $url !== '' ? " href='" . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . "'" : '';
+            $href = $url !== '' ? " href='" . $esc($url) . "'" : '';
 
             echo "<{$tag}{$href} class='d-flex align-items-center gap-2 text-decoration-none text-reset py-1'"
                 // Bulle de la vignette : le libellé seul quand l'explication a son icône (jamais deux bulles superposées).
-                . " title='" . htmlspecialchars((string) ($explain !== '' ? ($c['label'] ?? '') : $tooltip), ENT_QUOTES, 'UTF-8') . "'>"
+                . " title='" . $esc($explain !== '' ? ($c['label'] ?? '') : $tooltip) . "'>"
                 . "<span class='avatar avatar-sm bg-{$color}-lt'><i class='{$icon}'></i></span>"
                 . "<span class='d-flex flex-column lh-sm'>"
-                . "<span class='h2 fw-bold mb-0'{$count_attrs}>"
-                . htmlspecialchars((string) ($c['count'] ?? ''), ENT_QUOTES, 'UTF-8')
-                . "</span>"
-                . "<span class='text-muted small'>"
-                . htmlspecialchars((string) ($c['label'] ?? ''), ENT_QUOTES, 'UTF-8')
-                . $info
-                . "</span>"
+                . "<span class='h2 fw-bold mb-0'{$count_attrs}>" . $esc($c['count'] ?? '') . "</span>"
+                . "<span class='text-muted small'>" . $esc($c['label'] ?? '') . $info . "</span>"
                 . "</span></{$tag}>";
         }
 
-        if (!empty($more)) {
-            echo "</span>";
-            // Dépliés ou non : retenu par barre, dans ce navigateur (confort, jamais indispensable).
-            $key = $id !== '' ? $id : 'stats';
-            echo "<script>(function () {\n"
-                . "  var toggle = document.getElementById('{$uid}-toggle'), more = document.getElementById('{$uid}-more');\n"
-                . "  var key = 'pg-stats-more-' + " . json_encode($key) . ";\n"
-                . "  function show(open) {\n"
-                . "    more.classList.toggle('d-none', !open); more.classList.toggle('d-flex', open);\n"
-                . "    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');\n"
-                . "    toggle.querySelector('i').className = open ? 'ti ti-chevron-left' : 'ti ti-chevron-right';\n"
-                . "  }\n"
-                . "  var open = false; try { open = window.localStorage.getItem(key) === '1'; } catch (e) {}\n"
-                . "  show(open);\n"
-                . "  toggle.addEventListener('click', function () { open = !open; show(open); try { window.localStorage.setItem(key, open ? '1' : '0'); } catch (e) {} });\n"
-                . "})();</script>";
-        }
         if ($actions !== '') {
             echo "<div class='ms-auto ps-3 py-1 d-flex align-items-center gap-2 flex-shrink-0'>{$actions}</div>";
         }
 
+        if (!empty($more)) {
+            // Tout à droite : le bouton qui ouvre ou ferme le volet des autres compteurs (Ui::statsPanel(), que la page
+            // place à droite de son tableau).
+            $panel = ($id !== '' ? $id : 'pg-stats') . '-panel';
+            self::$more_cards[$panel] = $more;
+            echo "<button type='button' class='btn btn-sm btn-outline-secondary " . ($actions !== '' ? 'ms-2' : 'ms-auto')
+                . " flex-shrink-0' data-pg-stats-panel='" . $esc($panel) . "' aria-expanded='false' aria-controls='" . $esc($panel) . "'>"
+                . "<i class='ti ti-layout-sidebar-right-expand me-1'></i>" . $esc(sprintf(__('%d autres', 'printgestion'), count($more)))
+                . "</button>";
+        }
+
         echo "</div></div>";
+    }
+
+    /** Compteurs secondaires des barres affichées, en attente de leur volet : id du volet => cartes. */
+    private static array $more_cards = [];
+
+    /**
+     * Volet des compteurs secondaires d'une barre (cartes « more » => true de statsBar()), à placer par la page dans la
+     * rangée de son tableau, à droite : une colonne que le bouton « N autres » de la barre ouvre ou ferme. Fermé par
+     * défaut ; ouvert ou fermé, c'est retenu par barre dans ce navigateur (confort, jamais indispensable). Sur un petit
+     * écran, le volet passe sous le tableau.
+     */
+    public static function statsPanel(string $bar_id): string {
+        $panel = ($bar_id !== '' ? $bar_id : 'pg-stats') . '-panel';
+        $cards = self::$more_cards[$panel] ?? [];
+        if (empty($cards)) {
+            return '';
+        }
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $html = "<div class='col-12 col-lg-auto d-none' id='" . $esc($panel) . "'><div class='card' style='width:18rem'>"
+            . "<div class='card-header py-2 d-flex align-items-center'>"
+            . "<h3 class='card-title mb-0'>" . $esc(__('Autres compteurs', 'printgestion')) . "</h3>"
+            . "<button type='button' class='btn-close ms-auto' data-pg-stats-panel='" . $esc($panel) . "' aria-label='"
+            . $esc(__('Fermer', 'printgestion')) . "'></button></div>"
+            . "<div class='list-group list-group-flush'>";
+        foreach ($cards as $c) {
+            $url     = trim((string) ($c['url'] ?? ''));
+            $tag     = $url !== '' ? 'a' : 'div';
+            $href    = $url !== '' ? " href='" . $esc($url) . "'" : '';
+            $explain = trim((string) ($c['tooltip'] ?? ''));
+            $html   .= "<{$tag}{$href} class='list-group-item list-group-item-action d-flex align-items-start gap-2'>"
+                . "<span class='avatar avatar-sm bg-" . $esc($c['color'] ?? 'secondary') . "-lt flex-shrink-0'><i class='"
+                . $esc($c['icon'] ?? 'ti ti-point') . "'></i></span>"
+                . "<span class='d-flex flex-column lh-sm'>"
+                . "<span><span class='h3 fw-bold me-1'>" . $esc($c['count'] ?? '') . "</span>" . $esc($c['label'] ?? '') . "</span>"
+                . ($explain !== '' ? "<span class='text-muted small mt-1'>" . $esc($explain) . "</span>" : '')
+                . "</span></{$tag}>";
+        }
+        $html .= "</div></div></div>";
+        // Bouton de la barre et croix du volet : ouvrir ou fermer, état retenu par barre. GLPI peut recharger la zone
+        // du tableau, ce qui rejoue ce script : un seul écouteur pour la page (délégation), l'état ré-appliqué au volet.
+        $html .= "<script>(function () {\n"
+            . "  var id = " . json_encode($panel) . ", key = 'pg-stats-open-' + id;\n"
+            . "  var all = window.pgStatsPanels = window.pgStatsPanels || {};\n"
+            . "  if (!all[id]) {\n"
+            . "    var open = false; try { open = window.localStorage.getItem(key) === '1'; } catch (e) {}\n"
+            . "    all[id] = { open: open };\n"
+            . "    document.addEventListener('click', function (e) {\n"
+            . "      var b = e.target.closest ? e.target.closest('[data-pg-stats-panel]') : null;\n"
+            . "      if (!b || b.getAttribute('data-pg-stats-panel') !== id) { return; }\n"
+            . "      all[id].open = !all[id].open;\n"
+            . "      try { window.localStorage.setItem(key, all[id].open ? '1' : '0'); } catch (err) {}\n"
+            . "      all[id].show();\n"
+            . "    });\n"
+            . "  }\n"
+            . "  all[id].show = function () {\n"
+            . "    var open = all[id].open, panel = document.getElementById(id);\n"
+            . "    if (panel) { panel.classList.toggle('d-none', !open); }\n"
+            . "    document.querySelectorAll('[data-pg-stats-panel]').forEach(function (b) {\n"
+            . "      if (b.getAttribute('data-pg-stats-panel') !== id) { return; }\n"
+            . "      b.setAttribute('aria-expanded', open ? 'true' : 'false');\n"
+            . "      var i = b.querySelector('i');\n"
+            . "      if (i) { i.className = (open ? 'ti ti-layout-sidebar-right-collapse' : 'ti ti-layout-sidebar-right-expand') + ' me-1'; }\n"
+            . "    });\n"
+            . "  };\n"
+            . "  all[id].show();\n"
+            . "})();</script>";
+        return $html;
     }
 
     /**
