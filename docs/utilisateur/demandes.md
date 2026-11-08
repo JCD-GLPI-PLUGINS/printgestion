@@ -1,13 +1,18 @@
 ---
 title: Demander l'envoi d'une cartouche
 parent: Guide utilisateur
-nav_order: 3
+nav_order: 4
 ---
 
 # Demander l'envoi d'une cartouche
 
-Une **demande d'envoi** regroupe les cartouches à envoyer à un même client, sur un même site de livraison. Elle est
-d'abord **proposée**, puis **validée** par une personne habilitée, puis **envoyée aux Achats** qui expédient.
+Une **demande d'envoi** est une **proposition** : elle regroupe les cartouches qu'il faudrait envoyer à un même client,
+sur un même site de livraison. Elle vient de vous (**Mettre en demande d'envoi…**) ou de GLPI tout seul (proposition
+automatique, si l'administrateur l'a activée). Une personne habilitée la **valide**, puis elle est **envoyée aux
+Achats**, qui font partir les cartouches. **Rien ne part tant qu'elle n'est pas validée.**
+
+Pour une cartouche à envoyer tout de suite, sans demande ni validation, utilisez plutôt **Commander…** dans
+[Alertes toner](alertes-toner.md). La page [Le circuit d'une commande](circuit-commande.md) explique les deux chemins.
 
 ```mermaid
 flowchart LR
@@ -27,7 +32,8 @@ plusieurs toners et utiliser le bouton **Actions** pour tout mettre en demande d
 
 > **À savoir**
 > Selon le réglage de votre administrateur, le plugin peut aussi **proposer les demandes tout seul**, chaque heure,
-> pour les toners critiques. Vous n'avez alors plus qu'à les valider.
+> pour les toners critiques. Vous n'avez alors plus qu'à les valider : une demande proposée ne part **jamais** seule
+> aux Achats.
 
 ## 2. Retrouver les demandes
 
@@ -82,7 +88,9 @@ Les deux cases sous la liste sont **cochées d'avance** :
 Puis :
 
 - **Envoyer aux Achats** : le fichier de commande part par mail aux Achats, les demandes passent à « exportée » et
-  une **expédition** est créée pour chaque cartouche. Vous la suivez dans [Expéditions](expeditions.md).
+  une **expédition « En attente »** est créée pour chaque cartouche. Vous la suivez dans [Expéditions](expeditions.md) :
+  quand les Achats vous disent comment elle est partie (notre stock ou le grossiste), indiquez-le comme expliqué dans
+  [Le circuit d'une commande](circuit-commande.md), étape 4.
 - **Télécharger le fichier (test, sans envoi)** : produit le même fichier, sans mail et sans rien changer. Pratique
   pour un essai.
 

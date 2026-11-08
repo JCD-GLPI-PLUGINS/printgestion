@@ -43,13 +43,14 @@ c'est qu'il ne vous a pas été ouvert : demandez-le à votre administrateur.
 
 1. [Voir les toners qui baissent](alertes-toner.md)
 2. [Saisir un relevé à la main](releve-manuel.md) (imprimante sans sonde)
-3. [Demander l'envoi d'une cartouche](demandes.md)
-4. [Suivre un colis jusqu'à la pose](expeditions.md)
-5. [Traiter ce qui demande une action](alertes.md)
-6. [Faire partir le mail de courtoisie au bon contact](mail-courtoisie.md)
-7. [Le coût à la page et l'export Excel](cout-page.md)
-8. [Les contrats](contrats.md)
-9. [Questions fréquentes et petit lexique](questions.md)
+3. [Le circuit d'une commande](circuit-commande.md) : qui fait quoi, de l'alerte à la pose. **À lire en premier.**
+4. [Demander l'envoi d'une cartouche](demandes.md)
+5. [Suivre un colis jusqu'à la pose](expeditions.md)
+6. [Traiter ce qui demande une action](alertes.md)
+7. [Faire partir le mail de courtoisie au bon contact](mail-courtoisie.md)
+8. [Le coût à la page et l'export Excel](cout-page.md)
+9. [Les contrats](contrats.md)
+10. [Questions fréquentes et petit lexique](questions.md)
 
 ## Une astuce qui sert partout : le clic droit
 

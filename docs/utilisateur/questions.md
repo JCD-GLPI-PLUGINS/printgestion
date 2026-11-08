@@ -1,7 +1,7 @@
 ---
 title: Questions fréquentes
 parent: Guide utilisateur
-nav_order: 9
+nav_order: 10
 ---
 
 # Questions fréquentes et petit lexique
@@ -30,6 +30,15 @@ Elle passera à « posée » toute seule quand la sonde verra le niveau remonter
 pas de sonde : **Marquer posée** dans [Expéditions](expeditions.md), ou faites un [relevé manuel](releve-manuel.md)
 avec le nouveau niveau.
 
+**Une commande est « En attente » depuis longtemps, et le toner ne se recommande pas.**
+La cartouche est réservée tant que personne n'a dit à GLPI comment elle est partie. Après 7 jours, l'onglet
+[Alertes](alertes.md) la signale (**Commande sans nouvelles**) : demandez aux Achats, puis indiquez **Expédiée depuis
+notre stock…** ou **Livrée en direct par le grossiste…**. Voir [Le circuit d'une commande](circuit-commande.md).
+
+**Un client signale une erreur sur une commande : je veux revoir le fichier envoyé aux Achats.**
+Dans [Expéditions](expeditions.md), clic droit sur la ligne → **Ouvrir › Le fichier Gesconso (télécharger)**. C'est le
+fichier exact que les Achats ont reçu, même après l'expédition, la pose ou une annulation.
+
 **J'ai annulé une demande ou une expédition par erreur.**
 Rien n'est supprimé : clic droit → **Rouvrir…** (voir la fin des pages [Demandes](demandes.md) et
 [Expéditions](expeditions.md)).
@@ -50,5 +59,8 @@ Vérifiez qu'une adresse est écrite dans le commentaire du lieu de l'imprimante
 | **Verrouillé** | Toner dont l'alerte a été coupée avec « Ne plus alerter pendant… », jusqu'à la date choisie. |
 | **Sous contrat / hors contrat** | Sous contrat : la cartouche est comprise dans le contrat du client (prix 0). Hors contrat : elle est facturée. |
 | **Gesconso** | Le fichier de commande envoyé aux Achats, lu par le logiciel de gestion. |
+| **Demande d'envoi** | Une proposition d'envoi (de vous ou de GLPI), à valider avant de partir aux Achats. |
+| **Commande sans nouvelles** | Commande toujours « En attente » après le délai de rappel : ni départ de notre stock ni livraison directe indiqués. |
+| **Livraison directe** | Le grossiste livre la cartouche chez le client sans passer par notre stock : pas de numéro de suivi. |
 | **Lieu / sous-lieu** | Le site du client (*Hôtel de ville*) et ses parties (*État civil, 1er étage*). Le lieu décide de l'adresse de livraison et du contact du mail de courtoisie. |
 | **Entité** | Le client, dans GLPI. |

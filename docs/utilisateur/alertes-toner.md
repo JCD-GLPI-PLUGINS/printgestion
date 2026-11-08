@@ -64,10 +64,14 @@ Faites un **clic droit** sur la ligne (sur une case de texte, pas sur le nom de 
 
 | Action | À quoi elle sert |
 |---|---|
-| **Mettre en demande d'envoi…** | Prépare l'envoi de la cartouche : voir [Demander l'envoi d'une cartouche](demandes.md). |
-| **Commander…** | Commande tout de suite, sans passer par une demande (réservé à ceux qui valident les demandes). |
+| **Commander…** | Pas de demande, pas de validation : la commande part directement aux Achats. |
+| **Mettre en demande d'envoi…** | Vous préparez une demande, qu'il faut ensuite valider : pour regrouper plusieurs toners d'un client avant d'envoyer. Voir [Demander l'envoi d'une cartouche](demandes.md). |
 | **Alerte ›** | Ne plus alerter pendant quelques jours, réactiver, régler les seuils de cette imprimante. |
 | **Imprimante ›** | Ouvrir la fiche, saisir un relevé manuel, voir le stock de la cartouche. |
+
+Ces deux premières entrées sont réservées aux personnes qui peuvent valider les demandes d'envoi. La page
+[Le circuit d'une commande](circuit-commande.md) explique la suite : ce que reçoivent les Achats, et ce que vous
+indiquez à GLPI quand la cartouche part.
 
 Pour agir sur **plusieurs lignes à la fois**, cochez-les puis utilisez le bouton **Actions** au-dessus du tableau.
 

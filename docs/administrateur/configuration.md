@@ -41,7 +41,7 @@ N'allumez que ce que vous utilisez : un module éteint n'a ni menu, ni onglet, n
 | À surveiller sous (jours restants) | Un toner passe « à surveiller » | 30 jours |
 | Critique sous (%) | Un toner passe « critique » sous ce niveau | 15 % |
 | Critique sous (jours restants) | … ou s'il lui reste moins de ces jours | 7 jours |
-| Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel) | 7 jours |
+| Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel). Une commande toujours « En attente » après ce délai est signalée « Commande sans nouvelles » (onglet Alertes, toujours actif) | 7 jours |
 | Alerte « toujours pas changée » | Active ou coupe ce signalement | Activée |
 | Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » | 20 % |
 | Rendement par défaut (pages/cartouche) | Utilisé tant que le rendement réel n'est pas mesuré | 5 000 |

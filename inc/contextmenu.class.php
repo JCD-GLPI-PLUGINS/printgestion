@@ -212,6 +212,11 @@ class PluginPrintgestionContextmenu {
                 $add(['key' => 'track', 'icon' => 'ti ti-map-pin', 'label' => __('Suivre le colis (site du transporteur)', 'printgestion'),
                       'kind' => 'link', 'field' => 'tracking_url', 'require' => 'has_tracking_url', 'blank' => true]);
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
+                    // Commande encore « En attente » : comment elle part, chacun son entrée.
+                    $add(['key' => 'ship-stock', 'icon' => 'ti ti-truck', 'label' => __('Expédiée depuis notre stock…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'ship-stock', 'require' => 'is_pending']);
+                    $add(['key' => 'direct', 'icon' => 'ti ti-building-warehouse', 'label' => __('Livrée en direct par le grossiste', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_direct', 'require' => 'is_pending']);
                     $add(['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier expédition…', 'printgestion'),
                           'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => '']);
                     if (self::isBlEnabled()) {
@@ -263,10 +268,21 @@ class PluginPrintgestionContextmenu {
                           'kind' => 'plugin', 'event' => 'pa-ignore', 'require' => 'is_wrong_printer']);
                     $add(['key' => 'delivered', 'icon' => 'ti ti-package', 'label' => __('Marquer livrée', 'printgestion'),
                           'kind' => 'plugin', 'event' => 'pa-delivered', 'require' => 'can_deliver']);
+                    // Commande encore « En attente » : comment elle part, chacun son entrée.
+                    $add(['key' => 'ship-stock', 'icon' => 'ti ti-truck', 'label' => __('Expédiée depuis notre stock…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'ship-stock', 'require' => 'is_pending']);
+                    $add(['key' => 'direct', 'icon' => 'ti ti-building-warehouse', 'label' => __('Livrée en direct par le grossiste…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-direct', 'require' => 'is_pending']);
                     $add(['key' => 'installed', 'icon' => 'ti ti-circle-check', 'label' => __('Marquer posée…', 'printgestion'),
                           'kind' => 'plugin', 'event' => 'pa-installed', 'require' => 'can_install']);
                     $add(['key' => 'edit-expedition', 'icon' => 'ti ti-pencil', 'label' => __('Modifier l\'expédition…', 'printgestion'),
                           'kind' => 'plugin', 'event' => 'edit-expedition', 'require' => '']);
+                    if (PluginPrintgestionDemande::canUpdate()) {
+                        $add(['key' => 'requeue', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Remettre en demande d\'envoi…', 'printgestion'),
+                              'kind' => 'plugin', 'event' => 'pa-requeue', 'require' => 'can_requeue'], 'status');
+                    }
+                    $add(['key' => 'cancel-expedition', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'expédition…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-cancel', 'require' => 'can_cancel'], 'status');
                 }
                 $add(['key' => 'open-expedition', 'icon' => 'ti ti-truck', 'label' => __('L\'expédition', 'printgestion'),
                       'kind' => 'link', 'field' => 'expedition_url', 'require' => ''], 'open');
@@ -845,6 +861,7 @@ JS;
                 'printer_name'   => (string) $row['printer_name'],
                 'entity_name'    => (string) ($row['entity_name'] ?? ''),
                 'property'       => $property,
+                'property_label' => PluginPrintgestionManualreading::labelFor($property),
                 'level'          => $row['level'],
                 'days'           => $row['days'],
                 'cartridge'      => (string) ($row['cartridge'] ?? ''),
@@ -951,10 +968,12 @@ JS;
                 'printer_name'   => (string) $row['printer_name'],
                 'entity_name'    => (string) ($row['entity_name'] ?? ''),
                 'property'       => (string) $row['property'],
+                'property_label' => PluginPrintgestionManualreading::labelFor((string) $row['property']),
                 'expedition_id'  => $id,
                 'expedition_url' => PluginPrintgestionExpedition::getFormURLWithID($id),
                 'printer_url'    => Printer::getFormURLWithID($printers_id),
                 'exp_statut'     => (string) $row['statut'],
+                'is_pending'     => (string) $row['statut'] === PluginPrintgestionExpedition::STATUS_PENDING,
                 'can_cancel'     => !in_array((string) $row['statut'], [PluginPrintgestionExpedition::STATUS_INSTALLED, PluginPrintgestionExpedition::STATUS_CANCELLED], true),
                 'can_reship'     => in_array((string) $row['statut'], PluginPrintgestionExpedition::RESHIP_STATUSES, true),
                 'can_requeue'    => (string) $row['statut'] !== PluginPrintgestionExpedition::STATUS_INSTALLED,

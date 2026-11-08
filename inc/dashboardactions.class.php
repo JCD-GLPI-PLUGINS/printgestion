@@ -443,6 +443,8 @@ document.addEventListener('DOMContentLoaded', function() {
     const detail = e.detail || {};
     const d = detail.context || {};
     if (detail.action === 'edit-expedition') { if (CAN_UPDATE && d.expedition_id) openEditExpModal(d); return; }
+    // Départ de notre stock : la même fenêtre, déjà sur « Expédiée » ; reste le transporteur et le numéro de suivi.
+    if (detail.action === 'ship-stock')      { if (CAN_UPDATE && d.expedition_id) openEditExpModal(Object.assign({}, d, { exp_statut: 'shipped' })); return; }
     if (detail.action === 'link-bl')         { if (CAN_UPDATE && d.expedition_id) openLinkBlModal(d);  return; }
   });
 
@@ -454,7 +456,7 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('pc-editexp-tracking').value = d.exp_tracking || '';
     document.getElementById('pc-editexp-header').innerHTML =
       escapeHtml(d.printer_name) + (d.entity_name ? ' — ' + escapeHtml(d.entity_name) : '')
-      + '<br>' + escapeHtml(MSG.toner_label) + ' : ' + escapeHtml(d.property);
+      + '<br>' + escapeHtml(d.property_label ? d.property_label : MSG.toner_label + ' : ' + d.property);
     const modal = new bootstrap.Modal(document.getElementById('pc-modal-editexp'));
     modal.show();
   }
@@ -486,7 +488,7 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('pc-linkbl-expid').value = d.expedition_id || '';
     document.getElementById('pc-linkbl-header').innerHTML =
       escapeHtml(d.printer_name) + (d.entity_name ? ' — ' + escapeHtml(d.entity_name) : '')
-      + '<br>' + escapeHtml(MSG.toner_label) + ' : ' + escapeHtml(d.property);
+      + '<br>' + escapeHtml(d.property_label ? d.property_label : MSG.toner_label + ' : ' + d.property);
 
     // Reset select2 + purge des options tags résiduelles d'ouvertures précédentes
     if (typeof jQuery !== 'undefined' && typeof jQuery.fn.select2 !== 'undefined') {

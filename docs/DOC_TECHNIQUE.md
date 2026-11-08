@@ -1992,12 +1992,31 @@ corrigé :
   vide sur le statut).
 - **Prise en charge en couleur** : une couleur par motif (envoi en cours bleu, demande en cours violet, garde
   turquoise, ticket indigo).
+- **Commande sans nouvelles** : 4e type d'alerte prioritaire `stale_order` (`Priorityalert::KIND_CODES` = 4,
+  masquable : `Prioritymute::KINDS`). `Expedition::listStaleOrders($days, $entities_id)` : expéditions `pending` dont
+  `date_alert` (date de la commande) a plus de `reminder_days` jours, cloisonnées par entité, hors commandes pas encore
+  transmises (`purchaseorders.status` ≠ `sent` : elles ont `Purchaseorder::showNotSentCard()`). Toujours active, pas
+  liée à l'interrupteur « toujours pas changée » : sans elle, un envoi jamais déclaré parti gardait le verrou en
+  silence.
+- **Comment la commande part** : `Expedition::markDirectDelivery($id)` (livraison directe par le grossiste) — `pending`
+  seulement, passe `shipped`, `transport_carrier` = `other`, sans numéro, `date_shipped` = maintenant, ligne dans les
+  notes, `syncAlertView()`, demande alignée ; verrou gardé jusqu'à la pose (puis « Livraison en retard » au délai par
+  défaut si rien). Action de masse `pg_direct` (`QUICK_ACTIONS`), entrée native du clic droit d'Expéditions et action
+  `direct` de `ajax/priority_action.php` pour les cartes. « Expédiée depuis notre stock… » = événement `ship-stock`
+  (`Dashboardactions`) : la fenêtre « Modifier expédition » ouverte avec le statut `shipped`. Condition d'affichage
+  `is_pending` dans `Contextmenu::expeditionContext()`. Cartes : `cancel` et `requeue` dans `priority_action.php`
+  (motif obligatoire ; `requeue` demande aussi `Demande::canUpdate()`), mêmes fonctions que les actions de masse
+  (`Expedition::cancel()`, `requeue()`). Le contexte porte `property_label` (`Manualreading::labelFor()`), affiché par
+  les fenêtres « Modifier expédition » et « Associer des BL ».
 - **Droits** : colonnes standard de GLPI (Lecture, Mettre à jour, Créer, Supprimer définitivement) ; ce que chaque
   niveau ouvre est dit sur la ligne. Seuls les libellés ont changé, pas les bits enregistrés.
 - Petits textes : premier calcul des alertes sans date vide, vouvoiement de la fiche cartouche, « Supprimer » au lieu de
   « Delete », étiquettes du graphique des cartouches alternées (plus de chevauchement).
 
-Tests : `.github/ci/test_libelles.php` (noms, libellés de cartouche, formats, délai des imprimantes suivies à la main).
+Tests : `.github/ci/test_libelles.php` (noms, libellés de cartouche, formats, délai des imprimantes suivies à la main) ;
+`.github/ci/test_alertes.php` (commande sans nouvelles : délai, commande non transmise, cloisonnement ; livraison
+directe : statut, notes, verrou gardé, refus, action de masse). `fakeglpi.php` simule `getEntitiesRestrictCriteria()`
+et les critères imbriqués sans nom.
 
 ### Onglet « Alertes », graphique des cartouches, vignettes, tarif d'imprimante
 

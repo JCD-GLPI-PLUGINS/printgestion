@@ -935,6 +935,12 @@ class PluginPrintgestionAlert extends CommonDBTM {
             ];
         }
 
+        // ── 4. Commandes sans nouvelles : « En attente » depuis plus de reminder_days, ni départ de notre stock ni
+        //       livraison directe enregistrés. Toujours active : sans elle, la cartouche resterait verrouillée en silence.
+        foreach (PluginPrintgestionExpedition::listStaleOrders($reminder_days, $entities_id) as $row) {
+            $out[] = $row;
+        }
+
         // Un envoi parti depuis longtemps et jamais livré tombe dans les deux alertes : « pose non constatée » et
         // « livraison en retard ». Une seule ligne, et c'est la seconde qui la garde — courir après une pose quand le
         // colis n'est jamais arrivé envoie le technicien au mauvais endroit.

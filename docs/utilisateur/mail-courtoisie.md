@@ -1,7 +1,7 @@
 ---
 title: Faire partir le mail de courtoisie
 parent: Guide utilisateur
-nav_order: 6
+nav_order: 7
 ---
 
 # Faire partir le mail de courtoisie au bon contact

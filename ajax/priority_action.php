@@ -4,7 +4,11 @@
  *   - mute      : ne plus alerter pendant `days` jours (1 à 3650), ou définitivement (`days` = 0) ;
  *   - unmute    : réactiver une alerte masquée ;
  *   - delivered : livraison confirmée à la main (Expedition::markDeliveredManually()) ;
- *   - installed : pose confirmée à la main (Expedition::markInstalledManually()).
+ *   - installed : pose confirmée à la main (Expedition::markInstalledManually()) ;
+ *   - direct    : livrée en direct par le grossiste (Expedition::markDirectDelivery()) ;
+ *   - cancel    : annuler l'expédition, motif `reason` obligatoire (Expedition::cancel()) ;
+ *   - requeue   : remettre en demande d'envoi, motif `reason` obligatoire, droit Demandes d'envoi en modification en
+ *                 plus (Expedition::requeue()).
  * Une alerte est désignée par son type (`kind`) et son expédition (`expedition_id`). Droit Expéditions en
  * modification ; l'expédition doit être dans le périmètre de l'utilisateur.
  */
@@ -51,10 +55,28 @@ switch ($action) {
     case 'installed':
         $result = PluginPrintgestionExpedition::markInstalledManually($expedition_id);
         break;
+    case 'direct':
+        $result = PluginPrintgestionExpedition::markDirectDelivery($expedition_id);
+        break;
+    case 'cancel':
+    case 'requeue':
+        $reason = trim((string) ($_POST['reason'] ?? ''));
+        if ($reason === '') {
+            $result = ['ok' => false, 'error' => __('Motif obligatoire : rien n\'a été modifié.', 'printgestion')];
+        } elseif ($action === 'requeue') {
+            $result = PluginPrintgestionDemande::canUpdate()
+                ? PluginPrintgestionExpedition::requeue($expedition_id, $reason)
+                : ['ok' => false, 'error' => __('Droit insuffisant : modifier les demandes d\'envoi.', 'printgestion')];
+        } else {
+            $result = in_array((string) $expedition['statut'], [PluginPrintgestionExpedition::STATUS_INSTALLED, PluginPrintgestionExpedition::STATUS_CANCELLED], true)
+                ? ['ok' => false, 'error' => sprintf(__('Expédition #%1$d déjà %2$s : non modifiée.', 'printgestion'), $expedition_id, mb_strtolower(PluginPrintgestionExpedition::getStatusLabel((string) $expedition['statut'])))]
+                : ['ok' => PluginPrintgestionExpedition::cancel($expedition_id, $reason), 'error' => ''];
+        }
+        break;
     default:
         $result = ['ok' => false, 'error' => __('Action inconnue.', 'printgestion')];
 }
-if ($result['ok'] && in_array($action, ['delivered', 'installed'], true)) {
+if ($result['ok'] && in_array($action, ['delivered', 'installed', 'direct', 'cancel', 'requeue'], true)) {
     // Ligne des alertes toner de l'imprimante recalculée aussitôt (verrou, cartouche commandable).
     PluginPrintgestionAlertview::rebuild([(int) $expedition['printers_id']]);
 }

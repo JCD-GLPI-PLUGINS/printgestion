@@ -5,6 +5,8 @@
  *   - masquage d'une alerte (« Ne plus alerter pendant… », « Définitivement », « Réactiver ») ;
  *   - « Marquer livrée » et « Marquer posée » (Expéditions et cartes d'alerte) : statuts admis, constat dans les notes,
  *     demande d'envoi alignée ;
+ *   - commande sans nouvelles (toujours « En attente » après le délai de rappel) et « Livrée en direct par le
+ *     grossiste » ;
  *   - lien de suivi du transporteur, identifiant des cartes, texte du statut d'un envoi.
  *
  * Usage : php test_alertes.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
@@ -91,6 +93,51 @@ Session::$can_update = false;
 $ma = new MassiveAction('pg_installed', []);
 $E::processMassiveActionsForOneItemtype($ma, new $E(), [$e1]);
 $check('sans droit : rien ne change', [$ma->done, $field($EXP, $e1, 'statut')], [[$e1 => 'noright'], 'delivered']);
+
+// ═══ Commande sans nouvelles ═════════════════════════════════════════════════
+echo "── Commande sans nouvelles ──\n";
+$reset();
+$GLOBALS['DB']->tables['glpi_printers'][0]['name'] = 'IMP-ACCUEIL';
+$GLOBALS['DB']->tables['glpi_entities'] = [['id' => 1, 'completename' => 'Client A']];
+$old     = fake_expedition(['date_alert' => '2026-10-27 09:00:00', 'group_id' => 'G-OLD']);             // 11 jours
+$recent  = fake_expedition(['printers_id' => 200, 'date_alert' => '2026-11-03 09:00:00', 'group_id' => 'G-NEW']); // 4 jours
+$gone    = fake_expedition(['toner_property' => 'tonercyan', 'statut' => 'shipped', 'date_alert' => '2026-10-20 09:00:00', 'group_id' => 'G-OLD']);
+$unsent  = fake_expedition(['toner_property' => 'tonermagenta', 'date_alert' => '2026-10-20 09:00:00', 'group_id' => 'G-UNSENT']);
+$other   = fake_expedition(['toner_property' => 'toneryellow', 'entities_id' => 99, 'date_alert' => '2026-10-20 09:00:00', 'group_id' => 'G-OLD']);
+$GLOBALS['DB']->tables['glpi_plugin_printgestion_purchaseorders'] = [
+    ['id' => 1, 'group_id' => 'G-OLD', 'status' => 'sent'],
+    ['id' => 2, 'group_id' => 'G-UNSENT', 'status' => 'failed'],
+];
+$stale = $E::listStaleOrders(7);
+$check('en attente depuis plus de 7 jours : signalée ; récente, partie, non transmise aux Achats ou hors périmètre : non',
+    array_column($stale, 'expedition_id'), [$old]);
+$check('carte : type, imprimante, client, date de commande, jours écoulés',
+    array_intersect_key($stale[0], array_flip(['kind', 'printer_name', 'entity_name', 'date_ordered', 'days_since'])),
+    ['kind' => 'stale_order', 'printer_name' => 'IMP-ACCUEIL', 'entity_name' => 'Client A', 'days_since' => 11, 'date_ordered' => '2026-10-27 09:00:00']);
+$check('délai de 3 jours : la récente aussi', array_column($E::listStaleOrders(3), 'expedition_id'), [$old, $recent]);
+$check('filtre d\'entité', [count($E::listStaleOrders(3, 1)), count($E::listStaleOrders(3, 2))], [2, 0]);
+$check('masquable comme les autres alertes', $M::mute('stale_order', $old, 7), true);
+$id = $PA::cardId(['kind' => 'stale_order', 'expedition_id' => $old]);
+$check('identifiant de carte : code 4', [$id % 10, $PA::decodeCardId($id)], [4, ['stale_order', $old]]);
+
+echo "── Livrée en direct par le grossiste ──\n";
+$r = $E::markDirectDelivery($old);
+$check('en attente → « Expédiée », transporteur « Autre », sans suivi, datée de maintenant',
+    [$r['ok'], $field($EXP, $old, 'statut'), $field($EXP, $old, 'transport_carrier'), $field($EXP, $old, 'transport_number'), $field($EXP, $old, 'date_shipped')],
+    [true, 'shipped', 'other', null, '2026-11-07 10:00:00']);
+$check('constat dans les notes', (bool) preg_match('/^Livrée en direct par le grossiste \(sans numéro de suivi\), enregistré le .+ par Technicien\.$/', (string) $field($EXP, $old, 'notes')), true);
+$check('plus « sans nouvelles »', in_array($old, array_column($E::listStaleOrders(7), 'expedition_id'), true), false);
+$check('verrou gardé : l\'envoi reste en cours jusqu\'à la pose', isset(PluginPrintgestionGuard::evaluate([['printers_id' => 100, 'property' => 'tonerblack']])['100|tonerblack']), true);
+$r = $E::markDirectDelivery($old);
+$check('déjà partie : refusé, expliqué', [$r['ok'], $r['error']], [false, "Expédition #$old « Expédiée » : seule une expédition en attente se déclare livrée en direct par le grossiste."]);
+$ma = new MassiveAction('pg_direct', []);
+$E::processMassiveActionsForOneItemtype($ma, new $E(), [$recent, $other]);
+$check('action de masse (Expéditions) : la sienne passe, celle d\'un autre client non ; alertes recalculées',
+    [$ma->done, $field($EXP, $recent, 'statut'), $field($EXP, $other, 'statut'), PluginPrintgestionAlertview::$rebuilt],
+    [[$recent => 'ok', $other => 'noright'], 'shipped', 'pending', [200]]);
+$r = $E::markDeliveredManually($unsent);
+$check('« Marquer livrée » sur une commande en attente : renvoie vers les deux façons de la faire partir',
+    [$r['ok'], str_contains($r['error'], '« Expédiée depuis notre stock… »') && str_contains($r['error'], '« Livrée en direct par le grossiste »')], [false, true]);
 
 // ═══ Suivi, cartes, textes ═══════════════════════════════════════════════════
 echo "── Suivi du colis, cartes, textes ──\n";

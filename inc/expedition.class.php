@@ -91,13 +91,17 @@ class PluginPrintgestionExpedition extends CommonDBTM {
     /** Statuts d'un envoi parti, qu'un colis revenu ramène « En attente ». */
     const RESHIP_STATUSES = [self::STATUS_SHIPPED, self::STATUS_TRANSIT, self::STATUS_DELIVERED];
 
-    /** Confirmations rapides, sans motif (le constat va dans les notes) : livraison et pose vérifiées à la main. */
-    const QUICK_ACTIONS = ['pg_delivered', 'pg_installed'];
+    /**
+     * Confirmations rapides, sans motif (le constat va dans les notes) : livraison directe par le grossiste annoncée par
+     * les Achats, livraison et pose vérifiées à la main.
+     */
+    const QUICK_ACTIONS = ['pg_direct', 'pg_delivered', 'pg_installed'];
 
     function getSpecificMassiveActions($checkitem = null) {
         $actions = parent::getSpecificMassiveActions($checkitem);
         if (Session::haveRight(self::$rightname, UPDATE)) {
             $sep = MassiveAction::CLASS_ACTION_SEPARATOR;
+            $actions[self::class . $sep . 'pg_direct'] = "<i class='ti ti-building-warehouse me-1'></i>" . __('Livrée en direct par le grossiste', 'printgestion');
             $actions[self::class . $sep . 'pg_delivered'] = "<i class='ti ti-package me-1'></i>" . __('Marquer livrée', 'printgestion');
             $actions[self::class . $sep . 'pg_installed'] = "<i class='ti ti-circle-check me-1'></i>" . __('Marquer posée', 'printgestion');
             $actions[self::class . $sep . 'pg_reship'] = "<i class='ti ti-truck-return me-1'></i>" . __('Colis revenu : réexpédier…', 'printgestion');
@@ -114,11 +118,22 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         $action = $ma->getAction();
         $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         if (in_array($action, self::QUICK_ACTIONS, true)) {
-            echo "<div class='text-start'><p class='text-muted small'>" . $esc($action === 'pg_delivered'
-                ? __('Le colis est bien arrivé : chaque expédition cochée, expédiée ou en transit, passe « Livrée (non posée) », datée de maintenant. L\'envoi reste en cours jusqu\'à la pose ; le constat va dans ses notes.', 'printgestion')
-                : __('La cartouche est en place : chaque expédition cochée, en cours, passe « Posée » et l\'envoi est clos (verrou libéré). Le constat va dans ses notes.', 'printgestion'))
-                . "</p></div>";
-            echo Html::submit($action === 'pg_delivered' ? __('Marquer livrée', 'printgestion') : __('Marquer posée', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+            [$text, $button] = match ($action) {
+                'pg_direct' => [
+                    __('Les Achats ont fait livrer la cartouche directement chez le client par le grossiste : chaque expédition cochée, en attente, passe « Expédiée » (transporteur « Autre », sans numéro de suivi), datée de maintenant. L\'envoi reste en cours jusqu\'à la pose, que GLPI constate seul au relevé suivant ; le constat va dans ses notes.', 'printgestion'),
+                    __('Livrée en direct par le grossiste', 'printgestion'),
+                ],
+                'pg_delivered' => [
+                    __('Le colis est bien arrivé : chaque expédition cochée, expédiée ou en transit, passe « Livrée (non posée) », datée de maintenant. L\'envoi reste en cours jusqu\'à la pose ; le constat va dans ses notes.', 'printgestion'),
+                    __('Marquer livrée', 'printgestion'),
+                ],
+                default => [
+                    __('La cartouche est en place : chaque expédition cochée, en cours, passe « Posée » et l\'envoi est clos (verrou libéré). Le constat va dans ses notes.', 'printgestion'),
+                    __('Marquer posée', 'printgestion'),
+                ],
+            };
+            echo "<div class='text-start'><p class='text-muted small'>" . $esc($text) . "</p></div>";
+            echo Html::submit($button, ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
             return true;
         }
         if (!in_array($action, self::STATUS_ACTIONS, true)) {
@@ -173,7 +188,11 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                     $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
                     continue;
                 }
-                $result = $action === 'pg_delivered' ? self::markDeliveredManually((int) $id) : self::markInstalledManually((int) $id);
+                $result = match ($action) {
+                    'pg_direct'    => self::markDirectDelivery((int) $id),
+                    'pg_delivered' => self::markDeliveredManually((int) $id),
+                    default        => self::markInstalledManually((int) $id),
+                };
                 $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
                 if ($result['error'] !== '') {
                     $ma->addMessage(htmlspecialchars($result['error'], ENT_QUOTES, 'UTF-8'));
@@ -1553,7 +1572,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         if (!in_array($statut, PluginPrintgestionDelivery::FROM_STATUSES, true)) {
             return ['ok' => false, 'error' => sprintf(
                 $statut === self::STATUS_PENDING
-                    ? __('Expédition #%1$d « %2$s » : pas encore partie. Passez-la d\'abord « Expédiée » (« Modifier expédition… »), ou « Marquer posée » si la cartouche a été remise en main propre.', 'printgestion')
+                    ? __('Expédition #%1$d « %2$s » : pas encore partie. Indiquez d\'abord comment elle part : « Expédiée depuis notre stock… » (numéro de suivi) ou « Livrée en direct par le grossiste » ; « Marquer posée » si la cartouche a été remise en main propre.', 'printgestion')
                     : __('Expédition #%1$d « %2$s » : seule une expédition expédiée ou en transit se marque livrée.', 'printgestion'),
                 $expedition_id,
                 self::getStatusLabel($statut)
@@ -1567,6 +1586,121 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         PluginPrintgestionDemande::syncForExpedition($expedition_id);
         PluginPrintgestionAlert::invalidateCache();
         return ['ok' => true, 'error' => ''];
+    }
+
+    /**
+     * Livraison directe par le grossiste (« Livrée en direct par le grossiste » : Expéditions, carte « Commande sans
+     * nouvelles ») : les Achats ont fait livrer la cartouche chez le client sans passer par notre stock, donc sans
+     * numéro de suivi. Une expédition en attente passe « Expédiée », transporteur « Autre », datée de maintenant ;
+     * le constat va dans ses notes, sa demande d'envoi suit. L'envoi reste en cours (verrou gardé) jusqu'à la pose,
+     * constatée au relevé ou à la main ; au-delà du délai par défaut, « Livraison en retard » le signale.
+     *
+     * @return array ['ok' => bool, 'error' => string]
+     */
+    public static function markDirectDelivery(int $expedition_id): array {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $expedition_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            return ['ok' => false, 'error' => sprintf(__('Expédition #%d introuvable.', 'printgestion'), $expedition_id)];
+        }
+        $statut = (string) $row['statut'];
+        if ($statut !== self::STATUS_PENDING) {
+            return ['ok' => false, 'error' => sprintf(
+                __('Expédition #%1$d « %2$s » : seule une expédition en attente se déclare livrée en direct par le grossiste.', 'printgestion'),
+                $expedition_id,
+                self::getStatusLabel($statut)
+            )];
+        }
+        $now  = self::nowDate();
+        $line = sprintf(__('Livrée en direct par le grossiste (sans numéro de suivi), enregistré le %1$s par %2$s.', 'printgestion'), Html::convDateTime($now), getUserName((int) Session::getLoginUserID()));
+        $DB->update(self::getTable(), [
+            'statut'            => self::STATUS_SHIPPED,
+            'transport_carrier' => 'other',
+            'transport_number'  => null,
+            'date_shipped'      => $now,
+            'users_id_planif'   => (int) (Session::getLoginUserID() ?: 0),
+            'notes'             => self::appendNote($row['notes'] ?? null, $line),
+        ], ['id' => $expedition_id, 'statut' => self::STATUS_PENDING]);
+        self::syncAlertView($expedition_id);
+        PluginPrintgestionDemande::syncForExpedition($expedition_id);
+        PluginPrintgestionAlert::invalidateCache();
+        return ['ok' => true, 'error' => ''];
+    }
+
+    /**
+     * Commandes sans nouvelles (onglet « Alertes », PluginPrintgestionAlert::listPriorityAlerts()) : expéditions « En
+     * attente » commandées il y a plus de $days jours — ni départ de notre stock ni livraison directe par le grossiste
+     * enregistrés. Sans cette alerte, la cartouche resterait verrouillée sans que personne ne le voie. Les commandes
+     * pas encore transmises aux Achats n'y sont pas : elles ont leur propre carte (Purchaseorder::showNotSentCard()).
+     */
+    public static function listStaleOrders(int $days, ?int $entities_id = null): array {
+        global $DB;
+
+        $now      = strtotime(self::nowDate());
+        $criteria = [
+            'SELECT'    => [
+                'e.id',
+                'e.printers_id',
+                'e.toner_property',
+                'e.statut',
+                'e.date_alert',
+                'e.group_id',
+                'p.name AS printer_name',
+                'e.entities_id',
+                'ei.completename AS entity_name',
+            ],
+            'FROM'      => self::getTable() . ' AS e',
+            'LEFT JOIN' => [
+                'glpi_printers AS p'  => ['ON' => ['e' => 'printers_id', 'p' => 'id']],
+                'glpi_entities AS ei' => ['ON' => ['e' => 'entities_id', 'ei' => 'id']],
+            ],
+            'WHERE'     => [
+                'e.statut'     => self::STATUS_PENDING,
+                'e.date_alert' => ['<=', date('Y-m-d H:i:s', $now - max(1, $days) * 86400)],
+            ],
+            'ORDER'     => ['e.date_alert ASC'],
+        ];
+        if ($entities_id !== null && $entities_id >= 0) {
+            $criteria['WHERE']['e.entities_id'] = $entities_id;
+        }
+        // Cloisonnement client (affichage) : entité de l'envoi, figée à sa création.
+        $criteria['WHERE'][] = getEntitiesRestrictCriteria('e', '', '', true);
+        $rows = iterator_to_array($DB->request($criteria), false);
+        if (empty($rows)) {
+            return [];
+        }
+        $not_sent = [];
+        $groups   = array_values(array_unique(array_filter(array_map(static fn(array $r): string => (string) ($r['group_id'] ?? ''), $rows))));
+        if (!empty($groups)) {
+            foreach ($DB->request([
+                'SELECT' => ['group_id'],
+                'FROM'   => PluginPrintgestionPurchaseorder::getTable(),
+                'WHERE'  => ['group_id' => $groups, 'NOT' => ['status' => PluginPrintgestionPurchaseorder::STATUS_SENT]],
+            ]) as $order) {
+                $not_sent[(string) $order['group_id']] = true;
+            }
+        }
+        $out = [];
+        foreach ($rows as $e) {
+            if (isset($not_sent[(string) ($e['group_id'] ?? '')])) {
+                continue;
+            }
+            $out[] = [
+                'kind'           => 'stale_order',
+                'expedition_id'  => (int) $e['id'],
+                'printers_id'    => (int) $e['printers_id'],
+                'printer_name'   => (string) ($e['printer_name'] ?? '?'),
+                'entity_name'    => (string) ($e['entity_name'] ?? ''),
+                'toner_property' => (string) $e['toner_property'],
+                'statut'         => (string) $e['statut'],
+                'carrier'        => '',
+                'tracking'       => '',
+                'days_since'     => max(0, intdiv($now - (int) strtotime((string) $e['date_alert']), 86400)),
+                'date_ordered'   => (string) $e['date_alert'],
+            ];
+        }
+        return $out;
     }
 
     /**

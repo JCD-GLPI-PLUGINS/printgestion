@@ -40,6 +40,16 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
 - **« Toutes »** en tête des compteurs des Demandes d'envoi et des Expéditions : tout revoir d'un clic.
 - **Prise en charge en couleur** dans Alertes toner : envoi en cours en bleu, demande en cours en violet, garde après
   pose en turquoise, ticket récent en indigo.
+- **« Commande sans nouvelles »** (onglet Alertes, toujours active) : une commande toujours « En attente » après le
+  délai de rappel (7 jours par défaut), ni expédiée depuis notre stock ni livrée en direct par le grossiste. Jusqu'ici
+  elle restait verrouillée sans que rien ne la signale. Les commandes pas encore transmises aux Achats n'y sont pas
+  (elles ont leur carte).
+- **Dire comment la commande part**, chacun son entrée (Expéditions et cartes d'alerte) : « Expédiée depuis notre
+  stock… » ouvre la fenêtre de l'expédition déjà sur « Expédiée » (reste le transporteur et le numéro de suivi) ;
+  « Livrée en direct par le grossiste » passe l'expédition « Expédiée », transporteur « Autre », sans suivi, constat
+  dans les notes, en attendant la pose. Aussi en action de masse dans Expéditions. Depuis une carte d'alerte :
+  « Remettre en demande d'envoi… » et « Annuler l'expédition… » (motif obligatoire), sans passer par Expéditions.
+- La fenêtre « Modifier expédition » nomme le toner (« Toner noir ») au lieu de `tonerblack`.
 - **Grille des droits lisible** : les colonnes habituelles de GLPI (Lecture, Mettre à jour, Créer, Supprimer
   définitivement) au lieu de quatorze ; ce que chaque case ouvre est dit sur la ligne. Les droits déjà donnés ne
   changent pas.
@@ -47,8 +57,12 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
   cartouche au vouvoiement et en noms lisibles, plus de « Alertes du  affichées » au premier calcul, dates du
   graphique des cartouches qui ne se chevauchent plus.
 - **Documentation** : site avec guide utilisateur, guide administrateur et documentation développeur
-  (<https://lrydark.github.io/printgestion/>), captures sur des données fictives.
-- Tests sans base des libellés et formats (`.github/ci/test_libelles.php`).
+  (<https://lrydark.github.io/printgestion/>), captures sur des données fictives. Nouvelle page « Le circuit d'une
+  commande » : qui fait quoi (vous, les Achats sans GLPI, GLPI), « Commander… » (part directement aux Achats) et
+  « Mettre en demande d'envoi… » (demande à valider, pour regrouper), demande = proposition qui ne part jamais seule,
+  notre stock ou livraison directe, commande sans nouvelles, pose ; comment retrouver le fichier Gesconso envoyé.
+- Tests sans base des libellés et formats (`.github/ci/test_libelles.php`) ; commande sans nouvelles et livraison
+  directe ajoutées à `.github/ci/test_alertes.php`.
 
 ### Retours en arrière
 

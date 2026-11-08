@@ -1,7 +1,7 @@
 ---
 title: Le coût à la page
 parent: Guide utilisateur
-nav_order: 7
+nav_order: 8
 ---
 
 # Le coût à la page et l'export Excel
