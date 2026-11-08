@@ -201,7 +201,10 @@ $params['target'] = $page;
 echo "<div class='search_page row'>";
 echo "<div class='col search-container' data-glpi-search-container>";
 Search::showList($itemtype, $params);
-echo "</div></div>";
+echo "</div>";
+// Volet des autres compteurs (Verrouillés, Sans référence…), à droite du tableau, ouvert par « N autres ».
+echo PluginPrintgestionUi::statsPanel('printgestionAlertsStatsBar');
+echo "</div>";
 
 echo "<p class='text-muted small mt-2'><i class='ti ti-info-circle me-1'></i>"
     . $esc(__('Clic droit sur une ligne, ou cases cochées puis « Actions » : Commander (droit de validation), Ne plus alerter pendant…, Réactiver les alertes, Seuils d\'alerte de l\'imprimante…, Niveau figé suspect…, Annuler l\'envoi en cours…, fiche imprimante, cartouche, expédition en cours. Les alertes se règlent imprimante par imprimante (en % et en jours restants), qui s\'en occupe déjà et la référence non résolue figurent dans les colonnes « Pris en charge » et « Référence non résolue ».', 'printgestion'))

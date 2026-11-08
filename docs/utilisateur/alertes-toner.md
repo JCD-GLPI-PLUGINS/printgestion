@@ -24,9 +24,11 @@ En haut, quatre compteurs. Un clic sur un compteur filtre le tableau.
 | **À surveiller** | Toner qui baisse, dont personne ne s'occupe encore : il sera critique dans les semaines qui viennent. |
 | **Pris en charge** | Une cartouche est déjà en route, déjà demandée, vient d'être posée, ou un ticket est ouvert sur l'imprimante : rien à faire de votre côté. |
 
-La flèche **› 4 autres**, à droite, déplie les compteurs moins utiles au quotidien :
+Le bouton **4 autres**, tout à droite, ouvre un volet à droite du tableau avec les compteurs moins utiles au
+quotidien (le tableau se resserre). Un nouveau clic, ou la croix du volet, le referme ; GLPI se souvient s'il est
+ouvert.
 
-![Les compteurs dépliés](../images/alertes_toner_plus.png)
+![Le volet des autres compteurs](../images/alertes_toner_plus.png)
 
 | Compteur | Ce que cela veut dire |
 |---|---|
