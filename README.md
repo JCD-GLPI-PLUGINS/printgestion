@@ -1,10 +1,10 @@
-# Print Gestion — Gestion de flotte d'impression pour GLPI 11
+# Print Gestion — Gestion de flotte d'impression pour GLPI 12
 
 Plugin GLPI de gestion complète d'un parc d'impression sous contrat : suivi des contrats,
 alertes toner intelligentes basées sur l'inventaire SNMP, cycle d'expédition des cartouches
 avec notifications regroupées, commandes fournisseur avec export Excel, et coût à la page.
 
-> Copyright (C) 2026 JCD Groupe — Auteur : Joris Reinert · Licence **GPL v3+** · GLPI **11.0.x**
+> Copyright (C) 2026 JCD Groupe — Auteur : Joris Reinert · Licence **GPL v3+** · GLPI **12.0.x**
 
 ---
 
@@ -57,9 +57,9 @@ utilisateur range les cartes des modules dans l'ordre qu'il veut (glisser-dépos
 
 | Composant | Version |
 |---|---|
-| GLPI | 11.0.x (testé 11.0.8 ; la série 11.1 n'est pas testée, `setup.php` la refuse) |
-| PHP | 8.2 ou plus récent (testé 8.3), extensions zip, mbstring, intl |
-| GLPI Inventory | 1.6.0 ou plus récent, série 1.6 (testé 1.6.12) : indispensable au module de collecte, sans effet sur les autres. La 1.7 est réservée à GLPI 12 |
+| GLPI | 12.0.x (testé 12.0.0 et 12.0.1 ; les séries suivantes ne sont pas testées, `setup.php` les refuse). Pour GLPI 11 : branche `GLPI_11` |
+| PHP | 8.3 ou plus récent (exigé par GLPI 12 ; testé 8.3 à 8.5), extensions zip, mbstring, intl |
+| GLPI Inventory | série 1.7 (celle de GLPI 12) : indispensable au module de collecte, sans effet sur les autres |
 | GLPI Agent | 1.20 validée (1.21 contrôlée compatible) ; toute autre version est contrôlée avant d'être servie (page « Installeur ») |
 | Optionnel | Plugin Gestion (BL signés → expédition livrée), identifiant et secret GLS (suivi des colis), identifiant et passphrase MBE (intermédiaire de transport, test de connexion seulement pour l'instant) |
 
@@ -91,10 +91,13 @@ plugins (installation idempotente — les données sont conservées).
 
 ## Documentation
 
+**Site de la documentation : <https://lrydark.github.io/printgestion/>** — guides utilisateur et administrateur,
+communs à GLPI 11 et GLPI 12 (publiés depuis la branche `GLPI_11`, captures sur des données fictives).
+
 | Document | Contenu |
 |---|---|
-| [docs/DOC_TECHNIQUE.md](docs/DOC_TECHNIQUE.md) | Fonctionnement interne : architecture, modèle de données, flux toner, cycle d'expédition, circuits mail, crons, intégration moteur de recherche |
-| [docs/DOC_MAINTENANCE.md](docs/DOC_MAINTENANCE.md) | Maintenance : procédure de mise à jour, évolution du schéma, gabarits mail, règles d'envoi, gotchas GLPI 11, dépannage, checklist |
+| [docs/DOC_TECHNIQUE.md](docs/DOC_TECHNIQUE.md) | Fonctionnement interne (version GLPI 12) : architecture, modèle de données, flux toner, cycle d'expédition, circuits mail, crons, intégration moteur de recherche |
+| [docs/DOC_MAINTENANCE.md](docs/DOC_MAINTENANCE.md) | Maintenance : procédure de mise à jour, évolution du schéma, gabarits mail, règles d'envoi, gotchas GLPI, dépannage, checklist |
 | [docs/apercu_gabarits.html](docs/apercu_gabarits.html) | Aperçu visuel des gabarits mail (régénérable : `php tools/generate_apercu.php`) |
 
 ---
