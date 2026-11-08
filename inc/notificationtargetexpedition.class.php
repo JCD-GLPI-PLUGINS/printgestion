@@ -59,7 +59,7 @@ class PluginPrintgestionNotificationTargetExpedition extends NotificationTarget 
             }
             $tags['##printgestion.printer##']  = $printer_name;
             $tags['##printgestion.client##']   = $entity_name;
-            $tags['##printgestion.toner##']    = (string) $exp['toner_property'];
+            $tags['##printgestion.toner##']    = PluginPrintgestionManualreading::labelFor((string) $exp['toner_property']);
             $tags['##printgestion.carrier##']  = strtoupper((string) $exp['transport_carrier']);
             $tags['##printgestion.tracking##'] = (string) $exp['transport_number'];
         } elseif ($event === 'expedition_reminder') {
@@ -68,7 +68,7 @@ class PluginPrintgestionNotificationTargetExpedition extends NotificationTarget 
             $max   = PluginPrintgestionExpedition::MAIL_LIST_MAX;
             $lines = [];
             foreach (array_slice($items, 0, $max) as $it) {
-                $lines[] = '<strong>' . $esc($it['printer']) . '</strong> — ' . $esc($it['client']) . ' — ' . $esc($it['property'])
+                $lines[] = '<strong>' . $esc($it['printer']) . '</strong> — ' . $esc($it['client']) . ' — ' . $esc(PluginPrintgestionManualreading::labelFor((string) $it['property']))
                     . ' — ' . $esc(sprintf(__('expédiée il y a %d j', 'printgestion'), (int) $it['days']));
             }
             $clients  = array_values(array_unique(array_map(static fn($it) => (string) $it['client'], $items)));

@@ -47,7 +47,8 @@ if (isset($_POST['send']) || isset($_POST['download'])) {
         Html::redirect($page);
     }
 
-    $result = PluginPrintgestionDemande::exportDemandes($ids, $send);
+    // Les mêmes mails que « Commander » depuis les alertes : planification et courtoisie client.
+    $result = PluginPrintgestionDemande::exportDemandes($ids, $send, !empty($_POST['send_planif']), !empty($_POST['send_courtesy']));
     if (!$result['ok']) {
         $flash(array_merge(
             [$send ? __('Export non réalisé, rien n\'a été enregistré :', 'printgestion') : __('Fichier de test non généré :', 'printgestion')],
@@ -186,6 +187,16 @@ if (empty($rows)) {
     ], $entries, ['select' => 'raw_html', 'demande' => 'raw_html', 'lines' => 'raw_html', 'controls' => 'raw_html']) . "</div>";
 
     echo PluginPrintgestionGesconso::renderNoticesSummary($notices, 'pg-export-notices');
+    // Mails qui suivent l'envoi, cochés par défaut : ceux de « Commander » depuis les alertes.
+    echo "<div class='mt-3'>";
+    foreach ([
+        'send_planif'   => ['ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion')],
+        'send_courtesy' => ['ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion')],
+    ] as $name => [$icon, $label]) {
+        echo "<label class='form-check mb-1'><input type='checkbox' class='form-check-input' name='{$name}' value='1' checked>"
+            . "<span class='form-check-label'><i class='{$icon} me-1'></i>" . $esc($label) . "</span></label>";
+    }
+    echo "</div>";
     echo "<div class='d-flex flex-wrap gap-2 mt-3'>";
     echo "<button type='submit' name='send' value='1' class='btn btn-success'"
         . " onclick=\"return window.confirm(" . $esc($confirm) . ");\">"

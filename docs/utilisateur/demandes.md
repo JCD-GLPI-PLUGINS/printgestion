@@ -53,7 +53,14 @@ Vérifiez, ligne par ligne :
 - **Contrôles** : *OK* en vert, sinon le motif du blocage (référence inconnue, envoi déjà en cours…).
 
 Si besoin, complétez le **mode de livraison**, le **contact** et le **commentaire de livraison**. Pour retirer une
-ligne, cochez sa case **Annuler** (au bout de la ligne). Cliquez enfin sur **Valider la demande**.
+ligne, cochez sa case **Annuler** (au bout de la ligne). Puis :
+
+- **Valider et envoyer aux Achats…** : le plus court. La demande est validée et l'écran d'envoi s'ouvre, cette demande
+  déjà cochée : il ne reste qu'à cliquer sur **Envoyer aux Achats** ;
+- **Valider la demande** : la demande attend, validée, pour partir plus tard avec d'autres.
+
+La ligne **Livraison (Sage)** en haut de la demande dit ce que portera le fichier de commande : le code client et
+l'intitulé de livraison. En rouge s'il en manque un : la demande ne pourrait pas partir.
 
 > **Ce qui se passe en coulisses**
 > Les contrôles sont refaits au moment de la validation. Une cartouche qui est déjà dans une autre demande, ou déjà
@@ -61,9 +68,18 @@ ligne, cochez sa case **Annuler** (au bout de la ligne). Cliquez enfin sur **Val
 
 ## 4. Envoyer aux Achats
 
-Sur la liste des demandes, bouton **Exporter les demandes validées (Gesconso)**. Cochez les demandes à envoyer.
+Sur la liste des demandes, bouton **Exporter les demandes validées (Gesconso)** (ou directement par **Valider et
+envoyer aux Achats…**). Cochez les demandes à envoyer.
 
 ![L'écran d'export des demandes validées](../images/demande_export.png)
+
+Les deux cases sous la liste sont **cochées d'avance** :
+
+- **Prévenir la planification** : la logistique reçoit les cartouches à expédier ;
+- **Mail de courtoisie au client** : chaque client est prévenu que sa cartouche arrive (voir
+  [Faire partir le mail de courtoisie](mail-courtoisie.md)).
+
+Puis :
 
 - **Envoyer aux Achats** : le fichier de commande part par mail aux Achats, les demandes passent à « exportée » et
   une **expédition** est créée pour chaque cartouche. Vous la suivez dans [Expéditions](expeditions.md).

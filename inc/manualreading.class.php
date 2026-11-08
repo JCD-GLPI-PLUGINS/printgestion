@@ -114,9 +114,10 @@ class PluginPrintgestionManualreading extends CommonDBTM {
     }
 
     /**
-     * Emplacements à proposer dans la fenêtre : ceux que l'imprimante connaît déjà (niveaux lisibles de GLPI),
-     * plus les quatre toners standard — une imprimante jamais inventoriée n'en connaît aucun. Rangés par famille
-     * (toners, tambours, autres) puis par couleur (noir, cyan, magenta, jaune).
+     * Emplacements à proposer dans la fenêtre : ceux que l'imprimante connaît déjà (niveaux lisibles de GLPI) ; les
+     * quatre toners standard seulement si elle ne connaît aucun toner (jamais inventoriée) — une noir et blanc ne
+     * propose donc que son toner noir. Rangés par famille (toners, tambours, autres) puis par couleur (noir, cyan,
+     * magenta, jaune).
      *
      * @return array property => ['label' => string, 'current' => ?int, 'kind' => string, 'color' => string]
      */
@@ -129,7 +130,8 @@ class PluginPrintgestionManualreading extends CommonDBTM {
                 'current' => !empty($parsed['usable']) ? (int) $parsed['value'] : null,
             ] + self::classify((string) $property);
         }
-        foreach (self::STANDARD_SLOTS as $property) {
+        $knows_toner = !empty(array_filter($slots, static fn(array $slot) => $slot['kind'] === 'toner'));
+        foreach ($knows_toner ? [] : self::STANDARD_SLOTS as $property) {
             $slots[$property] = $slots[$property] ?? (['label' => self::labelFor($property), 'current' => null] + self::classify($property));
         }
         $kinds  = ['toner' => 0, 'drum' => 1, 'other' => 2];
@@ -739,14 +741,28 @@ class PluginPrintgestionManualreading extends CommonDBTM {
             'copies' => 'ti ti-copy', 'bw_copies' => 'ti ti-copy', 'color_copies' => 'ti ti-copy',
             'scanned' => 'ti ti-scan', 'faxed' => 'ti ti-device-landline-phone',
         ];
-        echo self::sectionBand('ti ti-file-text', __('Compteurs de pages', 'printgestion'), __('en pages', 'printgestion')) . "<div class='row g-2 mb-3'>";
-        foreach (self::COUNTERS as $field) {
+        // Ce qu'on demande au client : le total, le noir et la couleur (couleur seulement pour une imprimante couleur).
+        // Les autres compteurs, rarement connus, restent sous « Autres compteurs ».
+        $has_color = $current['color_pages'] > 0
+            || !empty(array_filter(self::getSlots($printer), static fn(array $slot) => in_array($slot['color'], ['cyan', 'magenta', 'yellow'], true)));
+        $main      = $has_color ? ['total_pages', 'bw_pages', 'color_pages'] : ['total_pages', 'bw_pages'];
+        $counter   = static function (string $field) use ($uid, $esc, $icons, $current): string {
             $id = $uid . '-counter-' . $field;
-            echo "<div class='col-6 col-md-3'><label class='form-label small fw-normal mb-1' for='" . $esc($id) . "'><i class='" . $icons[$field] . " me-1 text-muted'></i>" . $esc(PrinterLog::getLabelFor($field)) . "</label>"
+            return "<div class='col-6 col-md-3'><label class='form-label small fw-normal mb-1' for='" . $esc($id) . "'><i class='" . $icons[$field] . " me-1 text-muted'></i>" . $esc(PrinterLog::getLabelFor($field)) . "</label>"
                 . "<input type='number' min='0' class='form-control' id='" . $esc($id) . "' data-pg-manual-counter='" . $field . "' placeholder='"
                 . $esc($current[$field] > 0 ? sprintf(__('actuel : %d', 'printgestion'), $current[$field]) : '—') . "'></div>";
+        };
+        echo self::sectionBand('ti ti-file-text', __('Compteurs de pages', 'printgestion'), __('en pages', 'printgestion')) . "<div class='row g-2 mb-2'>";
+        foreach ($main as $field) {
+            echo $counter($field);
         }
         echo "</div>";
+        echo "<details class='mb-3'><summary class='small text-muted'>" . $esc(__('Autres compteurs (recto verso, impressions, copies, scans, fax)', 'printgestion')) . "</summary>"
+            . "<div class='row g-2 mt-1'>";
+        foreach (array_diff(self::COUNTERS, $main) as $field) {
+            echo $counter($field);
+        }
+        echo "</div></details>";
         echo self::sectionBand('ti ti-message', __('Commentaire', 'printgestion'), '');
         echo "<div class='mb-2'><input type='text' class='form-control' id='" . $uid . "-comment' maxlength='1000' aria-label='" . $esc(__('Commentaire', 'printgestion')) . "' placeholder='" . $esc(__('mail de M. Dupont, appel du 12/09…', 'printgestion')) . "'></div>";
         echo "</div>";

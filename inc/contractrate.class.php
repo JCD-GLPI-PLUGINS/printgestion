@@ -112,15 +112,16 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             $id    = (int)$rate['id'];
             $entry = [
                 'type'   => htmlspecialchars($type_labels[$rate['type_cout']] ?? $rate['type_cout'], ENT_QUOTES, 'UTF-8'),
-                'rate'   => number_format((float)$rate['rate'], 6, ',', ' ') . " €",
+                'rate'   => PluginPrintgestionBilling::formatRate((float) $rate['rate']),
+                // Badges clairs (texte foncé sur fond pâle) : lisibles quel que soit le thème.
                 'active' => (int)$rate['actif'] === 1
-                    ? '<span class="badge bg-success">' . __('Oui', 'printgestion') . '</span>'
-                    : '<span class="badge bg-secondary">' . __('Non', 'printgestion') . '</span>',
+                    ? '<span class="badge bg-green-lt">' . __('Oui', 'printgestion') . '</span>'
+                    : '<span class="badge bg-secondary-lt">' . __('Non', 'printgestion') . '</span>',
             ];
             if ($canedit) {
                 $entry['action'] = "<button type='submit' class='btn btn-sm btn-outline-danger' name='delete_rate' value='{$id}' "
                     . "onclick='return confirm(\"" . __('Confirmer la suppression ?', 'printgestion') . "\")'>"
-                    . _x('button', 'Delete') . "</button>";
+                    . __('Supprimer', 'printgestion') . "</button>";
             }
             $entries[] = $entry;
         }
@@ -275,11 +276,58 @@ class PluginPrintgestionContractrate extends CommonDBTM {
      * Contrats (ni supprimés ni modèles) liés à une imprimante, du plus récemment
      * commencé au plus ancien ; date de début absente en dernier.
      */
+    /** Contrats liés lus d'avance pour un lot d'imprimantes (preloadLinkedContracts) : printers_id => lignes. */
+    private static array $linked_preload = [];
+
+    /**
+     * Lit d'avance les contrats liés d'un lot d'imprimantes, une requête par paquet de 500 au lieu d'une par
+     * imprimante (écran Facturation). Mêmes lignes, même ordre que getLinkedContracts(). À vider après usage
+     * (clearLinkedContracts) : un contrat lié ensuite dans la même requête ne serait pas vu.
+     */
+    public static function preloadLinkedContracts(array $printer_ids): void {
+        global $DB;
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids), static fn(int $id) => $id > 0)));
+        foreach (array_chunk($ids, 500) as $chunk) {
+            foreach ($chunk as $id) {
+                self::$linked_preload[$id] = [];
+            }
+            foreach ($DB->request([
+                'SELECT'     => ['ci.items_id', 'c.id', 'c.name', 'c.contracttypes_id', 'c.begin_date', 'c.duration', 'c.renewal'],
+                'FROM'       => 'glpi_contracts_items AS ci',
+                'INNER JOIN' => [
+                    'glpi_contracts AS c' => [
+                        'ON' => ['ci' => 'contracts_id', 'c' => 'id'],
+                    ],
+                ],
+                'WHERE'      => [
+                    'ci.items_id'   => $chunk,
+                    'ci.itemtype'   => 'Printer',
+                    'c.is_deleted'  => 0,
+                    'c.is_template' => 0,
+                ],
+                'ORDER'      => ['c.begin_date DESC', 'c.id DESC'],
+            ]) as $row) {
+                $printers_id = (int) $row['items_id'];
+                unset($row['items_id']);
+                self::$linked_preload[$printers_id][] = $row;
+            }
+        }
+    }
+
+    /** Oublie les contrats lus d'avance (fin du calcul qui les a demandés). */
+    public static function clearLinkedContracts(): void {
+        self::$linked_preload = [];
+    }
+
     private static function getLinkedContracts(int $printers_id): array {
         global $DB;
 
         if ($printers_id <= 0) {
             return [];
+        }
+        if (isset(self::$linked_preload[$printers_id])) {
+            return self::$linked_preload[$printers_id];
         }
 
         $out = [];

@@ -54,9 +54,14 @@ flowchart TD
 
 ## Quand part-il ?
 
-Le mail de courtoisie part quand une cartouche est **commandée depuis Alertes toner** (clic droit → **Commander…**),
-case **« Mail de courtoisie au client »** cochée. La fenêtre de commande affiche, pour chaque imprimante, les
-adresses qui recevront le mail et d'où elles viennent : c'est le moment de vérifier.
+Le mail de courtoisie part dès que la commande est **transmise aux Achats**, par l'un ou l'autre chemin :
+
+- à l'**envoi des demandes d'envoi** aux Achats ;
+- par **Commander…** depuis Alertes toner (clic droit).
+
+Dans les deux cas, la case **« Mail de courtoisie au client »** est **cochée d'avance** ; décochez-la seulement si le
+client ne doit pas être prévenu. La fenêtre « Commander » affiche aussi, pour chaque imprimante, les adresses qui
+recevront le mail et d'où elles viennent : c'est le moment de vérifier.
 
 ![La fenêtre « Commander » : destinataire de courtoisie et case à cocher](../images/commander_courtoisie.png)
 
@@ -64,7 +69,3 @@ Si l'imprimante a des sous-lieux (étages, services), choisissez d'abord **où l
 c'est ce lieu qui donne l'adresse du mail de courtoisie. Il est repris automatiquement à la commande suivante.
 
 Un même contact qui reçoit plusieurs cartouches en même temps reçoit **un seul mail**, qui les liste toutes.
-
-> **À savoir**
-> Pour l'instant, les cartouches envoyées par le circuit des **demandes d'envoi** (validation puis export vers les
-> Achats) ne déclenchent pas le mail de courtoisie.

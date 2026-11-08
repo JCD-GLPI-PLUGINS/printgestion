@@ -162,10 +162,12 @@ class PluginPrintgestionGesconso {
 
         $check_articles   = PluginPrintgestionSage::hasReferential(PluginPrintgestionSageimport::TABLE_ARTICLES);
         $check_deliveries = PluginPrintgestionSage::hasReferential(PluginPrintgestionSageimport::TABLE_DELIVERIES);
-        if (!$check_articles && !empty($lines)) {
+        // Référentiel jamais importé : rappel pour qui peut l'importer, pas un avertissement à chaque demande pour tous.
+        $can_import = Session::haveRight('plugin_printgestion_sage', UPDATE);
+        if (!$check_articles && !empty($lines) && $can_import) {
             $out['warnings'][] = __('Référentiel articles Sage non importé : l\'existence des références dans Sage n\'est pas vérifiée.', 'printgestion');
         }
-        if (!$check_deliveries && !empty($lines)) {
+        if (!$check_deliveries && !empty($lines) && $can_import) {
             $out['warnings'][] = __('Référentiel des adresses de livraison Sage non importé : les intitulés de livraison ne sont pas vérifiés.', 'printgestion');
         }
 

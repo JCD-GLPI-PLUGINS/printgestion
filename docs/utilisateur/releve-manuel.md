@@ -20,7 +20,9 @@ s'en sert exactement comme d'un relevé de sonde.
    ![Le bouton Saisir un relevé manuel](../images/releve_bouton.png)
 
 3. Remplissez **seulement ce que vous connaissez** : le niveau de chaque toner en %, le compteur de pages. Une case
-   vide ne change rien. Le texte gris dans chaque case rappelle la valeur actuelle.
+   vide ne change rien. Le texte gris dans chaque case rappelle la valeur actuelle. La fenêtre ne propose que les
+   toners de cette imprimante (un seul pour une noir et blanc) et les compteurs utiles : total, noir et blanc, et
+   couleur pour une imprimante couleur. Les autres compteurs, rarement connus, sont sous **Autres compteurs**.
 4. Notez d'où vient le relevé dans **Commentaire** (« photo envoyée par mail », « appel du secrétariat »…).
 5. Cliquez sur **Enregistrer le relevé**.
 

@@ -51,8 +51,8 @@ stricte, jamais de devinette :
 1. l'imprimante a un **modèle** ;
 2. la cartouche (Gestion → Cartouches) est déclarée **compatible avec ce modèle** (onglet *Modèles d'imprimantes* de
    la cartouche) ;
-3. la cartouche est **liée à son emplacement** : onglet **Print Gestion** de la cartouche, cocher la propriété
-   (`tonerblack` pour le toner noir, `tonercyan`, etc.).
+3. la cartouche est **liée à son emplacement** : onglet **Print Gestion** de la cartouche, cocher l'emplacement
+   (*Toner noir*, *Toner cyan*…, le nom technique de l'inventaire en petit à côté).
 
 ![Lier une cartouche à son emplacement](../images/admin_cartouche_liaison.png)
 

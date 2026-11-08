@@ -79,7 +79,7 @@ dans *Configuration → Notifications*. Le plugin définit trois **rôles** que 
 
 | Rôle | Reçoit |
 |---|---|
-| **Planification** (logistique) | Les cartouches à expédier, les rappels de pose |
+| **Planification** (logistique) | Les cartouches à expédier (à chaque envoi aux Achats, demandes ou « Commander »), les rappels de pose |
 | **Achats** | La commande, avec le fichier Gesconso joint |
 | **Commercial** | Les alertes toner (un mail récapitulatif par passage), le suivi des colis |
 
@@ -88,7 +88,9 @@ résolues* montre à qui le mail partira vraiment. Le tableau **Notifications du
 envoi avec son état et ses destinataires : un clic sur son nom ouvre la notification GLPI.
 
 Le **mail de courtoisie** au client n'a pas de rôle : il part au contact de chaque imprimante, trouvé dans le
-commentaire de son lieu (voir [Clients, lieux et cartouches](referentiel.md#les-lieux)).
+commentaire de son lieu (voir [Clients, lieux et cartouches](referentiel.md#les-lieux)). Planification et
+courtoisie partent de la même façon par les deux chemins de commande (envoi des demandes, « Commander »), cases
+cochées d'avance.
 
 > **Regroupement**
 > Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
@@ -118,6 +120,7 @@ place.
 
 ![Collecte SNMP](../images/admin_collecte.png)
 
-**Imprimante muette après (jours)** : au-delà, une imprimante sans nouvelle relève est comptée « sans relevé ». Les
+**Imprimante muette après (jours)** : au-delà, une imprimante sans nouvelle relève est comptée « sans relevé ». Une
+imprimante suivie à la main (relevés saisis) a son propre délai : 35 jours, pour qu'un relevé par mois suffise. Les
 réglages des sondes elles-mêmes (version, mise à jour automatique) sont sur la page **Installeur GLPI Agent** du
 module. Le déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).

@@ -5,6 +5,7 @@
  * POST, avec le droit de validation sur l'entité de la demande :
  *   - update   : enregistre les modifications d'une demande proposée ;
  *   - validate : enregistre puis valide (validation en un clic) ;
+ *   - validate_send : la même chose, puis l'écran d'envoi aux Achats avec cette demande cochée ;
  *   - cancel   : annule une demande proposée ou validée (motif obligatoire, « reproposable tout de suite » au choix) ;
  *   - unvalidate : repasse à valider une demande validée, pas encore exportée ;
  *   - reopen   : rouvre une demande annulée (lignes jamais parties en expédition, cartouches encore libres) ;
@@ -34,7 +35,7 @@ if (isset($_POST['sync_statuses'])) {
     Html::redirect(PluginPrintgestionDemande::getFormURLWithID($id));
 }
 
-if (isset($_POST['update']) || isset($_POST['validate']) || isset($_POST['cancel']) || isset($_POST['unvalidate']) || isset($_POST['reopen'])) {
+if (isset($_POST['update']) || isset($_POST['validate']) || isset($_POST['validate_send']) || isset($_POST['cancel']) || isset($_POST['unvalidate']) || isset($_POST['reopen'])) {
     // Jeton CSRF déjà validé par CheckCsrfListener avant ce fichier.
     $id = (int) ($_POST['id'] ?? 0);
     // Droit de validation ET entité de la demande ; sinon même réponse qu'une demande
@@ -84,10 +85,15 @@ if (isset($_POST['update']) || isset($_POST['validate']) || isset($_POST['cancel
         $saved = $demande->saveProposal($_POST);
         if (!empty($saved['errors'])) {
             $flash(array_merge([__('Rien n\'a été enregistré :', 'printgestion')], $saved['errors']), ERROR);
-        } elseif (isset($_POST['validate'])) {
+        } elseif (isset($_POST['validate']) || isset($_POST['validate_send'])) {
             $result = $demande->validateDemande();
             if ($result['ok']) {
                 $flash([sprintf(__('Demande #%d validée.', 'printgestion'), $id)], INFO);
+                if (isset($_POST['validate_send'])) {
+                    // Envoi aux Achats en un clic de plus : l'écran d'envoi, cette demande cochée, mails cochés.
+                    $flash($result['warnings'], WARNING);
+                    Html::redirect(PLUGIN_PRINTGESTION_WEBDIR . '/front/demande.export.php?' . http_build_query(['demandes' => [$id]]));
+                }
             } else {
                 $flash(array_merge(
                     [sprintf(__('Demande #%d non validée (modifications enregistrées) :', 'printgestion'), $id)],

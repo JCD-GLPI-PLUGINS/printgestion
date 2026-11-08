@@ -169,8 +169,8 @@ class PluginPrintgestionCartridgesnmp extends CommonDBTM {
             echo "<div class='alert alert-warning mb-0'>";
             echo "<i class='fa-solid fa-triangle-exclamation me-1'></i>";
             echo __("Aucun modèle d'imprimante compatible n'est déclaré sur cette cartouche. "
-                . "Ajoute d'abord les modèles via l'onglet <strong>Modèles d'imprimantes compatibles</strong> "
-                . "ci-dessus, puis reviens ici pour choisir les propriétés SNMP correspondantes.", 'printgestion');
+                . "Ajoutez d'abord les modèles dans l'onglet <strong>Modèles d'imprimantes compatibles</strong>, "
+                . "puis revenez ici choisir l'emplacement de la cartouche.", 'printgestion');
             echo "</div>";
             echo "</div></div>";
             return;
@@ -186,17 +186,18 @@ class PluginPrintgestionCartridgesnmp extends CommonDBTM {
         if (empty($properties)) {
             echo "<div class='alert alert-info mb-0'>";
             echo "<i class='fa-solid fa-circle-info me-1'></i>";
-            echo __("Aucune propriété SNMP détectée pour les modèles d'imprimantes compatibles. "
-                . "Vérifie que l'agent GLPI a bien inventorié au moins une imprimante de ces modèles, "
-                . "puis reviens.", 'printgestion');
+            echo __("Aucun emplacement connu pour les modèles d'imprimantes compatibles. "
+                . "Vérifiez qu'au moins une imprimante de ces modèles a été relevée (sonde ou relevé manuel), "
+                . "puis revenez.", 'printgestion');
             echo "</div>";
             echo "</div></div>";
             return;
         }
 
         echo "<p class='text-muted small'>"
-            . __("Coche les propriétés SNMP qui correspondent à cette cartouche. Le plugin "
-                . "l'utilisera automatiquement pour peupler l'onglet Cartouches natif des imprimantes.", 'printgestion')
+            . __("Cochez l'emplacement de cette cartouche dans les imprimantes compatibles (toner noir, cyan…). Le plugin "
+                . "s'en sert pour savoir quelle cartouche commander quand ce toner est bas, et pour remplir l'onglet "
+                . "Cartouches des imprimantes.", 'printgestion')
             . "</p>";
 
         echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/front/cartridgesnmp.form.php'>";
@@ -214,7 +215,9 @@ class PluginPrintgestionCartridgesnmp extends CommonDBTM {
             } else {
                 $linked = $checked ? '✓' : '—';
             }
-            $property = $prop_h;
+            // Nom lisible, nom technique (celui de l'inventaire) en petit à côté.
+            $property = htmlspecialchars(PluginPrintgestionManualreading::labelFor($prop), ENT_QUOTES, 'UTF-8')
+                . " <span class='text-muted small ms-1'>{$prop_h}</span>";
             if (!in_array($prop, $available, true)) {
                 $property .= " <span class='badge bg-light text-muted border ms-1'>"
                     . __('non remontée actuellement par les imprimantes compatibles', 'printgestion') . "</span>";
@@ -230,7 +233,7 @@ class PluginPrintgestionCartridgesnmp extends CommonDBTM {
         // s'ouvre pas d'un clic, comme avant. mb-3 : la marge sous le tableau, que le gabarit retire (mb-0).
         echo "<div class='mb-3' data-pg-noclick='1'>" . PluginPrintgestionUi::datatable([
             'bound'    => ['label' => "<span class='d-block text-center'>" . htmlspecialchars(__('Lié', 'printgestion'), ENT_QUOTES, 'UTF-8') . "</span>", 'raw_header' => true],
-            'property' => __('Propriété SNMP', 'printgestion'),
+            'property' => __('Emplacement', 'printgestion'),
         ], $entries, ['bound' => 'raw_html', 'property' => 'raw_html']) . "</div>";
 
         if ($canedit) {

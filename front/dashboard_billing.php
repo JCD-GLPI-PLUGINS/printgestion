@@ -109,8 +109,8 @@ echo "<form method='get' class='card mb-3' id='pc-filters-billing'>";
 echo "<div class='card-body'>";
 echo "<div class='row g-3 align-items-end'>";
 
-echo "<div class='col-md-2'><label class='form-label mb-1'>" . __('Période', 'printgestion') . "</label>";
-Dropdown::showFromArray('pg_period', PluginPrintgestionPeriod::getChoices(null, $period), ['value' => $period]);
+echo "<div class='col-md-3'><label class='form-label mb-1'>" . __('Période', 'printgestion') . "</label>";
+Dropdown::showFromArray('pg_period', PluginPrintgestionPeriod::getChoices(null, $period), ['value' => $period, 'width' => '100%']);
 // Dates de chaque période prédéfinie, calculées par le serveur, pour remplir les champs Début / Fin.
 echo PluginPrintgestionUi::jsonData('pc-billing-periods', PluginPrintgestionPeriod::getBounds(null, $period), 'PC_BILLING_PERIODS');
 echo "</div>";

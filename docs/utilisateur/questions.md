@@ -14,7 +14,8 @@ dit quel droit demander à votre administrateur.
 
 **Une imprimante n'apparaît jamais dans les alertes.**
 Elle n'a probablement pas de relevé : regardez le compteur **Sans relevé** d'[Alertes toner](alertes-toner.md). Si
-elle n'a pas de sonde, faites des [relevés manuels](releve-manuel.md).
+elle n'a pas de sonde, faites des [relevés manuels](releve-manuel.md) : un par mois suffit pour qu'elle ne soit plus
+comptée « sans relevé ».
 
 **Le menu « Commander » ou « Mettre en demande d'envoi » n'apparaît pas sur une ligne.**
 La ligne est verrouillée : une cartouche est déjà en route ou déjà demandée (colonne **Verrou**). C'est voulu : le
@@ -43,7 +44,7 @@ Vérifiez qu'une adresse est écrite dans le commentaire du lieu de l'imprimante
 |---|---|
 | **Sonde** | Petit programme (GLPI Agent) installé sur un PC chez le client. Il relève chaque jour les imprimantes du réseau. |
 | **Relevé** | Les niveaux de toner et les compteurs de pages d'une imprimante, à une date. |
-| **Toner noir, cyan, magenta, jaune** | Les quatre emplacements de cartouche. Certains écrans les nomment encore `tonerblack`, `tonercyan`, `tonermagenta`, `toneryellow`. |
+| **Toner noir, cyan, magenta, jaune** | Les quatre emplacements de cartouche. Leur nom technique (`tonerblack`, `tonercyan`…) n'apparaît plus qu'en petit sur la fiche des cartouches, pour l'administrateur. |
 | **Jours restants** | L'estimation du nombre de jours avant que le toner soit vide, d'après la consommation habituelle. |
 | **Verrou** | Ce qui empêche de commander une cartouche : envoi en cours, demande en cours, cartouche posée il y a peu, ticket récent. |
 | **Sous contrat / hors contrat** | Sous contrat : la cartouche est comprise dans le contrat du client (prix 0). Hors contrat : elle est facturée. |
