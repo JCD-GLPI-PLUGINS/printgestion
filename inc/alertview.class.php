@@ -439,16 +439,13 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 echo "<p class='text-muted small'>" . $esc(__('Une commande pour les toners cochés : fichier Gesconso envoyé aux Achats, une expédition par toner. Une cartouche sans référence, code client ou adresse de livraison est retirée de la commande, après confirmation à l\'envoi. Refusée en entier si une ligne est verrouillée (envoi ou demande en cours, garde, ticket) : rien n\'est alors enregistré.', 'printgestion')) . "</p>";
                 // Options de l'envoi, regroupées : chaque case à côté de son libellé. Planification et courtoisie
                 // cochées par défaut, comme à l'export des demandes : un envoi prévient la logistique et le client.
+                // Une notification désactivée (Configuration → Notifications) : sa case grisée, avec la raison.
+                $mails = PluginPrintgestionExpedition::followUpMailsActive();
                 echo "<div class='border rounded px-3 py-2 mb-3'>";
-                foreach ([
-                    'send_planif'       => ['pg-ma-planif', 'ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion'), true],
-                    'send_courtesy'     => ['pg-ma-courtesy', 'ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion'), true],
-                    'download_gesconso' => ['pg-ma-download', 'ti ti-file-spreadsheet', __('Télécharger le fichier Gesconso envoyé aux Achats', 'printgestion'), false],
-                ] as $name => [$id, $icon, $label, $checked]) {
-                    echo "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='{$name}' value='1' id='{$id}'"
-                        . ($checked ? ' checked' : '') . ">"
-                        . "<label class='form-check-label' for='{$id}'><i class='{$icon} me-1'></i>" . $esc($label) . "</label></div>";
-                }
+                echo PluginPrintgestionExpedition::renderFollowUpCheckbox('send_planif', 'pg-ma-planif', 'ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion'), $mails['planif']);
+                echo PluginPrintgestionExpedition::renderFollowUpCheckbox('send_courtesy', 'pg-ma-courtesy', 'ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion'), $mails['courtesy']);
+                echo "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='download_gesconso' value='1' id='pg-ma-download'>"
+                    . "<label class='form-check-label' for='pg-ma-download'><i class='ti ti-file-spreadsheet me-1'></i>" . $esc(__('Télécharger le fichier Gesconso envoyé aux Achats', 'printgestion')) . "</label></div>";
                 echo "</div></div>";
                 echo Html::submit(__('Envoyer la commande', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary', 'id' => "pg-order-submit-{$rand}"]);
                 echo "<script>window.pgOrderPreview && window.pgOrderPreview(" . json_encode([

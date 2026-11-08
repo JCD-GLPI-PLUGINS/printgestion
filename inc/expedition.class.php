@@ -1166,6 +1166,10 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         if ($order_id <= 0 || !$order->getFromDB($order_id)) {
             return $warnings;
         }
+        // Notification désactivée : choix de l'administrateur, rien à envoyer ni à signaler.
+        $active        = self::followUpMailsActive();
+        $send_planif   = $send_planif && $active['planif'];
+        $send_courtesy = $send_courtesy && $active['courtesy'];
         if ($send_planif && !self::sendOrderPlanifMail($order)) {
             $warnings[] = __('Commande envoyée aux Achats, mais le mail à la planification n\'est pas parti (notification inactive ou sans destinataire, ou erreur d\'envoi).', 'printgestion');
         }
@@ -1188,6 +1192,33 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             }
         }
         return $warnings;
+    }
+
+    /**
+     * Mails qui suivent une commande, tels que réglés dans Configuration → Notifications : « planif » (« Cartouche à
+     * expédier » ou « Cartouches à expédier, envoi groupé » active) et « courtesy » (« Courtoisie client » active).
+     *
+     * @return array ['planif' => bool, 'courtesy' => bool]
+     */
+    public static function followUpMailsActive(): array {
+        return [
+            'planif'   => PluginPrintgestionNotify::isActive(PluginPrintgestionPurchaseorder::class, 'purchaseorder_planif')
+                || PluginPrintgestionNotify::isActive(PluginPrintgestionPurchaseorder::class, 'purchaseorder_planif_group'),
+            'courtesy' => PluginPrintgestionNotify::isActive(PluginPrintgestionPurchaseorder::class, 'purchaseorder_courtesy'),
+        ];
+    }
+
+    /**
+     * Case d'un mail qui suit la commande (fenêtre « Commander », écran d'envoi des demandes) : cochée par défaut si sa
+     * notification est active ; sinon grisée, décochée, avec la raison — on sait pourquoi rien ne partira.
+     */
+    public static function renderFollowUpCheckbox(string $name, string $id, string $icon, string $label, bool $active): string {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        return "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='" . $esc($name) . "' value='1' id='" . $esc($id) . "'"
+            . ($active ? ' checked' : ' disabled') . ">"
+            . "<label class='form-check-label" . ($active ? '' : ' text-muted') . "' for='" . $esc($id) . "'><i class='" . $esc($icon) . " me-1'></i>" . $esc($label)
+            . ($active ? '' : ' — ' . $esc(__('désactivé dans Configuration → Notifications', 'printgestion')))
+            . "</label></div>";
     }
 
     protected static function sendOrderCourtesyMails(PluginPrintgestionPurchaseorder $order): array {

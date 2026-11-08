@@ -2006,6 +2006,10 @@ corrigé :
   niveau ouvre est dit sur la ligne. Seuls les libellés ont changé, pas les bits enregistrés.
 - Petits textes : premier calcul des alertes sans date vide, vouvoiement de la fiche cartouche, « Supprimer » au lieu de
   « Delete ».
+- **Mails qui suivent une commande** : `Expedition::followUpMailsActive()` (planification : `purchaseorder_planif` ou
+  `purchaseorder_planif_group` active ; courtoisie : `purchaseorder_courtesy`). Désactivée = choix de l'administrateur :
+  `sendFollowUpMails()` n'envoie ni ne signale rien, `renderFollowUpCheckbox()` grise la case avec la raison (fenêtre
+  « Commander » d'`Alertview`, `front/demande.export.php`).
 - **Relevé manuel, bouton par onglet** : `Manualreading::renderForTab()` déplace sa barre sous le tableau « Cartouche -
   Informations inventoriées » en cherchant ce tableau dans SON onglet seulement (`closest('.tab-pane')`) : depuis
   « Compteurs de pages », la recherche remontait jusqu'à l'onglet Cartouches déjà chargé et y déplaçait la barre.
