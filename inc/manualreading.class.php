@@ -530,12 +530,15 @@ class PluginPrintgestionManualreading extends CommonDBTM {
             self::renderHistoryModal($printer, $uid, $count);
         }
         // Onglet Cartouches : la barre sous le tableau « Cartouche - Informations inventoriées » (son en-tête commence
-        // par ce libellé : le bouton du graphique y est ajouté). Identifiant hexadécimal et libellé encodé en JSON.
+        // par ce libellé : le bouton du graphique y est ajouté). Recherche bornée à l'onglet de la barre : depuis
+        // « Compteurs de pages », qui n'a pas ce tableau, elle remontait jusqu'à l'onglet Cartouches déjà chargé et y
+        // déplaçait la barre (deux boutons là, aucun ici). Identifiant hexadécimal et libellé encodé en JSON.
         echo "<script>(function () {\n"
             . "  var bar = document.getElementById('" . $uid . "-bar');\n"
             . "  var wanted = " . json_encode(mb_strtolower(Printer_CartridgeInfo::getTypeName(Session::getPluralNumber())), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ";\n"
+            . "  var pane = bar ? bar.closest('.tab-pane') : null;\n"
             . "  var scope = bar ? bar.parentElement : null;\n"
-            . "  while (scope && !scope.querySelector('thead th')) { scope = scope.parentElement; }\n"
+            . "  while (scope && !scope.querySelector('thead th')) { scope = scope === pane ? null : scope.parentElement; }\n"
             . "  if (!bar || !scope) { return; }\n"
             . "  var header = null;\n"
             . "  scope.querySelectorAll('thead th').forEach(function (th) {\n"

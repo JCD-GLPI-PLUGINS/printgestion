@@ -2011,7 +2011,10 @@ corrigé :
 - **Droits** : colonnes standard de GLPI (Lecture, Mettre à jour, Créer, Supprimer définitivement) ; ce que chaque
   niveau ouvre est dit sur la ligne. Seuls les libellés ont changé, pas les bits enregistrés.
 - Petits textes : premier calcul des alertes sans date vide, vouvoiement de la fiche cartouche, « Supprimer » au lieu de
-  « Delete », étiquettes du graphique des cartouches alternées (plus de chevauchement).
+  « Delete ».
+- **Relevé manuel, bouton par onglet** : `Manualreading::renderForTab()` déplace sa barre sous le tableau « Cartouche -
+  Informations inventoriées » en cherchant ce tableau dans SON onglet seulement (`closest('.tab-pane')`) : depuis
+  « Compteurs de pages », la recherche remontait jusqu'à l'onglet Cartouches déjà chargé et y déplaçait la barre.
 
 Tests : `.github/ci/test_libelles.php` (noms, libellés de cartouche, formats, délai des imprimantes suivies à la main) ;
 `.github/ci/test_alertes.php` (commande sans nouvelles : délai, commande non transmise, cloisonnement ; livraison
@@ -2063,8 +2066,14 @@ et les critères imbriqués sans nom.
     le script du widget arrivent en JSON et sont insérés par `jQuery().html()`, comme le contenu d'un onglet.
   - **Ce que le plugin ajoute** une fois le graphique créé par le script du widget (le widget ne connaît que sa
     palette) : couleurs des toners (noir, cyan, magenta, jaune ; noir tracé en clair sur fond sombre), échelle 0-100 %,
-    légende à la couleur de texte du thème, point daté « ↻ » à chaque changement de cartouche, fond plein pour
+    légende à la couleur de texte du thème, repères sans étiquette (`markPoint`) : ● changement de cartouche,
+    ▼ envoi de cartouche déclenché ; survol de l'axe (`tooltip.formatter`, textes échappés) : niveau de chaque toner et
+    ce qui s'est passé ce jour-là (« Envoi de cartouche déclenché », « cartouche changée ») ; fond plein pour
     « Enregistrer l'image » (une image transparente perd ses courbes noires sur un fond sombre).
+  - **Envois déclenchés** : `ordersFor()` lit les expéditions de l'imprimante depuis le début de l'axe (`date_alert`,
+    date de la commande ; annulées comprises, signalées « annulé depuis ») ; en distribution dynamique leur date entre
+    dans l'échelle (niveau exact ce jour-là), sinon `placeOrders()` (fonction pure, CI) les pose sur le jour, la
+    semaine ou le mois qui les contient. Repère au niveau tracé ce jour-là, `level_at_alert` à défaut.
   - **Données** : la tâche quotidienne n'écrit un relevé que quand un niveau **change**. `timeline()` (échelle commune,
     début de période seulement s'il y a un niveau d'avant à prolonger, fin au dernier inventaire `last_inventory_update`),
     `levelsAt()` (dernier niveau connu à chaque date) et `bucketDates()` (fin de chaque jour, semaine, mois) sont des

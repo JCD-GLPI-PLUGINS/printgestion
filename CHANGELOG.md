@@ -50,12 +50,17 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
   dans les notes, en attendant la pose. Aussi en action de masse dans Expéditions. Depuis une carte d'alerte :
   « Remettre en demande d'envoi… » et « Annuler l'expédition… » (motif obligatoire), sans passer par Expéditions.
 - La fenêtre « Modifier expédition » nomme le toner (« Toner noir ») au lieu de `tonerblack`.
+- **Graphique des cartouches plus lisible** : plus de dates au-dessus des changements de cartouche (le survol les
+  donne). Le jour où un envoi de cartouche a été déclenché, un repère ▼ sur la courbe du toner et, au survol,
+  « Envoi de cartouche déclenché » à côté de son niveau ce jour-là : on vérifie d'un coup d'œil à quel pourcentage la
+  commande est partie. Un changement de cartouche se lit « cartouche changée » au survol.
+- **« Saisir un relevé manuel »** : un seul bouton dans l'onglet Cartouches, et de nouveau dans l'onglet Compteurs de
+  pages (une fois les deux onglets ouverts, le bouton des compteurs passait dans l'onglet Cartouches).
 - **Grille des droits lisible** : les colonnes habituelles de GLPI (Lecture, Mettre à jour, Créer, Supprimer
   définitivement) au lieu de quatorze ; ce que chaque case ouvre est dit sur la ligne. Les droits déjà donnés ne
   changent pas.
 - Petites corrections : « Supprimer » au lieu de « Delete » et badge « Oui » lisible dans les tarifs du contrat, fiche
-  cartouche au vouvoiement et en noms lisibles, plus de « Alertes du  affichées » au premier calcul, dates du
-  graphique des cartouches qui ne se chevauchent plus.
+  cartouche au vouvoiement et en noms lisibles, plus de « Alertes du  affichées » au premier calcul.
 - **Documentation** : site avec guide utilisateur, guide administrateur et documentation développeur
   (<https://lrydark.github.io/printgestion/>), captures sur des données fictives. Nouvelle page « Le circuit d'une
   commande » : qui fait quoi (vous, les Achats sans GLPI, GLPI), « Commander… » (part directement aux Achats) et

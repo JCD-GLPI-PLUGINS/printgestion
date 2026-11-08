@@ -43,6 +43,11 @@ Le message « Relevé manuel enregistré » s'affiche et la jauge du toner prend
 ## Voir l'évolution des niveaux
 
 Le bouton **Graphique des cartouches**, dans l'onglet Cartouches de l'imprimante, montre les niveaux de chaque toner
-dans le temps. Chaque remontée brusque est une cartouche changée.
+dans le temps. Chaque remontée brusque est une cartouche changée (repère **●**). Un repère **▼** marque le jour où un
+envoi de cartouche a été déclenché pour ce toner.
+
+Passez la souris sur une date : vous voyez le niveau de chaque toner ce jour-là, avec **Envoi de cartouche
+déclenché** ou **cartouche changée** à côté du toner concerné. Pratique pour vérifier à quel pourcentage une commande
+est partie.
 
 ![Le graphique des niveaux de cartouches](../images/graphique_cartouches.png)
