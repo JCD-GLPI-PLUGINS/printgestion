@@ -146,10 +146,10 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_cartridge_snmp` | Bindings directs cartouche ↔ propriété SNMP |
 | `glpi_plugin_printgestion_contractrates` | Tarifs €/page N&B / Couleur par contrat |
 | `glpi_plugin_printgestion_billing` | Lignes de facturation calculées |
-| `glpi_plugin_printgestion_billing_view` | **Matérialisée par utilisateur** : coût à la page pour le Search natif |
+| `glpi_plugin_printgestion_billing_view` | **Matérialisée par utilisateur** : coût à la page pour le Search natif ; `contract_price` = prix du contrat de la période (beta3) |
 | `glpi_plugin_printgestion_historical_yields` | Rendements historiques (pages/cartouche) |
 | `glpi_plugin_printgestion_printer_thresholds` | Seuils d'alerte personnalisés par imprimante |
-| `glpi_plugin_printgestion_printerrates` | Tarif à la page propre à une imprimante (N&B, couleur ; vide = tarif du contrat), créée par la mise à jour 1.1.2 |
+| `glpi_plugin_printgestion_printerrates` | Tarif à la page propre à une imprimante (N&B, couleur ; vide = tarif du contrat) et son prix du contrat (`contract_price`, forfait en € par mois, vide = aucun ; beta3), créée par la mise à jour 1.1.2 |
 | `glpi_plugin_printgestion_toner_overrides` | « Niveau figé suspect » forcé à la main par imprimante et toner (1 / 0), effacé au changement de cartouche |
 | `glpi_plugin_printgestion_raccordements` | Raccordements d'imprimantes : entité, sonde, statut, identifiants SNMP, plages et tâches GLPI Inventory utilisées, objets créés, dates des étapes |
 | `glpi_plugin_printgestion_raccordementips` | Adresses déclarées d'un raccordement et leur résultat (équipement trouvé, son entité) ; lieu, commentaire et contrat en attente, imprimante et date de leur application |
@@ -2102,6 +2102,34 @@ et les critères imbriqués sans nom.
     une ligne vide ; « TOTAL DES CLIENTS » (somme des totaux) à partir de deux clients. Remplace un onglet par client ;
   - vue par client : colonne « Période » à côté du client ;
   - `fromArray(..., true)` (comparaison stricte) : un 0 est écrit, et non sauté comme une cellule vide.
+
+### Prix du contrat (forfait Easy Print) et export des lignes cochées (beta3)
+
+- **Prix du contrat** (`printerrates.contract_price`, `decimal(10,2)`, NULL = aucun) : forfait mensuel facturé en plus
+  des pages, propre à une imprimante (jamais sur le contrat). `Printerrate::getRatesForPrinter()` le rend (`price`) ;
+  `parsePrice()` valide la saisie (positif, deux décimales) ; `contractPriceFor()` = prix × `Period::monthsCovered()`
+  (mois calendaires entamés : 1 pour un mois même en cours, 3 pour un trimestre, 2 du 15/01 au 14/02), arrondi au
+  centime ; `describeContractPrice()` écrit « 15,00 €/mois × 3 mois = 45,00 € ». `saveFor()` supprime la ligne
+  seulement si les trois champs sont vides et invalide le cache de la Facturation (`Billing::invalidateCache()`).
+- **Calcul** (`Billing::computeForPeriod()`) : chaque ligne porte `pages_cost`, `contract_price` (mensuel), `months`,
+  `contract_price_total` ; `total_cost` = pages + prix de la période. Une imprimante avec un prix reste malgré les
+  critères « compteur » et « activité » (le forfait est dû) ; le critère « contrat » s'applique toujours. Clé de cache
+  `plugin_printgestion_billing_v4_`. Onglet de l'imprimante et `ajax/printer_costs.php` : même calcul, ligne « Prix
+  du contrat » seulement s'il y en a un (`contract_price_text`, mis à jour au changement de période).
+- **Facturation** : `billing_view.contract_price` (montant de la période), option de recherche 12, ajoutée aux
+  colonnes (`forcetoview`, avant le coût) seulement si `Billingview::metricsForUser()['total_price'] > 0`.
+- **Export Excel** : vue par imprimante, la ligne de l'imprimante vaut `pages_cost` et, si `contract_price_total > 0`,
+  une ligne en italique la suit (A:F fusionnées, « Prix du contrat : 15,00 €/mois × 3 mois », montant en G, compris
+  dans les SOMME du client) ; vue par client, colonne F « Prix du contrat (€) » seulement si un client en a un.
+- **Export des lignes cochées** : action de masse `PluginPrintgestionBillingview:pg_export_excel` (droit `billing`
+  CREATE, comme le bouton), aussi au clic droit (`kind` native). `processMassiveActionsForOneItemtype()` garde en
+  session (`Billingview::SESSION_EXPORT`) les imprimantes (vue par imprimante) ou les clients (vue par client) des
+  lignes cochées, celles de l'utilisateur seulement ; au retour sur la Facturation (GLPI renvoie à la page d'origine
+  après sa barre de progression), `emitQueuedExport()` lance une fois `export_excel.php?…&selection=1`, qui filtre les
+  lignes calculées (`getExportSelection()`) ; fichier `…_selection.xlsx`. Les actions natives sans objet sur des lignes
+  calculées (modifier, supprimer, transférer) sont retirées (`getForbiddenStandardMassiveAction()`).
+- **Tests** : `.github/ci/test_billing.php` (saisie, prix × mois, imprimante gardée par son forfait, critère contrat,
+  total du client) et `test_periods.php` (`monthsCovered()`).
 
 ### Alertes toner : seuils par imprimante, niveau figé suspect, actions du tableau
 

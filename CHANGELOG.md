@@ -1,5 +1,47 @@
 # Journal des changements
 
+## 1.1.0_beta3 — 2026-11-09
+
+**Version de test.** Base : deux colonnes, `printerrates.contract_price` (prix du contrat d'une imprimante, € par mois)
+et `billing_view.contract_price` (son montant sur la période, écran Facturation). Depuis la beta2 : après la copie des
+fichiers, cliquer « Mettre à jour » dans Configuration → Plugins (le plugin est désactivé tant que ce n'est pas fait),
+puis « Activer ». Aucune donnée existante n'est modifiée.
+
+### Prix du contrat : le forfait Easy Print dans le coût à la page
+
+Le coût à la page facture les impressions et les copies, en noir et en couleur (les scans ne sont jamais comptés). La
+seule chose à facturer en plus est le **forfait Easy Print**, devenu rare : il est en général compris dans la vente ou
+la location, sauf sur quelques contrats en cours. Il se saisit donc à part et reste **optionnel** : vide, rien ne change
+nulle part.
+
+- **Saisie** : fiche de l'imprimante → onglet *Coût à la page* → *Tarif propre à cette imprimante* → champ
+  **« Prix du contrat (€/mois) »**, à côté des tarifs N&B et couleur. Montant positif, deux décimales au plus
+  (« 45 », « 45,50 », « 1 234,50 € »). Vider le champ retire le forfait.
+- **Prix mensuel, recalculé sur la période** : × 1 pour un mois (même le mois en cours), × 3 pour un trimestre ; en
+  période libre, chaque mois entamé compte (du 15/01 au 14/02 : 2 mois).
+- **Onglet de l'imprimante** : une ligne « Prix du contrat », par exemple « 15,00 €/mois × 3 mois = 45,00 € », seulement
+  quand il y en a un. Le coût total la comprend et suit le changement de période.
+- **Facturation** : le coût total comprend le forfait, le résumé du haut aussi. La colonne « Prix du contrat »
+  n'apparaît que si la liste en contient au moins un. Une imprimante avec un forfait reste dans la liste même sans
+  compteur ni page imprimée, puisque le forfait est dû ; le filtre « liée à un contrat » s'applique toujours.
+- **Export Excel par imprimante** : une ligne en italique sous l'imprimante, « Prix du contrat : 15,00 €/mois × 3 mois »,
+  montant dans la colonne *Coût total (€)*, comptée dans le total du client et dans le TOTAL DES CLIENTS. La ligne de
+  l'imprimante garde le coût de ses pages seules. Aucune ligne quand le champ est vide.
+- **Export Excel par client** : colonne « Prix du contrat (€) » avant le coût total, seulement si au moins un client en
+  a un.
+- Un tarif ou un prix du contrat enregistré est pris en compte tout de suite par la Facturation et l'export (plus
+  d'attente des 10 minutes de cache).
+
+### Facturation : exporter seulement les lignes cochées
+
+- **Actions → Exporter en Excel** (et clic droit → *Exporter en Excel*) : le fichier des seules lignes cochées, dans
+  la présentation du bouton « Exporter Excel » (même période, regroupement par client, prix du contrat, totaux en
+  formules). En vue par client, les clients cochés. Le téléchargement part au retour sur la Facturation ; le fichier
+  se termine par `_selection`. Même droit que le bouton (Facturation, création).
+- Le menu **Actions** de la Facturation ne propose plus *Modifier*, *Supprimer définitivement* ni *Ajouter à la liste
+  de transfert* : ces lignes sont calculées pour vous, les modifier ou les supprimer n'avait aucun effet durable (elles
+  revenaient au calcul suivant).
+
 ## 1.1.0_beta2 — 2026-11-07
 
 **Version de test.** Base : une colonne (`demandelines.is_reproposable`) et une table (`priority_mutes`, alertes

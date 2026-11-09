@@ -85,6 +85,10 @@ jobs:
       # Périodes du coût à la page : mois, quatre derniers trimestres (passage d'année), période libre, libellé d'export.
       - name: Périodes du coût à la page (tests sans base)
         run: php .github/ci/test_periods.php inc
+      # Prix du contrat (forfait mensuel Easy Print) : prix × mois de la période, imprimante gardée par son forfait même
+      # sans page, filtre contrat toujours appliqué, total du client.
+      - name: Coût à la page et prix du contrat (tests sans base)
+        run: php .github/ci/test_billing.php inc
       # Ce que l'utilisateur lit : « Toner noir » au lieu de tonerblack, libellé des cartouches, tarifs et montants en euros,
       # imprimante suivie à la main jugée sur son propre délai (35 jours), pas celui des sondes.
       - name: Libellés et formats (tests sans base)

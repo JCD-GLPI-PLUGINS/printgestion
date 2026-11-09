@@ -13,8 +13,8 @@
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta2` sur GLPI 11,
-  `1.1.0_beta2` sur GLPI 12 ;
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta3` sur GLPI 11,
+  `1.1.0_beta3` sur GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta.
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →

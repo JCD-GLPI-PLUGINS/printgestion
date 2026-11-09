@@ -1,7 +1,7 @@
 <?php
 /**
- * Enregistre le tarif à la page propre à une imprimante (onglet « Coût à la page » de la fiche imprimante), puis
- * revient à la fiche. Jeton CSRF vérifié par GLPI avant ce fichier.
+ * Enregistre le tarif à la page propre à une imprimante et son prix du contrat (onglet « Coût à la page » de la fiche
+ * imprimante), puis revient à la fiche. Jeton CSRF vérifié par GLPI avant ce fichier.
  */
 Session::checkLoginUser();
 
@@ -15,7 +15,12 @@ if (!isset($_POST['save_rate']) || !$printer->getFromDB((int) ($_POST['printers_
     throw new \Glpi\Exception\Http\AccessDeniedHttpException();
 }
 
-$errors = PluginPrintgestionPrinterrate::saveFor($printer, (string) ($_POST['rate_nb'] ?? ''), (string) ($_POST['rate_color'] ?? ''));
+$errors = PluginPrintgestionPrinterrate::saveFor(
+    $printer,
+    (string) ($_POST['rate_nb'] ?? ''),
+    (string) ($_POST['rate_color'] ?? ''),
+    (string) ($_POST['contract_price'] ?? '')
+);
 if (empty($errors)) {
     Session::addMessageAfterRedirect(htmlspecialchars(__('Tarif de l\'imprimante enregistré.', 'printgestion'), ENT_QUOTES, 'UTF-8'));
 } else {

@@ -48,7 +48,10 @@ $counters     = PluginPrintgestionPrinterCostsTab::getCountersForPeriod($printer
 
 $delta_nb    = max(0, $counters['end_nb']    - $counters['start_nb']);
 $delta_color = max(0, $counters['end_color'] - $counters['start_color']);
-$cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'];
+// Prix du contrat (forfait mensuel) : × mois entamés de la période, compris dans le coût (même calcul que la Facturation).
+$months      = PluginPrintgestionPeriod::monthsCovered($start, $end);
+$price       = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
+$cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'] + $price;
 
 $contract_name = '—';
 if ($contracts_id > 0) {
@@ -69,5 +72,10 @@ echo json_encode([
     'end_color'     => (int)$counters['end_color'],
     'delta_nb'      => (int)$delta_nb,
     'delta_color'   => (int)$delta_color,
+    'months'        => $months,
+    'contract_price'       => $rates['price'],
+    'contract_price_total' => $price,
+    'contract_price_text'  => ($rates['price'] !== null && $rates['price'] > 0)
+        ? PluginPrintgestionPrinterrate::describeContractPrice($rates['price'], $months) : '',
     'cost'          => (float)$cost,
 ]);
