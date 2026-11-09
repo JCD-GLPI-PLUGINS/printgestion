@@ -11,7 +11,7 @@
             <fr>Print Gestion suit un parc d'imprimantes réparti chez des clients (une entité GLPI par client) : déploiement de GLPI Agent avec TAG d'entité, raccordement des imprimantes, relevés de niveaux, alertes et seuils, demandes d'envoi, commandes aux Achats sous forme de fichier Gesconso importable dans Sage, expéditions avec suivi des colis GLS, coût à la page par contrat. Aucune connexion à Sage : les échanges passent par des fichiers. Le module de collecte s'appuie sur le plugin GLPI Inventory (1.6.0 ou plus récent).</fr>
         </long>
     </description>
-    <homepage>https://lrydark.github.io/printgestion/</homepage>
+    <homepage>https://glpi-jcd.github.io/printgestion/</homepage>
     <authors>
         <author>JCD Groupe — Joris Reinert</author>
     </authors>
