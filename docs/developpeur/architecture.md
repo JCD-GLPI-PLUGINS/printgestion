@@ -1,0 +1,124 @@
+---
+title: Architecture
+parent: Documentation développeur
+nav_order: 1
+---
+
+# Architecture
+
+Vue d'ensemble pour reprendre le code. Le détail de chaque classe, de chaque circuit et de chaque piège est dans la
+[documentation technique](../DOC_TECHNIQUE.md).
+
+## Cinq modules, activables un par un
+
+**Configuration → onglet Print Gestion** : chaque module a son interrupteur. Un sous-onglet du menu n'apparaît que si
+son module est activé **et** que le profil a le droit de lecture correspondant. Chaque point d'entrée de `front/` et
+`ajax/` vérifie *plugin actif et module activé* avant toute lecture de paramètre, avec la même réponse 404 que pour un
+plugin inactif ; un module désactivé ne coûte rien (ses tâches sortent aussitôt).
+
+| Module | Contenu |
+|---|---|
+| `contrats` | Tableau de bord des contrats d'impression, liste native, tarifs €/page par contrat |
+| `miseenservice` | Mettre une imprimante sous contrat (contrat nouveau ou existant × imprimante nouvelle ou existante) |
+| `toner` | Relevés SNMP des niveaux, alertes, demandes d'envoi, cycle d'expédition des cartouches, commandes aux Achats, suivi des colis |
+| `cout` | Coût à la page par imprimante ou par client sur une période |
+| `deploiement` | Collecte SNMP et déploiement de GLPI Agent : sondes, raccordements, contrôle de la remontée |
+| `sage` | Référentiel Sage importé par fichier (adresses de livraison, articles), pour vérification |
+
+## Les dossiers
+
+```
+printgestion/
+├── setup.php       crochets, correspondance table ↔ type d'objet, menu, bornes GLPI
+├── hook.php        installation / désinstallation, définition des gabarits de mail (source de vérité)
+├── inc/            une classe PluginPrintgestionXxx par fichier
+├── front/          pages (tableaux de bord, formulaires, listes)
+├── ajax/           points d'entrée AJAX (actions, envois, exports)
+├── public/css|js/  feuilles de style et scripts (jeton anti-cache ?b=N)
+├── tools/          generate_apercu.php : aperçu HTML des gabarits de mail
+└── docs/           ce site
+```
+
+## Les classes, par domaine
+
+| Domaine | Classes principales |
+|---|---|
+| Socle | `Config` (configuration, création des tables), `Schema` (schéma versionné), `Menu`, `Hubpref`, `Profile` (droits), `Ui` (fragments d'interface, passage PHP → JavaScript), `Logger` (`files/_log/printgestion.log`), `Confighealth` (santé de la configuration), `Entityscope` (entité des données client), `Security` |
+| Contrats et coût | `Dashboard`, `Contract` (type d'objet borné aux contrats avec imprimante), `Contractrate`, `Print` (mise en service), `Billing` / `Billingview`, `PrinterCostsTab` |
+| Toner | `Tonerreading` (relevés), `Snmpadapter` / `Snmprule` / `Snmpmapping` / `Cartridgesnmp` (lecture SNMP et cartouche à commander), `Cartridgehistory` (changements de cartouche), `Tonerchart` (graphique des cartouches), `Alert` / `Alertview` (alertes et liste matérialisée), `PrinterThresholdsTab` |
+| Envois | `Demande` / `Demandeline` (demandes d'envoi), `Guard` (verrous anti-double-envoi), `Expedition` (cycle et mails), `Delivery` (seul endroit où un envoi passe « livré »), `Gesconso` (fichier de commande), `Deliverylocation`, `Tracking`, `Glsclient` / `Glstracking` / `Glsnumber`, `Mbeclient` / `Mbetracking`, `Publicclient` / `Publictracking`, `Reminder` (tâches) |
+| Sage | `Sageimport`, `Sage` |
+| Déploiement | `Agentdeploy`, `Raccordement` / `Raccordementdetail` / `Collectsetup`, `Collect`, `Collectview` / `Agentview`, `Printeragent`, `Agentsetting` / `Agentcompat` / `Agentversion` / `Agentalert`, `Collectfrequency`, `Manualreading` |
+| Notifications | `NotificationTargetDemande`, `NotificationTargetAgentalert`, `Contractalert` |
+
+## Du relevé SNMP à l'alerte
+
+```mermaid
+flowchart TD
+    A["Inventaire SNMP de GLPI<br/>glpi_printers_cartridgeinfos"] -->|"tâche quotidienne"| B["Tonerreading :<br/>relevé horodaté"]
+    B --> C["Cartridgehistory :<br/>hausse de niveau = cartouche changée"]
+    C --> D["Expedition : envoi en cours<br/>marqué posé"]
+    B -->|"tâche horaire"| E["Alert : pages et jours restants<br/>(rendement mesuré, cadence lissée)"]
+    E --> F["Statuts ok / à surveiller / critique"]
+    E --> G["Mail récapitulatif au commercial"]
+    E --> H["Alertview : liste matérialisée"]
+```
+
+La cartouche à commander pour une propriété SNMP est résolue strictement : modèle d'imprimante obligatoire, liaison
+directe puis type du mapping, toujours parmi les cartouches compatibles avec le modèle. Plusieurs candidates sans
+départage par l'entité : référence non résolue, jamais de choix arbitraire.
+
+## Le cycle d'un envoi
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: commande
+    pending --> shipped: transporteur et suivi saisis
+    shipped --> transit
+    transit --> delivered: BL signé, transporteur ou saisie
+    delivered --> installed: pose détectée ou confirmée
+    shipped --> installed
+    transit --> installed
+    pending --> cancelled
+    shipped --> cancelled
+    installed --> [*]
+    cancelled --> [*]
+```
+
+« Livrée » ne clôt pas l'envoi : seule la **pose** le fait. Au plus un envoi en cours par imprimante et toner,
+garanti par la base (colonne générée `active_lock`, clé unique `uniq_active_slot`). Les envois d'une même commande
+partagent un `group_id`.
+
+## Crochets et intégration à GLPI
+
+| Élément | Rôle |
+|---|---|
+| `menu_toadd` | Entrée de menu et accueil du plugin (cartes par catégorie, ordre propre à chaque utilisateur) |
+| Onglets (`registerClass`, `addtabon`) | Configuration générale, contrats (tarifs), imprimantes (coût à la page, seuils d'alerte), modèles de cartouches (liaisons SNMP), entités (déploiement), agents (conformité, mise à jour), profils |
+| `plugin_printgestion_addDefaultWhere()` | Périmètre natif des listes : contrats avec imprimante, coût à la page de l'utilisateur, entité figée des envois |
+| Correspondance table ↔ type d'objet | Déclarée dans `setup.php` pour les tables dont le nom ne se redéduit pas (`billing_view`) |
+| Notifications natives | Demandes d'envoi, alertes de sondes, alertes de contrat ; gabarits définis dans `hook.php` |
+
+## Les tâches automatiques
+
+| Tâche | Fréquence | Contenu |
+|---|---|---|
+| `PrintgestionSnapshotReadings` | quotidienne | Relevés toner, détection des changements de cartouche, purge des relevés de plus de 400 jours |
+| `PrintgestionCheckAlerts` | horaire | Alertes, mail récapitulatif au commercial, rappels de pose, liste matérialisée |
+| `PrintgestionTrackingUpdate` | toutes les 12 h | BL signés, suivi des transporteurs (GLS, MBE, pages publiques UPS et GLS) |
+| `PrintgestionProposeDemandes` | horaire, **désactivée** à l'installation | Demandes d'envoi proposées à partir des alertes |
+| `PrintgestionCheckAgentVersion` | hebdomadaire | Dernière version publiée de GLPI Agent |
+| `PrintgestionSilentProbes` | quotidienne | Alertes « sonde sans contact » et « imprimante qui ne remonte plus » |
+| `PrintgestionCollectSchedule` | 15 minutes | Fréquence des relevés appliquée aux tâches GLPI Inventory |
+| `PrintgestionEntityScope` | quotidienne | Entité des données techniques recalée sur l'imprimante ou le contrat |
+
+Les quatre premières sortent aussitôt si le module `toner` est désactivé, les trois du déploiement si le module
+`deploiement` l'est.
+
+## Les droits
+
+Neuf droits de profil : `contrats`, `miseenservice`, `dashboard` (alertes), `expedition`, `validation` (demandes
+d'envoi), `deploiement`, `sage`, `billing` (coût à la page), `config`. À l'installation, seul le profil qui installe
+les reçoit. Deux pages publiques, assumées et bornées par une clé à usage unique de 24 h : `front/agentpull.php`
+(l'installeur vient y chercher le MSI de GLPI Agent) et `front/agentreport.php` (compte rendu d'installation).
+Détail : [documentation technique, §8](../DOC_TECHNIQUE.md).

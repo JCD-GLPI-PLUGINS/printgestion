@@ -7,11 +7,20 @@ permalink: /developpeur/
 
 # Documentation développeur
 
-Pour qui reprend le code du plugin.
+Pour qui reprend le code du plugin. Clé technique : `printgestion` (dossier, tables, droits) ; nom affiché :
+« Print Gestion ».
+
+| Page | Contenu |
+|---|---|
+| [Architecture](architecture.md) | Modules, dossiers, classes par domaine, du relevé SNMP à l'alerte, cycle d'un envoi, crochets, tâches, droits (schémas) |
+| [Données](donnees.md) | Tables, tables matérialisées, entité des données client, désinstallation |
+| [Tests et CI](tests.md) | Ce que vérifie la CI, les tests sans base, le banc de charge, publier une version |
+
+Pour aller plus loin :
 
 | Document | Contenu |
 |---|---|
-| [Documentation technique](../DOC_TECHNIQUE.md) | Architecture, modèle de données, flux toner, cycle d'expédition, circuits mail, tâches, droits, performances |
+| [Documentation technique](../DOC_TECHNIQUE.md) | Chaque classe, flux toner, cycle d'expédition, circuits mail, tâches, droits, performances, en détail |
 | [Documentation de maintenance](../DOC_MAINTENANCE.md) | Mise à jour, schéma, gabarits mail, règles d'envoi, pièges GLPI, dépannage, checklist de mise en production |
 | [Déploiement des sondes : résumé](../RESUME_DEPLOIEMENT_AGENT.md) | Le déploiement de GLPI Agent chez un client, en bref |
 | [Signalement GLPI Agent / Toolbox](../SIGNALEMENT-GLPI-AGENT-TOOLBOX.md) | Anomalie de GLPI Agent remontée à l'éditeur |
@@ -29,18 +38,7 @@ Toute correction se fait sur les **deux** branches. La documentation technique d
 
 ## Tests et intégration continue
 
-Le workflow `.github/workflows/ci.yml` tourne à chaque poussée sur `GLPI_11` et `GLPI_12` (et à la demande, par
-*workflow_dispatch*, sur une autre branche) :
-
-- **syntaxe** PHP sur chaque version supportée ;
-- **failles** connues des dépendances ;
-- **installation** et **mise à jour** sur un vrai GLPI (11.0.x ou 12.0.x) avec MariaDB, puis parcours des pages
-  (`.github/ci/smoke.py`) et contrôle des icônes ;
-- **tests sans base** (`.github/ci/test_*.php`, harnais `fakeglpi.php`) : lieu de livraison, graphique des
-  cartouches, alertes toner, annulations, retours en arrière, onglet Alertes, résolution des cartouches, périodes ;
-- **chargement de chaque classe** du plugin sur le vrai GLPI ;
-- **banc de charge** de 2 500 imprimantes (`.github/ci/perf_seed.sql`, `perf.sh`) : nombre de requêtes et durée
-  de chaque tâche, plafond `PERF_MAX_QUERIES`.
+Voir [Tests et CI](tests.md).
 
 ## Versions et releases
 

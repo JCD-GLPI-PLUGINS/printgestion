@@ -1,0 +1,53 @@
+---
+title: Données
+parent: Documentation développeur
+nav_order: 2
+---
+
+# Données
+
+Le schéma est **versionné** (`inc/schema.class.php`) : la version installée est rangée dans la configuration de GLPI
+(contexte `plugin:printgestion`, clé `schema_version`). Pendant la bêta, une seule version de schéma, 1.0.0 : les
+ajouts passent par `ensureColumn()` et `ensureIndexes()`, rejoués à chaque « Mettre à jour ». Une installation par
+dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'est touché.
+
+## Les tables
+
+| Domaine | Tables (préfixe `glpi_plugin_printgestion_`) |
+|---|---|
+| Configuration | `configs` (une ligne : modules, seuils, rôles mail, gabarits, installeur GLPI Agent), `hubprefs`, `table_prefs` |
+| Relevés et alertes | `toner_readings` (relevés horodatés, 400 jours), `cartridge_history`, `alerts` (trace et anti-doublon mail 24 h), `alert_snoozes`, `alertview` (**matérialisée**), `printer_thresholds`, `toner_overrides`, `historical_yields` |
+| SNMP | `snmp_mapping`, `cartridge_snmp`, `snmprules` |
+| Demandes et envois | `demandes`, `demandelines`, `expeditions` (statuts, transporteur, suivi, `group_id`, `active_lock`), `expedition_bls` (liaison aux BL du plugin Gestion), `purchaseorders` (transmission aux Achats) |
+| Sage | `sagedeliveries`, `sagearticles`, `sageimports` |
+| Contrats et coût | `contractrates`, `printerrates`, `billing`, `billing_view` (**matérialisée par utilisateur**) |
+| Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
+
+Deux tables sont **matérialisées** pour le moteur de recherche natif : `alertview` (calcul coûteux, reconstruite par la
+tâche horaire ou un bouton) et `billing_view` (dépend de la période choisie, une copie par utilisateur, cache de calcul
+de 10 minutes).
+
+## L'entité des données client
+
+Les tables rattachées à une imprimante, un envoi, une demande ou un contrat portent `entities_id` et `is_recursive` :
+GLPI restreint alors de lui-même droits, listes et actions de masse, et les contrôles du plugin
+(`PluginPrintgestionSecurity`) lisent la même entité en seconde barrière.
+
+| Nature | Tables | Quand l'imprimante change d'entité |
+|---|---|---|
+| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes` ; `contractrates` (suit le contrat) | Suit l'imprimante (ou le contrat) aussitôt |
+| Commerciale | `expeditions`, `alerts`, `expedition_bls`, `demandes`, `demandelines` | Ne suit jamais : entité figée à la création |
+
+Après un transfert d'une entité A vers B, un compte de B ne voit rien de l'historique commercial de A. La tâche
+quotidienne `PrintgestionEntityScope` recale les données techniques en écart et journalise chaque correction. Une
+ligne dont l'objet de rattachement a disparu reste sur l'entité racine, non récursive, listée dans la configuration
+pour qu'un administrateur tranche.
+
+## La désinstallation
+
+Elle retire tables, tâches, notifications et gabarits, droits, préférences, recherches, configuration, cache,
+journal, installeurs, fichiers temporaires et liens de documents. Restent : la règle d'affectation par TAG, le TAG
+des entités, les objets GLPI Inventory des raccordements, l'historique natif et les documents.
+
+Détail de chaque table : [documentation technique, §3](../DOC_TECHNIQUE.md) ; mise à jour du schéma :
+[documentation de maintenance](../DOC_MAINTENANCE.md).
