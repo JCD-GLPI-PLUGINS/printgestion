@@ -145,6 +145,17 @@ class PluginPrintgestionPeriod {
         return [$key, $bounds['start'], $bounds['end']];
     }
 
+    /**
+     * Nombre de mois d'une période pour un prix mensuel (prix du contrat) : chaque mois calendaire entamé compte.
+     * Un mois (même en cours) = 1, un trimestre = 3, du 15/01 au 14/02 = 2. Dates invalides ou fin avant début : 0.
+     */
+    public static function monthsCovered(string $start, string $end): int {
+        if (!preg_match('/^(\d{4})-(\d{2})-\d{2}$/', $start, $s) || !preg_match('/^(\d{4})-(\d{2})-\d{2}$/', $end, $e) || $end < $start) {
+            return 0;
+        }
+        return ((int) $e[1] * 12 + (int) $e[2]) - ((int) $s[1] * 12 + (int) $s[2]) + 1;
+    }
+
     /** « du 01/07/2026 au 30/09/2026 », dates au format de GLPI. */
     public static function describe(string $start, string $end): string {
         return sprintf(__('du %1$s au %2$s', 'printgestion'), Html::convDate($start), Html::convDate($end));

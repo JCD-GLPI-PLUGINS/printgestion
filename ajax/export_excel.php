@@ -41,6 +41,14 @@ $filters = [
 // recalculer ; recalcul seulement si le cache a expiré ou a été invalidé.
 $started        = microtime(true);
 $rows           = PluginPrintgestionBilling::computeForPeriodCached($start, $end, $entities_id, $filters);
+// « Actions → Exporter en Excel » : seulement les imprimantes (ou les clients) des lignes cochées, même présentation.
+$selection = !empty($_GET['selection']) ? PluginPrintgestionBillingview::getExportSelection() : null;
+if ($selection !== null) {
+    $keep_printers = array_flip(array_map('intval', $selection['printers'] ?? []));
+    $keep_entities = array_flip(array_map('intval', $selection['entities'] ?? []));
+    $rows = array_values(array_filter($rows, static fn(array $row) => isset($keep_printers[(int) $row['printers_id']])
+        || isset($keep_entities[(int) $row['entities_id']])));
+}
 $rows_by_client = PluginPrintgestionBilling::groupByClient($rows);
 
 $spreadsheet = new Spreadsheet();
@@ -70,34 +78,48 @@ if ($view === 'client') {
     $sheet = $spreadsheet->getActiveSheet();
     $sheet->setTitle(__('Par client', 'printgestion'));
 
-    $sheet->fromArray(
-        [__('Client', 'printgestion'), __('Période', 'printgestion'), __('Imprimantes', 'printgestion'), __('Pages N&B', 'printgestion'), __('Pages Couleur', 'printgestion'), __('Coût total (€)', 'printgestion')],
-        null,
-        'A1'
-    );
-    $sheet->getStyle('A1:F1')->applyFromArray($headerStyle);
+    // Colonne « Prix du contrat » seulement si au moins un client en a un (forfait rare) : sinon le fichier ne change pas.
+    $with_price = false;
+    foreach ($rows_by_client as $c) {
+        $with_price = $with_price || (float) ($c['contract_price_total'] ?? 0) > 0;
+    }
+    $last_col = $with_price ? 'G' : 'F';
+
+    $sheet->fromArray(array_merge(
+        [__('Client', 'printgestion'), __('Période', 'printgestion'), __('Imprimantes', 'printgestion'), __('Pages N&B', 'printgestion'), __('Pages Couleur', 'printgestion')],
+        $with_price ? [__('Prix du contrat (€)', 'printgestion')] : [],
+        [__('Coût total (€)', 'printgestion')]
+    ), null, 'A1');
+    $sheet->getStyle("A1:{$last_col}1")->applyFromArray($headerStyle);
 
     $r = 2;
-    $tot_cost = 0.0;
+    $tot_cost  = 0.0;
+    $tot_price = 0.0;
     foreach ($rows_by_client as $c) {
         // Zéros écrits (comparaison stricte : sans elle, fromArray() saute les 0 comme des cellules vides).
-        $sheet->fromArray([
+        $price = round((float) ($c['contract_price_total'] ?? 0), 2);
+        $sheet->fromArray(array_merge([
             $c['entity_name'],
             $period_label,
             (int)$c['printers'],
             (int)$c['pages_nb'],
             (int)$c['pages_color'],
+        ], $with_price ? [$price > 0 ? $price : null] : [], [
             round((float)$c['total_cost'], 2),
-        ], null, "A{$r}", true);
-        $tot_cost += (float)$c['total_cost'];
+        ]), null, "A{$r}", true);
+        $tot_cost  += (float)$c['total_cost'];
+        $tot_price += $price;
         $r++;
     }
     $sheet->setCellValue("A{$r}", 'TOTAL');
-    $sheet->setCellValue("F{$r}", round($tot_cost, 2));
-    $sheet->getStyle("A{$r}:F{$r}")->applyFromArray($totalStyle);
-    $sheet->getStyle("F2:F{$r}")->getNumberFormat()->setFormatCode($euro);
+    if ($with_price) {
+        $sheet->setCellValue("F{$r}", round($tot_price, 2));
+    }
+    $sheet->setCellValue("{$last_col}{$r}", round($tot_cost, 2));
+    $sheet->getStyle("A{$r}:{$last_col}{$r}")->applyFromArray($totalStyle);
+    $sheet->getStyle("F2:{$last_col}{$r}")->getNumberFormat()->setFormatCode($euro);
 
-    foreach (range('A', 'F') as $col) {
+    foreach (range('A', $last_col) as $col) {
         $sheet->getColumnDimension($col)->setAutoSize(true);
     }
 
@@ -137,6 +159,7 @@ if ($view === 'client') {
             $first = $r;
             foreach ($printers as $p) {
                 // Zéros écrits (comparaison stricte : sans elle, fromArray() saute les 0 comme des cellules vides).
+                // Coût de l'imprimante : ses pages seules ; le prix du contrat a sa propre ligne juste dessous.
                 $sheet->fromArray([
                     $p['printer_name'],
                     $p['contract_name'],
@@ -144,9 +167,21 @@ if ($view === 'client') {
                     (int)$p['pages_color'],
                     round((float)$p['rate_nb'], 6),
                     round((float)$p['rate_color'], 6),
-                    round((float)$p['total_cost'], 2),
+                    round((float)($p['pages_cost'] ?? $p['total_cost']), 2),
                 ], null, "A{$r}", true);
                 $r++;
+                // Prix du contrat (forfait mensuel × mois de la période) : une ligne seulement s'il y en a un, comptée
+                // dans le total du client par la même SOMME de la colonne G.
+                $price = round((float) ($p['contract_price_total'] ?? 0), 2);
+                if ($price > 0) {
+                    $sheet->setCellValue("A{$r}", sprintf(__('Prix du contrat : %s', 'printgestion'),
+                        PluginPrintgestionPrinterrate::describeContractPrice((float) $p['contract_price'], (int) $p['months'], false)));
+                    $sheet->mergeCells("A{$r}:F{$r}");
+                    $sheet->setCellValue("G{$r}", $price);
+                    $sheet->getStyle("A{$r}:G{$r}")->getFont()->setItalic(true);
+                    $sheet->getStyle("A{$r}")->getAlignment()->setIndent(2);
+                    $r++;
+                }
             }
             $last = $r - 1;
 
@@ -180,7 +215,7 @@ if ($view === 'client') {
     }
 }
 
-$filename = 'Print Gestion_' . $start . '_' . $end . '.xlsx';
+$filename = 'Print Gestion_' . $start . '_' . $end . ($selection !== null ? '_selection' : '') . '.xlsx';
 
 while (ob_get_level() > 0) { ob_end_clean(); }
 header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -194,6 +229,6 @@ PluginPrintgestionLogger::duration(
     'facturation',
     'Export Excel du coût à la page',
     $started,
-    sprintf('%d imprimante(s), vue %s, du %s au %s', count($rows), $view, $start, $end)
+    sprintf('%d imprimante(s), vue %s, du %s au %s%s', count($rows), $view, $start, $end, $selection !== null ? ', lignes cochées' : '')
 );
 exit;

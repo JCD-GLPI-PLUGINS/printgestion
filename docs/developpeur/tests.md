@@ -31,7 +31,8 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_retours.php` | Retours en arrière d'un envoi |
 | `test_alertes.php` | Onglet Alertes de la fiche imprimante |
 | `test_resolution.php` | Résolution de la cartouche en lot, niveaux partiels |
-| `test_periods.php` | Périodes du coût à la page |
+| `test_periods.php` | Périodes du coût à la page, mois comptés pour un prix mensuel |
+| `test_billing.php` | Coût à la page et prix du contrat : saisie, prix × mois, imprimante gardée par son forfait, total du client |
 | `test_libelles.php` | Libellés et formats |
 
 Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif (voir le

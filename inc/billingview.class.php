@@ -62,6 +62,102 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         return $dir . '/front/dashboard_billing.php';
     }
 
+    // ── Actions de masse : export Excel des lignes cochées ────────────────────
+
+    /** Lignes cochées à exporter (session) : ['view', 'printers' => ids, 'entities' => ids, 'pending' => bool]. */
+    const SESSION_EXPORT = 'plugin_printgestion_billing_export_selection';
+
+    /**
+     * Lignes calculées pour l'utilisateur : modifier, supprimer ou transférer n'a aucun sens (une ligne supprimée
+     * revient au calcul suivant, une valeur modifiée ne serait pas la vraie). Seul l'export Excel est proposé.
+     */
+    public function getForbiddenStandardMassiveAction() {
+        return array_merge(parent::getForbiddenStandardMassiveAction(), [
+            'update', 'clone', 'delete', 'purge', 'restore', 'add_transfer_list', 'amend_comment', 'add_note',
+        ]);
+    }
+
+    /** « Exporter en Excel » : même droit que le bouton « Exporter Excel » (Facturation, création). */
+    function getSpecificMassiveActions($checkitem = null) {
+        $actions = parent::getSpecificMassiveActions($checkitem);
+        if (Session::haveRight(self::$rightname, CREATE)) {
+            $actions[__CLASS__ . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_export_excel']
+                = "<i class='ti ti-file-spreadsheet me-1'></i>" . __('Exporter en Excel', 'printgestion');
+        }
+        return $actions;
+    }
+
+    static function showMassiveActionsSubForm(MassiveAction $ma) {
+        if ($ma->getAction() !== 'pg_export_excel') {
+            return parent::showMassiveActionsSubForm($ma);
+        }
+        $nb = count($ma->getItems()[self::class] ?? []);
+        echo "<p class='text-start'>" . htmlspecialchars(sprintf(
+            _n(
+                'Le fichier Excel de la ligne cochée, comme « Exporter Excel » : même période, même présentation. Le téléchargement part au retour sur la Facturation.',
+                'Le fichier Excel des %d lignes cochées, comme « Exporter Excel » : même période, même présentation. Le téléchargement part au retour sur la Facturation.',
+                $nb,
+                'printgestion'
+            ),
+            $nb
+        ), ENT_QUOTES, 'UTF-8') . "</p>";
+        echo Html::submit(__('Exporter', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+        return true;
+    }
+
+    /**
+     * Garde en session les imprimantes (vue par imprimante) ou les clients (vue par client) des lignes cochées, ses
+     * lignes à lui seulement ; le téléchargement part au retour sur la Facturation (emitQueuedExport).
+     */
+    static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
+        global $DB;
+
+        if ($ma->getAction() !== 'pg_export_excel') {
+            parent::processMassiveActionsForOneItemtype($ma, $item, $ids);
+            return;
+        }
+        $found     = [];
+        $selection = ['view' => 'printer', 'printers' => [], 'entities' => [], 'pending' => true];
+        if (Session::haveRight(self::$rightname, CREATE)) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id'],
+                'FROM'   => self::getTable(),
+                'WHERE'  => ['id' => array_map('intval', $ids), 'users_id' => (int) Session::getLoginUserID()],
+            ]) as $row) {
+                $found[(int) $row['id']] = true;
+                $selection['view']       = (string) $row['view_mode'];
+                if ($row['view_mode'] === 'client') {
+                    $selection['entities'][] = (int) $row['entities_id'];
+                } else {
+                    $selection['printers'][] = (int) $row['printers_id'];
+                }
+            }
+        }
+        foreach ($ids as $id) {
+            $ma->itemDone($item->getType(), $id, isset($found[(int) $id]) ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
+        }
+        if (!empty($found)) {
+            $_SESSION[self::SESSION_EXPORT] = $selection;
+        }
+    }
+
+    /** Lignes cochées à exporter, null sans sélection (lien rouvert plus tard : la dernière sélection). */
+    public static function getExportSelection(): ?array {
+        $selection = $_SESSION[self::SESSION_EXPORT] ?? null;
+        return is_array($selection) ? $selection : null;
+    }
+
+    /** Lance une fois le téléchargement de l'export des lignes cochées, au retour sur la Facturation. */
+    public static function emitQueuedExport(string $export_url): void {
+        if (empty($_SESSION[self::SESSION_EXPORT]['pending'])) {
+            return;
+        }
+        $_SESSION[self::SESSION_EXPORT]['pending'] = false;
+        echo "<script>window.addEventListener('load', function () { window.location.href = "
+            . json_encode($export_url . '&selection=1', JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES)
+            . "; });</script>";
+    }
+
     // La table est créée par le schéma versionné (PluginPrintgestionSchema).
 
     static function uninstall(Migration $migration) {
@@ -214,6 +310,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'pages_color'    => (int) ($r['pages_color'] ?? 0),
                     'rate_nb'        => 0,
                     'rate_color'     => 0,
+                    'contract_price' => round((float) ($r['contract_price_total'] ?? 0), 2),
                     'total_cost'     => (float) ($r['total_cost'] ?? 0),
                     'period_start'   => $start,
                     'period_end'     => $end,
@@ -236,6 +333,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'pages_color'    => (int) ($r['pages_color'] ?? 0),
                     'rate_nb'        => (float) ($r['rate_nb'] ?? 0),
                     'rate_color'     => (float) ($r['rate_color'] ?? 0),
+                    'contract_price' => round((float) ($r['contract_price_total'] ?? 0), 2),
                     'total_cost'     => (float) ($r['total_cost'] ?? 0),
                     'period_start'   => $start,
                     'period_end'     => $end,
@@ -260,6 +358,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                 new \QueryExpression('COALESCE(SUM(`pages_nb`),0) AS total_nb'),
                 new \QueryExpression('COALESCE(SUM(`pages_color`),0) AS total_color'),
                 new \QueryExpression('COALESCE(SUM(`total_cost`),0) AS total_cost'),
+                new \QueryExpression('COALESCE(SUM(`contract_price`),0) AS total_price'),
                 new \QueryExpression('COALESCE(SUM(`printers_count`),0) AS sum_printers'),
                 new \QueryExpression('COUNT(DISTINCT `entities_id`) AS nb_entities'),
             ],
@@ -287,6 +386,8 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'total_nb'    => (int) ($row['total_nb'] ?? 0),
             'total_color' => (int) ($row['total_color'] ?? 0),
             'total_cost'  => (float) ($row['total_cost'] ?? 0),
+            // Prix du contrat de la période, compris dans total_cost (colonne affichée seulement s'il y en a un).
+            'total_price' => (float) ($row['total_price'] ?? 0),
         ];
     }
 
@@ -306,6 +407,10 @@ class PluginPrintgestionBillingview extends CommonDBTM {
 
             case 'total_cost':
                 return PluginPrintgestionBilling::formatMoney((float) ($values[$field] ?? 0));
+
+            case 'contract_price':
+                $v = (float) ($values[$field] ?? 0);
+                return $v > 0 ? PluginPrintgestionBilling::formatMoney($v) : '—';
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
     }
@@ -381,6 +486,16 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'field'         => 'total_cost',
             'name'          => __('Coût total', 'printgestion'),
             // « 1 332,54 € » ; tri et filtre sur le nombre en base.
+            'datatype'      => 'specific',
+            'searchtype'    => ['contains', 'equals'],
+            'massiveaction' => false,
+        ];
+        $tab[] = [
+            'id'            => '12',
+            'table'         => self::getTable(),
+            'field'         => 'contract_price',
+            // Prix du contrat de la période (forfait mensuel × mois), déjà compris dans le coût total.
+            'name'          => __('Prix du contrat', 'printgestion'),
             'datatype'      => 'specific',
             'searchtype'    => ['contains', 'equals'],
             'massiveaction' => false,

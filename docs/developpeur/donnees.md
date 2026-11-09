@@ -20,7 +20,7 @@ dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'e
 | SNMP | `snmp_mapping`, `cartridge_snmp`, `snmprules` |
 | Demandes et envois | `demandes`, `demandelines`, `expeditions` (statuts, transporteur, suivi, `group_id`, `active_lock`), `expedition_bls` (liaison aux BL du plugin Gestion), `purchaseorders` (transmission aux Achats) |
 | Sage | `sagedeliveries`, `sagearticles`, `sageimports` |
-| Contrats et coût | `contractrates`, `printerrates`, `billing`, `billing_view` (**matérialisée par utilisateur**) |
+| Contrats et coût | `contractrates`, `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
 
 Deux tables sont **matérialisées** pour le moteur de recherche natif : `alertview` (calcul coûteux, reconstruite par la

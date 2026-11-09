@@ -7,6 +7,8 @@ nav_order: 8
 # Le coût à la page et l'export Excel
 
 Le plugin calcule ce que chaque imprimante a coûté sur une période : **pages imprimées × tarif à la page** du contrat.
+Ce sont les impressions et les copies, en noir et en couleur ; les scans ne sont jamais comptés. S'y ajoute, rarement,
+un **prix du contrat** (le forfait Easy Print) : voir plus bas.
 
 ## Pour une imprimante
 
@@ -19,6 +21,23 @@ pages imprimées entre les deux) et le **coût total**.
 
 **Tarif propre à cette imprimante** : si une imprimante a un prix différent de son contrat, saisissez-le ici. Il
 passe avant le tarif du contrat. Laissez vide pour garder celui du contrat.
+
+### Le prix du contrat (forfait Easy Print)
+
+Le forfait Easy Print est en général compris dans la vente ou la location. Sur les quelques contrats qui le facturent
+encore chaque mois, saisissez-le dans **Prix du contrat (€/mois)**, à côté des tarifs, puis **Enregistrer**. Sans
+forfait, laissez le champ vide : rien ne change, ni dans l'onglet, ni dans la Facturation, ni dans l'Excel.
+
+C'est un prix **par mois**, recalculé sur la période choisie :
+
+| Période | Prix compté pour 15 €/mois |
+|---|---|
+| Un mois (même le mois en cours) | 15 € × 1 = 15 € |
+| Un trimestre | 15 € × 3 = 45 € |
+| Période libre du 15/01 au 14/02 | 15 € × 2 = 30 € (chaque mois entamé compte) |
+
+L'onglet affiche alors une ligne **Prix du contrat** (« 15,00 €/mois × 3 mois = 45,00 € ») et le **coût total** la
+comprend.
 
 ## Pour tout le parc : l'écran Facturation
 
@@ -41,6 +60,10 @@ Trois interrupteurs affinent la liste. Par défaut, ne sont gardées que les imp
 
 En haut, le résumé : nombre d'imprimantes, de clients, de pages et le **coût total**.
 
+Dès qu'une imprimante de la liste a un prix du contrat, une colonne **Prix du contrat** apparaît (montant de la
+période) et le coût total le comprend. Une imprimante avec un forfait reste dans la liste même si elle n'a rien
+imprimé : le forfait est dû.
+
 ## Exporter en Excel
 
 Bouton vert **Exporter Excel**, en haut à droite. Le fichier reprend exactement ce qui est affiché :
@@ -50,13 +73,26 @@ Bouton vert **Exporter Excel**, en haut à droite. Le fichier reprend exactement
   termine le fichier dès qu'il y a au moins deux clients ;
 - **par client** : une ligne par client, avec la période.
 
+Une imprimante qui a un prix du contrat a **une ligne de plus, juste en dessous** : « Prix du contrat : 15,00 €/mois ×
+3 mois », avec son montant dans *Coût total*. Elle compte dans le total du client. En vue par client, une colonne
+**Prix du contrat (€)** s'ajoute, seulement si un client en a un.
+
 Les totaux sont des formules Excel : si vous corrigez une valeur dans le fichier, les totaux suivent.
+
+### Exporter seulement quelques lignes
+
+Cochez les lignes voulues, puis **Actions → Exporter en Excel → Exporter** (ou clic droit sur une ligne →
+*Exporter en Excel*). Le fichier a la même présentation que le bouton vert, avec seulement les imprimantes cochées
+(ou les clients cochés en vue par client). Le téléchargement part dès le retour sur la Facturation ; son nom se
+termine par `_selection`.
+
+![Actions → Exporter en Excel](../images/facturation_export_selection.png)
 
 > **Ce qui se passe en coulisses**
 > Les compteurs viennent des relevés quotidiens des sondes (ou de vos [relevés manuels](releve-manuel.md)). Le plugin
 > prend le dernier compteur connu avant la période et le dernier de la période : la différence donne les pages
 > imprimées, en noir et en couleur. Il multiplie par les tarifs du contrat en cours, sauf si l'imprimante a son
-> propre tarif.
+> propre tarif, puis ajoute le prix du contrat de l'imprimante s'il y en a un (prix mensuel × mois de la période).
 
 > **Une imprimante manque ?**
 > Elle n'a peut-être pas de contrat en cours, pas de compteur, ou n'a rien imprimé sur la période : décochez

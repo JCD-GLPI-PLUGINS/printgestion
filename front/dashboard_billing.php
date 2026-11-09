@@ -101,6 +101,8 @@ if (Session::haveRight('plugin_printgestion_billing', CREATE)) {
     $export_button = "<a href='" . htmlspecialchars($export_url, ENT_QUOTES, 'UTF-8')
         . "' class='btn btn-sm btn-success flex-shrink-0 align-self-center'><i class='fa-solid fa-file-excel me-1'></i>"
         . htmlspecialchars(__('Exporter Excel', 'printgestion'), ENT_QUOTES, 'UTF-8') . "</a>";
+    // « Actions → Exporter en Excel » : le fichier des seules lignes cochées part au retour ici, même période.
+    PluginPrintgestionBillingview::emitQueuedExport($export_url);
 }
 PluginPrintgestionMenu::showTabBar('co_bill', true, '', $export_button);
 
@@ -196,6 +198,10 @@ if (!isset($_GET['sort'])) {
 $forced = ($view === 'client')
     ? [80, 3, 4, 5, 8]              // Client, Imprimantes, Pages N&B, Pages Couleur, Coût
     : [1, 80, 2, 4, 5, 6, 7, 8];    // Imprimante, Client, Contrat, N&B, Couleur, Tarif N&B, Tarif Couleur, Coût
+// Prix du contrat (forfait mensuel, rare) : colonne avant le coût seulement si la liste en contient un.
+if ($m['total_price'] > 0) {
+    array_splice($forced, count($forced) - 1, 0, [12]);
+}
 
 echo "<div class='search_page row'>";
 echo "<div class='col search-container' data-glpi-search-container>";

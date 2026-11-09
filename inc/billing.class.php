@@ -93,6 +93,8 @@ class PluginPrintgestionBilling extends CommonDBTM {
         }
         $rates_by_contract = [];
         $zero              = ['start_nb' => 0, 'end_nb' => 0, 'start_color' => 0, 'end_color' => 0];
+        // Prix du contrat (forfait mensuel, rare) : × mois entamés de la période (1 pour un mois, 3 pour un trimestre).
+        $months            = PluginPrintgestionPeriod::monthsCovered($start, $end);
 
         foreach ($printers as $p) {
             $printers_id  = (int)$p['printers_id'];
@@ -111,7 +113,9 @@ class PluginPrintgestionBilling extends CommonDBTM {
 
             $delta_nb    = max(0, $counters['end_nb']    - $counters['start_nb']);
             $delta_color = max(0, $counters['end_color'] - $counters['start_color']);
-            $cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'];
+            $pages_cost  = $delta_nb * $rates['nb'] + $delta_color * $rates['color'];
+            $price       = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
+            $cost        = $pages_cost + $price;
 
             $contract_name = $names_by_contract[$contracts_id] ?? '—';
 
@@ -126,27 +130,35 @@ class PluginPrintgestionBilling extends CommonDBTM {
             // Une imprimante couleur qui n'imprime qu'en N&B ce mois-ci compte quand même.
             $has_activity = ($delta_nb > 0 || $delta_color > 0);
 
-            if ($require_counter && !$has_counter) {
+            // Un prix du contrat est dû même sans page imprimée ni compteur : l'imprimante reste dans la liste.
+            $has_price    = $price > 0;
+
+            if ($require_counter && !$has_counter && !$has_price) {
                 continue;
             }
-            if ($require_activity && !$has_activity) {
+            if ($require_activity && !$has_activity && !$has_price) {
                 continue;
             }
             // Aucun filtre de sécurité : si l'admin décoche tout, toutes les imprimantes
             // (y compris celles sans contrat ET sans compteur) sont affichées.
 
             $rows[] = [
-                'printers_id'   => $printers_id,
-                'printer_name'  => (string)$p['printer_name'],
-                'entities_id'   => (int)$p['entities_id'],
-                'entity_name'   => (string)($p['entity_name'] ?? ''),
-                'contracts_id'  => $contracts_id,
-                'contract_name' => $contract_name,
-                'pages_nb'      => $delta_nb,
-                'pages_color'   => $delta_color,
-                'rate_nb'       => $rates['nb'],
-                'rate_color'    => $rates['color'],
-                'total_cost'    => $cost,
+                'printers_id'          => $printers_id,
+                'printer_name'         => (string)$p['printer_name'],
+                'entities_id'          => (int)$p['entities_id'],
+                'entity_name'          => (string)($p['entity_name'] ?? ''),
+                'contracts_id'         => $contracts_id,
+                'contract_name'        => $contract_name,
+                'pages_nb'             => $delta_nb,
+                'pages_color'          => $delta_color,
+                'rate_nb'              => $rates['nb'],
+                'rate_color'           => $rates['color'],
+                // Pages × tarifs, puis prix du contrat de la période (prix mensuel × mois, 0 sans prix du contrat).
+                'pages_cost'           => $pages_cost,
+                'contract_price'       => $rates['price'],
+                'months'               => $months,
+                'contract_price_total' => $price,
+                'total_cost'           => $cost,
             ];
         }
 
@@ -177,11 +189,12 @@ class PluginPrintgestionBilling extends CommonDBTM {
             . '_' . (int) (bool) ($filters['counter']  ?? true)
             . '_' . (int) (bool) ($filters['activity'] ?? true);
         // v3 = formule universelle total = max(sources), color = max, bw = total - color
+        // v4 = prix du contrat (pages_cost, contract_price, months, contract_price_total) dans chaque ligne
         // Version counter pour invalidation manuelle (refresh dashboard)
         $ver = self::cacheVersion();
         // Le périmètre d'entités de l'utilisateur fait partie de la clé : les lignes
         // calculées sont restreintes à ce périmètre.
-        $key = 'plugin_printgestion_billing_v3_' . $ver . '_'
+        $key = 'plugin_printgestion_billing_v4_' . $ver . '_'
              . md5($start . '|' . $end . '|' . ($entities_id ?? 'all') . '|' . $filters_sig
                  . '|' . PluginPrintgestionSecurity::sessionEntityScopeKey());
         if (isset($GLPI_CACHE) && $GLPI_CACHE->has($key)) {
@@ -246,12 +259,14 @@ class PluginPrintgestionBilling extends CommonDBTM {
                     'printers'    => 0,
                     'pages_nb'    => 0,
                     'pages_color' => 0,
+                    'contract_price_total' => 0.0,
                     'total_cost'  => 0.0,
                 ];
             }
             $out[$eid]['printers']++;
             $out[$eid]['pages_nb']    += $r['pages_nb'];
             $out[$eid]['pages_color'] += $r['pages_color'];
+            $out[$eid]['contract_price_total'] += (float) ($r['contract_price_total'] ?? 0);
             $out[$eid]['total_cost']  += $r['total_cost'];
         }
         usort($out, fn($a, $b) => $b['total_cost'] <=> $a['total_cost']);

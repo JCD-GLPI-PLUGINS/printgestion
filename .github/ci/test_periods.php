@@ -40,6 +40,10 @@ $check('période libre aux dates invalides : mois en cours', $P::resolve('custom
 $check('clé inconnue ou trimestre invalide : mois en cours', [$P::resolve('autre', null, null, $nov)[0], $P::resolve('q2026-5', null, null, $nov)[0], $P::resolve('q1999-1', null, null, $nov)[0]], ['current', 'current', 'current']);
 $check('trimestre mémorisé trop ancien : gardé dans la liste et dans les dates', [isset($P::getChoices($jan, 'q2026-1')['q2026-1']), $P::getBounds($jan, 'q2026-1')['q2026-1']], [true, ['start' => '2026-01-01', 'end' => '2026-03-31']]);
 $check('libellé de période de l\'export', $P::describe('2026-07-01', '2026-09-30'), 'du 01/07/2026 au 30/09/2026');
+// Prix du contrat mensuel : chaque mois entamé de la période compte.
+$check('mois de facturation : mois complet, mois en cours, trimestre', [$P::monthsCovered('2026-10-01', '2026-10-31'), $P::monthsCovered('2026-11-01', '2026-11-07'), $P::monthsCovered('2026-07-01', '2026-09-30')], [1, 1, 3]);
+$check('mois de facturation : du 15/01 au 14/02 = 2, passage d\'année = 2, même jour = 1', [$P::monthsCovered('2026-01-15', '2026-02-14'), $P::monthsCovered('2026-12-01', '2027-01-31'), $P::monthsCovered('2026-05-05', '2026-05-05')], [2, 2, 1]);
+$check('mois de facturation : fin avant début ou date invalide = 0', [$P::monthsCovered('2026-03-01', '2026-02-01'), $P::monthsCovered('x', '2026-02-01')], [0, 0]);
 
 echo $failures === 0 ? "Tous les tests passent.\n" : "$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

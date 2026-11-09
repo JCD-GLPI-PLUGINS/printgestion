@@ -53,7 +53,8 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
 
     /**
      * Tarif propre à l'imprimante (PluginPrintgestionPrinterrate) : prioritaire sur celui du contrat, type par type ;
-     * un champ vide garde le tarif du contrat. Formulaire pour qui peut modifier les tarifs et l'imprimante.
+     * un champ vide garde le tarif du contrat. Prix du contrat : forfait mensuel en plus des pages (Easy Print), vide
+     * s'il n'y en a pas. Formulaire pour qui peut modifier les tarifs et l'imprimante.
      */
     private static function showRateForm(Printer $printer): void {
         if (!PluginPrintgestionPrinterrate::canEditFor($printer)) {
@@ -70,12 +71,17 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             __('Prioritaire sur le tarif du contrat (N&B %1$s/page, couleur %2$s/page). Laisser un champ vide pour garder le tarif du contrat.', 'printgestion'),
             PluginPrintgestionBilling::formatRate((float) $contract['nb']),
             PluginPrintgestionBilling::formatRate((float) $contract['color'])
-        )) . "</p><div class='row g-2 align-items-end'>";
+        )) . ' ' . $esc(__('Prix du contrat : forfait mensuel facturé en plus des pages (Easy Print par exemple), vide s\'il n\'y en a pas.', 'printgestion'))
+            . "</p><div class='row g-2 align-items-end'>";
         foreach (['rate_nb' => [__('Tarif N&B (€/page)', 'printgestion'), $own['nb']], 'rate_color' => [__('Tarif Couleur (€/page)', 'printgestion'), $own['color']]] as $name => [$label, $rate]) {
             echo "<div class='col-md-3'><label class='form-label'>" . $esc($label) . "</label>"
                 . "<input type='text' inputmode='decimal' class='form-control' name='{$name}' value='" . $esc($value($rate)) . "'"
                 . " placeholder='" . $esc(__('tarif du contrat', 'printgestion')) . "'></div>";
         }
+        echo "<div class='col-md-3'><label class='form-label'>" . $esc(__('Prix du contrat (€/mois)', 'printgestion')) . "</label>"
+            . "<input type='text' inputmode='decimal' class='form-control' name='contract_price' value='"
+            . $esc($own['price'] === null ? '' : number_format($own['price'], 2, ',', '')) . "'"
+            . " placeholder='" . $esc(__('aucun', 'printgestion')) . "'></div>";
         echo "<div class='col-md-3'>" . Html::hidden('printers_id', ['value' => (int) $printer->getID()])
             . "<button type='submit' name='save_rate' value='1' class='btn btn-primary'><i class='ti ti-device-floppy me-1'></i>"
             . $esc(__('Enregistrer', 'printgestion')) . "</button></div></div>";
@@ -109,7 +115,10 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
 
         $delta_nb    = max(0, $counters['end_nb']    - $counters['start_nb']);
         $delta_color = max(0, $counters['end_color'] - $counters['start_color']);
-        $cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'];
+        // Prix du contrat (forfait mensuel) : × mois entamés de la période, compris dans le coût total.
+        $months      = PluginPrintgestionPeriod::monthsCovered($start, $end);
+        $price       = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
+        $cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'] + $price;
 
         $ajax_url = PLUGIN_PRINTGESTION_WEBDIR . '/ajax/printer_costs.php';
         $uid = 'pc-cost-' . $printers_id;
@@ -166,10 +175,15 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
                 number_format($counters['start_color'], 0, '', ' ') . " → "
                 . number_format($counters['end_color'], 0, '', ' ')
                 . " <strong>(+" . number_format($delta_color, 0, '', ' ') . ")</strong>"),
-            $line(__('Coût total sur la période', 'printgestion'), 'cost',
-                "<strong style='font-size:1.3em;color:#1F4E79'>" . number_format($cost, 2, ',', ' ') . " €</strong>")
-                + ['row_class' => 'tab_bg_2'],
         ];
+        // Ligne du prix du contrat seulement s'il y en a un : sans forfait, l'onglet ne change pas.
+        if ($rates['price'] !== null && $rates['price'] > 0) {
+            $entries[] = $line(__('Prix du contrat', 'printgestion'), 'contract_price',
+                $esc(PluginPrintgestionPrinterrate::describeContractPrice($rates['price'], $months)));
+        }
+        $entries[] = $line(__('Coût total sur la période', 'printgestion'), 'cost',
+            "<strong style='font-size:1.3em;color:#1F4E79'>" . number_format($cost, 2, ',', ' ') . " €</strong>")
+            + ['row_class' => 'tab_bg_2'];
         echo PluginPrintgestionUi::datatable(
             ['label' => '', 'value' => ''],
             $entries,
@@ -262,6 +276,8 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
         setField('contract_name', esc(d.contract_name));
         setField('rate_nb',       esc(fmtRate(d.rate_nb)));
         setField('rate_color',    esc(fmtRate(d.rate_color)));
+        // Prix du contrat : ligne présente seulement s'il y en a un (texte du serveur, mois de la période).
+        setField('contract_price', esc(d.contract_price_text));
         setField('counter_nb',
           fmtInt(d.start_nb) + ' → ' + fmtInt(d.end_nb)
           + ' <strong>(+' + fmtInt(d.delta_nb) + ')</strong>');

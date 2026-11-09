@@ -303,6 +303,11 @@ class PluginPrintgestionContextmenu {
                     $items[] = ['key' => 'open-costs', 'icon' => 'ti ti-coin-euro', 'label' => __('Coût page de l\'imprimante', 'printgestion'),
                                 'kind' => 'link', 'field' => 'costs_url', 'require' => 'has_printer'];
                 }
+                // Même action que « Actions → Exporter en Excel » : le fichier des lignes sélectionnées.
+                if (Session::haveRight('plugin_printgestion_billing', CREATE)) {
+                    $items[] = ['key' => 'export-excel', 'icon' => 'ti ti-file-spreadsheet', 'label' => __('Exporter en Excel', 'printgestion'),
+                                'kind' => 'native', 'action' => $itemtype . $sep . 'pg_export_excel', 'require' => ''];
+                }
                 break;
 
             case 'PluginPrintgestionRaccordement':

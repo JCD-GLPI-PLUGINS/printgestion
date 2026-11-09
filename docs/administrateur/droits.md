@@ -27,7 +27,7 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 | **Demandes d'envoi** | Lire les demandes | Modifier, valider, annuler, **envoyer aux Achats**, **Commander** depuis les alertes | — |
 | **Collecte SNMP / Déploiement Agent** | Sondes, installeurs | Raccorder des imprimantes | Supprimer définitivement : retirer une sonde |
 | **Référentiel Sage** | Voir le référentiel | Importer les fichiers Sage | — |
-| **Coût à la page** | Écran Facturation, onglet *Coût à la page* de l'imprimante | — | Créer : export Excel |
+| **Coût à la page** | Écran Facturation, onglet *Coût à la page* de l'imprimante | — | Créer : export Excel (tout, ou les lignes cochées) |
 | **Configuration** | Voir la configuration | La modifier | — |
 
 > **À savoir**
