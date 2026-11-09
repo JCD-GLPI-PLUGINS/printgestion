@@ -53,7 +53,7 @@ manquants sans toucher aux données : `php bin/console plugin:install printgesti
 
 ### Lien du plugin (08/11/2026)
 
-Dans Configuration → Plugins, le lien de Print Gestion mène à sa documentation en ligne (https://lrydark.github.io/printgestion/) au
+Dans Configuration → Plugins, le lien de Print Gestion mène à sa documentation en ligne (https://glpi-jcd.github.io/printgestion/) au
 lieu du site de l'entreprise. Aucune modification de base : remplacer les fichiers suffit.
 
 ### Simplifications pour remplacer FMAudit (08/11/2026)
@@ -113,7 +113,7 @@ Aucune modification de base : sur une instance déjà en beta2, remplacer les fi
 - Petites corrections : « Supprimer » au lieu de « Delete » et badge « Oui » lisible dans les tarifs du contrat, fiche
   cartouche au vouvoiement et en noms lisibles, plus de « Alertes du  affichées » au premier calcul.
 - **Documentation** : site avec guide utilisateur, guide administrateur et documentation développeur
-  (<https://lrydark.github.io/printgestion/>), captures sur des données fictives. Nouvelle page « Le circuit d'une
+  (<https://glpi-jcd.github.io/printgestion/>), captures sur des données fictives. Nouvelle page « Le circuit d'une
   commande » : qui fait quoi (vous, les Achats sans GLPI, GLPI), « Commander… » (part directement aux Achats) et
   « Mettre en demande d'envoi… » (demande à valider, pour regrouper), demande = proposition qui ne part jamais seule,
   notre stock ou livraison directe, commande sans nouvelles, pose ; comment retrouver le fichier Gesconso envoyé.

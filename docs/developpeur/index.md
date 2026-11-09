@@ -34,7 +34,7 @@ Pour aller plus loin :
 | `GLPI_12` | 12.0.x | 1.1.0_* | Typages stricts (`static string $rightname`), `\Glpi\DBAL\QueryExpression`, pas d'`include` de `inc/includes.php`, CSRF contrôlé par les en-têtes `Sec-Fetch-Site` / `Origin` |
 
 Toute correction se fait sur les **deux** branches. La documentation technique de la branche `GLPI_12` décrit ses
-écarts : [DOC_TECHNIQUE.md (GLPI 12)](https://github.com/LRYDark/printgestion/blob/GLPI_12/docs/DOC_TECHNIQUE.md).
+écarts : [DOC_TECHNIQUE.md (GLPI 12)](https://github.com/GLPI-JCD/printgestion/blob/GLPI_12/docs/DOC_TECHNIQUE.md).
 
 ## Tests et intégration continue
 
