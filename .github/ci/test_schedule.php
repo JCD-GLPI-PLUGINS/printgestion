@@ -56,6 +56,10 @@ $check('adresses : séparateurs mêlés, doublon retiré, refusée signalée', $
 ]);
 $check('adresses : rien de saisi', $S::parseEmails('   '), ['valid' => [], 'invalid' => []]);
 $check('identifiants : texte ou tableau, positifs, une fois chacun', [$S::parseIds('3, 5;5 x 0 -2'), $S::parseIds(['7', '7', 'a', 12])], [[3, 5], [7, 12]]);
+$check('champ Destinataires : utilisateurs et adresses mêlés, doublons retirés, texte quelconque refusé', $S::splitRecipients(['12', 'achat@exemple.fr', '12', ' 7 ', 'ACHAT@exemple.fr', 'pas une adresse', '', ['x']]), [
+    'users' => [12, 7], 'emails' => ['valid' => ['achat@exemple.fr'], 'invalid' => ['pas', 'une', 'adresse']],
+]);
+$check('champ Destinataires : rien de choisi', $S::splitRecipients(null), ['users' => [], 'emails' => ['valid' => [], 'invalid' => []]]);
 $check('nom du fichier : client simple', $S::buildFilename('MAIRIEEXEMPLE', '2026-10-01', '2026-10-31'), 'Compteurs_MAIRIEEXEMPLE_2026-10-01_2026-10-31.xlsx');
 $check('nom du fichier : accents, espaces et apostrophes retirés', $S::buildFilename("Mairie d'Exemple — Écoles", '2026-10-01', '2026-10-31'), 'Compteurs_Mairie-d-Exemple-Ecoles_2026-10-01_2026-10-31.xlsx');
 $check('nom du fichier : client sans lettre', $S::buildFilename('—', '2026-10-01', '2026-10-31'), 'Compteurs_client_2026-10-01_2026-10-31.xlsx');

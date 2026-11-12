@@ -141,6 +141,28 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         return $out;
     }
 
+    /**
+     * Ce que le champ « Destinataires » envoie : des identifiants d'utilisateurs de GLPI et des adresses tapées, mêlés.
+     *
+     * @return array ['users' => int[], 'emails' => ['valid' => string[], 'invalid' => string[]]]
+     */
+    public static function splitRecipients($values): array {
+        $users = [];
+        $typed = [];
+        foreach ((array) $values as $value) {
+            $value = is_scalar($value) ? trim((string) $value) : '';
+            if ($value === '') {
+                continue;
+            }
+            if (ctype_digit($value)) {
+                $users[] = (int) $value;
+            } else {
+                $typed[] = $value;
+            }
+        }
+        return ['users' => self::parseIds($users), 'emails' => self::parseEmails(implode(' ', $typed))];
+    }
+
     /** Liste d'identifiants gardée en texte (imprimantes décochées, utilisateurs) : entiers positifs, une fois chacun. */
     public static function parseIds($raw): array {
         $list = is_array($raw) ? $raw : (preg_split('/[,;\s]+/', (string) $raw) ?: []);
@@ -247,7 +269,7 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
      * Crée ou modifie un envoi programmé, après contrôle : client du périmètre de l'utilisateur, cadence connue, date
      * à venir, au moins un destinataire et une imprimante.
      *
-     * @param array $input entities_id, months, date_next, users (ids), emails (texte), printers (ids cochés),
+     * @param array $input entities_id, months, date_next, recipients (identifiants et adresses mêlés), printers (ids cochés),
      *                     printers_listed (ids proposés), is_active
      * @return array ['ok' => bool, 'id' => int, 'errors' => string[], 'warnings' => string[]]
      */
@@ -276,8 +298,14 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             $errors[] = __('Date du prochain envoi : aujourd\'hui ou plus tard.', 'printgestion');
         }
 
-        $users  = self::parseIds($input['users'] ?? []);
-        $emails = self::parseEmails((string) ($input['emails'] ?? ''));
+        $chosen = self::splitRecipients($input['recipients'] ?? []);
+        $users  = $chosen['users'];
+        $emails = $chosen['emails'];
+        // Utilisateur choisi sans adresse de messagerie : il ne recevrait rien, autant le dire tout de suite.
+        $known = array_map(static fn(array $user) => (int) $user['users_id'], PluginPrintgestionAlert::resolveUsers($users));
+        foreach (array_diff($users, $known) as $without) {
+            $warnings[] = sprintf(__('%s n\'a pas d\'adresse de messagerie dans GLPI : il ne recevra pas l\'envoi.', 'printgestion'), getUserName((int) $without));
+        }
         foreach ($emails['invalid'] as $bad) {
             $errors[] = sprintf(__('Adresse refusée : %s.', 'printgestion'), $bad);
         }
@@ -719,6 +747,29 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         ];
     }
 
+    /**
+     * Champ « Destinataires » : une liste à saisie libre, comme le demandeur d'un ticket. La recherche interroge les
+     * utilisateurs de GLPI (point d'entrée natif ajax/getDropdownUsers.php, avec son jeton) ; une adresse de
+     * messagerie tapée devient un destinataire à part entière. Valeurs envoyées : l'identifiant d'un utilisateur, ou
+     * l'adresse (splitRecipients()).
+     */
+    private static function renderRecipientsField(array $fields): string {
+        global $CFG_GLPI;
+
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $html = "<select multiple class='form-select' id='pg-schedule-recipients' name='recipients[]'"
+            . " data-pg-url='" . $esc(($CFG_GLPI['root_doc'] ?? '') . '/ajax/getDropdownUsers.php') . "'"
+            . " data-pg-token='" . $esc(Session::getNewIDORToken(User::class, ['right' => 'all', 'entity_restrict' => -1])) . "'"
+            . " data-pg-placeholder='" . $esc(__('Nom d\'un utilisateur ou adresse de messagerie', 'printgestion')) . "'>";
+        foreach (self::parseIds($fields['users'] ?? '') as $users_id) {
+            $html .= "<option value='" . (int) $users_id . "' selected>" . $esc(getUserName((int) $users_id)) . '</option>';
+        }
+        foreach (self::parseEmails((string) ($fields['emails'] ?? ''))['valid'] as $email) {
+            $html .= "<option value='" . $esc($email) . "' selected>" . $esc($email) . '</option>';
+        }
+        return $html . '</select>';
+    }
+
     /** Formulaire d'un envoi : client, cadence, date, destinataires, imprimantes à cocher. Peu de texte, exprès. */
     public static function showScheduleForm(array $fields): void {
         $esc         = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -750,19 +801,9 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         echo "<div class='col-md-4'><label class='form-label mb-1' for='pg-schedule-date'>" . $esc(__('Prochain envoi', 'printgestion')) . '</label>'
             . "<input type='date' class='form-control' id='pg-schedule-date' name='date_next' value='" . $esc($fields['date_next']) . "' required>"
             . "<small class='text-muted' id='pg-schedule-period' data-pg-label='" . $esc(__('Période envoyée :', 'printgestion')) . "'></small></div>";
-        echo "<div class='col-md-6'><label class='form-label mb-1'>" . $esc(__('Destinataires', 'printgestion')) . '</label>';
-        User::dropdown([
-            'name'                => 'users',
-            'value'               => self::parseIds($fields['users'] ?? ''),
-            'multiple'            => true,
-            'right'               => 'all',
-            'display_emptychoice' => false,
-            'width'               => '100%',
-        ]);
-        echo '</div>';
-        echo "<div class='col-md-6'><label class='form-label mb-1' for='pg-schedule-emails'>" . $esc(__('Autres adresses', 'printgestion')) . '</label>'
-            . "<input type='text' class='form-control' id='pg-schedule-emails' name='emails' value='" . $esc($fields['emails'] ?? '') . "' placeholder='"
-            . $esc(__('séparées par des virgules', 'printgestion')) . "'></div>";
+        // Un seul champ, comme le demandeur d'un ticket : un utilisateur de GLPI ou une adresse tapée, plusieurs possibles.
+        echo "<div class='col-12'><label class='form-label mb-1' for='pg-schedule-recipients'>" . $esc(__('Destinataires', 'printgestion')) . '</label>'
+            . self::renderRecipientsField($fields) . '</div>';
         echo "<div class='col-12'><div class='form-check form-switch mb-0'><input type='hidden' name='is_active' value='0'>"
             . "<input type='checkbox' class='form-check-input' id='pg-schedule-active' name='is_active' value='1'" . (!empty($fields['is_active']) ? ' checked' : '') . '>'
             . "<label class='form-check-label' for='pg-schedule-active'>" . $esc(__('Actif', 'printgestion')) . '</label></div></div>';
@@ -848,6 +889,39 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
       form.querySelectorAll('input[name="printers[]"]').forEach(function (box) { box.checked = on; });
     });
   });
+  // Destinataires : recherche parmi les utilisateurs de GLPI, ou adresse tapée (validée par Entrée, virgule ou espace).
+  var who = document.getElementById('pg-schedule-recipients');
+  if (who && window.jQuery && window.jQuery.fn.select2) {
+    window.jQuery(who).select2({
+      width: '100%',
+      multiple: true,
+      tags: true,
+      tokenSeparators: [',', ';', ' '],
+      placeholder: who.getAttribute('data-pg-placeholder'),
+      createTag: function (params) {
+        var term = (params.term || '').trim();
+        if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(term)) { return null; }
+        return { id: term, text: term };
+      },
+      ajax: {
+        url: who.getAttribute('data-pg-url'),
+        type: 'POST',
+        dataType: 'json',
+        delay: 250,
+        data: function (params) {
+          return {
+            searchText: params.term || '', right: 'all', entity_restrict: -1, display_emptychoice: 0,
+            page: params.page || 1, page_limit: 20, _idor_token: who.getAttribute('data-pg-token')
+          };
+        },
+        processResults: function (data, params) {
+          var found = ((data && data.results) || []).filter(function (r) { return parseInt(r.id, 10) > 0; })
+            .map(function (r) { return { id: String(r.id), text: r.text }; });
+          return { results: found, pagination: { more: found.length >= 20 } };
+        }
+      }
+    });
+  }
   var del = form.querySelector('[data-pg-confirm-delete]');
   if (del) {
     del.addEventListener('click', function (event) {
