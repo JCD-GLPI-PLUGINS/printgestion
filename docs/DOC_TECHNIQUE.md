@@ -163,6 +163,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_agentalerts` | Alertes de sondes : type (sonde sans contact, imprimante qui ne remonte plus), entité, sonde, imprimante, motif, début, notification, fin ; une seule alerte ouverte par sonde ou par imprimante (colonne générée `open_lock`) |
 | `glpi_plugin_printgestion_collectfrequencies` | Fréquence des relevés d'imprimantes par entité : entité (unique), unité (`hourly`, `daily`), nombre, auteur, dates ; sans ligne, l'entité hérite de sa parente, sinon quotidienne |
 | `glpi_plugin_printgestion_hubprefs` | Ordre des cartes « Modules » de l'accueil, par utilisateur : utilisateur (unique), clés des catégories en JSON (`card_order`), date ; sans ligne, l'ordre par défaut. Créée à la première lecture (`Schema::createIfMissing()`), effacée avec l'utilisateur (`item_purge` → `Cleanup::forUser()`) |
+| `glpi_plugin_printgestion_userprefs` | Préférences personnelles (beta6) : par utilisateur, ce qu'il masque pour lui-même (`hide_alerts`, `hide_demandes`, `hide_ordertoday`) |
 | `glpi_plugin_printgestion_table_prefs` | Préférences d'affichage des tableaux par utilisateur |
 
 **Entité des données client.** `entities_id` et `is_recursive` sont portés par les tables
@@ -2318,6 +2319,18 @@ configuration), lignes `billing_schedules` et `client_reading`.
 
 Tests sans base : `.github/ci/test_schedule.php` (périodes, date suivante, adresses, clé, délai de relevé, choix du
 réseau), `test_compat.php` (familles).
+
+### beta6 : ce qui s'affiche, à deux niveaux (`inc/userpref.class.php`)
+
+`Userpref::isEnabledByAdmin($item)` lit le réglage de l'administrateur (`configs.enable_prioalerts`,
+`configs.enable_ordertoday`, et `Demande::isPathActive()` pour les demandes d'envoi) ; `isHidden($item)` la préférence
+de l'utilisateur connecté (table `userprefs`, une lecture par requête) ; `isShown()` = les deux. Utilisé par
+`Menu::categories()` (onglets `tn_prio` et `tn_dem`, gardés sur leurs propres pages), `Alertview::renderTodayButton()`,
+l'action et l'entrée de clic droit « Mettre en demande d'envoi… ». Réglage coupé par l'administrateur :
+`front/alerts.php` et `front/ordertoday.php` répondent 404. L'onglet « Print Gestion » de « Mes préférences »
+(`addtabon` sur `Preference`) ne propose que ce qui est allumé et que les droits de l'utilisateur lui montrent
+(`getChoices()`) ; l'enregistrement (`front/userpref.form.php`) refait le menu de session. Règle sans base testée :
+`fromForm()`. Envois programmés : « Modifier » natif des Actions sur trois champs (`prepareInputForUpdate()`).
 
 ### Points d'entrée (ajax/)
 

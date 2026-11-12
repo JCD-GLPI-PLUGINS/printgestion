@@ -65,6 +65,10 @@ function plugin_printgestion_install() {
         'clientreading_days'       => 'int NOT NULL DEFAULT 30',
         'clientreading_alert_days' => 'int NOT NULL DEFAULT 7',
         'auto_raccordement'        => 'tinyint NOT NULL DEFAULT 1',
+        // beta6 : onglet « Alertes » et bouton « Commande du jour », allumés comme avant ; la table des préférences
+        // personnelles (userprefs), nouvelle, est créée par Schema::install() ci-dessus.
+        'enable_prioalerts'        => 'tinyint NOT NULL DEFAULT 1',
+        'enable_ordertoday'        => 'tinyint NOT NULL DEFAULT 1',
     ] as $column => $definition) {
         PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_configs', $column, $definition);
     }

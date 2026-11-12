@@ -136,7 +136,7 @@ class PluginPrintgestionContextmenu {
                     $add(['key' => 'order', 'icon' => 'ti ti-shopping-cart', 'label' => __('Commander…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_order', 'require' => 'can_order']);
                     // Seulement si le circuit des demandes d'envoi sert (un seul chemin de commande sinon).
-                    if (PluginPrintgestionDemande::isPathActive()) {
+                    if (PluginPrintgestionUserpref::isShown('demandes')) {
                         $add(['key' => 'to-demande', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Mettre en demande d\'envoi…', 'printgestion'),
                               'kind' => 'native', 'action' => $itemtype . $sep . 'pg_to_demande', 'require' => 'can_to_demande']);
                     }

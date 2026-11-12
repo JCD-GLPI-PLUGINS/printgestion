@@ -8,7 +8,7 @@ Session::checkLoginUser();
 if (!Session::haveRight('plugin_printgestion_expedition', READ) && !Session::haveRight('plugin_printgestion_validation', READ)) {
     throw new \Glpi\Exception\Http\AccessDeniedHttpException();
 }
-if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
+if (!PluginPrintgestionConfig::isFeatureEnabled('toner') || !PluginPrintgestionUserpref::isEnabledByAdmin('alerts')) {
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }
 

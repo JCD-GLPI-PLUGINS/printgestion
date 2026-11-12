@@ -622,13 +622,13 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             ['id' => '2', 'table' => $table, 'field' => 'id', 'name' => __('Client', 'printgestion')] + $calc,
             ['id' => '80', 'table' => 'glpi_entities', 'field' => 'completename', 'name' => Entity::getTypeName(1), 'datatype' => 'dropdown', 'massiveaction' => false],
             ['id' => '3', 'table' => $table, 'field' => 'months', 'name' => __('Cadence', 'printgestion'), 'datatype' => 'specific',
-             'searchtype' => ['equals', 'notequals'], 'massiveaction' => false],
+             'searchtype' => ['equals', 'notequals']],
             ['id' => '4', 'table' => $table, 'field' => 'id', 'name' => __('Imprimantes', 'printgestion'), 'nosort' => true] + $calc,
             ['id' => '5', 'table' => $table, 'field' => 'id', 'name' => __('Destinataires', 'printgestion'), 'nosort' => true] + $calc,
-            ['id' => '6', 'table' => $table, 'field' => 'date_next', 'name' => __('Prochain envoi', 'printgestion'), 'datatype' => 'date', 'massiveaction' => false],
+            ['id' => '6', 'table' => $table, 'field' => 'date_next', 'name' => __('Prochain envoi', 'printgestion'), 'datatype' => 'date'],
             ['id' => '7', 'table' => $table, 'field' => 'date_last', 'name' => __('Dernier envoi', 'printgestion'), 'datatype' => 'datetime', 'massiveaction' => false],
             ['id' => '8', 'table' => $table, 'field' => 'last_result', 'name' => __('Résultat du dernier envoi', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false],
-            ['id' => '9', 'table' => $table, 'field' => 'is_active', 'name' => __('Actif', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false],
+            ['id' => '9', 'table' => $table, 'field' => 'is_active', 'name' => __('Actif', 'printgestion'), 'datatype' => 'bool'],
         ];
     }
 
@@ -672,9 +672,42 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         return parent::getSpecificValueToSelect($field, $name, $values, $options);
     }
 
-    /** Rien ne se modifie en lot : un envoi se règle dans sa fiche. Restent « Envoyer maintenant » et la suppression. */
+    /**
+     * Actions du tableau : « Modifier » (actif, cadence, prochain envoi), « Envoyer maintenant », la suppression. Le
+     * fichier joint est géré par l'envoi lui-même : pas d'ajout ni de retrait de document à la main.
+     */
     public function getForbiddenStandardMassiveAction() {
-        return array_merge(parent::getForbiddenStandardMassiveAction(), ['update', 'clone', 'add_transfer_list', 'amend_comment', 'add_note']);
+        return array_merge(parent::getForbiddenStandardMassiveAction(), [
+            'clone', 'add_transfer_list', 'amend_comment', 'add_note',
+            'Document_Item' . MassiveAction::CLASS_ACTION_SEPARATOR . 'add',
+            'Document_Item' . MassiveAction::CLASS_ACTION_SEPARATOR . 'remove',
+        ]);
+    }
+
+    /** « Modifier » en lot : seuls l'état, la cadence et la date du prochain envoi, valeurs contrôlées comme dans la fiche. */
+    public function prepareInputForUpdate($input) {
+        $clean = ['id' => $input['id'] ?? 0];
+        $deny  = static function (string $message): bool {
+            Session::addMessageAfterRedirect(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'), false, ERROR);
+            return false;
+        };
+        if (isset($input['is_active'])) {
+            $clean['is_active'] = empty($input['is_active']) ? 0 : 1;
+        }
+        if (isset($input['months'])) {
+            if (!in_array((int) $input['months'], self::MONTHS, true)) {
+                return $deny(__('Cadence inconnue.', 'printgestion'));
+            }
+            $clean['months'] = (int) $input['months'];
+        }
+        if (isset($input['date_next'])) {
+            $date = substr((string) $input['date_next'], 0, 10);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date) !== 1 || $date < date('Y-m-d')) {
+                return $deny(__('Date du prochain envoi : aujourd\'hui ou plus tard.', 'printgestion'));
+            }
+            $clean['date_next'] = $date;
+        }
+        return $clean;
     }
 
     function getSpecificMassiveActions($checkitem = null) {

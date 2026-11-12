@@ -44,7 +44,10 @@ class PluginPrintgestionMenu extends CommonGLPI {
         // Un seul chemin de commande : l'onglet « Demandes d'envoi » n'est montré que si ce circuit sert (proposition
         // automatique activée, ou demande en cours). Ses propres pages le gardent, pour qui y arrive par un lien.
         $with_demandes = str_contains((string) ($_SERVER['REQUEST_URI'] ?? ''), '/front/demande')
-            || PluginPrintgestionDemande::isPathActive();
+            || PluginPrintgestionUserpref::isShown('demandes');
+        // Onglet « Alertes » : allumé par l'administrateur et pas masqué par l'utilisateur (Mes préférences).
+        $with_alerts = str_contains((string) ($_SERVER['REQUEST_URI'] ?? ''), '/front/alerts.php')
+            || PluginPrintgestionUserpref::isShown('alerts');
         return [
             'contrats' => [
                 'label'   => __('Gestion contractuelle', 'printgestion'),
@@ -74,7 +77,7 @@ class PluginPrintgestionMenu extends CommonGLPI {
                     !$with_demandes ? null : ['key' => 'tn_dem',    'label' => __('Demandes d\'envoi', 'printgestion'), 'icon' => 'ti ti-clipboard-check', 'path' => '/front/demande.php', 'right' => [['plugin_printgestion_validation', READ], ['plugin_printgestion_dashboard', READ]]],
                     ['key' => 'tn_exp',    'label' => __('Expéditions', 'printgestion'),   'icon' => 'ti ti-truck',                'path' => '/front/dashboard_expeditions.php', 'right' => ['plugin_printgestion_expedition', READ]],
                     // Ce qui demande une action (non transmises, mauvaise imprimante, retards), pastille rouge du nombre.
-                    ['key' => 'tn_prio',   'label' => __('Alertes', 'printgestion'),       'icon' => 'ti ti-bell-ringing',         'path' => '/front/alerts.php', 'right' => [['plugin_printgestion_expedition', READ], ['plugin_printgestion_validation', READ]],
+                    !$with_alerts ? null : ['key' => 'tn_prio',   'label' => __('Alertes', 'printgestion'),       'icon' => 'ti ti-bell-ringing',         'path' => '/front/alerts.php', 'right' => [['plugin_printgestion_expedition', READ], ['plugin_printgestion_validation', READ]],
                      'badge' => [PluginPrintgestionPriorityalert::class, 'count']],
                 ])),
             ],

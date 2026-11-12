@@ -13,7 +13,7 @@ Session::checkRight('plugin_printgestion_validation', UPDATE);
 
 $plugin = new Plugin();
 if (!$plugin->isInstalled('printgestion') || !$plugin->isActivated('printgestion')
-    || !PluginPrintgestionConfig::isFeatureEnabled('toner')) {
+    || !PluginPrintgestionConfig::isFeatureEnabled('toner') || !PluginPrintgestionUserpref::isEnabledByAdmin('ordertoday')) {
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }
 
