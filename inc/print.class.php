@@ -224,6 +224,33 @@ class PluginPrintgestionPrint extends CommonGLPI {
     // ── Traitement ────────────────────────────────────────────────────────────
 
     /**
+     * Imprimantes (hors gabarits) qui portent déjà ce numéro de série, casse ignorée comme la règle d'import native :
+     * HTML prêt pour un message (lien vers celles que l'utilisateur voit, « hors de votre périmètre » sinon) ; chaîne
+     * vide s'il n'y en a aucune.
+     */
+    private static function describePrintersWithSerial(string $serial): string {
+        global $DB;
+
+        $out     = [];
+        $printer = new Printer();
+        foreach ($DB->request([
+            'SELECT' => ['id', 'name', 'is_deleted'],
+            'FROM'   => 'glpi_printers',
+            'WHERE'  => ['serial' => $serial, 'is_template' => 0],
+            'ORDER'  => ['id'],
+        ]) as $row) {
+            if ($printer->getFromDB((int) $row['id']) && $printer->canViewItem()) {
+                $out[] = "<a href='" . htmlspecialchars(Printer::getFormURLWithID((int) $row['id']), ENT_QUOTES, 'UTF-8') . "'>"
+                    . htmlspecialchars((string) $row['name'], ENT_QUOTES, 'UTF-8') . "</a>"
+                    . ((int) $row['is_deleted'] === 1 ? ' ' . htmlspecialchars(__('(à la corbeille)', 'printgestion'), ENT_QUOTES, 'UTF-8') : '');
+            } else {
+                $out[] = htmlspecialchars(__('une imprimante hors de votre périmètre', 'printgestion'), ENT_QUOTES, 'UTF-8');
+            }
+        }
+        return implode(', ', $out);
+    }
+
+    /**
      * Traite la soumission du formulaire.
      *
      * Ordre garanti (cf. §3.5b) : création éventuelle du contrat et de l'imprimante,
@@ -331,6 +358,22 @@ class PluginPrintgestionPrint extends CommonGLPI {
                 __("Le nom de l'imprimante est obligatoire.", 'printgestion'), false, ERROR
             );
             return false;
+        }
+
+        // Numéro de série sans espaces autour : l'inventaire le compare tel quel pour reprendre la fiche. Déjà porté
+        // par une imprimante (même à la corbeille ou dans une autre entité) : refus, c'est elle qu'il faut mettre en
+        // service. Une seconde fiche serait un doublon, et la sonde n'en reprendrait qu'une.
+        $input['p_serial'] = trim((string) ($input['p_serial'] ?? ''));
+        if ($printer_mode === 'new' && $input['p_serial'] !== '') {
+            $same = self::describePrintersWithSerial($input['p_serial']);
+            if ($same !== '') {
+                Session::addMessageAfterRedirect(sprintf(
+                    __('Numéro de série « %1$s » déjà porté par %2$s : choisissez « Imprimante existante » pour la mettre en service. Rien n\'a été créé.', 'printgestion'),
+                    htmlspecialchars($input['p_serial'], ENT_QUOTES, 'UTF-8'),
+                    $same
+                ), false, ERROR);
+                return false;
+            }
         }
 
         // Relier : droit de modification sur le contrat ou sur l'imprimante, la condition des onglets natifs « Éléments »

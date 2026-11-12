@@ -19,8 +19,8 @@ nav_order: 2
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta3` sur GLPI 11,
-  `1.1.0_beta3` sur GLPI 12 ;
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta4` sur GLPI 11,
+  `1.1.0_beta4` sur GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta.
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
@@ -278,6 +278,34 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
    intitulé de livraison). Le rapport d'écarts liste les entités à imprimantes sans code, sans intitulé, ou dont
    l'intitulé n'est pas une adresse de leur client dans le fichier.
 4. Corriger dans GLPI : nom ou commentaires de l'entité, référence des cartouches, puis relancer l'analyse.
+
+### Importer les consommables compatibles d'un fournisseur (beta4)
+
+1. Fichier du fournisseur (xlsx, xls, ods ou csv), première feuille : Fabricant, **Modèle**, Nom du consommable,
+   **Référence** (ou `#Pièce`), Capacité. Il peut contenir des erreurs : l'écran de contrôle les signale, le fichier
+   n'a pas à être retouché avant.
+2. Print Gestion → Référentiel Sage → Import du référentiel, référentiel « Consommables compatibles (fichier
+   fournisseur) » : déposer, **analyser**.
+3. Contrôler : modèles GLPI retenus pour chaque modèle du fichier (« modifier » pour en ajouter ou en retirer ; un
+   modèle sans modèle GLPI voit ses consommables ignorés), suite suspecte à regrouper ou non, emplacements, cases
+   « Importer », emplacements ambigus. Puis **Importer**.
+4. Relancer le même fichier plus tard ne crée rien de plus : les cartouches sont reprises, seules les compatibilités,
+   emplacements et capacités qui manquent sont ajoutés ; une capacité corrigée à la main sur la fiche de la cartouche
+   reste.
+5. Il faut, en plus du droit Référentiel Sage, le droit natif de créer (ou de modifier) les cartouches. Les cartouches
+   sont créées dans l'entité active et visibles dans ses sous-entités : se placer sur l'entité racine pour un catalogue
+   commun à tous les clients.
+
+### Imprimante déjà saisie à la main, puis raccordée à une sonde
+
+La sonde reprend la fiche qui porte le même numéro de série (règle native « Printer update (by serial) », Administration
+→ Règles → Règles d'import et de liaison des équipements : à laisser active) ; nom, lieu, modèle, fabricant, numéro
+d'inventaire et contact saisis restent, par des verrous natifs (onglet des champs verrouillés de la fiche, pour les
+lever). Sans numéro de série, la fiche n'est pas retrouvée et une seconde est créée : Contrôle de la remontée liste
+ces imprimantes, à compléter avant de raccorder la sonde. Deux fiches existent déjà : garder la bonne, supprimer
+l'autre, et le passage suivant de la sonde reprend celle qui reste si elle a le numéro de série. Une fiche de même
+numéro dans une autre entité ou à la corbeille est reprise telle quelle (sans transfert ni restauration) : le
+raccordement la signale et la ramène dans l'entité, restaurée, d'un clic.
 
 Une ligne « absente du dernier import » n'est pas perdue : elle redevient active si elle réapparaît.
 

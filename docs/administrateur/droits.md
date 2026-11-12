@@ -26,7 +26,7 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 | **Expéditions** | Écran Expéditions et onglet Alertes | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |
 | **Demandes d'envoi** | Lire les demandes | Modifier, valider, annuler, **envoyer aux Achats**, **Commander** depuis les alertes | — |
 | **Collecte SNMP / Déploiement Agent** | Sondes, installeurs | Raccorder des imprimantes | Supprimer définitivement : retirer une sonde |
-| **Référentiel Sage** | Voir le référentiel | Importer les fichiers Sage | — |
+| **Référentiel Sage** | Voir le référentiel | Importer les fichiers Sage et les consommables compatibles d'un fournisseur | — |
 | **Coût à la page** | Écran Facturation, onglet *Coût à la page* de l'imprimante | — | Créer : export Excel (tout, ou les lignes cochées) |
 | **Configuration** | Voir la configuration | La modifier | — |
 
@@ -42,7 +42,9 @@ Le plugin s'appuie sur les objets de GLPI ; leurs droits natifs s'appliquent :
 - **Imprimantes** (lecture) pour ouvrir les fiches et leurs onglets ;
 - **Lieux** (modification) pour qui doit renseigner les **contacts du mail de courtoisie** dans les lieux ;
 - **Contrats** et **Imprimantes** (création) pour la *Mise en service* ;
-- **Cartouches** (modification) pour qui tient le référentiel des cartouches ;
+- **Cartouches** (modification) pour qui tient le référentiel des cartouches ; (création) en plus pour importer les
+  consommables compatibles d'un fournisseur, qui crée les cartouches manquantes. La capacité d'un consommable se
+  corrige avec les mêmes droits que ses emplacements (Cartouches en modification et Configuration du plugin) ;
 - l'**entité** : chacun ne voit que les imprimantes, demandes et expéditions des entités de son profil.
 
 ## Profils types

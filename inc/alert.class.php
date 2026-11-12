@@ -57,13 +57,16 @@ class PluginPrintgestionAlert extends CommonDBTM {
      * @param string $toner_color       black / cyan / magenta / yellow / other
      * @param int    $default_yield     Yield par défaut (pages/cartouche entière)
      * @param float|null $historical_yield Yield du cycle précédent (pages/1%) ou null
+     * @param int|null $capacity        Capacité de la cartouche sur ce modèle (pages, fichier fournisseur importé) ou
+     *                                  null : passe avant le yield par défaut, tel quel pour chaque couleur
      */
     public static function computeRemainingPagesBased(
         int $level_live_snmp,
         array $readings,
         string $toner_color,
         int $default_yield,
-        ?float $historical_yield = null
+        ?float $historical_yield = null,
+        ?int $capacity = null
     ): array {
         if (empty($readings)) {
             return [
@@ -139,7 +142,14 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $yield_source      = 'historical';
         }
 
-        // Fallback 2 : yield configuré (défaut global, divisé par 3 pour CMY car chaque
+        // Fallback 2 : capacité annoncée de CETTE cartouche sur ce modèle (consommables compatibles importés) : des
+        // pages pour la cartouche entière, couleur comprise (le rendement fournisseur est donné par couleur).
+        if ($yield_per_percent <= 0 && $capacity !== null && $capacity > 0) {
+            $yield_per_percent = max(1.0, $capacity / 100.0);
+            $yield_source      = 'capacity';
+        }
+
+        // Fallback 3 : yield configuré (défaut global, divisé par 3 pour CMY car chaque
         // couleur contribue à ~1/3 des pages couleur imprimées — approximation raisonnable)
         if ($yield_per_percent <= 0) {
             $base_yield = max(1.0, $default_yield / 100.0);
@@ -328,6 +338,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 'p.name AS printer_name',
                 'p.entities_id',
                 'p.is_recursive',
+                'p.printermodels_id',
                 'e.completename AS entity_name',
             ],
             'FROM'      => 'glpi_printers AS p',
@@ -417,6 +428,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 static fn(array $s) => [(int)$s['printers_id'], (string)$s['property']],
                 array_filter($slots, static fn(array $s) => $s['parsed']['usable'])
             ));
+            // Capacités des cartouches sur les modèles du paquet (consommables compatibles importés), en une requête.
+            $capacities = PluginPrintgestionCompatimport::capacitiesFor(array_map(static fn(array $p) => (int)($p['printermodels_id'] ?? 0), $chunk));
 
             foreach ($slots as $r) {
                 $parsed = $r['parsed'];
@@ -440,6 +453,13 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 $eff_threshold_days  = ($pt && !empty($pt['threshold_days']))  ? (int)$pt['threshold_days']  : $threshold_days_def;
                 $eff_days_critical   = ($pt && $pt['threshold_days_critical'] !== null) ? (int)$pt['threshold_days_critical'] : $days_critical_def;
                 $eff_yield           = ($pt && !empty($pt['pages_per_cartridge'])) ? (int)$pt['pages_per_cartridge'] : $default_yield_config;
+                // Capacité de la cartouche résolue pour ce toner, sur ce modèle : seulement sans rendement réglé sur
+                // l'imprimante (un réglage explicite l'emporte). Résolution déjà préchargée : aucune requête ici.
+                $capacity = null;
+                if (!($pt && !empty($pt['pages_per_cartridge'])) && !empty($capacities)) {
+                    $cartridge_id = (int) PluginPrintgestionSnmpmapping::resolveCartridge($printers_id, $property)['cartridgeitems_id'];
+                    $capacity     = $capacities[(int)($r['printermodels_id'] ?? 0) . '|' . $cartridge_id] ?? null;
+                }
 
                 // Mapping SNMP : batch preload (fix N+1)
                 $mapping      = $snmp_mappings_by_property[strtolower($property)] ?? null;
@@ -454,7 +474,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
                     $all_readings_by_toner[$k] ?? [],
                     $toner_color,
                     $eff_yield,
-                    $historical_yields[$k] ?? null
+                    $historical_yields[$k] ?? null,
+                    $capacity
                 );
                 // « Niveau figé suspect » forcé à la main (jusqu'au prochain changement de cartouche) : passe avant le calcul.
                 if (array_key_exists($k, $suspect_overrides)) {

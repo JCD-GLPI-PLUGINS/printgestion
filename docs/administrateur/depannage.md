@@ -21,7 +21,9 @@ nav_order: 6
 | Aucun mail ne part | Notifications GLPI désactivées, notification du plugin inactive, rôle sans destinataire | Configuration → Notifications (suivi activé) ; tableau *Notifications du plugin* (état, destinataires) |
 | Le mail de courtoisie ne part pas | Aucune adresse dans le commentaire du lieu, ni utilisateur sur l'imprimante, ni adresse de l'entité | Ajouter l'adresse dans le lieu : [Clients, lieux et cartouches](referentiel.md#les-lieux) |
 | Alertes toner vides | Pas de relevé (sondes muettes), tâches automatiques arrêtées | Compteur *Sans relevé* ; Configuration → Actions automatiques ; cron système |
-| « Réf. non résolue » | Modèle absent, cartouche non compatible ou non liée à l'emplacement | [Les cartouches](referentiel.md#les-cartouches) |
+| « Réf. non résolue » | Modèle absent, cartouche non compatible ou non liée à l'emplacement | [Les cartouches](referentiel.md#les-cartouches) ; pour tout un catalogue, [l'import des consommables compatibles](referentiel.md#importer-les-consommables-compatibles-dun-fournisseur) |
+| Deux fiches pour la même imprimante après le passage d'une sonde | La fiche saisie à la main n'avait pas de numéro de série, ou un autre que celui de l'imprimante | Garder la bonne fiche, supprimer l'autre, corriger le numéro de série : [Une imprimante déjà saisie à la main](configuration.md#une-imprimante-déjà-saisie-à-la-main) |
+| Le nom, le lieu ou le modèle d'une imprimante ne suit pas ce que remonte la sonde | Saisie gardée par un verrou natif (fiche saisie à la main, puis reprise par la sonde) | Lever le verrou sur la fiche de l'imprimante pour accepter la valeur remontée |
 | Aucune demande proposée | Proposition automatique coupée (réglage par défaut) | [Configuration](configuration.md) → Proposition automatique |
 | Commande « non transmise aux Achats » | Le mail aux Achats n'est pas parti | Onglet Alertes : renvoyer le fichier d'origine, **ne pas recommander** |
 | Expédition GLS qui n'avance pas | Clés API GLS absentes ou expirées | Configuration → Transport → *Tester la connexion* |

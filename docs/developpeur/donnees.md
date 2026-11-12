@@ -17,9 +17,9 @@ dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'e
 |---|---|
 | Configuration | `configs` (une ligne : modules, seuils, rôles mail, gabarits, installeur GLPI Agent), `hubprefs`, `table_prefs` |
 | Relevés et alertes | `toner_readings` (relevés horodatés, 400 jours), `cartridge_history`, `alerts` (trace et anti-doublon mail 24 h), `alert_snoozes`, `alertview` (**matérialisée**), `printer_thresholds`, `toner_overrides`, `historical_yields` |
-| SNMP | `snmp_mapping`, `cartridge_snmp`, `snmprules` |
+| SNMP et cartouches | `snmp_mapping`, `cartridge_snmp`, `snmprules`, `cartridgecapacities` (capacité d'un consommable par modèle d'imprimante, importée ou corrigée à la main, `is_manual` ; beta4) |
 | Demandes et envois | `demandes`, `demandelines`, `expeditions` (statuts, transporteur, suivi, `group_id`, `active_lock`), `expedition_bls` (liaison aux BL du plugin Gestion), `purchaseorders` (transmission aux Achats) |
-| Sage | `sagedeliveries`, `sagearticles`, `sageimports` |
+| Sage | `sagedeliveries`, `sagearticles`, `sageimports` (type `compat` : import des consommables compatibles ; beta4) |
 | Contrats et coût | `contractrates`, `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
 

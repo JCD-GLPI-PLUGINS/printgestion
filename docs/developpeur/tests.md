@@ -17,6 +17,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | **Icônes** | Chaque icône Tabler employée par le plugin existe dans la version de GLPI. |
 | **Chargement des classes** | `.github/ci/load_classes.php` : chaque classe chargée sur le vrai GLPI. |
 | **Parcours des pages** | `.github/ci/smoke.py` : pages de GLPI et du plugin ; échoue sur une erreur 500 ou une ligne nouvelle dans `php-errors.log`. |
+| **Reprise d'une fiche manuelle** | `.github/ci/test_inventory_link.sh` : fiche saisie à la main, inventaire réseau envoyé comme le fait la sonde (même numéro de série) ; une seule fiche, nom, lieu et modèle gardés, verrous natifs posés. |
 | **Banc de charge** | 2 500 imprimantes (`.github/ci/perf_seed.sql`, `perf.sh`) : nombre de requêtes et durée de chaque tâche, plafond `PERF_MAX_QUERIES`. |
 | **Failles des dépendances** | `composer audit` ; non bloquant. |
 
@@ -26,7 +27,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 |---|---|
 | `test_deliverylocation.php` | Lieu de livraison (code du lieu = intitulé Sage, commentaire = contacts) |
 | `test_tonerchart.php` | Graphique des cartouches |
-| `test_alerts.php` | Alertes toner : seuils, niveau figé suspect, actions |
+| `test_alerts.php` | Alertes toner : seuils, niveau figé suspect, actions, capacité importée du consommable avant le rendement par défaut |
 | `test_cancel.php` | Annulation d'un envoi |
 | `test_retours.php` | Retours en arrière d'un envoi |
 | `test_alertes.php` | Onglet Alertes de la fiche imprimante |
@@ -34,6 +35,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_periods.php` | Périodes du coût à la page, mois comptés pour un prix mensuel |
 | `test_billing.php` | Coût à la page et prix du contrat : saisie, prix × mois, imprimante gardée par son forfait, total du client |
 | `test_libelles.php` | Libellés et formats |
+| `test_compat.php` | Consommables compatibles : familles de modèles (E77822 = E778), emplacement déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs gardés quand la sonde reprend une fiche manuelle |
 
 Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif (voir le
 [guide administrateur](../administrateur/index.md)) : alertes, demandes, envois, mails (aperçu des gabarits :

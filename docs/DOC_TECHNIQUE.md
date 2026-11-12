@@ -144,7 +144,8 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_demandelines` | Lignes de demande : imprimante, toner, cartouche, quantité, prix unitaire, contrat, statut, `is_reproposable` (annulée « reproposable tout de suite » : ne bloque pas la proposition 30 jours ; beta2) |
 | `glpi_plugin_printgestion_sagedeliveries` | Adresses de livraison Sage (plusieurs par client) : vérification des intitulés de livraison, avertissement seulement |
 | `glpi_plugin_printgestion_sagearticles` | Articles Sage (référence rapprochée de `CartridgeItem.ref`) |
-| `glpi_plugin_printgestion_sageimports` | Trace des imports (référentiel, fichier, auteur, volumes) |
+| `glpi_plugin_printgestion_sageimports` | Trace des imports (référentiel, fichier, auteur, volumes) ; type `compat` (consommables compatibles, beta4) : `nb_absent` = références ignorées, `nb_linked` = compatibilités ajoutées |
+| `glpi_plugin_printgestion_cartridgecapacities` | Capacité (pages) d'un consommable sur un modèle d'imprimante (unique cartouche × modèle) : importée du fichier fournisseur ou corrigée sur la fiche de la cartouche (`is_manual` = 1 : un import ne la remplace pas), auteur, date ; beta4 |
 | `glpi_plugin_printgestion_snmprules` | Règles de lecture SNMP par constructeur (ignorer / inverser une propriété) |
 | `glpi_plugin_printgestion_expedition_bls` | Liaison expéditions ↔ BL du plugin Gestion |
 | `glpi_plugin_printgestion_purchaseorders` | Transmission aux Achats : une ligne par commande enregistrée (groupe d'expéditions), origine, fichier archivé, lignes du mail, statut d'envoi (`pending`, `sending`, `sent`, `failed`), tentatives, dernière erreur, dates d'envoi et de notification |
@@ -227,7 +228,8 @@ Tonerreading::snapshotAllPrinters() ──> toner_readings (horodaté)
         │                                        → Expedition::markInstalledOnDetection()
         │  (cron 2, horaire)
         ▼
-Alert : pages restantes = niveau fiable × rendement (mesuré sur le cycle, sinon historique, sinon défaut)
+Alert : pages restantes = niveau fiable × rendement (mesuré sur le cycle, sinon historique, sinon rendement réglé
+        sur l'imprimante, sinon capacité du consommable sur ce modèle (beta4), sinon défaut)
         − pages imprimées depuis ; jours restants = pages restantes / cadence (pages/jour lissées sur 28 j)
         (relevé « niveau figé » : niveau inchangé malgré l'impression → conservé, marqué is_suspect)
         │
@@ -461,6 +463,82 @@ une autre entité, jamais la même machine : un envoi d'un client ne bloque pas 
   à la vérification.
 - **Périmètre** : rapport d'écarts limité aux entités de l'utilisateur ; le nom d'une entité hors de son
   périmètre n'y apparaît jamais.
+
+### Consommables compatibles, fichier fournisseur (`inc/compatimport.class.php`, beta4)
+
+Troisième type de fichier d'Import Sage (`Sageimport::TYPE_COMPAT`, même page, même droit `sage` UPDATE, plus le droit
+natif de créer ou de modifier une cartouche). Contrairement aux référentiels Sage, il **crée des objets GLPI**.
+
+- **Colonnes** : Fabricant, **Modèle**, Nom du consommable, **Référence** (`#Pièce` accepté), Capacité (pages). Lecture
+  par `Sageimport::parseFile()` : une ligne répétée à l'identique (modèle, référence, nom) est comptée une fois et
+  signalée (« Lignes 371 à 377 : identiques à la ligne 370 ») ; une capacité illisible est ignorée avec un
+  avertissement (`parseCapacity()` : « 29000 », « 29 000 », « 29.000 pages »).
+- **Rapprochement des modèles** (`familyCodes()`) : code de famille de chaque mot à chiffres du nom, sans la marque ni
+  « Flow », « MFP », « Enterprise ». Lettre(s) + chiffres : une lettre et cinq chiffres → la lettre et les trois
+  premiers (HP : E77822 et E77830 = `e778`, P57750 = `p577`) ; lettres finales ignorées (M553dn = `m553`). Chiffres +
+  lettres : tel quel (Toshiba 2010AC, « e-STUDIO » retiré). Un nombre seul (« 600 » de « LaserJet 600 M602 ») ne compte
+  que s'il n'y a pas d'autre code. Un modèle du fichier va aux modèles GLPI qui partagent un code (ou le même nom sans
+  la marque) ; l'écran de contrôle laisse en ajouter ou en retirer.
+- **Suite suspecte** (`suspectSequences()`) : au moins trois modèles consécutifs, même nom à un numéro près, numéros
+  qui se suivent, une ligne chacun (M880 → M890 du fichier JCD : recopie incrémentée d'Excel). Case cochée par
+  défaut : les consommables de la suite vont aussi aux modèles GLPI du premier.
+- **Une cartouche par référence** : nom tiré des noms du fichier qui citent la référence (`trustedNames()` : un nom
+  qui en cite une autre, comme la ligne 79 « … HP Z7Y80A » pour W9058MC, est écarté et signalé) ; noms qui ne diffèrent
+  que par la couleur → sans la couleur (tambour W9044MC commun aux quatre couleurs) ; avec et sans accents → avec ;
+  nom sans référence (Toshiba « Black Toner ») → suivi de la référence. Référence déjà portée par une cartouche non
+  supprimée : reprise, jamais renommée ; par plusieurs : exclue.
+- **Emplacement** (`guessSlots()`), nom de l'inventaire GLPI : toner + couleur (cartouche, toner, cartridge), cartridge
+  + couleur (encre PageWide), drum + couleur (tambour, imaging ; sans couleur : noir ; « Color Drum » : les trois
+  couleurs), wastetoner (récupération, waste, collecte), fuserkit, transferkit (transfert, courroie), maintenancekit,
+  cleaningkit (nettoyage), developer (sans couleur seulement). Pièces mécaniques (rouleaux, agrafes, chargeur) :
+  aucun. Déduit des seuls noms qui citent la référence, modifiable au contrôle. Les liaisons existantes sont gardées.
+- **Écran de contrôle** (`showPreview()`) : volumes, avertissements de lecture, suites suspectes, tableau des modèles
+  (modèles GLPI retenus, imprimantes du périmètre), tableau des consommables (importer, référence, nom, emplacements,
+  capacité, modèles du fichier, état : à créer / existante / exclue / absente du référentiel articles Sage),
+  emplacements qui deviendraient ambigus (`slotConflicts()` : deux cartouches liées au même emplacement d'un même
+  modèle, celles de l'import et celles en base) et remarques (capacités différentes selon le modèle, nom qui cite une
+  autre référence, capacité corrigée à la main gardée). Les listes ne sont créées qu'au clic sur « modifier » (350
+  listes au chargement : 2,6 Mo et 13 s ; 2,5 s ainsi) ; à l'envoi, les choix partent dans un seul champ JSON
+  `pg_choices` (pas de limite `max_input_vars`), relus et contrôlés par `plan()` (modèles GLPI existants, emplacements
+  connus, clés de l'analyse).
+- **Import** (`apply()`, une transaction) : cartouche créée dans l'entité active, récursive (nom, référence, fabricant
+  rapproché par marque — « HP » = « Hewlett-Packard » —, type du mapping SNMP du premier emplacement s'il en a un, seuil
+  d'alerte de l'entité) ou reprise ; compatibilités `CartridgeItem_PrinterModel` (classe native) ; liaisons
+  `cartridge_snmp` ; capacités par modèle dans `cartridgecapacities`, sauf celles corrigées à la main. Rien n'est
+  supprimé. Référence sans modèle GLPI retenu : ignorée (aucune cartouche créée pour rien). Trace dans `sageimports`.
+  Ensuite : résolutions des cartouches oubliées (`Snmpmapping::clearResolved()`), alertes à recalculer.
+- **Capacité** : onglet Print Gestion de la cartouche, carte « Capacité de ce consommable » (`renderCapacities()`) : une
+  ligne par modèle compatible (modèle, référence, capacité, origine, date et auteur), modifiable avec le droit des
+  liaisons (`saveCapacities()` : vide = retirée, valeur changée = `is_manual` 1, alertes à recalculer). Utilisée par
+  `Alert::listAll()` (`capacitiesFor()`, une requête par paquet d'imprimantes ; cartouche résolue de l'emplacement,
+  préchargée) quand aucun rendement n'est mesuré ni réglé sur l'imprimante : `capacity / 100` pages par point, sans le
+  × 3 des couleurs du rendement par défaut (le rendement fournisseur est donné par couleur). Cartouche ou modèle
+  supprimé : capacités et liaisons effacées (`Cleanup::forCartridgeItem()`, `forPrinterModel()`).
+- **Tests** : `.github/ci/test_compat.php` (familles, emplacements, capacité, noms, suite suspecte, plan selon les
+  choix) ; `test_alerts.php` (capacité avant le défaut, après le cycle précédent).
+
+### Imprimante saisie à la main reprise par l'inventaire (`inc/inventorylink.class.php`, beta4)
+
+- **GLPI ne crée pas de doublon** : la règle native « Printer update (by serial) » (`RuleImportAsset`, critères
+  numéro de série présent et « déjà présent dans GLPI ») rattache l'imprimante remontée par une sonde à la fiche qui
+  porte ce numéro (`serial = …`, casse ignorée par la collation ; gabarits exclus ; même à la corbeille ou dans une
+  autre entité, sans transfert si aucune stratégie de transfert n'est réglée). Essai du 10/11/2026 sur GLPI 12 : une
+  seule fiche, entité, statut, contrat, commentaire et historique Print Gestion gardés.
+- **Mais le premier passage écrasait la saisie** : nom, lieu (donc le lieu de livraison Gesconso), modèle (donc les
+  cartouches compatibles), fabricant, numéro d'inventaire (`assettag`) et contact (`contact` SNMP) prennent les valeurs
+  SNMP — un lieu et un modèle sont créés au passage. GLPI ne verrouille un champ modifié à la main que sur une fiche
+  déjà dynamique (`CommonDBTM::manageLocks()`).
+- **Hook `pre_item_update` de `Printer`** (`Inventorylink::keepManualFields()`), seulement quand la fiche est manuelle
+  (`is_dynamic` = 0) et que l'inventaire la rend dynamique (`input.is_dynamic`), jamais un gabarit : chaque champ de
+  `PROTECTED_FIELDS` rempli (clé > 0, texte non vide) que l'inventaire veut changer reçoit un verrou natif
+  (`glpi_lockedfields`, `is_global` 0). `CommonDBTM::cleanLockeds()` l'écarte ensuite de la mise à jour et garde la
+  valeur remontée dans le verrou. Ligne `inventaire` dans le journal du plugin. Le verrou se lève sur la fiche.
+- **Prévention** : Mise en service retire les espaces autour du numéro de série et refuse une « nouvelle » imprimante
+  dont le numéro existe déjà (même casse ignorée, même à la corbeille), avec le lien de la fiche (`Print::processForm()`) ;
+  Contrôle de la remontée liste les fiches manuelles sans numéro de série, que la sonde ne pourrait pas reprendre.
+- **Tests** : `test_compat.php` (`fieldsToKeep()`) ; CI GLPI, `.github/ci/test_inventory_link.sh` : fiche manuelle,
+  inventaire réseau envoyé à `front/inventory.php` comme le fait l'agent, une seule fiche, nom, lieu et modèle gardés,
+  verrous posés, compteur rempli.
 
 ### Lieu de livraison (`inc/deliverylocation.class.php`)
 
@@ -1758,6 +1836,9 @@ supposée.
    supérieur au total, baisses du compteur total sur 90 jours ; listes détaillées (200 lignes au plus).
 5. **Numéros de série en double** parmi les imprimantes actives ; doublon entre entités différentes signalé (« verrous
    anti-double-envoi non partagés, à vérifier »).
+6. **Imprimantes saisies à la main sans numéro de série** (`findManualWithoutSerial()`, beta4) : actives, jamais
+   reprises par l'inventaire (`is_dynamic` = 0) ; une sonde qui les trouverait créerait une seconde fiche (200 lignes
+   au plus).
 
 ### Menu clic droit sur les tableaux natifs (`inc/contextmenu.class.php`)
 

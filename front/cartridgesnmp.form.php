@@ -68,5 +68,21 @@ if (isset($_POST['save_bindings'])) {
     );
 }
 
+if (isset($_POST['save_capacities'])) {
+    // Capacités du consommable par modèle compatible : contrôlées et enregistrées par la classe de l'import.
+    $saved = PluginPrintgestionCompatimport::saveCapacities($cartridgeitems_id, is_array($_POST['capacity'] ?? null) ? $_POST['capacity'] : []);
+    if (!empty($saved['errors'])) {
+        Session::addMessageAfterRedirect(implode('<br>', array_map(
+            static fn($message) => htmlspecialchars((string) $message, ENT_QUOTES, 'UTF-8'),
+            $saved['errors']
+        )), false, ERROR);
+    }
+    Session::addMessageAfterRedirect(
+        sprintf(__('%d capacité(s) modifiée(s).', 'printgestion'), $saved['changed']),
+        false,
+        INFO
+    );
+}
+
 Html::redirect(CartridgeItem::getFormURLWithID($cartridgeitems_id)
     . '&forcetab=' . urlencode('PluginPrintgestionCartridgesnmp$1'));

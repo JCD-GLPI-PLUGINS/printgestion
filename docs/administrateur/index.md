@@ -18,7 +18,7 @@ de connaître GLPI (profils, entités, lieux, notifications, actions automatique
 | 2. Ouvrir les droits aux profils | Administration → Profils → onglet Print Gestion | [Droits](droits.md) |
 | 3. Allumer les modules utiles | Configuration → Print Gestion | [Configuration](configuration.md#modules) |
 | 4. Déclarer les clients et leurs lieux | Entités, Lieux | [Clients, lieux et cartouches](referentiel.md) |
-| 5. Déclarer les cartouches et leurs modèles | Gestion → Cartouches | [Clients, lieux et cartouches](referentiel.md#les-cartouches) |
+| 5. Déclarer les cartouches et leurs modèles | Gestion → Cartouches, ou tout un catalogue par Print Gestion → Référentiel Sage → Import du référentiel | [Clients, lieux et cartouches](referentiel.md#les-cartouches), [Importer les consommables compatibles](referentiel.md#importer-les-consommables-compatibles-dun-fournisseur) |
 | 6. Choisir les types de contrat « consommables inclus » | Configuration → Print Gestion | [Configuration](configuration.md#contrats-consommables-inclus) |
 | 7. Choisir qui reçoit les mails | Configuration → Print Gestion → Rôles & notifications | [Notifications](configuration.md) |
 | 8. Vérifier les tâches automatiques | Configuration → Actions automatiques | [Tâches automatiques](taches.md) |

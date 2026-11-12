@@ -138,3 +138,29 @@ place.
 imprimante suivie à la main (relevés saisis) a son propre délai : 35 jours, pour qu'un relevé par mois suffise. Les
 réglages des sondes elles-mêmes (version, mise à jour automatique) sont sur la page **Installeur GLPI Agent** du
 module. Le déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
+
+### Une imprimante déjà saisie à la main
+
+Une imprimante créée à la main (fiche GLPI, ou *Mise en service*) puis trouvée par une sonde n'est **pas en double** :
+GLPI reprend la fiche qui porte **le même numéro de série** (règle native *Printer update (by serial)*, dans
+Administration → Règles → Règles d'import et de liaison des équipements : à laisser active). Majuscules et minuscules
+ne comptent pas ; la fiche peut être dans une autre entité ou à la corbeille.
+
+- **Ce qui a été saisi reste** : nom, lieu (donc le lieu de livraison), modèle (donc les cartouches compatibles),
+  fabricant, numéro d'inventaire et contact. Sans le plugin, GLPI les remplaçait par ceux de l'imprimante au premier
+  passage de la sonde. Ils sont protégés par des **verrous natifs** de GLPI ; pour accepter la valeur de la sonde,
+  levez le verrou sur la fiche de l'imprimante.
+- **Ce que la sonde ajoute** : réseau, compteurs de pages, niveaux des consommables, firmware.
+- **Sans numéro de série**, la sonde ne retrouve pas la fiche et en crée une seconde. L'onglet *Imprimantes
+  collectées* liste les imprimantes saisies à la main sans numéro de série : complétez-les avant de raccorder la sonde.
+
+Ce que fait la sonde selon la fiche qu'elle trouve :
+
+| Fiche déjà dans GLPI | Ce qui se passe |
+|---|---|
+| Même numéro de série, saisie à la main | Fiche reprise, pas de doublon ; la saisie reste, la sonde complète |
+| Déjà remontée par une sonde | Mise à jour de la même fiche ; un champ modifié à la main ensuite est verrouillé par GLPI |
+| Même numéro, dans une autre entité | Fiche reprise, elle reste dans son entité ; le raccordement le signale et propose de la ramener |
+| Même numéro, à la corbeille | Fiche reprise mais toujours à la corbeille, donc sans relevé ; le raccordement la restaure si on la ramène |
+| Sans numéro de série, ou un numéro différent (faute de frappe) | Pas reconnue : **seconde fiche créée**, le seul cas de doublon |
+| Deux fiches avec ce numéro | Une seule est reprise ; *Imprimantes collectées → Numéros de série en double* les liste, à corriger |

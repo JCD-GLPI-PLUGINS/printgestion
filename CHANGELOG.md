@@ -1,5 +1,71 @@
 # Journal des changements
 
+## 1.0.0_beta4 — 2026-11-10
+
+**Version de test.** Base : une table (`cartridgecapacities`, capacité d'un consommable par modèle d'imprimante) et une
+valeur de plus pour le type du journal des imports (`sageimports.type` : `compat`). Depuis la beta3 : après la copie des
+fichiers, cliquer « Mettre à jour » dans Configuration → Plugins (le plugin est désactivé tant que ce n'est pas fait),
+puis « Activer ». Aucune donnée existante n'est modifiée.
+
+### Import des consommables compatibles d'un fournisseur
+
+**Print Gestion → Référentiel Sage → Import du référentiel**, référentiel **« Consommables compatibles (fichier
+fournisseur) »** : un tableau fabricant / modèle / nom du consommable / référence / capacité (le fichier « Groupe JCD
+Périphériques Consommables », par exemple) crée les cartouches et les déclare compatibles avec les modèles
+d'imprimante de GLPI.
+
+- **Les modèles se rapprochent par famille** : la lettre et les trois premiers chiffres d'un code HP, les deux derniers
+  chiffres étant la variante qui prend les mêmes consommables. « Color LaserJet Flow E778 » du fichier va donc aux
+  modèles GLPI « Color LaserJet MFP E778 », « Color LaserJet MFP E77822 », « HP Color LaserJet MFP E77830 ». « Flow »,
+  « MFP », « Enterprise » et la marque ne comptent pas. Toshiba garde le code entier (2010AC n'est pas 2015AC).
+- **Un écran de contrôle avant l'import** :
+  - pour chaque modèle du fichier, les modèles GLPI trouvés et leurs imprimantes, à corriger (« modifier ») ;
+  - pour chaque référence, la cartouche à créer ou celle qui existe déjà, l'emplacement déduit du nom (« Cartouche de
+    noir » → toner noir, « Tambour cyan » → tambour cyan, « Unité de récupération » → bac de récupération, « Kit de
+    fusion » → four…), modifiable, et une case pour ne pas l'importer ;
+  - les points à vérifier : emplacement qui deviendrait ambigu (deux cartouches pour le même toner d'un même modèle :
+    la commande ne saurait pas laquelle prendre), capacité différente selon le modèle, nom qui cite une autre
+    référence (ligne 79 du fichier JCD), lignes répétées ;
+  - une suite de modèles recopiée par Excel (M880, M881… M890 avec une ligne chacun) est signalée ; cochée, toute la
+    suite va au premier modèle.
+- **L'import**, tout ou rien :
+  - une cartouche par référence, créée dans l'entité active et visible dans ses sous-entités (nom du fichier ; tambour
+    commun aux quatre couleurs nommé sans couleur ; nom Toshiba « Black Toner » suivi de sa référence) ;
+  - une cartouche qui porte déjà la référence est reprise, jamais renommée ;
+  - compatibilité avec les modèles retenus (onglet natif « Modèles d'imprimantes compatibles »), emplacement lié (onglet
+    Print Gestion de la cartouche) : la commande de toner trouve la cartouche sans réglage à la main ;
+  - rien n'est supprimé ; une référence sans modèle GLPI retenu est ignorée.
+
+### Capacité des consommables
+
+- La **capacité** du fichier (pages que fait une cartouche, un tambour, un bac…) est gardée pour chaque modèle
+  d'imprimante, le fournisseur en donnant parfois une différente selon la machine (P1B92A : 50 000 pages sur l'E65160,
+  150 000 sur l'E676).
+- **Fiche de la cartouche → onglet Print Gestion → « Capacité de ce consommable »** : une ligne par modèle compatible
+  (modèle, référence du consommable, capacité, origine, date), **modifiable** ; vide = pas de capacité. Une capacité
+  corrigée à la main n'est jamais remplacée par un nouvel import (l'écran de contrôle le signale).
+- **Alertes toner** : tant qu'aucun cycle complet n'a été mesuré sur l'imprimante, la fin de la cartouche est estimée
+  avec sa capacité au lieu des 5 000 pages par défaut. Ordre : rendement mesuré, cycle précédent, rendement réglé sur
+  l'imprimante, capacité du consommable, défaut.
+
+### Imprimante saisie à la main, puis remontée par une sonde
+
+- **Pas de doublon** : GLPI reprend la fiche qui porte le même numéro de série (règle native « Printer update (by
+  serial) », majuscules et minuscules confondues, même dans une autre entité ou à la corbeille).
+- **La saisie est gardée** : au premier passage de la sonde, GLPI remplaçait le nom, le lieu (donc le lieu de
+  livraison), le modèle (donc les cartouches compatibles), le fabricant, le numéro d'inventaire et le contact par ceux
+  de l'imprimante. Ils restent désormais tels que saisis, par des verrous natifs de GLPI (déverrouillables sur la
+  fiche) ; la sonde complète le reste (réseau, compteurs, niveaux, firmware).
+- **Mise en service** : le numéro de série est nettoyé des espaces autour, et une « nouvelle » imprimante dont le numéro
+  existe déjà est refusée, avec le lien de la fiche existante (choisir « Imprimante existante »).
+- **Contrôle de la remontée** : nouvelle liste des imprimantes saisies à la main sans numéro de série, que la sonde ne
+  pourrait pas retrouver (seconde fiche à son passage).
+
+### Divers
+
+- Cartouche ou modèle d'imprimante supprimé définitivement : ses emplacements liés et ses capacités partent avec lui.
+- Journal des imports : colonne « Liaisons » (compatibilités ajoutées).
+
 ## 1.0.0_beta3 — 2026-11-09
 
 **Version de test.** Base : deux colonnes, `printerrates.contract_price` (prix du contrat d'une imprimante, € par mois)

@@ -50,3 +50,9 @@ le contrat **et** l'imprimante, et le plugin les relie.
 
 Il faut le droit *Mise en service*, ainsi que les droits GLPI habituels de création sur les contrats et les
 imprimantes.
+
+> **À savoir**
+> Renseignez le **numéro de série** (étiquette de l'imprimante ou page de configuration) : c'est lui qui permet à une
+> sonde, plus tard, de retrouver cette fiche au lieu d'en créer une seconde. Si une imprimante porte déjà ce numéro
+> dans GLPI (même à la corbeille), la création est refusée et le message donne le lien de la fiche : choisissez alors
+> **Imprimante existante**.
