@@ -183,7 +183,32 @@ if (!$removed && $ips !== '') {
     }
 }
 
-if (!PluginPrintgestionAgentreport::record((int) $entry['entities_id'], $computer, (string) ($entry['platform'] ?? ''), $scheduled, $removed, $ips, $racc, $scan)) {
+// Raccordement sans saisie : aucune adresse saisie sur le PC (et le scan n'a pas été confié au poste) — le réseau du
+// PC de la sonde est déclaré d'office, 254 adresses au plus. Si GLPI ne connaît pas encore la sonde ou son adresse
+// (l'inventaire du PC n'est pas arrivé), le compte rendu le note et la tâche des raccordements s'en charge.
+$attente_auto = false;
+if (!$removed && $ips === '' && !$mode_local && PluginPrintgestionCollectsetup::isAvailable() && PluginPrintgestionRaccordement::isAutoEnabled()) {
+    $auto = PluginPrintgestionRaccordement::createAutomatic((int) $entry['entities_id'], $computer, $community);
+    if ($auto === null) {
+        $attente_auto = true;
+        PluginPrintgestionLogger::info('agentreport', sprintf(
+            'Sonde %s : aucune adresse saisie, et GLPI ne connaît pas encore le réseau de ce PC — raccordement d\'office laissé à la tâche des raccordements.',
+            $computer
+        ));
+    } else {
+        $ips      = (string) $auto['ips'];
+        $racc     = (int) $auto['id'];
+        $relancer = !empty($auto['triggered']);
+        PluginPrintgestionLogger::info('agentreport', sprintf(
+            'Sonde %1$s : aucune adresse saisie, raccordement sans saisie sur %2$s — %3$s',
+            $computer,
+            $ips !== '' ? $ips : 'aucun réseau',
+            implode(' ', $auto['messages'])
+        ));
+    }
+}
+
+if (!PluginPrintgestionAgentreport::record((int) $entry['entities_id'], $computer, (string) ($entry['platform'] ?? ''), $scheduled, $removed, $ips, $racc, $scan, $attente_auto)) {
     // Nom de PC vide ou configuration non écrite : rien à dire au PC, tout est déjà dans le journal du plugin.
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }

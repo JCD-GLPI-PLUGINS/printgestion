@@ -82,6 +82,16 @@ if (isset($_POST['activate_contract_alerts'])) {
     }
     $result = PluginPrintgestionConfighealth::declareSystemCron();
     Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
+} elseif (isset($_POST['fix_inventory']) || isset($_POST['fix_xlsx'])) {
+    // Corrections en un clic de la carte « Santé de la configuration » : réglages natifs de GLPI (inventaire, type
+    // de document), donc droit GLPI de configuration en plus de celui du plugin. Un bouton par correction.
+    if (!Session::haveRight('config', UPDATE)) {
+        throw new \Glpi\Exception\Http\AccessDeniedHttpException();
+    }
+    $result = isset($_POST['fix_inventory'])
+        ? PluginPrintgestionConfighealth::enableInventory()
+        : PluginPrintgestionConfighealth::allowXlsx();
+    Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
 } elseif (isset($_POST['test_gls'])) {
     // « Tester la connexion » GLS : un jeton demandé puis jeté ; le message ne le contient jamais.
     $result = (new PluginPrintgestionGlsclient())->testConnection();
@@ -184,6 +194,16 @@ if (isset($_POST['activate_contract_alerts'])) {
         'enable_cout'            => ((int)($_POST['enable_cout']     ?? 0) === 1) ? 1 : 0,
         'enable_deploiement'     => ((int)($_POST['enable_deploiement'] ?? 0) === 1) ? 1 : 0,
         'enable_sage'            => ((int)($_POST['enable_sage']     ?? 0) === 1) ? 1 : 0,
+        // beta5 : rôle Technicien (destinataire du « Transférer » d'Alertes toner), comme les trois autres rôles.
+        'group_technicien'       => (int)($_POST['group_technicien'] ?? 0) ?: null,
+        'mode_technicien'        => in_array($_POST['mode_technicien'] ?? 'group', $allowed_modes, true) ? $_POST['mode_technicien'] : 'group',
+        'emails_technicien'      => $normalize_user_ids($_POST['emails_technicien'] ?? ''),
+        // beta5 : relevé demandé au client par mail (imprimantes sans sonde, sous contrat) et délai avant « à appeler ».
+        'enable_clientreading'     => ((int)($_POST['enable_clientreading'] ?? 0) === 1) ? 1 : 0,
+        'clientreading_days'       => max(7, min(365, (int)($_POST['clientreading_days'] ?? 30))),
+        'clientreading_alert_days' => max(1, min(90, (int)($_POST['clientreading_alert_days'] ?? 7))),
+        // beta5 : installation d'une sonde sans adresse saisie → GLPI balaie le réseau du poste.
+        'auto_raccordement'      => ((int)($_POST['auto_raccordement'] ?? 0) === 1) ? 1 : 0,
     ];
 
     // Suivi GLS : identifiant en clair (ce n'est pas un secret), secret chiffré (GLPIKey), jamais réaffiché.

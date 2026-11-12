@@ -67,6 +67,9 @@ class PluginPrintgestionCleanup
             'glpi_plugin_printgestion_historical_yields',
             'glpi_plugin_printgestion_printer_thresholds',
             PluginPrintgestionTonerreading::getTable(),
+            // beta5 : transferts d'alertes et relevés demandés au client pour cette imprimante.
+            'glpi_plugin_printgestion_alerttransfers',
+            'glpi_plugin_printgestion_readingrequests',
         ] as $table) {
             try {
                 if (!$DB->tableExists($table)) {

@@ -59,7 +59,7 @@ class PluginPrintgestionAgentreport {
      * Enregistre ce que l'installation a fait sur un PC. Un nouveau compte rendu remplace le précédent pour le même
      * PC dans la même entité : ce qui intéresse, c'est la dernière installation, pas leur histoire.
      */
-    public static function record(int $entities_id, string $computer, string $platform, bool $scheduled, bool $removed = false, string $ips = '', int $racc = 0, bool $scan = false): bool {
+    public static function record(int $entities_id, string $computer, string $platform, bool $scheduled, bool $removed = false, string $ips = '', int $racc = 0, bool $scan = false, bool $auto = false): bool {
         $nom = self::normalize($computer);
         if ($nom === '') {
             return false;
@@ -77,6 +77,9 @@ class PluginPrintgestionAgentreport {
             // Vrai : GLPI Inventory manquait, c'est donc le PC qui scanne tout seul. La fiche doit le dire, sinon on
             // chercherait en vain une plage IP côté serveur.
             'scan'        => $scan,
+            // Vrai : aucune adresse saisie sur le PC et GLPI ne connaissait pas encore son réseau — la tâche des
+            // raccordements le déclarera d'office dès que l'inventaire du PC sera arrivé (Raccordement::createPendingAutomatic()).
+            'auto'        => $auto,
             'at'          => time(),
         ];
         for ($try = 0; $try < self::WRITE_TRIES; $try++) {
@@ -295,6 +298,9 @@ class PluginPrintgestionAgentreport {
                 (int) ($report['racc'] ?? 0) > 0  => sprintf(__('Adresses déclarées à l\'installation (%1$s) : raccordement n° %2$d créé.', 'printgestion'), $report['ips'], (int) $report['racc']),
                 default                           => sprintf(__('Adresses déclarées à l\'installation (%s), mais le raccordement n\'a pas pu être créé : à reprendre dans l\'assistant Raccordements.', 'printgestion'), $report['ips']),
             };
+        }
+        if (!empty($report['auto'])) {
+            $phrase .= ' ' . __('Aucune adresse saisie à l\'installation : le réseau de ce PC sera déclaré d\'office dès que GLPI connaîtra son adresse (dans les deux jours, sinon à faire dans l\'assistant Raccordements).', 'printgestion');
         }
         return $phrase;
     }

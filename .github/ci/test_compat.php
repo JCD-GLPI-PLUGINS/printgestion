@@ -54,6 +54,22 @@ $check('Toshiba 330AC ≠ 3330AC, PageWide 477dw', [
     $C::familyCodes('PageWide Pro 477dw MFP'),
 ], [['330ac'], ['3330ac'], ['477dw']]);
 
+// ── Même famille : le code, sans marque ni gamme qui se contredisent ───────────
+$check('même famille : fichier / GLPI / inventaire, avec ou sans marque', [
+    $C::sameFamily('HP Color LaserJet Flow E778', 'Color LaserJet MFP E778'),
+    $C::sameFamily('Color LaserJet MFP E778', 'HP Color LaserJet MFP E77830'),
+    $C::sameFamily('Hewlett-Packard Color LaserJet MFP E77822', 'HP Color LaserJet Flow E778'),
+    $C::sameFamily('TOSHIBA e-STUDIO2010AC', 'e-STUDIO 2010AC'),
+], [true, true, true, true]);
+$check('pas la même famille : autre code, autre marque, autre gamme', [
+    $C::sameFamily('Color LaserJet MFP E778', 'Color LaserJet MFP E785'),
+    $C::sameFamily('e-STUDIO 2010AC', 'e-STUDIO 2015AC'),
+    $C::sameFamily('HP LaserJet M602', 'Lexmark M602'),
+    $C::sameFamily('HP LaserJet E600', 'HP PageWide E600'),
+    $C::sameFamily('TOSHIBA e-STUDIO2010AC', 'HP LaserJet 2010AC'),
+], [false, false, false, false, false]);
+$check('même nom à la marque près, sans code : même famille', $C::sameFamily('HP LaserJet Pro', 'LaserJet Pro'), true);
+
 // ── Emplacement déduit du nom ──────────────────────────────────────────────────
 $check('toners HP et Toshiba', [
     $C::guessSlots('Cartouche de noir HP W9190MC'),

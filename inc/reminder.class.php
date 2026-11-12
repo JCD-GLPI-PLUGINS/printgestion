@@ -50,10 +50,18 @@ class PluginPrintgestionReminder extends CommonGLPI {
         $inserted   = PluginPrintgestionTonerreading::snapshotAllPrinters();
         $bootstrap  = PluginPrintgestionCartridgehistory::bootstrapNativeCartridges();
         $detected   = PluginPrintgestionCartridgehistory::detectChanges();
+        // Rattrapage : un modèle d'imprimante sans cartouche reprend celles de sa famille (créé pendant que le plugin
+        // était désactivé, ou avant l'import des consommables). L'essentiel se fait à la création du modèle.
+        $inherited = 0;
+        try {
+            $inherited = PluginPrintgestionCompatimport::inheritAllModels();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('consommables', 'Passe quotidienne : cartouches des familles de modèles non reprises.', $e);
+        }
 
         if ($task !== null) {
-            $task->addVolume($inserted + $bootstrap + $detected);
-            $task->log("Snapshots: {$inserted} — Bootstrap natif: {$bootstrap} — Changements: {$detected}");
+            $task->addVolume($inserted + $bootstrap + $detected + $inherited);
+            $task->log("Snapshots: {$inserted} — Bootstrap natif: {$bootstrap} — Changements: {$detected} — Modèles complétés par leur famille: {$inherited}");
         }
 
         // Purge au-delà de Tonerreading::RETENTION_DAYS (400 j : graphique des cartouches sur l'année)
@@ -335,6 +343,21 @@ class PluginPrintgestionReminder extends CommonGLPI {
                 'name'      => 'PrintgestionRaccordements',
                 'frequency' => 10 * MINUTE_TIMESTAMP,
                 'options'   => ['state' => CronTask::STATE_WAITING],
+            ],
+            // Facturation : envois programmés des compteurs d'un client (un passage par jour, ne fait rien sans envoi dû).
+            [
+                'itemtype'  => 'PluginPrintgestionBillingschedule',
+                'name'      => 'PrintgestionBillingReports',
+                'frequency' => DAY_TIMESTAMP,
+                'options'   => ['state' => CronTask::STATE_WAITING],
+            ],
+            // Relevé demandé au client pour les imprimantes sans sonde, et alerte « à appeler » sans réponse : une fois
+            // par jour, en journée (on n'écrit pas à un client la nuit). Ne fait rien tant que le réglage est coupé.
+            [
+                'itemtype'  => 'PluginPrintgestionReadingrequest',
+                'name'      => 'PrintgestionClientReadings',
+                'frequency' => DAY_TIMESTAMP,
+                'options'   => ['state' => CronTask::STATE_WAITING, 'hourmin' => 8, 'hourmax' => 18],
             ],
             // Contrôle de l'entité des données techniques : enregistrée aussi par Entityscope::install() — mêmes
             // réglages, CronTask::Register ne crée jamais deux fois la même tâche. Listée ici pour que la carte de

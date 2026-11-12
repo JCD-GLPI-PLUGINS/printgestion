@@ -556,6 +556,183 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
     }
 
+    // ── Raccordement sans saisie (beta5) ──────────────────────────────────────
+
+    /** Cartes à ne jamais balayer : commutateurs virtuels, tunnels, Bluetooth. */
+    const VIRTUAL_PORT = '/vethernet|hyper-v|virtualbox|vmware|vmnet|docker|loopback|bluetooth|vpn|tunnel|wsl|npcap|tailscale|zerotier|wireguard|tap-/i';
+
+    /** Communauté SNMP essayée quand rien n'a été saisi sur le PC : celle d'usine de presque toutes les imprimantes. */
+    const AUTO_COMMUNITY = 'public';
+
+    /** Délai pendant lequel la tâche attend que GLPI connaisse l'adresse du PC d'une sonde installée sans adresses. */
+    const AUTO_WINDOW = 2 * DAY_TIMESTAMP;
+
+    /** Raccordement sans saisie : réglage allumé (Configuration → Print Gestion → Collecte), GLPI Inventory présent. */
+    public static function isAutoEnabled(): bool {
+        return (int) (PluginPrintgestionConfig::getInstance()->fields['auto_raccordement'] ?? 1) === 1;
+    }
+
+    /** Ce que les fenêtres d'installation disent du champ des adresses laissé vide, selon le réglage du moment. */
+    public static function emptyIpsHelp(): string {
+        return self::isAutoEnabled()
+            ? __('Laissé vide : le réseau de ce PC (254 adresses) est balayé automatiquement.', 'printgestion')
+            : __('Laissé vide : rien n\'est créé dans GLPI, le raccordement restera à faire.', 'printgestion');
+    }
+
+    /** La même chose en deux mots, pour les invites des installeurs macOS et Linux : « vide : … ». */
+    public static function emptyIpsShort(): string {
+        return self::isAutoEnabled() ? __('le réseau de ce PC', 'printgestion') : __('aucune', 'printgestion');
+    }
+
+    /**
+     * Réseau à balayer d'office pour un PC, d'après ses adresses connues : le /24 (254 adresses) de sa première adresse
+     * IPv4 privée — jamais une adresse publique, ni une adresse automatique (169.254), ni une carte virtuelle si une
+     * carte réelle existe. Sans base de données (testée seule).
+     *
+     * @param array $addresses [['ip' => '192.168.1.37', 'port' => 'Ethernet'], …], dans l'ordre des cartes
+     * @return string « 192.168.1.0/24 », ou vide si aucune adresse ne convient
+     */
+    public static function pickSubnet(array $addresses): string {
+        $real    = '';
+        $virtual = '';
+        foreach ($addresses as $address) {
+            $ip = (string) ($address['ip'] ?? '');
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+                continue;
+            }
+            [$a, $b] = array_map('intval', explode('.', $ip));
+            $private = $a === 10 || ($a === 172 && $b >= 16 && $b <= 31) || ($a === 192 && $b === 168);
+            if (!$private) {
+                continue;
+            }
+            $subnet = substr($ip, 0, (int) strrpos($ip, '.')) . '.0/24';
+            if (preg_match(self::VIRTUAL_PORT, (string) ($address['port'] ?? '')) === 1) {
+                $virtual = $virtual !== '' ? $virtual : $subnet;
+            } elseif ($real === '') {
+                $real = $subnet;
+            }
+        }
+        return $real !== '' ? $real : $virtual;
+    }
+
+    /** Adresses IPv4 de l'ordinateur d'une sonde, telles que son inventaire les a données à GLPI, avec leur carte. */
+    public static function getProbeAddresses(int $agents_id): array {
+        global $DB;
+
+        $agent = new Agent();
+        if (!$agent->getFromDB($agents_id) || $agent->fields['itemtype'] !== Computer::class) {
+            return [];
+        }
+        $out = [];
+        foreach ($DB->request([
+            'SELECT'    => ['ip.name AS ip', 'np.name AS port'],
+            'FROM'      => 'glpi_ipaddresses AS ip',
+            'LEFT JOIN' => [
+                'glpi_networknames AS nn' => ['ON' => ['ip' => 'items_id', 'nn' => 'id', ['AND' => ['ip.itemtype' => 'NetworkName']]]],
+                'glpi_networkports AS np' => ['ON' => ['nn' => 'items_id', 'np' => 'id', ['AND' => ['nn.itemtype' => 'NetworkPort']]]],
+            ],
+            'WHERE'     => [
+                'ip.mainitemtype' => Computer::class,
+                'ip.mainitems_id' => (int) $agent->fields['items_id'],
+                'ip.version'      => 4,
+                'ip.is_deleted'   => 0,
+            ],
+            'ORDER'     => ['np.logical_number', 'ip.id'],
+        ]) as $row) {
+            $out[] = ['ip' => (string) $row['ip'], 'port' => (string) ($row['port'] ?? '')];
+        }
+        return $out;
+    }
+
+    /**
+     * Raccordement sans saisie : aucune adresse n'a été saisie sur le PC, le réseau de ce PC est déclaré d'office et la
+     * découverte lancée, exactement comme si le technicien avait saisi « 192.168.1.0/24 ». Rien n'est fait si la sonde
+     * a déjà un raccordement (jamais de doublon, jamais de configuration écrasée).
+     *
+     * @return array|null null : pas encore possible (sonde inconnue de GLPI, ou ordinateur sans adresse IPv4 privée
+     *                    connue — la tâche des raccordements réessaie) ; sinon le retour de createFromInstaller(),
+     *                    plus 'ips' (le réseau retenu)
+     */
+    public static function createAutomatic(int $entities_id, string $computer, string $community = ''): ?array {
+        global $DB;
+
+        $agents_id = self::findAgentByComputer($entities_id, $computer);
+        if ($agents_id === 0) {
+            return null;
+        }
+        $existing = $DB->request(['SELECT' => ['id'], 'FROM' => self::getTable(), 'WHERE' => ['agents_id' => $agents_id], 'ORDER' => ['id DESC'], 'LIMIT' => 1])->current();
+        if (is_array($existing)) {
+            return [
+                'ok'        => false,
+                'id'        => (int) $existing['id'],
+                'messages'  => [sprintf('Sonde déjà raccordée (raccordement n° %d) : rien n\'est créé d\'office.', (int) $existing['id'])],
+                'triggered' => false,
+                'ips'       => '',
+            ];
+        }
+        $subnet = self::pickSubnet(self::getProbeAddresses($agents_id));
+        if ($subnet === '') {
+            return null;
+        }
+        $result = self::createFromInstaller($entities_id, $computer, $subnet, $community !== '' ? $community : self::AUTO_COMMUNITY);
+        $result += ['triggered' => false];
+        $result['ips'] = $subnet;
+        $racc = new self();
+        if ((int) $result['id'] > 0 && $racc->getFromDB((int) $result['id'])) {
+            $racc->addLog(2, 'info', sprintf(
+                __('Raccordement sans saisie : aucune adresse n\'a été saisie sur le PC, son réseau (%1$s) a été déclaré d\'office%2$s. Réglage : Configuration → Print Gestion → Collecte.', 'printgestion'),
+                $subnet,
+                $community === '' ? sprintf(__(', communauté SNMP « %s »', 'printgestion'), self::AUTO_COMMUNITY) : ''
+            ));
+        }
+        return $result;
+    }
+
+    /**
+     * Rattrapage, par la tâche des raccordements : les sondes installées sans adresses que GLPI ne connaissait pas
+     * encore au moment du compte rendu (l'agent ne s'enregistre qu'à son premier contact, son adresse n'arrive qu'avec
+     * son inventaire). Chaque compte rendu en attente est repris une seule fois, pendant AUTO_WINDOW.
+     *
+     * @return int raccordements créés
+     */
+    public static function createPendingAutomatic(): int {
+        if (!self::isAutoEnabled()) {
+            return 0;
+        }
+        $created = 0;
+        foreach (PluginPrintgestionAgentreport::index() as $report) {
+            if (empty($report['auto']) || !empty($report['removed']) || (int) $report['at'] < time() - self::AUTO_WINDOW) {
+                continue;
+            }
+            $entities_id = (int) $report['entities_id'];
+            $computer    = (string) $report['pc'];
+            $agents_id   = self::findAgentByComputer($entities_id, $computer);
+            if ($agents_id === 0) {
+                continue;
+            }
+            // Les modules de la sonde d'abord, comme au compte rendu : sans eux, aucune tâche réseau ne lui est envoyée.
+            PluginPrintgestionCollectsetup::applyPrinterProbeProfile($agents_id);
+            $auto = self::createAutomatic($entities_id, $computer);
+            if ($auto === null) {
+                continue;
+            }
+            // Le compte rendu n'attend plus : il porte le réseau retenu et le raccordement créé (0 : refusé, à voir
+            // dans l'assistant), et la tâche ne le reprend pas.
+            PluginPrintgestionAgentreport::record($entities_id, $computer, (string) ($report['platform'] ?? ''), !empty($report['scheduled']), false, (string) $auto['ips'], (int) $auto['id'], false);
+            PluginPrintgestionLogger::info('raccordement', sprintf(
+                'Sonde %1$s (entité %2$d) : raccordement sans saisie sur %3$s — %4$s',
+                $computer,
+                $entities_id,
+                (string) $auto['ips'] !== '' ? (string) $auto['ips'] : 'aucun réseau',
+                implode(' ', $auto['messages'])
+            ));
+            if ((int) $auto['id'] > 0 && (string) $auto['ips'] !== '') {
+                $created++;
+            }
+        }
+        return $created;
+    }
+
     public static function createFromInstaller(int $entities_id, string $computer, string $ips_text, string $community): array {
         global $DB;
 
@@ -718,8 +895,18 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if (!PluginPrintgestionConfig::isFeatureEnabled('deploiement') || !PluginPrintgestionCollectsetup::isAvailable()) {
             return 0;
         }
+        // Sondes installées sans adresses, que GLPI ne connaissait pas encore au compte rendu : leur réseau d'office.
+        $doffice = 0;
+        try {
+            $doffice = self::createPendingAutomatic();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('raccordement', 'Raccordements sans saisie : rattrapage interrompu, repris au prochain passage.', $e);
+        }
+        if ($doffice > 0 && $task instanceof CronTask) {
+            $task->log(sprintf('Raccordements créés sans saisie (réseau du PC de la sonde) : %d.', $doffice));
+        }
         $limite = date('Y-m-d H:i:s', time() - DAY_TIMESTAMP);
-        $faits  = 0;
+        $faits  = $doffice;
         $racc   = new self();
         foreach ($DB->request([
             'SELECT' => ['id'],

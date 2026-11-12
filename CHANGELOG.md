@@ -1,5 +1,93 @@
 # Journal des changements
 
+## 1.1.0_beta5 — 2026-11-12
+
+**Version de test.** Base : trois tables (`alerttransfers`, `billingschedules`, `readingrequests`), onze réglages de plus
+dans la configuration et une colonne dans la vue des alertes (`transfer_info`) ; quatre gabarits de mail, quatre
+notifications et deux tâches automatiques sont créés. Depuis la beta4 : après la copie des fichiers, cliquer « Mettre à
+jour » dans Configuration → Plugins (le plugin est désactivé tant que ce n'est pas fait), puis « Activer ». Aucune donnée
+existante n'est modifiée.
+
+Le fil de cette version : ce qui se faisait à la main se fait tout seul, et il n'y a plus qu'un chemin pour commander.
+
+### Commander
+
+- **Un seul chemin de commande.** Tant que la proposition automatique des demandes d'envoi est coupée (c'est le réglage
+  d'origine) et qu'aucune demande n'est en cours, l'onglet « Demandes d'envoi » et l'action « Mettre en demande
+  d'envoi… » (liste et clic droit) ne sont plus montrés : on commande depuis les alertes. Activer la proposition
+  automatique (Configuration → Print Gestion) les fait revenir.
+- **Commande du jour.** Bouton « Commande du jour » en haut des Alertes toner, avec le nombre de cartouches prêtes :
+  toutes les cartouches en alerte critique sans envoi ni demande en cours, sans verrou, non mises en veille, les plus
+  urgentes d'abord (150 au plus par commande). Elles sont toutes cochées ; « Tout commander » ouvre la même préparation
+  que « Commander » (lieux de livraison, contrôle du fichier Gesconso, références à saisir, mails), puis l'envoi. Un
+  bouton ajoute les « À surveiller ».
+- **Les nouveaux modèles d'imprimante reprennent les cartouches de leur famille.** Un modèle créé par l'inventaire
+  (« HP Color LaserJet MFP E77830 ») reçoit les cartouches compatibles et les capacités des modèles de sa famille
+  (E778) dès sa création, au lieu de rester « sans référence » jusqu'à un réglage à la main ; rattrapage chaque nuit pour
+  les modèles créés avant. Seulement pour un modèle qui n'a encore aucune cartouche.
+
+### Transférer une alerte
+
+Clic droit sur une ligne des Alertes toner (ou Actions) → **Transférer** → à la planification, au technicien, ou aux
+deux : un mail part au groupe choisi (client, imprimante, lieu, consommable, niveau, jours restants, cartouche, et le
+message saisi). La ligne garde la trace (« Transférée : à la planification le 12/11 par … », colonne affichée dès qu'un
+transfert existe). Rien d'autre ne change, la ligne reste commandable. Le groupe du **technicien** se choisit dans
+Configuration → Print Gestion → Rôles & notifications, comme les trois autres rôles.
+
+### Compteurs envoyés au commercial
+
+**Coût à la page → Facturation → Envois programmés** : pour un client, tous les 1, 2, 3, 6 ou 12 mois, le fichier Excel
+de ses compteurs part tout seul aux destinataires choisis (utilisateurs GLPI, adresses en plus).
+
+- Chaque envoi porte sur les mois entiers qui précèdent le mois de l'envoi : le 1er décembre tous les mois envoie
+  novembre ; le 1er janvier tous les 3 mois envoie le quatrième trimestre.
+- Les imprimantes du client liées à un contrat en cours sont toutes cochées ; on décoche celles qui ne doivent pas
+  figurer. Une imprimante ajoutée plus tard entre d'elle-même dans le rapport.
+- Le fichier est celui de l'écran Facturation (par imprimante, total du client), plus une feuille « Compteurs » : relevés
+  de début et de fin de période, N&B et couleur, numéro de série.
+- « Envoyer maintenant » envoie tout de suite la dernière période entière, sans changer la date prévue. Un envoi qui ne
+  part pas (serveur de messagerie) garde sa date et repart le lendemain ; son motif est écrit dans la liste.
+- Une adresse qui n'est pas celle d'un utilisateur GLPI ne reçoit le fichier joint que si GLPI l'autorise
+  (Configuration → Notifications, « joindre les documents pour les anonymes ») : l'enregistrement le dit.
+
+### Relevé demandé au client (imprimantes sans sonde)
+
+Coupé par défaut ; Configuration → Print Gestion → Collecte, carte « Relevé demandé au client ».
+
+- Pour une imprimante sous contrat que ni une sonde ni personne ne relève depuis N jours (30 par défaut), le contact de
+  l'imprimante (lieu de livraison, utilisateur de la fiche, messagerie de l'entité) reçoit un mail avec un lien
+  personnel. La page s'ouvre sans compte GLPI : compteur total, pages couleur, niveau de chaque consommable. Ce qu'il
+  saisit vaut un relevé manuel : alertes, jours restants et facturation suivent.
+- Sans relevé N jours après le mail (7 par défaut), les destinataires de la notification « Relevé client sans réponse »
+  (rôle Commercial par défaut) reçoivent la liste des clients à appeler. Une imprimante dont aucun contact n'est connu
+  y figure tout de suite.
+- Un relevé saisi entre-temps par un technicien, ou une sonde posée, ferme la demande sans alerte.
+- Les mails partent en journée, du lundi au vendredi, 100 au plus par jour. Le lien vaut pour une imprimante, une seule
+  saisie, jusqu'à la demande suivante ; seule son empreinte est gardée en base.
+
+### Raccordement sans saisie
+
+Une sonde installée sans qu'aucune adresse d'imprimante soit saisie n'attend plus personne : GLPI déclare de lui-même le
+réseau du PC de la sonde (254 adresses, communauté « public » si rien n'a été saisi), crée le raccordement et lance la
+découverte. Si GLPI ne connaît pas encore l'adresse du PC au moment de l'installation, la tâche des raccordements le
+fait dans les minutes qui suivent son premier inventaire (pendant deux jours). Jamais un réseau public, jamais une carte
+virtuelle si une vraie carte existe, rien si la sonde a déjà un raccordement. Réglage « Raccordement sans saisie »
+(Configuration → Print Gestion → Collecte), allumé par défaut ; les fenêtres d'installation disent ce que devient le
+champ laissé vide.
+
+### Onglet « Alertes »
+
+Les cartes n'ont plus de cadre rouge épais : carte neutre, avec un liseré à gauche de la couleur de l'icône (rouge pour
+une livraison en retard ou une mauvaise imprimante, orange pour une cartouche pas posée ou une commande sans
+nouvelles). Avec plusieurs alertes, l'écran reste lisible et la gravité se distingue.
+
+### Santé de la configuration
+
+- Deux corrections en un clic : « Activer l'inventaire » et « Autoriser les fichiers xlsx » (réglages natifs de GLPI,
+  proposés à qui a le droit de configuration).
+- Deux lignes de suivi : envois programmés non partis, relevés demandés aux clients (demandes en attente, imprimantes
+  sans contact, notification désactivée).
+
 ## 1.1.0_beta4 — 2026-11-10
 
 **Version de test.** Base : une table (`cartridgecapacities`, capacité d'un consommable par modèle d'imprimante) et une

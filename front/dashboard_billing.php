@@ -103,7 +103,13 @@ if (Session::haveRight('plugin_printgestion_billing', CREATE)) {
     // « Actions → Exporter en Excel » : le fichier des seules lignes cochées part au retour ici, même période.
     PluginPrintgestionBillingview::emitQueuedExport($export_url);
 }
-PluginPrintgestionMenu::showTabBar('co_bill', true, '', $export_button);
+// Envois programmés : les compteurs d'un client envoyés à date fixe au commercial (nombre d'envois actifs).
+$schedules       = PluginPrintgestionBillingschedule::countActive();
+$schedule_button = "<a href='" . htmlspecialchars(PluginPrintgestionBillingschedule::getPageURL(), ENT_QUOTES, 'UTF-8')
+    . "' class='btn btn-sm btn-outline-primary flex-shrink-0 align-self-center me-2'><i class='ti ti-mail-forward me-1'></i>"
+    . htmlspecialchars(__('Envois programmés', 'printgestion'), ENT_QUOTES, 'UTF-8')
+    . ($schedules > 0 ? " <span class='badge bg-primary text-white ms-1'>" . $schedules . '</span>' : '') . '</a>';
+PluginPrintgestionMenu::showTabBar('co_bill', true, '', $schedule_button . $export_button);
 
 // ── Formulaire de filtres (GET, params pg_*) ─────────────────────────────────
 echo "<form method='get' class='card mb-3' id='pc-filters-billing'>";

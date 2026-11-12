@@ -1005,7 +1005,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '$suite = $ips.Bottom + 4',
             '',
             '$aide_ips = New-Object System.Windows.Forms.Label',
-            '$aide_ips.Text = ' . self::psQuote(__('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules. Laissé vide : rien n\'est créé dans GLPI, le raccordement restera à faire.', 'printgestion')),
+            '$aide_ips.Text = ' . self::psQuote(__('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . PluginPrintgestionRaccordement::emptyIpsHelp()),
             '$aide_ips.ForeColor = [System.Drawing.Color]::FromArgb(120, 128, 140)',
             '$aide_ips.MaximumSize = New-Object System.Drawing.Size(552, 0)',
             '$aide_ips.AutoSize = $true',
@@ -4390,7 +4390,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 [__('Mise à jour automatique : « Non », l\'agent fonctionne normalement mais restera dans cette version jusqu\'à une intervention sur ce poste.', 'printgestion')],
                 $target !== '' ? [sprintf(__('Version visée : %s.', 'printgestion'), $target)] : []
             ),
-            [__('Adresses IP : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules. Laissé vide : rien n\'est créé dans GLPI, le raccordement restera à faire.', 'printgestion')],
+            [__('Adresses IP : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . PluginPrintgestionRaccordement::emptyIpsHelp()],
             [__('Relevés : tous les combien les imprimantes sont relevées. Ce choix règle aussi le délai au-delà duquel GLPI signale qu\'une imprimante ne remonte plus.', 'printgestion')],
             PluginPrintgestionCollectsetup::isAvailable()
                 ? array_map(static fn(array $texte): string => $texte[0] . ' : ' . $texte[1], array_values(self::pilotChoices()))
@@ -4439,7 +4439,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'if [ "$pg_gui" = zenity ]; then',
                 '  pg_form=$(pg_zen --forms --width=640 --title="$PG_TITRE" --text="$PG_FORM_Z" \\',
                 '    --ok-label=' . self::shQuote(__('Installer', 'printgestion')) . ' --cancel-label=' . self::shQuote(__('Annuler', 'printgestion')) . ' --separator="|" \\',
-                '    --add-entry=' . self::shQuote(__('Adresses IP (vide : aucune)', 'printgestion')) . ' \\',
+                '    --add-entry=' . self::shQuote(sprintf(__('Adresses IP (vide : %s)', 'printgestion'), PluginPrintgestionRaccordement::emptyIpsShort())) . ' \\',
                 '    --add-entry=' . self::shQuote(__('Communauté SNMP (vide : public)', 'printgestion')) . ' \\',
                 // Chaque option finit par une continuation, la dernière comprise : sans elle, la redirection de la ligne
                 // suivante deviendrait une commande à part, et $? vaudrait toujours 0 — « Annuler » lancerait l'installation.
@@ -4494,7 +4494,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '      exit 0',
                 '      ;;',
                 '  esac',
-                '  printf "%s : " ' . self::shQuote(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : aucune)', 'printgestion')),
+                '  printf "%s : " ' . self::shQuote(sprintf(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : %s)', 'printgestion'), PluginPrintgestionRaccordement::emptyIpsShort())),
                 '  read -r pg_ips',
                 '  printf "%s [public] : " ' . self::shQuote(__('Communauté SNMP des imprimantes', 'printgestion')),
                 '  read -r pg_snmp',
@@ -4756,7 +4756,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             )),
             'lib_ips'     => __('Adresses IP des imprimantes de ce client', 'printgestion'),
             'exemple_ips' => '192.168.1.0/24',
-            'aide_ips'    => __('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules. Laissé vide : rien n\'est créé dans GLPI, le raccordement restera à faire.', 'printgestion'),
+            'aide_ips'    => __('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . PluginPrintgestionRaccordement::emptyIpsHelp(),
             'lib_snmp'    => __('Communauté SNMP des imprimantes', 'printgestion'),
             'lib_freq'    => __('Fréquence des relevés', 'printgestion'),
             'aide_freq'   => __('Tous les combien les imprimantes sont relevées. Ce choix règle aussi le délai au-delà duquel GLPI signale qu\'une imprimante ne remonte plus.', 'printgestion'),
@@ -4864,7 +4864,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '      exit 0',
                 '      ;;',
                 '  esac',
-                '  printf "%s : " ' . self::shQuote(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : aucune)', 'printgestion')),
+                '  printf "%s : " ' . self::shQuote(sprintf(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : %s)', 'printgestion'), PluginPrintgestionRaccordement::emptyIpsShort())),
                 '  read -r pg_ips',
                 '  printf "%s [public] : " ' . self::shQuote(__('Communauté SNMP des imprimantes', 'printgestion')),
                 '  read -r pg_snmp',

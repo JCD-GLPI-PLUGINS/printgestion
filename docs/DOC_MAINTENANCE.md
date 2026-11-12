@@ -13,8 +13,8 @@
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta4` sur GLPI 11,
-  `1.1.0_beta4` sur GLPI 12 ;
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.0_beta5` sur GLPI 11,
+  `1.1.0_beta5` sur GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta.
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
@@ -302,6 +302,68 @@ numéro dans une autre entité ou à la corbeille est reprise telle quelle (sans
 raccordement la signale et la ramène dans l'entité, restaurée, d'un clic.
 
 Une ligne « absente du dernier import » n'est pas perdue : elle redevient active si elle réapparaît.
+
+### Commander : « Commande du jour », demandes d'envoi masquées (beta5)
+
+- **L'onglet « Demandes d'envoi » a disparu** : normal tant que la proposition automatique est coupée et qu'aucune
+  demande n'est proposée ou validée (`Demande::isPathActive()`). Il revient en activant la proposition automatique
+  (Configuration → Print Gestion, carte « Proposition automatique des demandes d'envoi »). Ses pages restent joignables
+  par leur adresse.
+- **« Commande du jour » affiche 0** alors que des alertes existent : la liste ne prend que les lignes *critiques*
+  commandables — sans envoi ni demande en cours, sans verrou (garde après pose, ticket récent), non mises en veille,
+  niveau non douteux. « Ajouter les « À surveiller » » élargit. Une ligne « référence à saisir à l'étape suivante » se
+  commande quand même : la référence se saisit dans la préparation.
+- Plus de 150 cartouches prêtes : la commande se fait en plusieurs fois, les plus urgentes d'abord.
+
+### Transférer une alerte (beta5)
+
+Le mail part aux membres du groupe du rôle (Configuration → Print Gestion → Rôles & notifications). « Rôle sans
+destinataire » : le groupe n'est pas choisi, ou aucun de ses membres n'a d'adresse de messagerie par défaut. La
+notification est « Print Gestion - Alerte transférée » (Configuration → Notifications) ; désactivée, le transfert le dit
+et rien n'est tracé.
+
+### Envois programmés des compteurs (beta5)
+
+- **Où** : Coût à la page → Facturation → « Envois programmés ». Droit : Coût à la page, « Créer » (celui de l'export
+  Excel) pour créer, modifier, supprimer, envoyer ; « Lecture » pour voir la liste.
+- **Rien n'est parti à la date prévue** : la tâche `PrintgestionBillingReports` passe une fois par jour (Configuration →
+  Actions automatiques). Le motif est écrit sous « Dernier envoi » et sur la carte de santé : notification « Print
+  Gestion - Compteurs programmés » désactivée, aucun destinataire avec une adresse, type de document xlsx non autorisé,
+  serveur de messagerie. L'envoi garde sa date et repart au passage suivant ; « Envoyer maintenant » le rejoue tout de
+  suite.
+- **Le mail arrive sans le fichier** : le destinataire n'est pas un utilisateur GLPI. Le choisir dans « utilisateurs
+  GLPI », ou activer « Joindre les documents aux notifications pour les utilisateurs anonymes » (Configuration →
+  Notifications → Configuration des notifications).
+- **Une imprimante manque** : elle n'a pas de contrat en cours (même règle que l'écran Facturation), ou elle est
+  décochée dans l'envoi.
+- Le fichier envoyé est gardé dans les Documents de GLPI, dans l'entité du client (un seul par envoi : celui de la
+  dernière période remplace le précédent).
+
+### Relevé demandé au client (beta5)
+
+- **Rien ne part** : le réglage est coupé par défaut (Configuration → Print Gestion → Collecte). Allumé : la tâche
+  `PrintgestionClientReadings` passe une fois par jour entre 8 h et 18 h, du lundi au vendredi, et n'écrit qu'aux
+  imprimantes **sans sonde**, **sous contrat en cours**, sans relevé ni demande depuis l'intervalle réglé.
+- **À qui** : le contact du mail de courtoisie — adresses du commentaire du lieu de livraison, sinon utilisateur de la
+  fiche imprimante, sinon messagerie de l'entité. Aucun : l'imprimante part tout de suite dans le mail « Relevé client
+  sans réponse » (« aucun contact connu »). Renseigner le lieu ou l'entité, la demande suivante lui écrira.
+- **Qui est prévenu sans réponse** : les destinataires de la notification « Print Gestion - Relevé client sans réponse »
+  (rôle Commercial à la création ; ajouter qui l'on veut dans Configuration → Notifications).
+- **Le client dit que le lien ne marche plus** : il vaut une seule saisie et expire à la demande suivante. Saisir son
+  relevé par la fiche de l'imprimante (« Saisir un relevé manuel ») ferme la demande.
+- La page du client est `front/clientreading.php?t=…` : joignable sans compte, comme les pages du déploiement des
+  sondes. Elle doit donc être joignable depuis Internet à l'« URL de l'application » de GLPI.
+
+### Raccordement sans saisie (beta5)
+
+- Une sonde installée sans adresse saisie crée seule son raccordement sur le réseau de son PC (journal du raccordement,
+  étape 2 : « Raccordement sans saisie… »). Coupé : Configuration → Print Gestion → Collecte.
+- **Rien n'a été créé** : GLPI ne connaissait pas encore l'adresse du PC (la fiche de la sonde le dit). La tâche
+  `PrintgestionRaccordements` réessaie toutes les dix minutes pendant deux jours, dès que l'inventaire du PC est arrivé.
+  Passé ce délai, ou si le PC n'a qu'une adresse publique : assistant Raccordements, à la main.
+- **Mauvais réseau balayé** (PC à plusieurs cartes) : abandonner le raccordement et en créer un avec les bonnes
+  adresses ; les cartes virtuelles (Hyper-V, VMware, VPN…) sont écartées d'office quand une vraie carte existe.
+- Le scan confié au poste (« mode local ») et une sonde déjà raccordée ne sont jamais touchés.
 
 ### Déployer GLPI Agent chez un client (Windows, Linux, macOS)
 

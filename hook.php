@@ -48,6 +48,27 @@ function plugin_printgestion_install() {
         'compat',
         "enum('clients','deliveries','articles','compat') NOT NULL"
     );
+    // beta5 : rôle Technicien et gabarits des nouveaux mails (transfert d'une alerte, compteurs programmés, relevé
+    // demandé au client et sa relance), relevé par le client (coupé par défaut), raccordement sans saisie (allumé),
+    // dernière alerte transférée sur la ligne d'Alertes toner. Les trois tables nouvelles (transferts, envois
+    // programmés, demandes de relevé) sont créées par Schema::install() ci-dessus.
+    $key = 'int ' . DBConnection::getDefaultPrimaryKeySignOption() . ' NULL DEFAULT NULL';
+    foreach ([
+        'group_technicien'         => $key,
+        'mode_technicien'          => "enum('group','emails') NOT NULL DEFAULT 'group'",
+        'emails_technicien'        => 'text NULL DEFAULT NULL',
+        'gabarit_transfert'        => $key,
+        'gabarit_compteurs'        => $key,
+        'gabarit_releve_client'    => $key,
+        'gabarit_releve_relance'   => $key,
+        'enable_clientreading'     => 'tinyint NOT NULL DEFAULT 0',
+        'clientreading_days'       => 'int NOT NULL DEFAULT 30',
+        'clientreading_alert_days' => 'int NOT NULL DEFAULT 7',
+        'auto_raccordement'        => 'tinyint NOT NULL DEFAULT 1',
+    ] as $column => $definition) {
+        PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_configs', $column, $definition);
+    }
+    PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_alertview', 'transfer_info', 'varchar(255) NULL DEFAULT NULL');
     // Index des requêtes fréquentes sur un gros parc, posés s'ils manquent (base installée avant leur ajout).
     PluginPrintgestionSchema::ensureIndexes();
     // Colonnes par défaut des tableaux du plugin (préférences d'affichage natives, vue globale).
@@ -296,6 +317,66 @@ function plugin_printgestion_template_definitions(): array {
                 . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
                 . '<p style="margin:0 0 14px;">Vous les recevrez prochainement ; merci de procéder à leur installation dès réception.</p>'
                 . '<p style="margin:0;color:#4b5563;">Cordialement,</p>'
+            ),
+        ],
+        // beta5 : alerte transférée à la planification ou au technicien depuis Alertes toner (clic droit « Transférer »).
+        'gabarit_transfert' => [
+            'name'    => 'Print Gestion - Alerte transférée',
+            'subject' => '[Print Gestion] À prendre en charge — ##printgestion.client## · ##printgestion.printer##',
+            'html'    => plugin_printgestion_email_html('#7c3aed', 'Alerte transférée',
+                '<p style="margin:0 0 6px;">##printgestion.author## vous transmet cette alerte :</p>'
+                . plugin_printgestion_email_rows([
+                    ['Client',               '##printgestion.client##'],
+                    ['Imprimante',           '##printgestion.printer##'],
+                    ['Lieu',                 '##printgestion.location##'],
+                    ['Consommable',          '##printgestion.toner## — ##printgestion.level##%'],
+                    ['Temps estimé restant', '##printgestion.days## jours'],
+                    ['Cartouche',            '##printgestion.cartridge##'],
+                    ['Message',              '##printgestion.comment##'],
+                ])
+                . '<p style="margin:0;color:#4b5563;">Plusieurs alertes transférées ensemble : ##printgestion.cartridges_list##</p>'
+            ),
+        ],
+        // beta5 : compteurs d'un client envoyés à date fixe (Facturation → Envois programmés), fichier Excel joint.
+        'gabarit_compteurs' => [
+            'name'    => 'Print Gestion - Compteurs programmés',
+            'subject' => '[Print Gestion] Compteurs ##printgestion.client## — ##printgestion.period##',
+            'html'    => plugin_printgestion_email_html('#0891b2', 'Compteurs de la période',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 6px;">Voici les compteurs de la période pour le client suivant :</p>'
+                . plugin_printgestion_email_rows([
+                    ['Client',      '##printgestion.client##'],
+                    ['Période',     '##printgestion.period##'],
+                    ['Imprimantes', '##printgestion.count##'],
+                ])
+                . '<p style="margin:0 0 14px;">Le détail par imprimante est dans le <strong>fichier Excel joint</strong> : pages et coût, et les relevés de début et de fin de période dans la feuille « Compteurs ».</p>'
+                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
+                . '<p style="margin:0;color:#4b5563;">Envoi automatique, réglé dans Print Gestion → Coût à la page → Facturation.</p>'
+            ),
+        ],
+        // beta5 : relevé demandé au client (imprimante sans sonde), lien de saisie sans compte.
+        'gabarit_releve_client' => [
+            'name'    => 'Print Gestion - Relevé demandé au client',
+            'subject' => 'Relevé de votre imprimante ##printgestion.printer##',
+            'html'    => plugin_printgestion_email_html('#16a34a', 'Relevé de votre imprimante',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 14px;">Pour assurer le suivi de votre imprimante <strong>##printgestion.printer##</strong> (##printgestion.location##), '
+                . 'nous avons besoin de son compteur de pages et du niveau de ses cartouches. Ils figurent sur la page d\'état de l\'imprimante.</p>'
+                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#16a34a;color:#ffffff;'
+                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Saisir le relevé</a></p>'
+                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
+                . '<p style="margin:0;color:#4b5563;">Merci, et bonne journée.</p>'
+            ),
+        ],
+        // beta5 : relevés demandés restés sans réponse : les clients à appeler.
+        'gabarit_releve_relance' => [
+            'name'    => 'Print Gestion - Relevé client sans réponse',
+            'subject' => '[Print Gestion] ##printgestion.count## relevé(s) client sans réponse : à appeler',
+            'html'    => plugin_printgestion_email_html('#dc2626', 'Relevés sans réponse',
+                '<p style="margin:0 0 6px;">Ces imprimantes sans sonde n\'ont pas reçu le relevé demandé à leur contact. '
+                . 'Un appel au client permettra de le saisir (fiche de l\'imprimante → Saisir un relevé manuel) :</p>'
+                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
+                . '<p style="margin:0;color:#4b5563;">Sans relevé, ni les alertes toner ni les compteurs de facturation ne sont à jour pour elles.</p>'
             ),
         ],
     ];
