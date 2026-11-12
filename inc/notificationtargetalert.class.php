@@ -14,11 +14,15 @@ if (!defined('GLPI_ROOT')) {
 class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
 
     public function getEvents() {
-        return ['toner_alert' => __('Alerte toner (information commerciale, un mail par passage)', 'printgestion')];
+        return [
+            'toner_alert'    => __('Alerte toner (information commerciale, un mail par passage)', 'printgestion'),
+            // beta5 : clic droit « Transférer » d'Alertes toner, aux rôles choisis à ce moment-là.
+            'alert_transfer' => __('Alerte transférée à la planification ou au technicien', 'printgestion'),
+        ];
     }
 
     public function getEventsToSendImmediately(): array {
-        return ['toner_alert'];
+        return ['toner_alert', 'alert_transfer'];
     }
 
     /** Sujet tel que le gabarit l'écrit, sans préfixe [GLPI] : les sujets des mails du plugin ne changent pas. */
@@ -28,6 +32,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
 
     public function addAdditionalTargets($event = '') {
         PluginPrintgestionNotify::addRoleTargets($this);
+        $this->addTarget(PluginPrintgestionNotify::TRANSFER_ROLES, __('Rôles choisis au transfert (Print Gestion)', 'printgestion'));
     }
 
     public function addSpecificTargets($data, $options) {
@@ -38,6 +43,48 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
         $pending = array_values((array) ($options['pending'] ?? []));
         $tags    = PluginPrintgestionNotify::getDefaultTags();
         $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+
+        if ($event === 'alert_transfer') {
+            // Lignes cochées dans Alertes toner : mêmes balises, plus le lieu, l'auteur et son message.
+            $rows  = array_values((array) ($options['rows'] ?? []));
+            $label = static fn(array $row): string => PluginPrintgestionManualreading::labelFor((string) $row['property']);
+            $days  = static fn(array $row): string => $row['days_remaining'] !== null ? (string) $row['days_remaining'] : 'N/A';
+            $tags['##printgestion.author##']  = (string) ($options['author'] ?? '');
+            $tags['##printgestion.comment##'] = (string) ($options['comment'] ?? '') !== '' ? (string) $options['comment'] : '—';
+            $tags['##printgestion.count##']   = (string) count($rows);
+            $tags['##printgestion.cartridges_list##'] = '—';
+            if (count($rows) === 1) {
+                $row = $rows[0];
+                $tags['##printgestion.printer##']   = (string) $row['printer_name'];
+                $tags['##printgestion.client##']    = (string) $row['entity_name'];
+                $tags['##printgestion.location##']  = (string) $row['location'] !== '' ? (string) $row['location'] : '—';
+                $tags['##printgestion.toner##']     = $label($row);
+                $tags['##printgestion.level##']     = (string) $row['level'];
+                $tags['##printgestion.days##']      = $days($row);
+                $tags['##printgestion.cartridge##'] = (string) $row['cartridge'] !== '' ? (string) $row['cartridge'] : '—';
+            } elseif (count($rows) > 1) {
+                $max   = PluginPrintgestionExpedition::MAIL_LIST_MAX;
+                $lines = [];
+                foreach (array_slice($rows, 0, $max) as $row) {
+                    $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
+                        . ((string) $row['location'] !== '' ? ' — ' . $esc($row['location']) : '')
+                        . ' — ' . $esc($label($row)) . ' — ' . (int) $row['level'] . '% — ' . $esc($days($row) . ' j')
+                        . ((string) $row['cartridge'] !== '' ? ' — ' . $esc($row['cartridge']) : '');
+                }
+                $clients  = array_values(array_unique(array_map(static fn(array $row) => (string) $row['entity_name'], $rows)));
+                $printers = array_values(array_unique(array_map(static fn(array $row) => (string) $row['printer_name'], $rows)));
+                $tags['##printgestion.printer##']   = count($printers) > 1 ? sprintf(__('%d imprimantes', 'printgestion'), count($printers)) : (string) ($printers[0] ?? '');
+                $tags['##printgestion.client##']    = count($clients) > 1 ? sprintf(__('%d clients', 'printgestion'), count($clients)) : (string) ($clients[0] ?? '');
+                $tags['##printgestion.location##']  = '—';
+                $tags['##printgestion.toner##']     = sprintf(__('%d consommables', 'printgestion'), count($rows));
+                $tags['##printgestion.level##']     = (string) min(array_map(static fn(array $row) => (int) $row['level'], $rows));
+                $tags['##printgestion.days##']      = '—';
+                $tags['##printgestion.cartridge##'] = '—';
+                $tags['##printgestion.cartridges_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($rows) - $max));
+            }
+            $this->data = array_merge($this->data, $tags);
+            return;
+        }
 
         if (count($pending) === 1) {
             // Envoi simple : balises unitaires détaillées.

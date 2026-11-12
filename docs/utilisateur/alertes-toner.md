@@ -65,7 +65,8 @@ Faites un **clic droit** sur la ligne (sur une case de texte, pas sur le nom de 
 | Action | À quoi elle sert |
 |---|---|
 | **Commander…** | Pas de demande, pas de validation : la commande part directement aux Achats. |
-| **Mettre en demande d'envoi…** | Vous préparez une demande, qu'il faut ensuite valider : pour regrouper plusieurs toners d'un client avant d'envoyer. Voir [Demander l'envoi d'une cartouche](demandes.md). |
+| **Mettre en demande d'envoi…** | Vous préparez une demande, qu'il faut ensuite valider : pour regrouper plusieurs toners d'un client avant d'envoyer. Voir [Demander l'envoi d'une cartouche](demandes.md). *Affichée seulement si votre administrateur a activé les demandes d'envoi.* |
+| **Transférer ›** | Envoyer l'alerte par mail à la planification, au technicien, ou aux deux, avec un message. Voir [Transférer une alerte](#transférer-une-alerte). |
 | **Alerte ›** | Ne plus alerter pendant quelques jours, réactiver, régler les seuils de cette imprimante. |
 | **Imprimante ›** | Ouvrir la fiche, saisir un relevé manuel, voir le stock de la cartouche. |
 
@@ -74,6 +75,33 @@ Ces deux premières entrées sont réservées aux personnes qui peuvent valider 
 indiquez à GLPI quand la cartouche part.
 
 Pour agir sur **plusieurs lignes à la fois**, cochez-les puis utilisez le bouton **Actions** au-dessus du tableau.
+
+## Tout commander d'un coup : la Commande du jour
+
+En haut de l'écran, le bouton **Commande du jour** porte le nombre de cartouches prêtes à partir. Il évite de cocher
+les lignes une à une :
+
+1. Cliquez **Commande du jour**. La liste montre toutes les cartouches en alerte **critique** qui peuvent être
+   commandées : pas d'envoi ni de demande en cours, pas de verrou, pas mises en veille. Les plus urgentes sont en haut.
+2. Elles sont toutes cochées. Décochez celles qui ne doivent pas partir aujourd'hui. Le bouton **Ajouter les « À
+   surveiller »** élargit la liste.
+3. Cliquez **Tout commander**. L'écran suivant est le même que pour « Commander… » : lieux de livraison à choisir,
+   contrôle du fichier pour les Achats, références à saisir, mails à la planification et au client.
+4. Cliquez **Envoyer la commande**. Rien n'est envoyé avant ce dernier clic.
+
+Au-delà de 150 cartouches, la commande se fait en plusieurs fois : les plus urgentes d'abord.
+
+**Il vous faut :** le droit de valider les demandes d'envoi (le même que pour « Commander… »).
+
+## Transférer une alerte
+
+Une alerte qui demande l'avis de quelqu'un d'autre — une livraison à organiser, un passage du technicien — se
+transmet sans quitter l'écran : clic droit → **Transférer** → **À la planification**, **Au technicien** ou **À la
+planification et au technicien**. Vous pouvez ajouter un message. Le mail part au groupe concerné, avec le client,
+l'imprimante, son lieu, le consommable, son niveau et les jours restants.
+
+La ligne garde la trace (« à la planification le 12/11 par … », colonne **Transférée**). Rien d'autre ne change : la
+cartouche reste à commander normalement.
 
 ## Une alerte qui n'a pas lieu d'être ?
 

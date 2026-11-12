@@ -131,7 +131,8 @@ $recompute_button = "<div class='d-flex align-items-center gap-2 flex-wrap justi
             . "</span>")
     . "</div>";
 
-PluginPrintgestionMenu::showTabBar('tn_alerts', false, '', $recompute_button);
+// « Commande du jour » : toutes les cartouches critiques prêtes à partir, en une commande (nombre sur le bouton).
+PluginPrintgestionMenu::showTabBar('tn_alerts', false, '', PluginPrintgestionAlertview::renderTodayButton() . $recompute_button);
 
 PluginPrintgestionUi::statsBar([
     // En avant : tous les critiques, ceux à traiter (vue par défaut du tableau), à surveiller, déjà pris en charge.
@@ -197,6 +198,10 @@ $itemtype = PluginPrintgestionAlertview::class;
 $params   = Search::manageParams($itemtype, $_GET);
 $params['target'] = $page;
 // Colonnes : préférences d'affichage natives (vue globale posée à l'installation, Schema::DISPLAY_PREFERENCES), gardées au tri et au filtre.
+// Colonne « Transférée » ajoutée seulement quand une alerte a été transférée récemment (forcetoview : gardée au rechargement).
+if (countElementsInTable(PluginPrintgestionAlertview::getTable(), ['NOT' => ['transfer_info' => null]]) > 0) {
+    $params['forcetoview'] = [18];
+}
 
 echo "<div class='search_page row'>";
 // Volet des autres compteurs (Verrouillés, Sans référence…), à gauche du tableau : plié en icônes, déplié avec le texte.

@@ -41,6 +41,10 @@ class PluginPrintgestionMenu extends CommonGLPI {
      *   key, label, icon, path (relatif au webdir plugin), feature, right[name,bit].
      */
     static function categories(): array {
+        // Un seul chemin de commande : l'onglet « Demandes d'envoi » n'est montré que si ce circuit sert (proposition
+        // automatique activée, ou demande en cours). Ses propres pages le gardent, pour qui y arrive par un lien.
+        $with_demandes = str_contains((string) ($_SERVER['REQUEST_URI'] ?? ''), '/front/demande')
+            || PluginPrintgestionDemande::isPathActive();
         return [
             'contrats' => [
                 'label'   => __('Gestion contractuelle', 'printgestion'),
@@ -64,15 +68,15 @@ class PluginPrintgestionMenu extends CommonGLPI {
                 'label'   => __('Gestion toner & expéditions', 'printgestion'),
                 'icon'    => 'ti ti-droplet',
                 'feature' => 'toner',
-                'tabs'    => [
+                'tabs'    => array_values(array_filter([
                     ['key' => 'tn_alerts', 'label' => __('Alertes toner', 'printgestion'), 'icon' => 'ti ti-alert-triangle', 'path' => '/front/dashboard_alerts.php',      'right' => ['plugin_printgestion_dashboard', READ]],
                     // File des demandes : droit de validation OU lecture des alertes (voir sans valider).
-                    ['key' => 'tn_dem',    'label' => __('Demandes d\'envoi', 'printgestion'), 'icon' => 'ti ti-clipboard-check', 'path' => '/front/demande.php', 'right' => [['plugin_printgestion_validation', READ], ['plugin_printgestion_dashboard', READ]]],
+                    !$with_demandes ? null : ['key' => 'tn_dem',    'label' => __('Demandes d\'envoi', 'printgestion'), 'icon' => 'ti ti-clipboard-check', 'path' => '/front/demande.php', 'right' => [['plugin_printgestion_validation', READ], ['plugin_printgestion_dashboard', READ]]],
                     ['key' => 'tn_exp',    'label' => __('Expéditions', 'printgestion'),   'icon' => 'ti ti-truck',                'path' => '/front/dashboard_expeditions.php', 'right' => ['plugin_printgestion_expedition', READ]],
                     // Ce qui demande une action (non transmises, mauvaise imprimante, retards), pastille rouge du nombre.
                     ['key' => 'tn_prio',   'label' => __('Alertes', 'printgestion'),       'icon' => 'ti ti-bell-ringing',         'path' => '/front/alerts.php', 'right' => [['plugin_printgestion_expedition', READ], ['plugin_printgestion_validation', READ]],
                      'badge' => [PluginPrintgestionPriorityalert::class, 'count']],
-                ],
+                ])),
             ],
             'deploiement' => [
                 'label'   => __('Collecte SNMP / Déploiement Agent', 'printgestion'),

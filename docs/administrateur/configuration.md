@@ -17,6 +17,11 @@ La première carte vérifie la configuration et liste ce qui manque ou n'a jamai
 notifications inactives, tâches automatiques arrêtées, inventaire GLPI désactivé, types de document absents… Chaque
 point mène à l'écran où le corriger. **C'est la carte à ouvrir en premier** quand quelque chose ne marche pas.
 
+Certains points se corrigent **d'un clic**, sans quitter la carte : enregistrer les tâches manquantes, créer la règle
+d'affectation par TAG, **activer l'inventaire** de GLPI, **autoriser les fichiers xlsx**. Deux lignes suivent les
+envois automatiques : les **envois programmés des compteurs** qui ne sont pas partis, et le **relevé demandé au
+client** (demandes en attente, imprimantes sans contact).
+
 ## Modules
 
 ![Activation des modules](../images/admin_modules.png)
@@ -74,14 +79,15 @@ saisir. **Sans type choisi, tout est hors contrat.**
 ![Rôles et notifications](../images/admin_roles.png)
 
 Les mails du plugin sont des **notifications natives de GLPI** : gabarit, activation et destinataires se règlent
-dans *Configuration → Notifications*. Le plugin définit trois **rôles** que l'on retrouve comme destinataires
+dans *Configuration → Notifications*. Le plugin définit quatre **rôles** que l'on retrouve comme destinataires
 (« Rôle … (Print Gestion) ») :
 
 | Rôle | Reçoit |
 |---|---|
 | **Planification** (logistique) | Les cartouches à expédier (à chaque envoi aux Achats, demandes ou « Commander »), les rappels de pose |
 | **Achats** | La commande, avec le fichier Gesconso joint |
-| **Commercial** | Les alertes toner (un mail récapitulatif par passage), le suivi des colis |
+| **Commercial** | Les alertes toner (un mail récapitulatif par passage), le suivi des colis, les relevés clients restés sans réponse |
+| **Technicien** | Les alertes qu'on lui transfère (clic droit → *Transférer › Au technicien*) |
 
 Pour chaque rôle : un **groupe GLPI**, ou des **utilisateurs** choisis un par un (interrupteur). La ligne *Adresses
 résolues* montre à qui le mail partira vraiment. Le tableau **Notifications du plugin**, en dessous, liste chaque
@@ -110,12 +116,19 @@ recevoir la même commande deux fois : désactivez-la.
 > Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
 > détail dans l'Excel joint), et un contact qui reçoit plusieurs cartouches reçoit **un** mail de courtoisie.
 
+Les **compteurs programmés** (Facturation → Envois programmés) n'ont pas de rôle non plus : chaque envoi a ses
+propres destinataires. Une adresse qui n'est pas celle d'un utilisateur GLPI ne reçoit le fichier joint que si
+*Configuration → Notifications → Configuration des notifications* autorise les documents pour les utilisateurs
+anonymes.
+
 ## Proposition automatique des demandes d'envoi
 
 ![Proposition automatique](../images/admin_proposition.png)
 
-**Coupée** (par défaut) : les demandes se créent à la main, depuis Alertes toner. **Activée** : chaque heure, le
-plugin crée lui-même les demandes pour les toners critiques, une par client et par site. Il ne reste qu'à valider.
+**Coupée** (par défaut) : il n'y a qu'un chemin de commande, « Commander… » et la « Commande du jour » depuis Alertes
+toner ; l'onglet **Demandes d'envoi** et l'action « Mettre en demande d'envoi… » ne sont pas montrés (sauf s'il reste
+une demande en cours). **Activée** : chaque heure, le plugin crée lui-même les demandes pour les toners critiques, une
+par client et par site ; l'onglet et l'action reviennent. Il ne reste qu'à valider.
 
 À savoir avant d'activer : une ligne proposée **bloque** la commande directe de sa cartouche jusqu'à son export ou son
 annulation. Le travail passe des Alertes aux Demandes : n'activez qu'une fois le circuit d'export vers les Achats en
@@ -138,6 +151,35 @@ place.
 imprimante suivie à la main (relevés saisis) a son propre délai : 35 jours, pour qu'un relevé par mois suffise. Les
 réglages des sondes elles-mêmes (version, mise à jour automatique) sont sur la page **Installeur GLPI Agent** du
 module. Le déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
+
+### Raccordement sans saisie
+
+Interrupteur **Raccordement sans saisie**, allumé par défaut. Quand une sonde est installée sans qu'aucune adresse
+d'imprimante soit saisie dans la fenêtre d'installation, GLPI déclare de lui-même le réseau du PC de la sonde (254
+adresses, communauté SNMP « public » si rien n'a été saisi), crée le raccordement et lance la découverte. Si GLPI ne
+connaît pas encore l'adresse du PC à ce moment-là, c'est fait dans les minutes qui suivent son premier inventaire.
+
+Jamais un réseau public ; jamais une carte virtuelle (Hyper-V, VMware, VPN) si une vraie carte existe ; rien si la sonde
+a déjà un raccordement. Coupé : sans adresse saisie, rien n'est créé, le raccordement reste à faire dans l'assistant.
+
+### Relevé demandé au client (imprimantes sans sonde)
+
+Carte **Relevé demandé au client**, **coupée par défaut** : aucun mail ne part chez un client sans que vous l'ayez
+voulu.
+
+| Réglage | Effet |
+|---|---|
+| **Activé** | Le plugin écrit au contact de chaque imprimante sous contrat que ni une sonde ni personne ne relève. |
+| **Demander un relevé tous les (jours)** | Délai depuis le dernier relevé (ou la dernière demande) avant un nouveau mail. 30 par défaut. |
+| **Sans réponse après (jours) : prévenir** | Passé ce délai, la notification « Relevé client sans réponse » part, avec la liste des clients à appeler. 7 par défaut. |
+
+- Le contact est celui du mail de courtoisie : adresses du commentaire du lieu, sinon utilisateur de la fiche
+  imprimante, sinon messagerie de l'entité. Sans contact, l'imprimante est signalée tout de suite « à appeler ».
+- Les personnes prévenues sont les destinataires de la notification **Print Gestion - Relevé client sans réponse**
+  (rôle Commercial à la création) : ajoutez qui vous voulez dans *Configuration → Notifications*.
+- Les mails partent en journée, du lundi au vendredi, 100 au plus par jour.
+- La page de saisie du client s'ouvre **sans compte GLPI** : GLPI doit être joignable depuis Internet à son « URL de
+  l'application ». Le lien ne vaut que pour une imprimante et une seule saisie.
 
 ### Une imprimante déjà saisie à la main
 

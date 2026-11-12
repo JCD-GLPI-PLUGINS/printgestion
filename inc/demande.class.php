@@ -64,6 +64,26 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             || Session::haveRight('plugin_printgestion_dashboard', READ);
     }
 
+    /** @var bool|null réponse de isPathActive() pour cette requête */
+    private static ?bool $path_active = null;
+
+    /**
+     * Le circuit des demandes d'envoi sert-il ? Oui si la proposition automatique (tâche PrintgestionProposeDemandes)
+     * est activée, ou s'il reste une ligne proposée ou validée à traiter. Sinon il n'y a qu'un chemin de commande —
+     * « Commander » depuis les alertes, ou la « Commande du jour » — et ni l'onglet « Demandes d'envoi », ni « Mettre
+     * en demande d'envoi » (actions, clic droit) ne sont montrés : deux chemins pour la même cartouche faisaient
+     * hésiter. Activer la proposition automatique (Configuration → Print Gestion) les fait revenir.
+     */
+    public static function isPathActive(): bool {
+        if (self::$path_active === null) {
+            $task = new CronTask();
+            self::$path_active = ($task->getFromDBbyName(PluginPrintgestionReminder::class, 'PrintgestionProposeDemandes')
+                    && (int) $task->fields['state'] !== CronTask::STATE_DISABLE)
+                || countElementsInTable(PluginPrintgestionDemandeline::getTable(), ['statut' => self::OPEN_STATUSES]) > 0;
+        }
+        return self::$path_active;
+    }
+
     /** Pas de création manuelle : les demandes sont proposées par la tâche automatique. */
     public static function canCreate(): bool {
         return false;

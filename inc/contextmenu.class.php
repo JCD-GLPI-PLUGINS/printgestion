@@ -105,6 +105,7 @@ class PluginPrintgestionContextmenu {
      */
     private static function getGroups(): array {
         return [
+            'transfer' => [__('Transférer', 'printgestion'), 'ti ti-share-3'],
             'alert'    => [__('Alerte', 'printgestion'), 'ti ti-bell'],
             'shipment' => [__('Envoi en cours', 'printgestion'), 'ti ti-truck'],
             'printer'  => [__('Imprimante', 'printgestion'), 'ti ti-printer'],
@@ -134,14 +135,25 @@ class PluginPrintgestionContextmenu {
                 if (Session::haveRight('plugin_printgestion_validation', UPDATE)) {
                     $add(['key' => 'order', 'icon' => 'ti ti-shopping-cart', 'label' => __('Commander…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_order', 'require' => 'can_order']);
-                    $add(['key' => 'to-demande', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Mettre en demande d\'envoi…', 'printgestion'),
-                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_to_demande', 'require' => 'can_to_demande']);
+                    // Seulement si le circuit des demandes d'envoi sert (un seul chemin de commande sinon).
+                    if (PluginPrintgestionDemande::isPathActive()) {
+                        $add(['key' => 'to-demande', 'icon' => 'ti ti-clipboard-plus', 'label' => __('Mettre en demande d\'envoi…', 'printgestion'),
+                              'kind' => 'native', 'action' => $itemtype . $sep . 'pg_to_demande', 'require' => 'can_to_demande']);
+                    }
                 }
                 if (PluginPrintgestionDemande::canView()) {
                     $add(['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande d\'envoi en cours', 'printgestion'),
                           'kind' => 'link', 'field' => 'demande_url', 'require' => 'has_demande']);
                 }
                 if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
+                    // Transférer l'alerte par mail : à la planification, au technicien, ou aux deux (groupes réglés dans
+                    // Configuration → Print Gestion → Rôles & notifications).
+                    $add(['key' => 'transfer-planif', 'icon' => 'ti ti-truck', 'label' => __('À la planification…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_transfer_planif', 'require' => ''], 'transfer');
+                    $add(['key' => 'transfer-tech', 'icon' => 'ti ti-tool', 'label' => __('Au technicien…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_transfer_tech', 'require' => ''], 'transfer');
+                    $add(['key' => 'transfer-both', 'icon' => 'ti ti-users', 'label' => __('Aux deux…', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_transfer_both', 'require' => ''], 'transfer');
                     $add(['key' => 'snooze', 'icon' => 'ti ti-bell-off', 'label' => __('Ne plus alerter pendant…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_snooze', 'require' => 'can_snooze'], 'alert');
                     $add(['key' => 'unsnooze', 'icon' => 'ti ti-bell', 'label' => __('Réactiver les alertes', 'printgestion'),

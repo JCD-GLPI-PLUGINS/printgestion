@@ -238,6 +238,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             }
         }
 
+        // Dernier transfert de chaque ligne (30 jours), relu de sa table : il survit au recalcul.
+        $transfers = self::getTransferInfos(array_map(static fn(array $r) => (int) $r['printers_id'], $rows));
+
         $records = [];
         foreach ($rows as $i => $r) {
             $ref_error = null;
@@ -271,6 +274,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 'lock_reason'       => $lock === null ? null : ($lock['blocking'] ? $lock['reason'] : 'bypassed'),
                 'lock_message'      => $lock['message'] ?? null,
                 'ref_error'         => $ref_error,
+                'transfer_info'     => $transfers[(int) $r['printers_id'] . '|' . (string) ($r['property'] ?? '')] ?? null,
                 'date_compute'      => $now,
             ];
         }
@@ -403,13 +407,20 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         $sep     = MassiveAction::CLASS_ACTION_SEPARATOR;
         if (Session::haveRight('plugin_printgestion_validation', UPDATE)) {
             $actions[$self . $sep . 'pg_order'] = "<i class='ti ti-shopping-cart me-1'></i>" . __('Commander', 'printgestion');
-            $actions[$self . $sep . 'pg_to_demande'] = "<i class='ti ti-clipboard-plus me-1'></i>" . __('Mettre en demande d\'envoi…', 'printgestion');
+            // Seulement si le circuit des demandes d'envoi sert (un seul chemin de commande sinon).
+            if (PluginPrintgestionDemande::isPathActive()) {
+                $actions[$self . $sep . 'pg_to_demande'] = "<i class='ti ti-clipboard-plus me-1'></i>" . __('Mettre en demande d\'envoi…', 'printgestion');
+            }
         }
         if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
             $actions[$self . $sep . 'pg_snooze']     = "<i class='ti ti-bell-off me-1'></i>" . __('Ne plus alerter pendant…', 'printgestion');
             $actions[$self . $sep . 'pg_unsnooze']   = "<i class='ti ti-bell me-1'></i>" . __('Réactiver les alertes', 'printgestion');
             $actions[$self . $sep . 'pg_thresholds'] = "<i class='ti ti-adjustments me-1'></i>" . __('Seuils d\'alerte de l\'imprimante…', 'printgestion');
             $actions[$self . $sep . 'pg_suspect']    = "<i class='ti ti-snowflake me-1'></i>" . __('Niveau figé suspect…', 'printgestion');
+            // Transférer l'alerte par mail aux groupes réglés dans la configuration (rôles Planification, Technicien).
+            $actions[$self . $sep . 'pg_transfer_planif'] = "<i class='ti ti-share-3 me-1'></i>" . __('Transférer à la planification…', 'printgestion');
+            $actions[$self . $sep . 'pg_transfer_tech']   = "<i class='ti ti-share-3 me-1'></i>" . __('Transférer au technicien…', 'printgestion');
+            $actions[$self . $sep . 'pg_transfer_both']   = "<i class='ti ti-share-3 me-1'></i>" . __('Transférer à la planification et au technicien…', 'printgestion');
         }
         if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
             $actions[$self . $sep . 'pg_cancel_shipment'] = "<i class='ti ti-truck-off me-1'></i>" . __('Annuler l\'envoi en cours…', 'printgestion');
@@ -421,46 +432,23 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         switch ($ma->getAction()) {
             case 'pg_order':
-                // Avant le clic : ce qui ne pourra pas être commandé, et ce qui mérite d'être vu (décompte, liste).
-                $ids     = array_map('intval', array_values($ma->getItems()[self::class] ?? []));
-                // Lieu de livraison proposé : dernier sous-lieu choisi pour l'imprimante, sinon rien (choix obligatoire).
-                $items   = self::getOrderItems($ids, self::getDefaultLocations(self::getOrderItems($ids)));
-                $preview = self::renderOrderPreview($items, []);
-                $rand    = mt_rand();
-                $flags   = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE;
-                // Bloc recalculé en direct pendant la saisie d'une référence ou le choix d'un lieu (ajax/order_preview.php).
-                // Fenêtre native centrée (classe « center ») : le contenu de la commande se lit aligné à gauche.
-                echo "<div class='text-start'>";
-                echo self::renderLocationChoice($items);
-                echo "<div id='pg-order-preview-{$rand}'>" . $preview['html'] . "</div>";
-                // Toner sans cartouche liée : sa référence se saisit ici, la cartouche est créée à l'envoi.
-                echo PluginPrintgestionCartridgesnmp::renderQuickLink(PluginPrintgestionCartridgesnmp::getMissingReferences($items));
-                echo "<p class='text-muted small'>" . $esc(__('Une commande pour les toners cochés : fichier Gesconso envoyé aux Achats, une expédition par toner. Une cartouche sans référence, code client ou adresse de livraison est retirée de la commande, après confirmation à l\'envoi. Refusée en entier si une ligne est verrouillée (envoi ou demande en cours, garde, ticket) : rien n\'est alors enregistré.', 'printgestion')) . "</p>";
-                // Options de l'envoi, regroupées : chaque case à côté de son libellé. Planification et courtoisie
-                // cochées par défaut, comme à l'export des demandes : un envoi prévient la logistique et le client.
-                // Une notification désactivée (Configuration → Notifications) : sa case grisée, avec la raison.
-                $mails = PluginPrintgestionExpedition::followUpMailsActive();
-                echo "<div class='border rounded px-3 py-2 mb-3'>";
-                echo PluginPrintgestionExpedition::renderFollowUpCheckbox('send_planif', 'pg-ma-planif', 'ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion'), $mails['planif']);
-                echo PluginPrintgestionExpedition::renderFollowUpCheckbox('send_courtesy', 'pg-ma-courtesy', 'ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion'), $mails['courtesy']);
-                echo "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='download_gesconso' value='1' id='pg-ma-download'>"
-                    . "<label class='form-check-label' for='pg-ma-download'><i class='ti ti-file-spreadsheet me-1'></i>" . $esc(__('Télécharger le fichier Gesconso envoyé aux Achats', 'printgestion')) . "</label></div>";
-                echo "</div></div>";
-                echo Html::submit(__('Envoyer la commande', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary', 'id' => "pg-order-submit-{$rand}"]);
-                echo "<script>window.pgOrderPreview && window.pgOrderPreview(" . json_encode([
-                    'box'      => "pg-order-preview-{$rand}",
-                    'button'   => "pg-order-submit-{$rand}",
-                    'url'      => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/order_preview.php',
-                    'ids'      => $ids,
-                    'blocked'  => (object) $preview['blocked'],
-                    'total'    => $preview['total'],
-                    'messages' => [
-                        'location' => __('Choisissez le lieu de livraison de : %s', 'printgestion'),
-                        'none'    => __('Aucune cartouche ne peut être commandée : corrigez les lignes en rouge avant d\'envoyer.', 'printgestion'),
-                        'head'    => __('Ces cartouches ne peuvent pas être écrites dans le fichier Gesconso et ne seront PAS commandées :', 'printgestion'),
-                        'confirm' => __('Envoyer quand même la commande des %d autre(s) cartouche(s) ?', 'printgestion'),
-                    ],
-                ], $flags) . ");</script>";
+                self::renderOrderForm(array_map('intval', array_values($ma->getItems()[self::class] ?? [])));
+                return true;
+
+            case 'pg_transfer_planif':
+            case 'pg_transfer_tech':
+            case 'pg_transfer_both':
+                // Qui recevra le mail, dit avant le clic : un rôle sans personne se voit ici, pas après.
+                echo "<div class='text-start'><p class='text-muted small'>" . $esc(__('Les alertes cochées partent par mail aux personnes ci-dessous (client, imprimante, lieu, consommable, niveau, jours restants). La ligne garde la trace du transfert ; rien d\'autre ne change, elle reste commandable.', 'printgestion')) . "</p>";
+                foreach (self::transferRoles($ma->getAction()) as $role => $label) {
+                    $emails = PluginPrintgestionAlert::resolveRecipientsForRole($role);
+                    echo "<div class='mb-1'><strong>" . $esc($label) . "</strong> : " . (empty($emails)
+                        ? "<span class='text-danger'>" . $esc(__('aucun destinataire : choisissez son groupe dans Configuration → Print Gestion → Rôles & notifications', 'printgestion')) . "</span>"
+                        : $esc(implode(', ', $emails))) . "</div>";
+                }
+                echo "<textarea class='form-control my-2' name='pg_transfer_comment' rows='2' maxlength='1000' placeholder='"
+                    . $esc(__('Message (facultatif) : ce qu\'il faut faire, qui appeler…', 'printgestion')) . "'></textarea></div>";
+                echo Html::submit(__('Transférer', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
                 return true;
 
             case 'pg_snooze':
@@ -517,6 +505,57 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 return true;
         }
         return parent::showMassiveActionsSubForm($ma);
+    }
+
+    /**
+     * Préparation d'une commande, la même partout — fenêtre « Commander » des alertes et page « Commande du jour » :
+     * lieux de livraison à choisir, contrôle du fichier Gesconso en direct, références à saisir, mails de suite.
+     * À poser dans un formulaire ; l'envoi lui-même est fait par orderLines().
+     *
+     * @param int[]  $ids    lignes d'Alertes toner à commander
+     * @param string $submit nom du bouton d'envoi : « massiveaction » dans la fenêtre native des actions
+     */
+    public static function renderOrderForm(array $ids, string $submit = 'massiveaction'): void {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        // Avant le clic : ce qui ne pourra pas être commandé, et ce qui mérite d'être vu (décompte, liste).
+        // Lieu de livraison proposé : dernier sous-lieu choisi pour l'imprimante, sinon rien (choix obligatoire).
+        $items   = self::getOrderItems($ids, self::getDefaultLocations(self::getOrderItems($ids)));
+        $preview = self::renderOrderPreview($items, []);
+        $rand    = mt_rand();
+        $flags   = JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE;
+        // Bloc recalculé en direct pendant la saisie d'une référence ou le choix d'un lieu (ajax/order_preview.php).
+        // Fenêtre native centrée (classe « center ») : le contenu de la commande se lit aligné à gauche.
+        echo "<div class='text-start'>";
+        echo self::renderLocationChoice($items);
+        echo "<div id='pg-order-preview-{$rand}'>" . $preview['html'] . "</div>";
+        // Toner sans cartouche liée : sa référence se saisit ici, la cartouche est créée à l'envoi.
+        echo PluginPrintgestionCartridgesnmp::renderQuickLink(PluginPrintgestionCartridgesnmp::getMissingReferences($items));
+        echo "<p class='text-muted small'>" . $esc(__('Une commande pour les toners cochés : fichier Gesconso envoyé aux Achats, une expédition par toner. Une cartouche sans référence, code client ou adresse de livraison est retirée de la commande, après confirmation à l\'envoi. Refusée en entier si une ligne est verrouillée (envoi ou demande en cours, garde, ticket) : rien n\'est alors enregistré.', 'printgestion')) . "</p>";
+        // Options de l'envoi, regroupées : chaque case à côté de son libellé. Planification et courtoisie
+        // cochées par défaut, comme à l'export des demandes : un envoi prévient la logistique et le client.
+        // Une notification désactivée (Configuration → Notifications) : sa case grisée, avec la raison.
+        $mails = PluginPrintgestionExpedition::followUpMailsActive();
+        echo "<div class='border rounded px-3 py-2 mb-3'>";
+        echo PluginPrintgestionExpedition::renderFollowUpCheckbox('send_planif', 'pg-ma-planif', 'ti ti-truck', __('Prévenir la planification (logistique)', 'printgestion'), $mails['planif']);
+        echo PluginPrintgestionExpedition::renderFollowUpCheckbox('send_courtesy', 'pg-ma-courtesy', 'ti ti-mail', __('Mail de courtoisie au client (mails du lieu de livraison, sinon utilisateur de la fiche imprimante, sinon messagerie de l\'entité)', 'printgestion'), $mails['courtesy']);
+        echo "<div class='form-check my-1'><input type='checkbox' class='form-check-input' name='download_gesconso' value='1' id='pg-ma-download'>"
+            . "<label class='form-check-label' for='pg-ma-download'><i class='ti ti-file-spreadsheet me-1'></i>" . $esc(__('Télécharger le fichier Gesconso envoyé aux Achats', 'printgestion')) . "</label></div>";
+        echo "</div></div>";
+        echo Html::submit(__('Envoyer la commande', 'printgestion'), ['name' => $submit, 'class' => 'btn btn-primary', 'id' => "pg-order-submit-{$rand}"]);
+        echo "<script>window.pgOrderPreview && window.pgOrderPreview(" . json_encode([
+            'box'      => "pg-order-preview-{$rand}",
+            'button'   => "pg-order-submit-{$rand}",
+            'url'      => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/order_preview.php',
+            'ids'      => $ids,
+            'blocked'  => (object) $preview['blocked'],
+            'total'    => $preview['total'],
+            'messages' => [
+                'location' => __('Choisissez le lieu de livraison de : %s', 'printgestion'),
+                'none'    => __('Aucune cartouche ne peut être commandée : corrigez les lignes en rouge avant d\'envoyer.', 'printgestion'),
+                'head'    => __('Ces cartouches ne peuvent pas être écrites dans le fichier Gesconso et ne seront PAS commandées :', 'printgestion'),
+                'confirm' => __('Envoyer quand même la commande des %d autre(s) cartouche(s) ?', 'printgestion'),
+            ],
+        ], $flags) . ");</script>";
     }
 
     /**
@@ -761,6 +800,10 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             self::processToDemande($ma, $item, $ids);
             return;
         }
+        if (str_starts_with($ma->getAction(), 'pg_transfer_')) {
+            self::processTransfer($ma, $item, $ids);
+            return;
+        }
 
         $input       = $ma->getInput();
         $action      = $ma->getAction();
@@ -895,9 +938,164 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         }
     }
 
+    // ── Transférer une alerte (planification, technicien) ─────────────────────
+
+    /** Rôles visés par une action de transfert : rôle => libellé. */
+    public static function transferRoles(string $action): array {
+        $labels = [
+            'planif'     => __('Planification', 'printgestion'),
+            'technicien' => __('Technicien', 'printgestion'),
+        ];
+        return match ($action) {
+            'pg_transfer_planif' => ['planif' => $labels['planif']],
+            'pg_transfer_tech'   => ['technicien' => $labels['technicien']],
+            'pg_transfer_both'   => $labels,
+            default              => [],
+        };
+    }
+
+    /** Trace lisible du dernier transfert d'une ligne : « à la planification le 12/11 par J. Dupont ». */
+    public static function describeTransfer(string $roles, string $date, int $users_id): string {
+        return mb_substr(sprintf(
+            __('%1$s le %2$s par %3$s', 'printgestion'),
+            self::transferTargetsText(explode(',', $roles)),
+            Html::convDate(substr($date, 0, 10)),
+            $users_id > 0 ? getUserName($users_id) : __('GLPI', 'printgestion')
+        ), 0, 255);
+    }
+
+    /** « à la planification », « au technicien », « à la planification et au technicien ». */
+    public static function transferTargetsText(array $roles): string {
+        $names = ['planif' => __('à la planification', 'printgestion'), 'technicien' => __('au technicien', 'printgestion')];
+        return implode(__(' et ', 'printgestion'), array_values(array_intersect_key($names, array_flip($roles))));
+    }
+
+    /**
+     * Transférer : un seul mail pour toutes les lignes cochées, aux rôles choisis ; chaque ligne garde la trace du
+     * transfert (table alerttransfers, colonne « Transférée »). Rien d'autre ne change : la ligne reste commandable.
+     */
+    private static function processTransfer(MassiveAction $ma, CommonDBTM $item, array $ids): void {
+        global $DB;
+
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $roles   = array_keys(self::transferRoles($ma->getAction()));
+        $comment = mb_substr(trim((string) ($ma->getInput()['pg_transfer_comment'] ?? '')), 0, 1000);
+        $rows    = [];
+        $done    = [];
+        foreach ($ids as $id) {
+            if (!Session::haveRight('plugin_printgestion_dashboard', UPDATE)
+                || !$item->getFromDB($id)
+                || !PluginPrintgestionSecurity::canAccessPrinter((int) $item->fields['printers_id'])) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
+                continue;
+            }
+            $printer = new Printer();
+            $printer->getFromDB((int) $item->fields['printers_id']);
+            $rows[] = [
+                'printers_id'    => (int) $item->fields['printers_id'],
+                'printer_name'   => (string) ($printer->fields['name'] ?? ''),
+                'entity_name'    => (string) Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']),
+                'location'       => (int) ($printer->fields['locations_id'] ?? 0) > 0 ? (string) Dropdown::getDropdownName('glpi_locations', (int) $printer->fields['locations_id']) : '',
+                'property'       => (string) $item->fields['toner_property'],
+                'level'          => (int) $item->fields['level_percent'],
+                'days_remaining' => $item->fields['days_remaining'] !== null ? (int) $item->fields['days_remaining'] : null,
+                'cartridge'      => (string) ($item->fields['cartridge_label'] ?? ''),
+            ];
+            $done[] = $id;
+        }
+        if (empty($rows)) {
+            return;
+        }
+        // Un rôle sans destinataire ne bloque pas l'autre ; aucun destinataire du tout : rien ne part, et on le dit.
+        $empty = array_filter($roles, static fn(string $role) => empty(PluginPrintgestionAlert::resolveRecipientsForRole($role)));
+        $sent  = PluginPrintgestionNotify::raise(new PluginPrintgestionAlert(), 'alert_transfer', [
+            'rows'        => $rows,
+            'roles'       => $roles,
+            'comment'     => $comment,
+            'author'      => getUserName((int) Session::getLoginUserID()),
+            'entities_id' => 0,
+        ]);
+        foreach ($done as $id) {
+            $ma->itemDone($item->getType(), $id, $sent['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
+        }
+        if (!$sent['ok']) {
+            $ma->addMessage($esc(sprintf(__('Alerte non transférée : %s.', 'printgestion'), $sent['error'])));
+            return;
+        }
+        $now  = $_SESSION['glpi_currenttime'];
+        $info = self::describeTransfer(implode(',', $roles), $now, (int) Session::getLoginUserID());
+        foreach ($rows as $row) {
+            $DB->insert('glpi_plugin_printgestion_alerttransfers', [
+                'printers_id'    => $row['printers_id'],
+                'toner_property' => $row['property'],
+                'roles'          => implode(',', $roles),
+                'comment'        => $comment,
+                'users_id'       => (int) Session::getLoginUserID(),
+                'date_creation'  => $now,
+            ]);
+        }
+        // La trace se lit tout de suite, sans attendre le recalcul horaire (qui la reprendra de la table).
+        $DB->update(self::getTable(), ['transfer_info' => $info], ['id' => $done]);
+        $ma->addMessage($esc(sprintf(
+            _n('%1$d alerte transférée %2$s.', '%1$d alertes transférées %2$s.', count($rows), 'printgestion'),
+            count($rows),
+            self::transferTargetsText($roles)
+        )));
+        if (!empty($empty)) {
+            $ma->addMessage($esc(sprintf(
+                __('Rôle sans destinataire, non prévenu : %s. Choisissez son groupe dans Configuration → Print Gestion → Rôles & notifications.', 'printgestion'),
+                implode(', ', array_intersect_key(self::transferRoles('pg_transfer_both'), array_flip($empty)))
+            )));
+        }
+    }
+
+    /**
+     * Derniers transferts (30 jours) des imprimantes données : « printers_id|propriété » => trace lisible.
+     *
+     * @param int[] $printer_ids
+     */
+    public static function getTransferInfos(array $printer_ids): array {
+        global $DB;
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids))));
+        if (empty($ids) || !$DB->tableExists('glpi_plugin_printgestion_alerttransfers')) {
+            return [];
+        }
+        $out = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'toner_property', 'roles', 'users_id', 'date_creation'],
+            'FROM'   => 'glpi_plugin_printgestion_alerttransfers',
+            'WHERE'  => ['printers_id' => $ids, 'date_creation' => ['>=', date('Y-m-d H:i:s', strtotime('-30 days'))]],
+            'ORDER'  => ['id DESC'],
+        ]) as $row) {
+            $out[(int) $row['printers_id'] . '|' . (string) $row['toner_property']] ??= self::describeTransfer((string) $row['roles'], (string) $row['date_creation'], (int) $row['users_id']);
+        }
+        return $out;
+    }
+
     /** Commander : une seule commande pour toutes les lignes cochées, accessibles. */
     private static function processOrder(MassiveAction $ma, CommonDBTM $item, array $ids): void {
-        $input       = $ma->getInput();
+        $result = self::orderLines($ids, $ma->getInput());
+        foreach ($result['done'] as $id => $state) {
+            $ma->itemDone($item->getType(), $id, $state);
+        }
+        foreach ($result['messages'] as $message) {
+            $ma->addMessage(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
+        }
+    }
+
+    /**
+     * La commande elle-même, sans la fenêtre des actions : appelée par l'action « Commander » et par la page
+     * « Commande du jour ». Une seule commande pour toutes les lignes données et accessibles ; le lien vers le fichier
+     * Gesconso archivé est posé en message de session, son téléchargement mis en attente si la case est cochée.
+     *
+     * @param array $input ce que le formulaire de renderOrderForm() envoie (pg_exclude, pg_location, pg_newcart,
+     *                     send_planif, send_courtesy, download_gesconso)
+     * @return array ['ok' => bool, 'done' => [id => MassiveAction::ACTION_*], 'messages' => string[] (texte brut)]
+     */
+    public static function orderLines(array $ids, array $input): array {
+        $out         = ['ok' => false, 'done' => [], 'messages' => []];
+        $item        = new self();
         $items       = [];
         $ordered_ids = [];
         $printer_ids = [];
@@ -911,12 +1109,12 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             if (!Session::haveRight('plugin_printgestion_validation', UPDATE)
                 || !$item->getFromDB($id)
                 || !PluginPrintgestionSecurity::canAccessPrinter((int) $item->fields['printers_id'])) {
-                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
+                $out['done'][$id] = MassiveAction::ACTION_NORIGHT;
                 continue;
             }
             if (isset($exclude[(int) $item->fields['printers_id'] . '|' . (string) $item->fields['toner_property']])) {
                 $excluded[] = Dropdown::getDropdownName('glpi_printers', (int) $item->fields['printers_id']) . ' — ' . PluginPrintgestionManualreading::labelFor((string) $item->fields['toner_property']);
-                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
+                $out['done'][$id] = MassiveAction::ACTION_KO;
                 continue;
             }
             $items[] = [
@@ -929,26 +1127,29 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $ordered_ids[] = $id;
             $printer_ids[(int) $item->fields['printers_id']] = (int) $item->fields['printers_id'];
         }
+        $all = static function (int $state) use (&$out, &$ordered_ids): void {
+            foreach ($ordered_ids as $id) {
+                $out['done'][$id] = $state;
+            }
+        };
         if (!empty($excluded)) {
-            $ma->addMessage(htmlspecialchars(sprintf(
+            $out['messages'][] = sprintf(
                 __('Non commandée(s), retirée(s) de la commande à votre demande : %s.', 'printgestion'),
                 implode(', ', $excluded)
-            ), ENT_QUOTES, 'UTF-8'));
+            );
         }
         if (empty($items)) {
-            return;
+            return $out;
         }
         // Lieu de livraison obligatoire pour une imprimante dont le lieu a des sous-lieux : jamais livrée au hasard.
         $missing = self::getMissingLocations($items);
         if (!empty($missing)) {
-            $ma->addMessage(htmlspecialchars(sprintf(
+            $out['messages'][] = sprintf(
                 __('Commande non envoyée : lieu de livraison à choisir pour %s. Rien n\'a été enregistré.', 'printgestion'),
                 implode(', ', $missing)
-            ), ENT_QUOTES, 'UTF-8'));
-            foreach ($ordered_ids as $id) {
-                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
-            }
-            return;
+            );
+            $all(MassiveAction::ACTION_KO);
+            return $out;
         }
 
         // Références saisies dans le sous-formulaire : cartouches créées ou liées avant la commande, qui les résout.
@@ -958,14 +1159,12 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 $input['pg_newcart']
             );
             foreach ($quick['messages'] as $message) {
-                $ma->addMessage(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
+                $out['messages'][] = (string) $message;
             }
             if (!$quick['ok']) {
-                $ma->addMessage(htmlspecialchars(__('Commande non envoyée : aucune cartouche n\'a été créée.', 'printgestion'), ENT_QUOTES, 'UTF-8'));
-                foreach ($ordered_ids as $id) {
-                    $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_KO);
-                }
-                return;
+                $out['messages'][] = __('Commande non envoyée : aucune cartouche n\'a été créée.', 'printgestion');
+                $all(MassiveAction::ACTION_KO);
+                return $out;
             }
             if ($quick['done']) {
                 // Colonne « référence » des lignes à jour même si la commande est refusée ensuite.
@@ -978,9 +1177,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             !empty($input['send_planif']),
             !empty($input['send_courtesy'])
         );
-        foreach ($ordered_ids as $id) {
-            $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
-        }
+        $out['ok'] = (bool) $result['ok'];
+        $all($result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
 
         $messages = !$result['ok']
             ? explode("\n", (string) $result['error'])
@@ -990,7 +1188,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         foreach (array_merge($messages, (array) $result['warnings']) as $message) {
             $message = trim(ltrim((string) $message, '- '));
             if ($message !== '') {
-                $ma->addMessage(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
+                $out['messages'][] = $message;
             }
         }
 
@@ -1011,6 +1209,158 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 PluginPrintgestionPurchaseorder::queueDownload($orders_id);
             }
         }
+        return $out;
+    }
+
+    // ── Commande du jour ──────────────────────────────────────────────────────
+
+    /** Lignes d'une commande du jour, au plus : au-delà, les plus urgentes d'abord, la suite à la commande suivante. */
+    const TODAY_MAX = 150;
+
+    public static function getTodayURL(array $params = []): string {
+        return PLUGIN_PRINTGESTION_WEBDIR . '/front/ordertoday.php' . ($params !== [] ? '?' . http_build_query($params) : '');
+    }
+
+    /**
+     * Cartouches prêtes à commander pour l'utilisateur : en alerte critique (et « à surveiller » sur demande), sans
+     * envoi ni demande en cours, sans verrou, non mises en veille, niveau non douteux. Les plus urgentes d'abord
+     * (jours restants, puis niveau).
+     */
+    public static function getReadyRows(bool $with_watch = false): array {
+        global $DB;
+
+        $rows  = [];
+        $where = [
+            'a.status'         => $with_watch
+                ? [PluginPrintgestionAlert::STATUS_CRITICAL, PluginPrintgestionAlert::STATUS_WATCH]
+                : [PluginPrintgestionAlert::STATUS_CRITICAL],
+            'a.has_expedition' => 0,
+            'a.is_snoozed'     => 0,
+            'a.level_suspect'  => 0,
+            'p.is_deleted'     => 0,
+            ['OR' => [['a.lock_reason' => null], ['a.lock_reason' => 'bypassed']]],
+        ];
+        $where[] = getEntitiesRestrictCriteria('a', 'entities_id', '', false);
+        foreach ($DB->request([
+            'SELECT'     => ['a.id', 'a.printers_id', 'a.toner_property', 'a.level_percent', 'a.days_remaining', 'a.status',
+                'a.cartridge_label', 'a.ref_error', 'p.name AS printer', 'e.completename AS client'],
+            'FROM'       => self::getTable() . ' AS a',
+            'INNER JOIN' => ['glpi_printers AS p' => ['ON' => ['a' => 'printers_id', 'p' => 'id']]],
+            'LEFT JOIN'  => ['glpi_entities AS e' => ['ON' => ['a' => 'entities_id', 'e' => 'id']]],
+            'WHERE'      => $where,
+        ]) as $row) {
+            $rows[] = $row;
+        }
+        usort($rows, static fn(array $a, array $b): int => [$a['days_remaining'] === null ? 1 : 0, (int) $a['days_remaining'], (int) $a['level_percent'], (string) $a['printer']]
+            <=> [$b['days_remaining'] === null ? 1 : 0, (int) $b['days_remaining'], (int) $b['level_percent'], (string) $b['printer']]);
+        return $rows;
+    }
+
+    /** Bouton « Commande du jour » de l'écran des alertes, avec le nombre de cartouches prêtes ; vide sans le droit. */
+    public static function renderTodayButton(): string {
+        if (!Session::haveRight('plugin_printgestion_validation', UPDATE)) {
+            return '';
+        }
+        $ready = count(self::getReadyRows());
+        return "<a href='" . htmlspecialchars(self::getTodayURL(), ENT_QUOTES, 'UTF-8') . "' class='btn btn-sm "
+            . ($ready > 0 ? 'btn-primary' : 'btn-outline-secondary') . " flex-shrink-0 align-self-center me-2' title='"
+            . htmlspecialchars(__('Toutes les cartouches en alerte critique prêtes à commander, en une seule commande', 'printgestion'), ENT_QUOTES, 'UTF-8') . "'>"
+            . "<i class='ti ti-shopping-cart me-1'></i>" . htmlspecialchars(__('Commande du jour', 'printgestion'), ENT_QUOTES, 'UTF-8')
+            . " <span class='badge " . ($ready > 0 ? 'bg-white text-primary' : 'bg-secondary-lt') . " ms-1'>" . $ready . '</span></a>';
+    }
+
+    /** Première étape : la liste des cartouches prêtes, toutes cochées, et « Tout commander ». */
+    public static function showOrderToday(bool $with_watch): void {
+        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $all    = self::getReadyRows($with_watch);
+        $rows   = array_slice($all, 0, self::TODAY_MAX);
+        $labels = self::getStatusLabels();
+
+        echo "<div class='card mb-3'><div class='card-header d-flex justify-content-between align-items-center flex-wrap gap-2'>"
+            . "<h3 class='card-title mb-0'><i class='ti ti-shopping-cart me-2'></i>" . $esc(__('Commande du jour', 'printgestion')) . '</h3>'
+            . "<a class='btn btn-sm btn-outline-secondary' href='" . $esc(self::getTodayURL($with_watch ? [] : ['watch' => 1])) . "'>"
+            . $esc($with_watch ? __('Critiques seulement', 'printgestion') : __('Ajouter les « À surveiller »', 'printgestion')) . '</a></div>';
+        echo "<div class='card-body'>";
+        if ($rows === []) {
+            echo "<div class='alert alert-success mb-0'><i class='ti ti-circle-check me-1'></i>" . $esc($with_watch
+                ? __('Aucune cartouche à commander : rien en alerte, ou tout est déjà commandé.', 'printgestion')
+                : __('Aucune cartouche critique à commander aujourd\'hui : tout est déjà commandé, ou rien n\'est en alerte critique.', 'printgestion')) . '</div></div></div>';
+            return;
+        }
+        echo "<p class='text-muted'>" . $esc(__('Les cartouches en alerte prêtes à partir : sans envoi ni demande en cours, sans verrou, non mises en veille. Décocher celles qui ne doivent pas partir aujourd\'hui, puis « Tout commander » : l\'étape suivante montre les lieux de livraison, le contrôle du fichier Gesconso et les mails, rien n\'est envoyé avant.', 'printgestion')) . '</p>';
+        if (count($all) > count($rows)) {
+            echo "<div class='alert alert-info py-2'>" . $esc(sprintf(
+                __('%1$d cartouches prêtes : les %2$d plus urgentes sont listées, les suivantes après cette commande.', 'printgestion'),
+                count($all),
+                count($rows)
+            )) . '</div>';
+        }
+        echo "<form method='get' action='" . $esc(self::getTodayURL()) . "' id='pg-today-form'><input type='hidden' name='prepare' value='1'>";
+        echo "<div class='table-responsive'><table class='table table-sm table-hover align-middle'><thead><tr>"
+            . "<th style='width:40px'><input type='checkbox' class='form-check-input' id='pg-today-all' checked title='" . $esc(__('Tout cocher / tout décocher', 'printgestion')) . "'></th>";
+        foreach ([__('Client', 'printgestion'), __('Imprimante', 'printgestion'), __('Consommable', 'printgestion'), __('Niveau', 'printgestion'),
+            __('Jours restants', 'printgestion'), __('État', 'printgestion'), __('Cartouche à commander', 'printgestion')] as $head) {
+            echo '<th>' . $esc($head) . '</th>';
+        }
+        echo '</tr></thead><tbody>';
+        foreach ($rows as $row) {
+            $id = (int) $row['id'];
+            echo "<tr><td><input type='checkbox' class='form-check-input' name='ids[]' value='{$id}' id='pg-today-{$id}' checked></td>"
+                . '<td>' . $esc($row['client'] ?? '') . "</td><td><label class='mb-0' for='pg-today-{$id}'>" . $esc($row['printer']) . '</label></td>'
+                . '<td>' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['toner_property'])) . '</td>'
+                . '<td>' . (int) $row['level_percent'] . ' %</td>'
+                . '<td>' . ($row['days_remaining'] !== null ? (int) $row['days_remaining'] . ' j' : '—') . '</td>'
+                . "<td><span class='badge " . ($row['status'] === PluginPrintgestionAlert::STATUS_CRITICAL ? 'bg-danger-lt' : 'bg-warning-lt') . "'>" . $esc($labels[$row['status']] ?? $row['status']) . '</span></td>'
+                . '<td>' . ((string) ($row['cartridge_label'] ?? '') !== ''
+                    ? $esc($row['cartridge_label'])
+                    : "<span class='text-danger'>" . $esc(__('référence à saisir à l\'étape suivante', 'printgestion')) . '</span>') . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+        echo "<button type='submit' class='btn btn-primary mt-3' id='pg-today-submit'><i class='ti ti-shopping-cart me-1'></i>"
+            . $esc(__('Tout commander', 'printgestion')) . " <span class='badge bg-white text-primary ms-1' id='pg-today-count'>" . count($rows) . '</span></button>';
+        echo '</form></div></div>';
+        echo <<<HTML
+<script>
+(function () {
+  var form = document.getElementById('pg-today-form');
+  if (!form) { return; }
+  var all = document.getElementById('pg-today-all');
+  var count = document.getElementById('pg-today-count');
+  var button = document.getElementById('pg-today-submit');
+  function boxes() { return form.querySelectorAll('input[name="ids[]"]'); }
+  function sync() {
+    var n = form.querySelectorAll('input[name="ids[]"]:checked').length;
+    count.textContent = n;
+    button.disabled = n === 0;
+  }
+  all.addEventListener('change', function () {
+    boxes().forEach(function (box) { box.checked = all.checked; });
+    sync();
+  });
+  form.addEventListener('change', function (event) {
+    if (event.target && event.target.name === 'ids[]') { sync(); }
+  });
+  sync();
+})();
+</script>
+HTML;
+    }
+
+    /** Seconde étape : la préparation de la commande (la même que « Commander »), puis l'envoi. */
+    public static function showOrderTodayConfirm(array $ids): void {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        echo "<form method='post' action='" . $esc(self::getTodayURL()) . "' class='card mb-3'>"
+            . "<div class='card-header'><h3 class='card-title'><i class='ti ti-shopping-cart me-2'></i>" . $esc(sprintf(
+                _n('Commande du jour : %d cartouche', 'Commande du jour : %d cartouches', count($ids), 'printgestion'),
+                count($ids)
+            )) . "</h3></div><div class='card-body'>";
+        foreach ($ids as $id) {
+            echo "<input type='hidden' name='ids[]' value='" . (int) $id . "'>";
+        }
+        self::renderOrderForm($ids, 'send_order');
+        echo " <a class='btn btn-outline-secondary ms-2' href='" . $esc(self::getTodayURL()) . "'>" . $esc(__('Revenir à la liste', 'printgestion')) . '</a>';
+        echo '</div>';
+        Html::closeForm();
     }
 
     // ── Moteur de recherche ───────────────────────────────────────────────────
@@ -1151,6 +1501,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                   'name' => __('Envoi en cours', 'printgestion'), 'datatype' => 'specific', 'nosearch' => true, 'massiveaction' => false];
         $tab[] = ['id' => '17', 'table' => $table, 'field' => 'is_estimate',
                   'name' => __('Estimation approximative', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
+        // Dernier transfert par mail (planification, technicien), 30 jours ; colonne montrée seulement s'il y en a.
+        $tab[] = ['id' => '18', 'table' => $table, 'field' => 'transfer_info',
+                  'name' => __('Transférée', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false];
 
         return $tab;
     }

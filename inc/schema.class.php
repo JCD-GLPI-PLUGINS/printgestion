@@ -130,10 +130,62 @@ class PluginPrintgestionSchema {
             `ref_error` text NULL DEFAULT NULL,
             `level_suspect` tinyint NOT NULL DEFAULT 0,
             `expedition_statut` varchar(20) NULL DEFAULT NULL,
+            `transfer_info` varchar(255) NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `printers_id` (`printers_id`),
             KEY `status` (`status`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // beta5 : « Transférer » une alerte à la planification, au technicien ou aux deux (mail au groupe) : qui, quand,
+        // à qui, avec quel mot. La dernière se lit sur la ligne d'Alertes toner (alertview.transfer_info).
+        'glpi_plugin_printgestion_alerttransfers' => 'CREATE TABLE `glpi_plugin_printgestion_alerttransfers` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `printers_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `toner_property` varchar(255) NOT NULL DEFAULT \'\',
+            `roles` varchar(50) NOT NULL DEFAULT \'\',
+            `comment` text NULL DEFAULT NULL,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            KEY `printers_id` (`printers_id`, `toner_property`),
+            KEY `date_creation` (`date_creation`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // beta5 : envois programmés des compteurs d'un client (Facturation) : tous les N mois, imprimantes décochées,
+        // destinataires (utilisateurs GLPI et adresses), prochain envoi.
+        'glpi_plugin_printgestion_billingschedules' => 'CREATE TABLE `glpi_plugin_printgestion_billingschedules` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `is_recursive` tinyint NOT NULL DEFAULT 1,
+            `months` tinyint NOT NULL DEFAULT 1,
+            `printers_excluded` text NULL DEFAULT NULL,
+            `users` text NULL DEFAULT NULL,
+            `emails` text NULL DEFAULT NULL,
+            `is_active` tinyint NOT NULL DEFAULT 1,
+            `date_next` date NULL DEFAULT NULL,
+            `date_last` timestamp NULL DEFAULT NULL,
+            `last_result` varchar(255) NULL DEFAULT NULL,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            `date_mod` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            KEY `entities_id` (`entities_id`),
+            KEY `is_active` (`is_active`, `date_next`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // beta5 : relevé demandé au client par mail (imprimante sans sonde) : une clé par demande (seule son empreinte
+        // est gardée), envoi, expiration, réponse, alerte « à appeler » si rien ne vient.
+        'glpi_plugin_printgestion_readingrequests' => 'CREATE TABLE `glpi_plugin_printgestion_readingrequests` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `printers_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `token_hash` char(64) NOT NULL DEFAULT \'\',
+            `emails` text NULL DEFAULT NULL,
+            `date_sent` timestamp NULL DEFAULT NULL,
+            `date_expire` timestamp NULL DEFAULT NULL,
+            `date_answered` timestamp NULL DEFAULT NULL,
+            `date_alerted` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `token_hash` (`token_hash`),
+            KEY `printers_id` (`printers_id`, `date_sent`),
+            KEY `date_answered` (`date_answered`, `date_alerted`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         // Vue « état de la collecte » : une ligne par imprimante (Collectview::rebuild), lue par le moteur natif.
         'glpi_plugin_printgestion_collectviews' => 'CREATE TABLE `glpi_plugin_printgestion_collectviews` (
@@ -375,6 +427,17 @@ class PluginPrintgestionSchema {
             `enable_miseenservice` tinyint NOT NULL DEFAULT 1,
             `install_reminder` tinyint NOT NULL DEFAULT 1,
             `threshold_days_critical` int NOT NULL DEFAULT 7,
+            `group_technicien` int __KEY_SIGN__ NULL DEFAULT NULL,
+            `mode_technicien` enum(\'group\',\'emails\') NOT NULL DEFAULT \'group\',
+            `emails_technicien` text NULL DEFAULT NULL,
+            `gabarit_transfert` int __KEY_SIGN__ NULL DEFAULT NULL,
+            `gabarit_compteurs` int __KEY_SIGN__ NULL DEFAULT NULL,
+            `gabarit_releve_client` int __KEY_SIGN__ NULL DEFAULT NULL,
+            `gabarit_releve_relance` int __KEY_SIGN__ NULL DEFAULT NULL,
+            `enable_clientreading` tinyint NOT NULL DEFAULT 0,
+            `clientreading_days` int NOT NULL DEFAULT 30,
+            `clientreading_alert_days` int NOT NULL DEFAULT 7,
+            `auto_raccordement` tinyint NOT NULL DEFAULT 1,
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_contractrates' => 'CREATE TABLE `glpi_plugin_printgestion_contractrates` (

@@ -462,6 +462,8 @@ class PluginPrintgestionConfig extends CommonDBTM {
             'planif'     => __('Planification (expédition cartouche)', 'printgestion'),
             'achat'      => __('Achats (commande de cartouches)', 'printgestion'),
             'commercial' => __('Commercial (information client)', 'printgestion'),
+            // beta5 : destinataire du clic droit « Transférer › Au technicien » d'Alertes toner.
+            'technicien' => __('Technicien (alertes transférées)', 'printgestion'),
         ];
 
         echo "<div class='card mb-3'><div class='card-header d-flex justify-content-between align-items-center'>"
@@ -801,9 +803,33 @@ HTML;
         echo "</div>";
 
         echo "</div>";
+        // beta5 : raccordement sans saisie. Le témoin caché distingue « décochée » de « non envoyée ».
+        $auto_racc = (int) ($config->fields['auto_raccordement'] ?? 1) === 1;
+        echo "<div class='form-check form-switch mt-3'><input type='hidden' name='auto_raccordement' value='0'>"
+            . "<input type='checkbox' class='form-check-input' id='pg-auto-raccordement' name='auto_raccordement' value='1'" . ($auto_racc ? ' checked' : '') . ">"
+            . "<label class='form-check-label' for='pg-auto-raccordement'>" . $escape(__('Raccordement sans saisie', 'printgestion')) . "</label></div>";
+        echo "<div class='form-hint'>" . $escape(__('Quand une sonde est installée sans qu\'aucune adresse d\'imprimante soit saisie, GLPI balaie de lui-même le réseau du poste (254 adresses au plus, communauté SNMP « public ») et crée le raccordement. Les imprimantes trouvées n\'ont plus qu\'à recevoir leur lieu et leur contrat. Coupé : sans adresse saisie, rien n\'est créé, comme avant.', 'printgestion')) . "</div>";
         echo "<p class='text-muted small mt-3 mb-0'><i class='ti ti-arrow-right me-1'></i><a href='" . $escape(PLUGIN_PRINTGESTION_WEBDIR . '/front/agentdeploy.php') . "'>"
             . $escape(__('Réglages des sondes : page « Installeur GLPI Agent »', 'printgestion')) . "</a></p>";
         echo "</div></div>";
+
+        // beta5 : relevé demandé au client par mail, pour les imprimantes sans sonde. Coupé par défaut : aucun mail ne
+        // part chez un client sans que ce soit voulu.
+        if (self::isFeatureEnabled('toner')) {
+            $cr_on = (int) ($config->fields['enable_clientreading'] ?? 0) === 1;
+            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $escape(__('Relevé demandé au client (imprimantes sans sonde)', 'printgestion')) . "</h3></div><div class='card-body'>";
+            echo "<p class='text-muted small mb-3'>" . $escape(__('Pour une imprimante sous contrat que personne ne relève (ni sonde, ni relevé récent), le plugin envoie un mail au contact de son lieu, avec un lien pour saisir le compteur et les niveaux, sans compte GLPI. Le relevé reçu vaut un relevé manuel. Sans réponse, les personnes de la notification « Relevé client sans réponse » sont prévenues : c\'est le moment d\'appeler ; une imprimante sans aucun contact connu leur est signalée tout de suite. Les mails partent en journée, du lundi au vendredi (tâche automatique PrintgestionClientReadings, plage 8 h – 18 h).', 'printgestion')) . "</p>";
+            echo "<div class='form-check form-switch mb-3'><input type='hidden' name='enable_clientreading' value='0'>"
+                . "<input type='checkbox' class='form-check-input' id='pg-clientreading' name='enable_clientreading' value='1'" . ($cr_on ? ' checked' : '') . ">"
+                . "<label class='form-check-label' for='pg-clientreading'>" . $escape(__('Activé', 'printgestion')) . "</label></div>";
+            echo "<div class='row g-3'><div class='col-md-4'>"
+                . $label_with_tip(__('Demander un relevé tous les (jours)', 'printgestion'), __('Délai depuis le dernier relevé connu de l\'imprimante (ou depuis la dernière demande) avant d\'envoyer un nouveau mail à son contact.', 'printgestion'))
+                . "<input type='number' min='7' max='365' class='form-control' name='clientreading_days' value='" . (int) ($config->fields['clientreading_days'] ?? 30) . "'></div>";
+            echo "<div class='col-md-4'>"
+                . $label_with_tip(__('Sans réponse après (jours) : prévenir', 'printgestion'), __('Un relevé demandé et toujours pas reçu après ce délai est signalé une fois, par mail, aux destinataires de la notification « Relevé client sans réponse » (rôle Commercial par défaut, à changer dans Configuration → Notifications).', 'printgestion'))
+                . "<input type='number' min='1' max='90' class='form-control' name='clientreading_alert_days' value='" . (int) ($config->fields['clientreading_alert_days'] ?? 7) . "'></div></div>";
+            echo "</div></div>";
+        }
 
         $section('maintenance', __('Lignes sans rattachement et correspondances de secours : à regarder quand quelque chose ne colle pas, pas au quotidien.', 'printgestion'));
         self::showOrphansCard();

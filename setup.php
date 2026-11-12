@@ -12,7 +12,7 @@
 // À incrémenter à chaque nouvelle étape de schéma (inc/schema.class.php) ou nouvelle
 // tâche automatique : GLPI ne rejoue l'installation (schéma, enregistrement des
 // tâches) que si cette version change. La 1.0.0 s'installe sur une base vierge du plugin.
-define('PLUGIN_PRINTGESTION_VERSION', '1.0.0_beta4');
+define('PLUGIN_PRINTGESTION_VERSION', '1.0.0_beta5');
 $_SESSION['PLUGIN_PRINTGESTION_VERSION'] = PLUGIN_PRINTGESTION_VERSION;
 
 define('PLUGIN_PRINTGESTION_MIN_GLPI', '11.0.0');
@@ -66,6 +66,11 @@ function plugin_init_printgestion() {
         $PLUGIN_HOOKS['pre_item_update']['printgestion'] = [
             'Printer' => [PluginPrintgestionInventorylink::class, 'keepManualFields'],
         ];
+        // Modèle d'imprimante créé (par l'inventaire, le plus souvent) : il reprend les cartouches compatibles et les
+        // capacités des modèles de sa famille (E77830 = E778), au lieu de rester « sans référence ».
+        $PLUGIN_HOOKS['item_add']['printgestion'] = [
+            'PrinterModel' => [PluginPrintgestionCompatimport::class, 'onModelAdded'],
+        ];
 
         // GLPI Inventory installé, mis à jour ou activé : ce que Print Gestion lui emprunte (tables, colonnes,
         // classes) est revérifié, message à l'administrateur sur la page suivante — rouge si quelque chose a bougé.
@@ -103,6 +108,10 @@ function plugin_init_printgestion() {
         // archivé rattaché en document ; alertes toner : notification native (information commerciale).
         Plugin::registerClass('PluginPrintgestionPurchaseorder', ['document_types' => true, 'notificationtemplates_types' => true]);
         Plugin::registerClass('PluginPrintgestionAlert', ['notificationtemplates_types' => true]);
+        // Envoi programmé des compteurs : notification native, fichier Excel de la période rattaché en document.
+        // Relevé demandé au client (imprimante sans sonde) : notifications natives (demande, relance « à appeler »).
+        Plugin::registerClass('PluginPrintgestionBillingschedule', ['document_types' => true, 'notificationtemplates_types' => true]);
+        Plugin::registerClass('PluginPrintgestionReadingrequest', ['notificationtemplates_types' => true]);
         // Interrupteur du module « Mise en service » : colonne créée dès la première requête (et pas seulement quand
         // le menu se construit), pour que la configuration l'affiche et l'enregistre à sa vraie valeur.
         PluginPrintgestionConfig::isFeatureEnabled('miseenservice');
@@ -223,7 +232,7 @@ function plugin_printgestion_addDefaultWhere($itemtype) {
  * Amorçage du plugin, joué par GLPI avant l'ouverture de la session (PostBootListener\BootPlugins, prioritaire sur
  * SessionStart) : c'est le seul moment où l'on peut déclarer une page joignable sans être connecté.
  *
- * Une seule ici : front/agentpull.php, par où le fichier unique d'installation vient chercher le MSI officiel avec
+ * La première : front/agentpull.php, par où le fichier unique d'installation vient chercher le MSI officiel avec
  * son jeton temporaire. Le PC d'un client n'a aucun compte GLPI ; sans cette déclaration, GLPI le renverrait vers
  * l'écran de connexion et le fichier unique ne pourrait rien télécharger. Le contrôle d'accès est le jeton
  * lui-même (PluginPrintgestionAgenttoken) : usage unique, vingt-quatre heures, et rien d'autre à la clé que le
@@ -236,6 +245,9 @@ function plugin_printgestion_boot() {
         \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/agentreport\.php$#');
         // Suivi de la découverte pendant l'installation : combien d'imprimantes, et leurs noms. Dix minutes.
         \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/agentprogress\.php$#');
+        // Relevé saisi par le client d'une imprimante sans sonde, depuis le lien de son mail : sa clé personnelle est
+        // le seul contrôle d'accès (PluginPrintgestionReadingrequest), elle n'ouvre que la saisie de cette imprimante.
+        \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/clientreading\.php$#');
     }
 }
 

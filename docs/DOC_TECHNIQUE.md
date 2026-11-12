@@ -146,6 +146,9 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_sagearticles` | Articles Sage (référence rapprochée de `CartridgeItem.ref`) |
 | `glpi_plugin_printgestion_sageimports` | Trace des imports (référentiel, fichier, auteur, volumes) ; type `compat` (consommables compatibles, beta4) : `nb_absent` = références ignorées, `nb_linked` = compatibilités ajoutées |
 | `glpi_plugin_printgestion_cartridgecapacities` | Capacité (pages) d'un consommable sur un modèle d'imprimante (unique cartouche × modèle) : importée du fichier fournisseur ou corrigée sur la fiche de la cartouche (`is_manual` = 1 : un import ne la remplace pas), auteur, date ; beta4 |
+| `glpi_plugin_printgestion_alerttransfers` | Alertes transférées par mail (beta5) : imprimante, emplacement, rôles (`planif`, `technicien`), message, auteur, date ; relue 30 jours pour la colonne « Transférée » |
+| `glpi_plugin_printgestion_billingschedules` | Envois programmés des compteurs (beta5) : entité du client, cadence en mois, imprimantes décochées, destinataires (utilisateurs, adresses), prochain envoi, dernier résultat |
+| `glpi_plugin_printgestion_readingrequests` | Relevés demandés aux clients (beta5) : imprimante, empreinte SHA-256 de la clé du lien (jamais la clé), adresses, envoi, expiration, réponse, alerte |
 | `glpi_plugin_printgestion_snmprules` | Règles de lecture SNMP par constructeur (ignorer / inverser une propriété) |
 | `glpi_plugin_printgestion_expedition_bls` | Liaison expéditions ↔ BL du plugin Gestion |
 | `glpi_plugin_printgestion_purchaseorders` | Transmission aux Achats : une ligne par commande enregistrée (groupe d'expéditions), origine, fichier archivé, lignes du mail, statut d'envoi (`pending`, `sending`, `sent`, `failed`), tentatives, dernière erreur, dates d'envoi et de notification |
@@ -2247,6 +2250,75 @@ et les critères imbriqués sans nom.
   (facturation par vue, sondes et imprimantes collectées selon le droit administrateur) passent `forcetoview`, que
   GLPI garde au rechargement (`allowed_forced_params` de `display_data.html.twig`).
 
+### beta5 : ce qui se faisait à la main se fait tout seul
+
+**Famille de modèles** (`Compatimport::sameFamily()`, `inheritForModel()`, `onModelAdded()`). `sameFamily(a, b)` compare
+les codes de famille des deux noms (`familyCodes()`), sous garde de marque et de gamme (`BRANDS`, `LINES` : un E778 HP
+n'est pas un E778 d'une autre marque). Hook `item_add` sur `PrinterModel` : un modèle créé **sans aucune cartouche**
+reçoit les liens `glpi_cartridgeitems_printermodels` et les capacités des modèles de sa famille ; rattrapage par
+`inheritAllModels()` dans la tâche quotidienne. L'import des consommables compatibles utilise la même comparaison.
+
+**Un seul chemin de commande** (`Demande::isPathActive()`). Vrai si la tâche `PrintgestionProposeDemandes` n'est pas
+désactivée, ou s'il reste une ligne de demande `proposed` / `validated`. Faux : `Menu::categories()` retire l'onglet
+`tn_dem` (sauf sur les pages `/front/demande*`, qui gardent leur barre), `Alertview::getSpecificMassiveActions()` et
+`Contextmenu` ne proposent plus `pg_to_demande`. Réponse mémorisée pour la requête (deux lectures indexées au plus).
+
+**Commande du jour** (`front/ordertoday.php`, `Alertview::getReadyRows()`, `showOrderToday()`,
+`showOrderTodayConfirm()`). Lignes prêtes : `status` critique (et « à surveiller » avec `?watch=1`), `has_expedition = 0`,
+`is_snoozed = 0`, `level_suspect = 0`, `lock_reason` nul ou `bypassed`, entités de la session ; triées par jours
+restants puis niveau, 150 au plus (`TODAY_MAX`). Étape 1 en GET (liste cochée), étape 2 en GET (`prepare=1&ids[]=…`) :
+la préparation de commande, **la même** que l'action « Commander » — le sous-formulaire est devenu
+`Alertview::renderOrderForm($ids, $submit)` et l'envoi `Alertview::orderLines($ids, $input)` (droits, lieux de
+livraison, références saisies, `Expedition::createPurchaseOrder()`), que `processOrder()` appelle aussi : un seul code
+pour les deux chemins. Envoi en POST (`send_order`), retour aux alertes.
+
+**Transférer une alerte** (`Alertview::processTransfer()`, `NotificationTargetAlert`). Trois actions de masse
+(`pg_transfer_planif`, `pg_transfer_tech`, `pg_transfer_both`), aussi dans le sous-menu « Transférer » du clic droit,
+droit Alertes toner en modification. Un seul événement `alert_transfer` pour toutes les lignes cochées (objet vide,
+lignes en option `rows`, rôles en option `roles`) ; envoyé : une ligne par alerte dans `alerttransfers`, et
+`alertview.transfer_info` (« à la planification le 12/11 par … »), relu de la table à chaque recalcul
+(`getTransferInfos()`, 30 jours). Colonne de recherche 18, affichée d'office dès qu'un transfert existe.
+
+**Envois programmés des compteurs** (`inc/billingschedule.class.php`, `front/billingschedule.php`,
+`inc/billingexport.class.php`). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
+la date), `periodKey()` (trimestre civil reconnu, pour le libellé « (T4 2026) »), `nextDate()` (date avancée de N mois
+jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court), `parseEmails()`, `buildFilename()`. `send($id)` :
+destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe),
+`Billing::computeForPeriod(…, FILTERS, $scope)` — cinquième paramètre : une liste d'entités remplace les entités de la
+session, la tâche n'en ayant pas —, imprimantes décochées retirées, classeur `Billingexport::build()` (celui de
+l'export de l'écran, sorti de `ajax/export_excel.php` sans changement) plus `addCountersSheet()`, archivé en Document
+natif dans l'entité du client et rattaché à l'envoi (`dropDocuments()` retire celui de la période d'avant : la
+notification joint tout ce qui est rattaché), puis `Notify::raise($schedule, 'billing_report')`. Échec : `last_result`
+commence par « Non envoyé », la date ne bouge pas. GLPI ne joint un document qu'à un destinataire qui est un utilisateur
+GLPI, sauf `attach_documents_to_notifications_for_anonymous` : `addressesWithoutAttachment()` le dit à l'enregistrement.
+
+**Relevé demandé au client** (`inc/readingrequest.class.php`, `front/clientreading.php`). Tâche :
+`closeAnswered()` (relevé manuel depuis la demande, sonde posée, imprimante supprimée → demande close),
+`sendRequests()` (`getDuePrinters()` : `last_inventory_update` nul, aucun import réseau, contrat en cours, `isDue()` ;
+contact = `Expedition::resolveCourtesyRecipients()` ; clé `bin2hex(random_bytes(24))`, seule `hash('sha256')` en base ;
+mail non parti = ligne retirée, refait au passage suivant ; 100 par passage), `sendOverdue()` (sans contact, ou sans
+réponse après `clientreading_alert_days` : un digest, `date_alerted` posée une fois le mail parti), purge à 400 jours.
+Page : troisième chemin sans session déclaré dans `plugin_printgestion_boot()` ; `findByToken()` (forme de la clé,
+empreinte, expiration, déjà répondu), `answer()` → `Manualreading::record()` avec les seuls compteurs `total_pages` et
+`color_pages` et les niveaux des emplacements connus, puis `date_answered`. Page HTML autonome (`renderPage()`), sans
+élément de GLPI, en-têtes `no-store` et `noindex`. Les requêtes sans session ne passent pas par le contrôle CSRF de
+GLPI (ressource sans état) : la clé est le contrôle d'accès.
+
+**Raccordement sans saisie** (`Raccordement::createAutomatic()`, `pickSubnet()`, `createPendingAutomatic()`). Au compte
+rendu d'installation (`front/agentreport.php`), sans adresse saisie, hors mode local, réglage allumé : adresses IPv4 de
+l'ordinateur de la sonde (`glpi_ipaddresses`, `mainitemtype = Computer`), `pickSubnet()` retient le /24 de la première
+adresse privée (10/8, 172.16/12, 192.168/16), carte réelle avant carte virtuelle (`VIRTUAL_PORT`), puis
+`createFromInstaller()` comme si « a.b.c.0/24 » avait été saisi (communauté `public` par défaut). Sonde ou adresse
+inconnue : le compte rendu est noté `auto` et `cronPrintgestionRaccordements` le reprend (`AUTO_WINDOW`, deux jours),
+règle les modules de la sonde, crée, puis réécrit le compte rendu (réseau retenu, raccordement) — une seule tentative
+aboutie par sonde. Jamais si la sonde a déjà un raccordement.
+
+**Carte de santé** : `enableInventory()`, `allowXlsx()` (boutons `fix_inventory`, `fix_xlsx`, droit GLPI de
+configuration), lignes `billing_schedules` et `client_reading`.
+
+Tests sans base : `.github/ci/test_schedule.php` (périodes, date suivante, adresses, clé, délai de relevé, choix du
+réseau), `test_compat.php` (familles).
+
 ### Points d'entrée (ajax/)
 
 | Endpoint | Action |
@@ -2396,6 +2468,11 @@ planification ; le **contact des imprimantes** (`Notify::PRINTER_USER`, 7314 : l
 peut ajouter n'importe quel destinataire GLPI (profil, groupe) sur chaque notification. Un destinataire = un mail
 (GLPI n'envoie pas de copie carbone) ; une adresse n'est servie qu'une fois par événement.
 
+**beta5** : un quatrième rôle, `technicien` (`Notify::ROLE_TECHNICIEN`, 7315), et deux destinataires particuliers —
+`Notify::TRANSFER_ROLES` (7316 : les rôles cochés au moment du transfert d'une alerte, option `roles`, jamais une
+adresse venue du formulaire) et `Notify::GIVEN_RECIPIENTS` (7317 : les destinataires passés par l'appelant, option
+`recipients` : envoi programmé, contact d'un relevé).
+
 ### 6.2 Les circuits
 
 | Circuit | Objet / événement | Destinataires à la création | Pièce jointe |
@@ -2408,6 +2485,10 @@ peut ajouter n'importe quel destinataire GLPI (profil, groupe) sur chaque notifi
 | Alerte toner (digest horaire) | `Alert` / `toner_alert` | rôle Commercial | — |
 | Suivi de colis (marquer expédié) | `Expedition` / `expedition_shipped` | rôle Commercial | — |
 | Rappel installation (digest) | `Expedition` / `expedition_reminder` | rôles selon l'ancien réglage (planif / commercial / les deux) | — |
+| Alerte transférée (beta5, active à la création) | `Alert` / `alert_transfer` | rôles choisis au transfert (Planification, Technicien) | — |
+| Compteurs programmés (beta5, active) | `Billingschedule` / `billing_report` | destinataires réglés sur l'envoi | fichier Excel de la période (document de l'envoi) |
+| Relevé demandé au client (beta5, active ; ne part que si le réglage est allumé) | `Readingrequest` / `clientreading_request` | contact de l'imprimante | — |
+| Relevé client sans réponse (beta5, digest) | `Readingrequest` / `clientreading_overdue` | rôle Commercial | — |
 
 - **Envoi immédiat et résultat connu** : les cibles déclarent leurs événements dans `getEventsToSendImmediately()`,
   GLPI envoie dès la mise en file ; `Notify::raise()` relit ensuite `glpi_queuednotifications` (lignes créées
@@ -2486,6 +2567,8 @@ tentatives, dernière erreur, URL).
 | `PrintgestionCheckAgentVersion` (classe `Agentsetting`) | hebdomadaire | Dernière version publiée de GLPI Agent sur GitHub (une saisie à la main est gardée) ; si elle est plus récente que la version servie et pas validée, son contrôle de compatibilité avec les installeurs (`Agentcompat::checkLatest()`) — rien n'est servi pour autant |
 | `PrintgestionSilentProbes` (classe `Agentalert`) | quotidienne | Alertes « sonde sans contact » et « imprimante qui ne remonte plus » : ouverture, fermeture, notifications |
 | `PrintgestionCollectSchedule` (classe `Collectfrequency`) | 15 minutes | Fréquence des relevés de chaque entité appliquée aux tâches GLPI Inventory des raccordements (date de début) |
+| `PrintgestionBillingReports` (classe `Billingschedule`, beta5) | quotidienne | Envois programmés des compteurs dont la date est atteinte ; un envoi en échec garde sa date |
+| `PrintgestionClientReadings` (classe `Readingrequest`, beta5) | quotidienne, plage 8 h – 18 h | Relevés demandés aux clients (imprimantes sans sonde), clôture des demandes devenues sans objet, mail « à appeler » ; rien tant que le réglage est coupé, rien le week-end |
 | `PrintgestionEntityScope` (classe `Entityscope`) | quotidienne | Entité des données techniques recalée sur celle de l'imprimante ou du contrat, chaque écart corrigé journalisé en erreur ; lignes orphelines signalées ; données commerciales jamais lues |
 
 Les 4 premières tâches sortent immédiatement (`return 0`) si la feature `toner` est désactivée, les 3 du module

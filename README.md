@@ -23,8 +23,8 @@ Print Gestion est un plugin pour GLPI qui suit un parc d'imprimantes sous contra
 
 | GLPI | Branche | Version du plugin | Téléchargement |
 |---|---|---|---|
-| 12.0.x | [`GLPI_12`](https://github.com/GLPI-JCD/printgestion/tree/GLPI_12) | 1.1.0_beta4 | [PrintGestion_GLPI12_1.1.0_beta4](https://github.com/GLPI-JCD/printgestion/releases/tag/PrintGestion_GLPI12_1.1.0_beta4) (pré-version) |
-| 11.0.x | [`GLPI_11`](https://github.com/GLPI-JCD/printgestion/tree/GLPI_11) | 1.0.0_beta4 | [PrintGestion_GLPI11_1.0.0_beta4](https://github.com/GLPI-JCD/printgestion/releases/tag/PrintGestion_GLPI11_1.0.0_beta4) (pré-version) |
+| 12.0.x | [`GLPI_12`](https://github.com/GLPI-JCD/printgestion/tree/GLPI_12) | 1.1.0_beta5 | [PrintGestion_GLPI12_1.1.0_beta5](https://github.com/GLPI-JCD/printgestion/releases/tag/PrintGestion_GLPI12_1.1.0_beta5) (pré-version) |
+| 11.0.x | [`GLPI_11`](https://github.com/GLPI-JCD/printgestion/tree/GLPI_11) | 1.0.0_beta5 | [PrintGestion_GLPI11_1.0.0_beta5](https://github.com/GLPI-JCD/printgestion/releases/tag/PrintGestion_GLPI11_1.0.0_beta5) (pré-version) |
 
 Prenez la version qui correspond à votre GLPI : une version prévue pour une série de GLPI ne s'installe pas sur une autre.
 Print Gestion est encore en pré-version (bêta) sur les deux séries.

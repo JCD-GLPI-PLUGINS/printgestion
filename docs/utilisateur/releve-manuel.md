@@ -40,6 +40,19 @@ Le message « Relevé manuel enregistré » s'affiche et la jauge du toner prend
 > **À savoir**
 > Si une sonde relève plus tard cette imprimante, son relevé passe devant le vôtre : la sonde a toujours raison.
 
+## Quand le client saisit lui-même son relevé
+
+Si votre administrateur l'a activé, GLPI écrit de lui-même au contact d'une imprimante sans sonde, à intervalle
+régulier (tous les 30 jours par défaut). Le mail contient un bouton **Saisir le relevé** : le client ouvre une page
+simple, sans compte, et tape son compteur de pages et le niveau de ses cartouches. Ce relevé arrive dans GLPI comme si
+vous l'aviez saisi.
+
+- Le client ne répond pas : au bout de quelques jours (7 par défaut), les personnes désignées reçoivent la liste des
+  **clients à appeler**. Appelez, puis saisissez le relevé comme ci-dessus : la demande se ferme toute seule.
+- Aucun contact n'est connu pour l'imprimante : elle figure tout de suite dans cette liste. Le contact se renseigne
+  dans le commentaire du lieu de l'imprimante (voir [Le mail de courtoisie](mail-courtoisie.md)).
+- Un relevé que vous saisissez vous-même dans l'intervalle évite le mail au client.
+
 ## Voir l'évolution des niveaux
 
 Le bouton **Graphique des cartouches**, dans l'onglet Cartouches de l'imprimante, montre les niveaux de chaque toner

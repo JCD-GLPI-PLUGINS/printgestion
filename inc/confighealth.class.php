@@ -121,9 +121,10 @@ class PluginPrintgestionConfighealth {
             'state'  => $inventory_on ? self::STATE_OK : self::STATE_ERROR,
             'status' => $inventory_on ? __('Activé.', 'printgestion') : __('Désactivé.', 'printgestion'),
             'breaks' => __('Aucun inventaire n\'est reçu : ni sonde, ni imprimante, ni relevé de niveaux.', 'printgestion'),
-            'fix'    => __('Administration → Inventaire, « Activer l\'inventaire »', 'printgestion'),
+            'fix'    => __('Bouton de cette carte, ou Administration → Inventaire, « Activer l\'inventaire »', 'printgestion'),
             'url'    => $CFG_GLPI['root_doc'] . '/front/inventory.conf.php',
             'detail' => '',
+            'button' => $inventory_on ? '' : self::getFixButton('fix_inventory', 'ti-power', __('Activer l\'inventaire', 'printgestion')),
         ];
 
         // Ce contrôle a longtemps dit « aucune imprimante ne remonte ». C'était vrai avant le mode local, et faux
@@ -281,10 +282,19 @@ class PluginPrintgestionConfighealth {
             'state'  => $xlsx_ok ? self::STATE_OK : self::STATE_ERROR,
             'status' => $xlsx_ok ? __('Autorisé.', 'printgestion') : __('Non autorisé.', 'printgestion'),
             'breaks' => __('Le fichier Gesconso ne peut pas être archivé, donc aucune commande ne part.', 'printgestion'),
-            'fix'    => __('Configuration → Intitulés → Types de document, extension xlsx, « Autoriser l\'import » : Oui', 'printgestion'),
+            'fix'    => __('Bouton de cette carte, ou Configuration → Intitulés → Types de document, extension xlsx, « Autoriser l\'import » : Oui', 'printgestion'),
             'url'    => DocumentType::getSearchURL(),
             'detail' => '',
+            'button' => $xlsx_ok ? '' : self::getFixButton('fix_xlsx', 'ti-file-spreadsheet', __('Autoriser les fichiers xlsx', 'printgestion')),
         ];
+
+        // beta5 : les automatismes qui écrivent à quelqu'un. Une ligne chacun, seulement s'il sert : un envoi programmé
+        // en échec ou une demande de relevé qui ne part pas ne se voit sur aucun autre écran d'administration.
+        foreach ([self::getScheduleCheck(), self::getClientReadingCheck()] as $check) {
+            if ($check !== null) {
+                $checks[] = $check;
+            }
+        }
 
         // Les notifications natives du plugin (commande non transmise, demandes, sondes, contrats) n'existent qu'avec ce réglage.
         $notif_on = (int) ($CFG_GLPI['use_notifications'] ?? 0) === 1;
@@ -492,6 +502,135 @@ class PluginPrintgestionConfighealth {
         ];
 
         return $checks;
+    }
+
+    // ── Corrections en un clic (réglages natifs de GLPI) ──────────────────────
+
+    /**
+     * Bouton d'une correction en un clic : un réglage natif de GLPI que la ligne demandait d'aller changer ailleurs.
+     * Proposé seulement à qui a le droit de configuration de GLPI ; vide sinon (le lien vers l'écran reste).
+     */
+    private static function getFixButton(string $name, string $icon, string $label): string {
+        if (!Session::haveRight('config', UPDATE)) {
+            return '';
+        }
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        return "<button type='submit' name='" . $esc($name) . "' value='1' data-pg-submit-once='1' class='btn btn-outline-primary' formnovalidate>"
+            . "<i class='ti " . $esc($icon) . " me-1'></i>" . $esc($label) . "</button>";
+    }
+
+    /** Active l'inventaire natif de GLPI (Administration → Inventaire) : sans lui, aucune sonde ne remonte rien. */
+    public static function enableInventory(): array {
+        Config::setConfigurationValues('inventory', ['enabled_inventory' => 1]);
+        $ok = (int) Config::getConfigurationValue('inventory', 'enabled_inventory') === 1;
+        return ['ok' => $ok, 'message' => $ok
+            ? __('Inventaire GLPI activé : les sondes peuvent remonter leurs inventaires.', 'printgestion')
+            : __('Inventaire GLPI non activé : à faire dans Administration → Inventaire.', 'printgestion')];
+    }
+
+    /**
+     * Autorise l'import des fichiers xlsx (Configuration → Intitulés → Types de document) : le type existant est
+     * autorisé, ou créé s'il manque. Sans lui, ni le fichier Gesconso d'une commande ni le fichier des compteurs
+     * programmés ne peuvent être archivés.
+     */
+    public static function allowXlsx(): array {
+        $type = new DocumentType();
+        if ($type->getFromDBByCrit(['ext' => 'xlsx'])) {
+            $type->update(['id' => (int) $type->getID(), 'is_uploadable' => 1]);
+        } else {
+            $type->add([
+                'name'          => 'Excel XLSX',
+                'ext'           => 'xlsx',
+                'icon'          => 'xls-dist.png',
+                'mime'          => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'is_uploadable' => 1,
+            ]);
+        }
+        $ok = (bool) Document::isValidDoc('Gesconso.xlsx');
+        return ['ok' => $ok, 'message' => $ok
+            ? __('Fichiers xlsx autorisés : les commandes et les compteurs programmés peuvent archiver leur fichier.', 'printgestion')
+            : __('Type de document xlsx non autorisé : à faire dans Configuration → Intitulés → Types de document.', 'printgestion')];
+    }
+
+    // ── Automatismes qui écrivent à quelqu'un (beta5) ─────────────────────────
+
+    /** Ligne « Envois programmés des compteurs » : absente sans envoi ; rouge si un envoi actif n'est pas parti. */
+    private static function getScheduleCheck(): ?array {
+        global $DB;
+
+        $table = PluginPrintgestionBillingschedule::getTable();
+        if (!PluginPrintgestionConfig::isFeatureEnabled('cout') || !$DB->tableExists($table)) {
+            return null;
+        }
+        $active = 0;
+        $failed = [];
+        foreach ($DB->request([
+            'SELECT'    => ['s.last_result', 'e.completename AS client'],
+            'FROM'      => $table . ' AS s',
+            'LEFT JOIN' => ['glpi_entities AS e' => ['ON' => ['s' => 'entities_id', 'e' => 'id']]],
+            'WHERE'     => ['s.is_active' => 1],
+        ]) as $row) {
+            $active++;
+            // Même début que les messages d'échec de Billingschedule::send().
+            if (str_starts_with((string) $row['last_result'], __('Non envoyé', 'printgestion'))) {
+                $failed[] = (string) $row['client'] . ' — ' . (string) $row['last_result'];
+            }
+        }
+        if ($active === 0) {
+            return null;
+        }
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        return [
+            'key'    => 'billing_schedules',
+            'group'  => 'recommended',
+            'label'  => __('Envois programmés des compteurs', 'printgestion'),
+            'state'  => $failed === [] ? self::STATE_OK : self::STATE_ERROR,
+            'status' => $failed === []
+                ? sprintf(_n('%d envoi actif, aucun en échec.', '%d envois actifs, aucun en échec.', $active, 'printgestion'), $active)
+                : sprintf(_n('%1$d envoi actif, %2$d non parti.', '%1$d envois actifs, %2$d non partis.', $active, 'printgestion'), $active, count($failed)),
+            'breaks' => __('Le commercial ne reçoit pas les compteurs du client à la date prévue. Un envoi non parti garde sa date et repart au passage suivant de la tâche.', 'printgestion'),
+            'fix'    => __('Facturation → Envois programmés : le motif est écrit sous « Dernier envoi » ; « Envoyer maintenant » pour réessayer', 'printgestion'),
+            'url'    => PluginPrintgestionBillingschedule::getPageURL(),
+            'detail' => implode('<br>', array_map($esc, array_slice($failed, 0, 10))),
+        ];
+    }
+
+    /** Ligne « Relevé demandé au client » : absente tant que le réglage est coupé ; rouge si la demande ne peut pas partir. */
+    private static function getClientReadingCheck(): ?array {
+        global $DB;
+
+        $table = PluginPrintgestionReadingrequest::getTable();
+        if (!PluginPrintgestionReadingrequest::isEnabled() || !$DB->tableExists($table)) {
+            return null;
+        }
+        $pending    = countElementsInTable($table, ['date_answered' => null, 'NOT' => ['emails' => '']]);
+        $no_contact = countElementsInTable($table, ['date_answered' => null, 'emails' => '']);
+        $request_on = PluginPrintgestionNotify::isActive(PluginPrintgestionReadingrequest::class, 'clientreading_request');
+        $overdue_on = PluginPrintgestionNotify::isActive(PluginPrintgestionReadingrequest::class, 'clientreading_overdue');
+        $issues     = [];
+        if (!$request_on) {
+            $issues[] = __('notification « Relevé demandé au client » désactivée : aucun mail ne part chez les clients', 'printgestion');
+        }
+        if (!$overdue_on) {
+            $issues[] = __('notification « Relevé client sans réponse » désactivée : personne n\'est prévenu d\'un relevé qui ne vient pas', 'printgestion');
+        }
+        return [
+            'key'    => 'client_reading',
+            'group'  => 'recommended',
+            'label'  => __('Relevé demandé au client (imprimantes sans sonde)', 'printgestion'),
+            'state'  => $issues === [] ? self::STATE_OK : self::STATE_ERROR,
+            'status' => $issues !== []
+                ? ucfirst(implode(' ; ', $issues)) . '.'
+                : sprintf(
+                    __('Activé : %1$d demande(s) en attente de relevé, %2$d imprimante(s) sans contact connu (à appeler).', 'printgestion'),
+                    $pending,
+                    $no_contact
+                ),
+            'breaks' => __('Les imprimantes sans sonde restent sans compteur ni niveau : ni alerte toner ni facturation à jour pour elles.', 'printgestion'),
+            'fix'    => __('Configuration → Notifications → Notifications, « Print Gestion - Relevé demandé au client » et « Print Gestion - Relevé client sans réponse » : actives, avec leurs destinataires', 'printgestion'),
+            'url'    => Notification::getSearchURL(),
+            'detail' => '',
+        ];
     }
 
     /** Acquittement de la sauvegarde de glpicrypt.key : mémo dérivé (date, auteur) dans la configuration GLPI du plugin. */

@@ -29,8 +29,11 @@ class PluginPrintgestionBilling extends CommonDBTM {
     /**
      * @param array $filters critères de l'écran Facturation (jamais un réglage) : 'contract', 'counter', 'activity'
      *                       (bool, vrai par défaut) — imprimantes liées à un contrat, avec un compteur, avec de l'activité.
+     * @param int[]|null $scope null : les entités de l'utilisateur connecté (écrans, export). Une liste d'entités :
+     *                       exactement celles-là, sans session — l'envoi programmé des compteurs, lancé par une tâche
+     *                       automatique (PluginPrintgestionBillingschedule), qui a déjà contrôlé le client à sa création.
      */
-    public static function computeForPeriod(string $start, string $end, ?int $entities_id = null, array $filters = []): array {
+    public static function computeForPeriod(string $start, string $end, ?int $entities_id = null, array $filters = [], ?array $scope = null): array {
         global $DB;
 
         $require_contract = (bool) ($filters['contract'] ?? true);
@@ -43,6 +46,7 @@ class PluginPrintgestionBilling extends CommonDBTM {
             'SELECT' => [
                 'p.id AS printers_id',
                 'p.name AS printer_name',
+                'p.serial',
                 'p.entities_id',
                 'e.completename AS entity_name',
             ],
@@ -59,12 +63,17 @@ class PluginPrintgestionBilling extends CommonDBTM {
             'ORDER' => ['e.completename', 'p.name'],
         ];
 
-        if ($entities_id !== null && $entities_id >= 0) {
-            $criteria['WHERE']['p.entities_id'] = $entities_id;
+        if ($scope !== null) {
+            // Envoi programmé : les entités du client, rien d'autre (liste vide : aucune imprimante).
+            $criteria['WHERE']['p.entities_id'] = array_values(array_map('intval', $scope)) ?: [-1];
+        } else {
+            if ($entities_id !== null && $entities_id >= 0) {
+                $criteria['WHERE']['p.entities_id'] = $entities_id;
+            }
+            // Calcul destiné à l'affichage et à l'export : toujours limité aux entités
+            // de l'utilisateur connecté, même si le filtre d'entité est vide ou manipulé.
+            $criteria['WHERE'][] = getEntitiesRestrictCriteria('p', '', '', true);
         }
-        // Calcul destiné à l'affichage et à l'export : toujours limité aux entités
-        // de l'utilisateur connecté, même si le filtre d'entité est vide ou manipulé.
-        $criteria['WHERE'][] = getEntitiesRestrictCriteria('p', '', '', true);
 
         // Tout ce que la boucle lit est chargé d'avance, en quelques requêtes pour tout le parc : contrats liés,
         // compteurs de début et de fin, noms des contrats ; tarifs une fois par contrat. Plus aucune requête par
@@ -145,12 +154,18 @@ class PluginPrintgestionBilling extends CommonDBTM {
             $rows[] = [
                 'printers_id'          => $printers_id,
                 'printer_name'         => (string)$p['printer_name'],
+                'serial'               => (string)($p['serial'] ?? ''),
                 'entities_id'          => (int)$p['entities_id'],
                 'entity_name'          => (string)($p['entity_name'] ?? ''),
                 'contracts_id'         => $contracts_id,
                 'contract_name'        => $contract_name,
                 'pages_nb'             => $delta_nb,
                 'pages_color'          => $delta_color,
+                // Relevés de début et de fin de période (feuille « Compteurs » de l'envoi programmé).
+                'start_nb'             => (int) $counters['start_nb'],
+                'end_nb'               => (int) $counters['end_nb'],
+                'start_color'          => (int) $counters['start_color'],
+                'end_color'            => (int) $counters['end_color'],
                 'rate_nb'              => $rates['nb'],
                 'rate_color'           => $rates['color'],
                 // Pages × tarifs, puis prix du contrat de la période (prix mensuel × mois, 0 sans prix du contrat).

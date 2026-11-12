@@ -22,6 +22,7 @@ dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'e
 | Sage | `sagedeliveries`, `sagearticles`, `sageimports` (type `compat` : import des consommables compatibles ; beta4) |
 | Contrats et coût | `contractrates`, `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
+| Automatismes (beta5) | `alerttransfers` (alertes transférées par mail : rôles, message, auteur), `billingschedules` (envois programmés des compteurs : client, cadence, imprimantes décochées, destinataires, prochain envoi, dernier résultat), `readingrequests` (relevés demandés aux clients : empreinte de la clé du lien, envoi, expiration, réponse, alerte) |
 
 Deux tables sont **matérialisées** pour le moteur de recherche natif : `alertview` (calcul coûteux, reconstruite par la
 tâche horaire ou un bouton) et `billing_view` (dépend de la période choisie, une copie par utilisateur, cache de calcul

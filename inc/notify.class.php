@@ -30,8 +30,19 @@ class PluginPrintgestionNotify {
     const ROLE_ACHAT      = 7312;
     const ROLE_COMMERCIAL = 7313;
     const PRINTER_USER    = 7314;
+    /** beta5 : rôle Technicien (groupe réglé dans la configuration, comme les trois autres). */
+    const ROLE_TECHNICIEN = 7315;
+    /** beta5 : rôles choisis au moment du transfert d'une alerte ($options['roles']). */
+    const TRANSFER_ROLES  = 7316;
+    /** beta5 : destinataires passés par l'appelant ($options['recipients']) : envoi programmé, contact d'un relevé. */
+    const GIVEN_RECIPIENTS = 7317;
 
-    const ROLES = [self::ROLE_PLANIF => 'planif', self::ROLE_ACHAT => 'achat', self::ROLE_COMMERCIAL => 'commercial'];
+    const ROLES = [
+        self::ROLE_PLANIF     => 'planif',
+        self::ROLE_ACHAT      => 'achat',
+        self::ROLE_COMMERCIAL => 'commercial',
+        self::ROLE_TECHNICIEN => 'technicien',
+    ];
 
     const COMMENT = 'Created by plugin printgestion';
 
@@ -48,6 +59,10 @@ class PluginPrintgestionNotify {
             'gabarit_commercial'   => PluginPrintgestionAlert::class,
             'gabarit_suivi'        => PluginPrintgestionExpedition::class,
             'gabarit_rappel'       => PluginPrintgestionExpedition::class,
+            'gabarit_transfert'      => PluginPrintgestionAlert::class,
+            'gabarit_compteurs'      => PluginPrintgestionBillingschedule::class,
+            'gabarit_releve_client'  => PluginPrintgestionReadingrequest::class,
+            'gabarit_releve_relance' => PluginPrintgestionReadingrequest::class,
         ];
     }
 
@@ -117,6 +132,44 @@ class PluginPrintgestionNotify {
                 'targets'  => 'reminder',
                 'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
             ],
+            // beta5. Actives à la création : chacune ne part que sur un geste (transfert) ou un réglage (envoi
+            // programmé, relevé par le client coupé par défaut) ; pour en couper une, la désactiver.
+            'alert_transfer' => [
+                'itemtype' => PluginPrintgestionAlert::class,
+                'name'     => 'Print Gestion - Alerte transférée',
+                'label'    => __('Alerte transférée à la planification ou au technicien (clic droit « Transférer »)', 'printgestion'),
+                'gabarits' => ['gabarit_transfert'],
+                'targets'  => [self::TRANSFER_ROLES],
+                'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
+                'always'   => true,
+            ],
+            'billing_report' => [
+                'itemtype' => PluginPrintgestionBillingschedule::class,
+                'name'     => 'Print Gestion - Compteurs programmés',
+                'label'    => __('Compteurs d\'un client envoyés à date fixe, fichier Excel joint (Facturation → Envois programmés)', 'printgestion'),
+                'gabarits' => ['gabarit_compteurs'],
+                'targets'  => [self::GIVEN_RECIPIENTS],
+                'attach'   => NotificationSetting::ATTACH_ALL_DOCUMENTS,
+                'always'   => true,
+            ],
+            'clientreading_request' => [
+                'itemtype' => PluginPrintgestionReadingrequest::class,
+                'name'     => 'Print Gestion - Relevé demandé au client',
+                'label'    => __('Relevé demandé au contact d\'une imprimante sans sonde, avec son lien de saisie', 'printgestion'),
+                'gabarits' => ['gabarit_releve_client'],
+                'targets'  => [self::GIVEN_RECIPIENTS],
+                'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
+                'always'   => true,
+            ],
+            'clientreading_overdue' => [
+                'itemtype' => PluginPrintgestionReadingrequest::class,
+                'name'     => 'Print Gestion - Relevé client sans réponse',
+                'label'    => __('Relevés demandés restés sans réponse : les clients à appeler, un mail par passage', 'printgestion'),
+                'gabarits' => ['gabarit_releve_relance'],
+                'targets'  => [self::ROLE_COMMERCIAL],
+                'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
+                'always'   => true,
+            ],
         ];
     }
 
@@ -174,6 +227,7 @@ class PluginPrintgestionNotify {
         $target->addTarget(self::ROLE_PLANIF, __('Rôle Planification (Print Gestion)', 'printgestion'));
         $target->addTarget(self::ROLE_ACHAT, __('Rôle Achats (Print Gestion)', 'printgestion'));
         $target->addTarget(self::ROLE_COMMERCIAL, __('Rôle Commercial (Print Gestion)', 'printgestion'));
+        $target->addTarget(self::ROLE_TECHNICIEN, __('Rôle Technicien (Print Gestion)', 'printgestion'));
     }
 
     /**
@@ -189,9 +243,18 @@ class PluginPrintgestionNotify {
             }
             return;
         }
-        if ($items_id === self::PRINTER_USER) {
+        if ($items_id === self::PRINTER_USER || $items_id === self::GIVEN_RECIPIENTS) {
             foreach ((array) ($options['recipients'] ?? []) as $user) {
                 self::addUser($target, (array) $user, $notifications_id);
+            }
+            return;
+        }
+        if ($items_id === self::TRANSFER_ROLES) {
+            // Rôles cochés au transfert : seuls les rôles connus, jamais une adresse venue du formulaire.
+            foreach (array_intersect(self::ROLES, (array) ($options['roles'] ?? [])) as $role) {
+                foreach (PluginPrintgestionAlert::resolveUsersForRole($role) as $user) {
+                    self::addUser($target, $user, $notifications_id);
+                }
             }
         }
     }
@@ -266,6 +329,11 @@ class PluginPrintgestionNotify {
             'printgestion.cartridges_list' => __('Liste détaillée des cartouches (HTML)', 'printgestion'),
             'printgestion.printers_list'   => __('Liste des imprimantes (HTML)', 'printgestion'),
             'printgestion.count'           => __('Nombre', 'printgestion'),
+            'printgestion.location'        => __('Lieu de l\'imprimante', 'printgestion'),
+            'printgestion.comment'         => __('Message de la personne qui transfère', 'printgestion'),
+            'printgestion.author'          => __('Auteur de l\'action', 'printgestion'),
+            'printgestion.period'          => __('Période des compteurs', 'printgestion'),
+            'printgestion.link'            => __('Lien de saisie du relevé par le client', 'printgestion'),
             'printgestion.glpi_url'        => __('URL de GLPI', 'printgestion'),
         ];
     }

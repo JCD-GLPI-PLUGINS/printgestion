@@ -68,6 +68,49 @@ class PluginPrintgestionCompatimport {
         return array_values(array_unique(!empty($strong) ? $strong : $weak));
     }
 
+    /** Marques : deux modèles de marques différentes ne sont jamais de la même famille. */
+    const BRANDS = ['hp', 'hewlett', 'toshiba', 'canon', 'kyocera', 'lexmark', 'brother', 'ricoh', 'xerox', 'sharp',
+        'konica', 'minolta', 'epson', 'samsung', 'oki', 'develop', 'olivetti', 'sindoh', 'pantum'];
+
+    /** Gammes : même règle (« LaserJet E600 » et « PageWide E600 » ne partagent pas leurs consommables). */
+    const LINES = ['laserjet', 'pagewide', 'officejet', 'deskjet', 'designjet', 'studio', 'taskalfa', 'ecosys',
+        'imagerunner', 'isensys', 'imageclass', 'bizhub', 'workcentre', 'versalink', 'altalink', 'phaser', 'aficio',
+        'workforce', 'ecotank'];
+
+    /**
+     * Deux noms de modèles sont-ils de la même famille : un code de famille en commun (ou le même nom sans la marque),
+     * et ni marque ni gamme qui se contredisent. Une marque ou une gamme absente d'un des deux noms ne contredit rien
+     * (« Color LaserJet Flow E778 » du fichier et « HP Color LaserJet MFP E77822 » de l'inventaire).
+     */
+    public static function sameFamily(string $a, string $b): bool {
+        $na = self::normalize($a);
+        $nb = self::normalize($b);
+        if ($na === '' || $nb === '') {
+            return false;
+        }
+        // « e-STUDIO2010AC » : le nom de gamme collé au code compte comme la gamme.
+        $words = static fn(string $n): array => preg_split('/\s+/', (string) preg_replace('/studio(?=\d)/', 'studio ', $n));
+        $wa    = $words($na);
+        $wb    = $words($nb);
+        foreach ([self::BRANDS, self::LINES] as $list) {
+            $in_a = array_intersect($list, $wa);
+            $in_b = array_intersect($list, $wb);
+            // « hp » et « hewlett » désignent la même marque.
+            $alias = static fn(array $found): array => array_values(array_unique(array_map(
+                static fn(string $w) => $w === 'hewlett' ? 'hp' : ($w === 'minolta' ? 'konica' : $w),
+                $found
+            )));
+            if (!empty($in_a) && !empty($in_b) && empty(array_intersect($alias($in_a), $alias($in_b)))) {
+                return false;
+            }
+        }
+        if (!empty(array_intersect(self::familyCodes($a), self::familyCodes($b)))) {
+            return true;
+        }
+        $bare = self::withoutBrand($a);
+        return $bare !== '' && $bare === self::withoutBrand($b);
+    }
+
     /**
      * Emplacements (noms de l'inventaire GLPI) déduits du nom d'un consommable : « Cartouche de noir HP W9190MC » →
      * ['tonerblack'], « Tambour cyan » → ['drumcyan'], « Color Drum » → les trois tambours couleur, « Unité de
@@ -306,9 +349,10 @@ class PluginPrintgestionCompatimport {
             ];
         }
         foreach ($out['models'] as &$model) {
-            $norm = self::withoutBrand($model['model']);
+            // Le fabricant du fichier compte dans la comparaison (« HP » + « Color LaserJet Flow E778 »).
+            $file_name = trim($model['manufacturer'] . ' ' . $model['model']);
             foreach ($out['glpi_models'] as $id => $glpi_model) {
-                if (array_intersect($model['codes'], $glpi_model['codes']) || ($norm !== '' && $glpi_model['norm'] === $norm)) {
+                if (self::sameFamily($file_name, $glpi_model['name'])) {
                     $model['matches'][$id] = true;
                 }
             }
@@ -768,6 +812,141 @@ class PluginPrintgestionCompatimport {
         PluginPrintgestionSnmpmapping::clearResolved();
         PluginPrintgestionAlert::invalidateCache();
         return ['ok' => true, 'errors' => [], 'counts' => $counts];
+    }
+
+    // ── Héritage par famille : un nouveau modèle reprend les cartouches de sa famille ─────────────────────────────
+
+    /** Hook item_add de PrinterModel : l'inventaire vient de créer un modèle (« HP Color LaserJet MFP E77830 »). */
+    public static function onModelAdded(CommonDBTM $model): void {
+        if (!$model instanceof PrinterModel || !PluginPrintgestionConfig::isFeatureEnabled('toner')) {
+            return;
+        }
+        try {
+            self::inheritForModel((int) $model->getID(), (string) ($model->fields['name'] ?? ''));
+        } catch (Throwable $e) {
+            // Jamais d'échec de l'inventaire pour un héritage manqué : la passe quotidienne le reprendra.
+            PluginPrintgestionLogger::error('consommables', sprintf('Modèle %d : cartouches de la famille non reprises à sa création.', (int) $model->getID()), $e);
+        }
+    }
+
+    /**
+     * Donne à un modèle SANS cartouche compatible celles des modèles de sa famille (sameFamily()) qui en ont, avec
+     * leurs capacités : « HP Color LaserJet MFP E77830 », créé par l'inventaire, reprend ce que l'import a déclaré
+     * pour « Color LaserJet MFP E778 ». Un modèle qui a déjà une cartouche n'est jamais touché (réglé à la main ou
+     * par l'import). Rien n'est supprimé.
+     *
+     * @return array ['cartridges' => int, 'capacities' => int, 'from' => string[] (modèles sources)]
+     */
+    public static function inheritForModel(int $printermodels_id, string $name = ''): array {
+        global $DB;
+
+        $out = ['cartridges' => 0, 'capacities' => 0, 'from' => []];
+        if ($printermodels_id <= 0) {
+            return $out;
+        }
+        if ($name === '') {
+            $name = (string) Dropdown::getDropdownName('glpi_printermodels', $printermodels_id);
+        }
+        if (trim($name) === '' || countElementsInTable('glpi_cartridgeitems_printermodels', ['printermodels_id' => $printermodels_id]) > 0) {
+            return $out;
+        }
+
+        // Modèles de la même famille qui ont des cartouches (non supprimées).
+        $sources = [];
+        foreach ($DB->request([
+            'SELECT'     => ['pm.id', 'pm.name'],
+            'DISTINCT'   => true,
+            'FROM'       => 'glpi_printermodels AS pm',
+            'INNER JOIN' => [
+                'glpi_cartridgeitems_printermodels AS cpm' => ['ON' => ['pm' => 'id', 'cpm' => 'printermodels_id']],
+                'glpi_cartridgeitems AS ci'                => ['ON' => ['cpm' => 'cartridgeitems_id', 'ci' => 'id']],
+            ],
+            'WHERE'      => ['ci.is_deleted' => 0, ['NOT' => ['pm.id' => $printermodels_id]]],
+            'ORDER'      => ['pm.id'],
+        ]) as $row) {
+            if (self::sameFamily($name, (string) $row['name'])) {
+                $sources[(int) $row['id']] = (string) $row['name'];
+            }
+        }
+        if (empty($sources)) {
+            return $out;
+        }
+
+        $cartridges = [];
+        foreach ($DB->request([
+            'SELECT'     => ['cpm.cartridgeitems_id'],
+            'DISTINCT'   => true,
+            'FROM'       => 'glpi_cartridgeitems_printermodels AS cpm',
+            'INNER JOIN' => ['glpi_cartridgeitems AS ci' => ['ON' => ['cpm' => 'cartridgeitems_id', 'ci' => 'id']]],
+            'WHERE'      => ['ci.is_deleted' => 0, 'cpm.printermodels_id' => array_keys($sources)],
+        ]) as $row) {
+            $cartridges[] = (int) $row['cartridgeitems_id'];
+        }
+        // Capacité de chaque cartouche : celle du premier modèle source qui en a une.
+        $capacities = [];
+        if ($DB->tableExists(self::TABLE_CAPACITIES)) {
+            foreach ($DB->request([
+                'SELECT' => ['cartridgeitems_id', 'pages'],
+                'FROM'   => self::TABLE_CAPACITIES,
+                'WHERE'  => ['printermodels_id' => array_keys($sources), 'cartridgeitems_id' => $cartridges ?: [0], 'pages' => ['>', 0]],
+                'ORDER'  => ['printermodels_id'],
+            ]) as $row) {
+                $capacities[(int) $row['cartridgeitems_id']] ??= (int) $row['pages'];
+            }
+        }
+
+        $now = $_SESSION['glpi_currenttime'] ?? date('Y-m-d H:i:s');
+        foreach ($cartridges as $cartridgeitems_id) {
+            $link = ['cartridgeitems_id' => $cartridgeitems_id, 'printermodels_id' => $printermodels_id];
+            // Table de liaison native : écrite directement, l'inventaire n'a pas de session (pas de droits à vérifier).
+            if (countElementsInTable('glpi_cartridgeitems_printermodels', $link) === 0) {
+                $DB->insert('glpi_cartridgeitems_printermodels', $link);
+                $out['cartridges']++;
+            }
+            if (isset($capacities[$cartridgeitems_id]) && countElementsInTable(self::TABLE_CAPACITIES, $link) === 0) {
+                $DB->insert(self::TABLE_CAPACITIES, $link + ['pages' => $capacities[$cartridgeitems_id], 'is_manual' => 0, 'users_id' => 0, 'date_mod' => $now]);
+                $out['capacities']++;
+            }
+        }
+        $out['from'] = array_values($sources);
+        if ($out['cartridges'] > 0) {
+            PluginPrintgestionLogger::info('consommables', sprintf(
+                'Modèle « %1$s » (%2$d) : %3$d cartouche(s) et %4$d capacité(s) reprises de sa famille (%5$s).',
+                $name,
+                $printermodels_id,
+                $out['cartridges'],
+                $out['capacities'],
+                implode(', ', array_slice($out['from'], 0, 5))
+            ));
+            PluginPrintgestionSnmpmapping::clearResolved();
+            PluginPrintgestionAlert::invalidateCache();
+        }
+        return $out;
+    }
+
+    /**
+     * Passe de rattrapage (tâche quotidienne) : chaque modèle porté par une imprimante active et sans aucune cartouche
+     * compatible tente l'héritage. Couvre les modèles créés pendant que le plugin était désactivé, ou avant l'import.
+     *
+     * @return int modèles complétés
+     */
+    public static function inheritAllModels(): int {
+        global $DB;
+
+        $done = 0;
+        foreach ($DB->request([
+            'SELECT'     => ['pm.id', 'pm.name'],
+            'DISTINCT'   => true,
+            'FROM'       => 'glpi_printermodels AS pm',
+            'INNER JOIN' => ['glpi_printers AS p' => ['ON' => ['p' => 'printermodels_id', 'pm' => 'id']]],
+            'LEFT JOIN'  => ['glpi_cartridgeitems_printermodels AS cpm' => ['ON' => ['pm' => 'id', 'cpm' => 'printermodels_id']]],
+            'WHERE'      => ['p.is_deleted' => 0, 'p.is_template' => 0, 'cpm.id' => null],
+        ]) as $row) {
+            if (self::inheritForModel((int) $row['id'], (string) $row['name'])['cartridges'] > 0) {
+                $done++;
+            }
+        }
+        return $done;
     }
 
     /**

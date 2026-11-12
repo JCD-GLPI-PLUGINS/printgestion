@@ -14,6 +14,11 @@ Achats**, qui font partir les cartouches. **Rien ne part tant qu'elle n'est pas 
 Pour une cartouche à envoyer tout de suite, sans demande ni validation, utilisez plutôt **Commander…** dans
 [Alertes toner](alertes-toner.md). La page [Le circuit d'une commande](circuit-commande.md) explique les deux chemins.
 
+> **L'onglet « Demandes d'envoi » n'apparaît pas ?**
+> C'est normal tant que votre administrateur n'a pas activé la proposition automatique des demandes et qu'aucune
+> demande n'est en cours : il n'y a alors qu'un chemin, **Commander…** (ou la **Commande du jour**) depuis les Alertes
+> toner. L'onglet et l'action « Mettre en demande d'envoi… » reviennent dès que les demandes sont activées.
+
 ```mermaid
 flowchart LR
     A["Proposée<br/>(à valider)"] --> B["Validée"] --> C["Exportée<br/>vers les Achats"] --> D["Expédition<br/>créée"]
