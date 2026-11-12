@@ -97,7 +97,9 @@ Facturation. C'est un tableau GLPI comme les autres (recherche, tri, colonnes).
 2. Réglez la **cadence** (tous les mois, tous les 2, 3, 6 mois, tous les ans) et la date du **prochain envoi**. L'écran
    affiche la période que cet envoi couvrira : toujours les mois entiers qui précèdent le mois de l'envoi. Le 1er
    décembre tous les mois envoie novembre ; le 1er janvier tous les 3 mois envoie le quatrième trimestre.
-3. Choisissez les **destinataires** : le commercial du client, et qui d'autre doit recevoir le fichier.
+3. Choisissez les **destinataires** : le commercial du client, et qui d'autre doit recevoir le fichier. Le champ
+   fonctionne comme le demandeur d'un ticket : tapez le nom d'un utilisateur de GLPI, ou directement une adresse de
+   messagerie, autant de fois que nécessaire.
 4. Les **imprimantes** du client sous contrat sont toutes cochées. Décochez celles qui ne doivent pas figurer. Une
    imprimante ajoutée plus tard au client entre d'elle-même dans le rapport.
 5. **Enregistrer**.

@@ -2287,7 +2287,9 @@ besoin), boutons natifs « Rechercher » et « + Ajouter » par les liens `searc
 ancien), action de masse « Envoyer maintenant », suppression native (`cleanDBonPurge()` retire le fichier archivé). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
 la date), `periodKey()` (trimestre civil reconnu, pour le libellé « (T4 2026) »), `nextDate()` (date avancée de N mois
 jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court), `parseEmails()`, `buildFilename()`. `send($id)` :
-destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe),
+destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe ; saisis dans un
+seul champ à saisie libre, `renderRecipientsField()` — liste select2 sur le point d'entrée natif `ajax/getDropdownUsers.php`
+avec son jeton, adresse tapée acceptée comme pour le demandeur d'un ticket — et séparés par `splitRecipients()`),
 `Billing::computeForPeriod(…, FILTERS, $scope)` — cinquième paramètre : une liste d'entités remplace les entités de la
 session, la tâche n'en ayant pas —, imprimantes décochées retirées, classeur `Billingexport::build()` (celui de
 l'export de l'écran, sorti de `ajax/export_excel.php` sans changement) plus `addCountersSheet()`, archivé en Document
