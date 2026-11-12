@@ -146,7 +146,7 @@ class PluginPrintgestionNotify {
             'billing_report' => [
                 'itemtype' => PluginPrintgestionBillingschedule::class,
                 'name'     => 'Print Gestion - Compteurs programmés',
-                'label'    => __('Compteurs d\'un client envoyés à date fixe, fichier Excel joint (Facturation → Envois programmés)', 'printgestion'),
+                'label'    => __('Compteurs d\'un client envoyés à date fixe, fichier Excel joint (Coût à la page → Envois programmés)', 'printgestion'),
                 'gabarits' => ['gabarit_compteurs'],
                 'targets'  => [self::GIVEN_RECIPIENTS],
                 'attach'   => NotificationSetting::ATTACH_ALL_DOCUMENTS,

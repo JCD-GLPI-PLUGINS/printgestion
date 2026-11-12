@@ -324,10 +324,11 @@ et rien n'est tracé.
 
 ### Envois programmés des compteurs (beta5)
 
-- **Où** : Coût à la page → Facturation → « Envois programmés ». Droit : Coût à la page, « Créer » (celui de l'export
+- **Où** : Coût à la page → onglet « Envois programmés » (liste native ; « + Ajouter » dans la barre du haut ; un clic
+  sur le client ouvre la fiche, qui porte « Enregistrer », « Envoyer maintenant » et « Supprimer »). Droit : Coût à la page, « Créer » (celui de l'export
   Excel) pour créer, modifier, supprimer, envoyer ; « Lecture » pour voir la liste.
 - **Rien n'est parti à la date prévue** : la tâche `PrintgestionBillingReports` passe une fois par jour (Configuration →
-  Actions automatiques). Le motif est écrit sous « Dernier envoi » et sur la carte de santé : notification « Print
+  Actions automatiques). Le motif est dans la colonne « Résultat du dernier envoi » et sur la carte de santé : notification « Print
   Gestion - Compteurs programmés » désactivée, aucun destinataire avec une adresse, type de document xlsx non autorisé,
   serveur de messagerie. L'envoi garde sa date et repart au passage suivant ; « Envoyer maintenant » le rejoue tout de
   suite.

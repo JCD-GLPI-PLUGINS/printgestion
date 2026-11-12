@@ -2274,7 +2274,11 @@ lignes en option `rows`, rôles en option `roles`) ; envoyé : une ligne par ale
 (`getTransferInfos()`, 30 jours). Colonne de recherche 18, affichée d'office dès qu'un transfert existe.
 
 **Envois programmés des compteurs** (`inc/billingschedule.class.php`, `front/billingschedule.php`,
-`inc/billingexport.class.php`). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
+`front/billingschedule.form.php`, `inc/billingexport.class.php`). Écran : onglet `co_sched` du module Coût à la page, liste
+native (`rawSearchOptions()`, colonnes par défaut dans `Schema::DISPLAY_PREFERENCES`, posées au premier affichage si
+besoin), boutons natifs « Rechercher » et « + Ajouter » par les liens `search` / `add` de l'entrée de menu
+(`Menu::getMenuContent()`, option passée à `Html::header()` ; `refreshMenuOnce()` refait un menu de session plus
+ancien), action de masse « Envoyer maintenant », suppression native (`cleanDBonPurge()` retire le fichier archivé). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
 la date), `periodKey()` (trimestre civil reconnu, pour le libellé « (T4 2026) »), `nextDate()` (date avancée de N mois
 jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court), `parseEmails()`, `buildFilename()`. `send($id)` :
 destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe),

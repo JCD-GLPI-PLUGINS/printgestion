@@ -589,7 +589,7 @@ class PluginPrintgestionConfighealth {
                 ? sprintf(_n('%d envoi actif, aucun en échec.', '%d envois actifs, aucun en échec.', $active, 'printgestion'), $active)
                 : sprintf(_n('%1$d envoi actif, %2$d non parti.', '%1$d envois actifs, %2$d non partis.', $active, 'printgestion'), $active, count($failed)),
             'breaks' => __('Le commercial ne reçoit pas les compteurs du client à la date prévue. Un envoi non parti garde sa date et repart au passage suivant de la tâche.', 'printgestion'),
-            'fix'    => __('Facturation → Envois programmés : le motif est écrit sous « Dernier envoi » ; « Envoyer maintenant » pour réessayer', 'printgestion'),
+            'fix'    => __('Coût à la page → Envois programmés : le motif est dans la colonne « Résultat du dernier envoi » ; « Envoyer maintenant » pour réessayer', 'printgestion'),
             'url'    => PluginPrintgestionBillingschedule::getPageURL(),
             'detail' => implode('<br>', array_map($esc, array_slice($failed, 0, 10))),
         ];
