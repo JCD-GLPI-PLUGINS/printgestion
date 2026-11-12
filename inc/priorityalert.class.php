@@ -143,9 +143,11 @@ class PluginPrintgestionPriorityalert {
             [$icon, $title, $text] = self::describe($pa);
             // Carte neutre, liseré à gauche de la couleur de l'icône (rouge : retard ; orange : à surveiller). Un cadre
             // rouge épais autour de chaque carte rendait l'écran illisible dès trois alertes, et ne distinguait rien.
-            $accent = str_contains($icon, 'text-danger') ? 'bg-danger' : 'bg-warning';
-            echo "<div class='card mb-2 pg-ctx-card' data-itemtype='PluginPrintgestionPriorityalert' data-id='" . self::cardId($pa) . "'>"
-                . "<div class='card-status-start " . $accent . "'></div>"
+            // Le liseré est la bordure gauche de la carte : elle suit ses coins arrondis (un trait posé par-dessus
+            // restait droit et dépassait des coins).
+            $accent = str_contains($icon, 'text-danger') ? 'danger' : 'warning';
+            echo "<div class='card mb-2 pg-ctx-card' style='border-left: 3px solid var(--tblr-" . $accent . ");'"
+                . " data-itemtype='PluginPrintgestionPriorityalert' data-id='" . self::cardId($pa) . "'>"
                 . "<div class='card-body py-2'><div class='d-flex align-items-start'>"
                 . "<i class='" . self::esc($icon) . " fa-lg me-3 mt-1'></i><div class='flex-grow-1'><strong>" . $title . "</strong><br>"
                 . "<span class='text-muted small'>" . $text . "</span>"
