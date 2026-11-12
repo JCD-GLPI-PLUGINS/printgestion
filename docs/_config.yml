@@ -15,7 +15,7 @@ mermaid:
   version: "10.9.1"
 
 aux_links:
-  "Dépôt GitHub": "https://github.com/GLPI-JCD/printgestion"
+  "Dépôt (Forgejo JCD)": "https://jcd-forgejo.francecentral.cloudapp.azure.com/GLPI_PLUGIN_JORIS/printgestion"
 aux_links_new_tab: true
 
 footer_content: "© JCD Groupe — Joris Reinert · Licence GPL v3+ · Les captures montrent des données fictives."

@@ -88,6 +88,11 @@ nouvelles). Avec plusieurs alertes, l'écran reste lisible et la gravité se dis
 - Deux lignes de suivi : envois programmés non partis, relevés demandés aux clients (demandes en attente, imprimantes
   sans contact, notification désactivée).
 
+### Dépôt et liens
+
+Le dépôt de référence est le Forgejo de JCD. Dans Configuration → Plugins, le lien de Print Gestion mène à sa
+documentation dans le dépôt ; le README lie la documentation en relatif, les branches et les versions sur le Forgejo.
+
 ## 1.0.0_beta4 — 2026-11-10
 
 **Version de test.** Base : une table (`cartridgecapacities`, capacité d'un consommable par modèle d'imprimante) et une
