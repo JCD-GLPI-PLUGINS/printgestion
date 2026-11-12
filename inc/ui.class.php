@@ -212,6 +212,7 @@ class PluginPrintgestionUi {
      *   - url         string      cible du lien (filtre du tableau) ; vignette inerte si absente
      *   - tooltip     string      explication : icône ⓘ visible à côté du libellé, bulle native au survol
      *   - count_attrs array       attributs du compteur (valeur peuplée en JS)
+     *   - active      bool        vignette du filtre en cours : fond léger de sa couleur
      * @param string $id      Id du conteneur (facultatif, pour le ciblage JS).
      * @param string $actions HTML déjà échappé des boutons de l'écran (petits, btn-sm), posés à droite de la barre et
      *                        centrés sur sa hauteur (facultatif).
@@ -263,7 +264,8 @@ class PluginPrintgestionUi {
             $tag  = $url !== '' ? 'a' : 'div';
             $href = $url !== '' ? " href='" . $esc($url) . "'" : '';
 
-            echo "<{$tag}{$href} class='d-flex align-items-center gap-2 text-decoration-none text-reset py-1'"
+            $active = !empty($c['active']) ? " rounded px-2 bg-{$color}-lt" : '';
+            echo "<{$tag}{$href} class='d-flex align-items-center gap-2 text-decoration-none text-reset py-1{$active}'"
                 // Bulle de la vignette : le libellé seul quand l'explication a son icône (jamais deux bulles superposées).
                 . " title='" . $esc($explain !== '' ? ($c['label'] ?? '') : $tooltip) . "'>"
                 . "<span class='avatar avatar-sm bg-{$color}-lt'><i class='{$icon}'></i></span>"

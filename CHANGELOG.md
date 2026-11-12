@@ -79,6 +79,10 @@ champ laissé vide.
 
 ### Onglet « Alertes »
 
+En haut, un bandeau de filtres comme sur les Demandes d'envoi : « Toutes », « Livraison en retard », « Commande sans
+nouvelles », « Cartouche toujours pas posée » (et « Mauvaise imprimante » quand il y en a), chacune avec son nombre ; un
+clic ne garde que cette nature d'alerte.
+
 Les cartes n'ont plus de cadre rouge épais : carte neutre, avec un liseré à gauche de la couleur de l'icône (rouge pour
 une livraison en retard ou une mauvaise imprimante, orange pour une cartouche pas posée ou une commande sans
 nouvelles). Avec plusieurs alertes, l'écran reste lisible et la gravité se distingue.

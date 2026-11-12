@@ -122,15 +122,66 @@ class PluginPrintgestionPriorityalert {
         ) . $tracking];
     }
 
-    /** Contenu de l'onglet : commandes non transmises, alertes, puis alertes masquées. Vrai s'il y avait quelque chose. */
-    public static function show(?int $entities_id = null): bool {
+    /** Natures d'alerte du bandeau de filtres, dans l'ordre des vignettes. */
+    const KINDS = ['late_delivery', 'stale_order', 'late_shipment', 'wrong_printer'];
+
+    /** Nature d'une alerte : retard de livraison, commande sans nouvelles, mauvaise imprimante, sinon cartouche pas posée. */
+    public static function kindOf(array $pa): string {
+        $kind = (string) ($pa['kind'] ?? '');
+        return in_array($kind, ['late_delivery', 'stale_order', 'wrong_printer'], true) ? $kind : 'late_shipment';
+    }
+
+    /**
+     * Bandeau de filtres de l'onglet (PluginPrintgestionUi::statsBar(), le même que sur les Demandes d'envoi) : le
+     * nombre d'alertes de chaque nature, un clic ne garde qu'elle. « Mauvaise imprimante » n'apparaît que s'il y en a.
+     *
+     * @return string la nature demandée, vide si elle est inconnue (toutes les alertes)
+     */
+    private static function showFilters(array $alerts, string $kind): string {
+        $kind = in_array($kind, self::KINDS, true) ? $kind : '';
+        if (empty($alerts)) {
+            return $kind;
+        }
+        $counts = array_count_values(array_map([self::class, 'kindOf'], $alerts));
+        $url    = PLUGIN_PRINTGESTION_WEBDIR . '/front/alerts.php';
+        $labels = [
+            'late_delivery' => [__('Livraison en retard', 'printgestion'), __('Parties et toujours pas livrées au-delà du délai du transporteur', 'printgestion'), 'ti ti-truck-delivery', 'red'],
+            'stale_order'   => [__('Commande sans nouvelles', 'printgestion'), __('Commandées et toujours « En attente » : demander aux Achats où elles en sont', 'printgestion'), 'ti ti-hourglass', 'orange'],
+            'late_shipment' => [__('Cartouche toujours pas posée', 'printgestion'), __('Expédiées ou livrées depuis longtemps, pas encore posées sur l\'imprimante', 'printgestion'), 'ti ti-clock', 'orange'],
+            'wrong_printer' => [__('Mauvaise imprimante', 'printgestion'), __('Cartouche posée sur une autre imprimante que celle prévue : à vérifier', 'printgestion'), 'ti ti-alert-triangle', 'red'],
+        ];
+        $cards = [[
+            'count' => count($alerts), 'label' => __('Toutes', 'printgestion'), 'icon' => 'ti ti-list', 'color' => 'secondary',
+            'url' => $url, 'active' => $kind === '',
+        ]];
+        foreach ($labels as $key => [$label, $tooltip, $icon, $color]) {
+            if ($key === 'wrong_printer' && ($counts[$key] ?? 0) === 0 && $kind !== $key) {
+                continue;
+            }
+            $cards[] = [
+                'count' => (int) ($counts[$key] ?? 0), 'label' => $label, 'tooltip' => $tooltip, 'icon' => $icon, 'color' => $color,
+                'url' => $url . '?kind=' . $key, 'active' => $kind === $key,
+            ];
+        }
+        PluginPrintgestionUi::statsBar($cards, 'printgestionPriorityStatsBar');
+        return $kind;
+    }
+
+    /** Contenu de l'onglet : filtres, commandes non transmises, alertes, puis alertes masquées. Vrai s'il y avait quelque chose. */
+    public static function show(?int $entities_id = null, string $kind = ''): bool {
+        $can_read = Session::haveRight('plugin_printgestion_expedition', READ);
+        [$alerts, $muted] = $can_read
+            ? PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts($entities_id))
+            : [[], []];
+        // Bandeau de filtres tout en haut, comme sur les Demandes d'envoi : toutes, puis une vignette par nature.
+        $kind = self::showFilters($alerts, $kind);
+
         PluginPrintgestionPurchaseorder::showNotSentCard();
         $shown = !empty(PluginPrintgestionPurchaseorder::getNotSentForSession())
             && Session::haveRight(PluginPrintgestionPurchaseorder::$rightname, READ);
-        if (!Session::haveRight('plugin_printgestion_expedition', READ)) {
+        if (!$can_read) {
             return $shown;
         }
-        [$alerts, $muted] = PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts($entities_id));
         if (empty($alerts) && empty($muted)) {
             return $shown;
         }
@@ -138,6 +189,11 @@ class PluginPrintgestionPriorityalert {
 
         if (empty($alerts)) {
             echo "<div class='text-muted mb-2'><i class='ti ti-bell-off me-1'></i>" . self::esc(__('Aucune alerte active : toutes les alertes en cours sont masquées.', 'printgestion')) . "</div>";
+        } elseif ($kind !== '') {
+            $alerts = array_values(array_filter($alerts, static fn(array $pa): bool => self::kindOf($pa) === $kind));
+            if (empty($alerts)) {
+                echo "<div class='text-muted mb-2'><i class='ti ti-filter-off me-1'></i>" . self::esc(__('Aucune alerte de cette nature.', 'printgestion')) . "</div>";
+            }
         }
         foreach ($alerts as $pa) {
             [$icon, $title, $text] = self::describe($pa);
