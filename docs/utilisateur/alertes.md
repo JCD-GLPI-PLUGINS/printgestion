@@ -6,6 +6,9 @@ nav_order: 6
 
 # Traiter ce qui demande une action
 
+> **Filtrer** : le bandeau du haut compte les alertes par nature (*Toutes*, *Livraison en retard*, *Commande sans
+> nouvelles*, *Cartouche toujours pas posée*). Un clic sur une vignette ne garde que cette nature ; *Toutes* les réaffiche.
+
 **Où :** Print Gestion → Gestion toner & expéditions → **Alertes**. La pastille rouge sur l'onglet donne le nombre
 d'alertes en cours.
 

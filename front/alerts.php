@@ -1,7 +1,7 @@
 <?php
 /**
  * Onglet « Alertes » du module toner : commandes non transmises aux Achats et alertes prioritaires (mauvaise
- * imprimante, livraison en retard, cartouche toujours pas changée), chacune encadrée de rouge
+ * imprimante, livraison en retard, cartouche toujours pas changée), avec en haut un bandeau de filtres par nature
  * (PluginPrintgestionPriorityalert).
  */
 include('../../../inc/includes.php');
@@ -32,7 +32,8 @@ PluginPrintgestionTracking::syncOnDisplay();
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('tn_prio');
 
-if (!PluginPrintgestionPriorityalert::show()) {
+// Bandeau de filtres : ?kind=… ne garde qu'une nature d'alerte (valeur revérifiée par la classe).
+if (!PluginPrintgestionPriorityalert::show(null, is_string($_GET['kind'] ?? null) ? $_GET['kind'] : '')) {
     echo PluginPrintgestionUi::emptyState(
         __('Aucune alerte : aucune commande en attente de transmission aux Achats, aucune cartouche partie vers une autre imprimante, aucune livraison ni pose en retard.', 'printgestion'),
         [
