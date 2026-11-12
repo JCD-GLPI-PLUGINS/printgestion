@@ -40,6 +40,14 @@ function plugin_printgestion_install() {
     // la table matérialisée de la Facturation.
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_printerrates', 'contract_price', 'decimal(10,2) NULL DEFAULT NULL');
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_billing_view', 'contract_price', 'decimal(16,2) NOT NULL DEFAULT 0.00');
+    // beta4 : import des consommables compatibles (fichier fournisseur) dans le journal des imports ; la table des
+    // capacités, nouvelle, est créée par Schema::install() ci-dessus.
+    PluginPrintgestionSchema::ensureEnumValue(
+        'glpi_plugin_printgestion_sageimports',
+        'type',
+        'compat',
+        "enum('clients','deliveries','articles','compat') NOT NULL"
+    );
     // Index des requêtes fréquentes sur un gros parc, posés s'ils manquent (base installée avant leur ajout).
     PluginPrintgestionSchema::ensureIndexes();
     // Colonnes par défaut des tableaux du plugin (préférences d'affichage natives, vue globale).

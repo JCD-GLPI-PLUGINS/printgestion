@@ -963,5 +963,73 @@ class PluginPrintgestionCollect extends CommonGLPI {
             echo "</div>";
         }
         echo PluginPrintgestionUi::adminDetails(__('Numéros de série en double', 'printgestion'), (string) ob_get_clean());
+
+        ob_start();
+        // 6. Fiches saisies à la main sans numéro de série : la sonde ne peut pas les reprendre.
+        $manual = self::findManualWithoutSerial(true);
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Imprimantes saisies à la main sans numéro de série', 'printgestion'))
+            . " <span class='badge bg-secondary text-secondary-fg ms-1'>" . count($manual) . "</span></h3></div>";
+        if (empty($manual)) {
+            echo "<div class='card-body text-muted'>" . $esc(__('Aucune : chaque imprimante saisie à la main a un numéro de série.', 'printgestion')) . "</div></div>";
+        } else {
+            echo "<div class='card-body pb-0'><p class='text-muted small'>" . $esc(__('Une sonde reprend une fiche saisie à la main par son numéro de série (règle d\'import native de GLPI), en gardant le nom, le lieu et le modèle saisis. Sans numéro de série, elle ne la retrouve pas et crée une seconde fiche : renseignez le numéro de série (étiquette de l\'imprimante, ou page de configuration) avant de raccorder la sonde.', 'printgestion')) . "</p></div>";
+            $entries = [];
+            foreach (array_slice($manual, 0, 200) as $printer) {
+                $entries[] = [
+                    'printer' => "<a href='" . $esc(Printer::getFormURLWithID($printer['id'])) . "'>" . $esc($printer['name']) . "</a>",
+                    'model'   => $esc($printer['model']),
+                    'entity'  => $esc($printer['entity']),
+                ];
+            }
+            echo "<div data-pg-noclick='1'>" . PluginPrintgestionUi::datatable(
+                ['printer' => __('Imprimante', 'printgestion'), 'model' => __('Modèle', 'printgestion'), 'entity' => __('Entité', 'printgestion')],
+                $entries,
+                ['printer' => 'raw_html', 'model' => 'raw_html', 'entity' => 'raw_html']
+            ) . "</div>";
+            if (count($manual) > 200) {
+                echo "<div class='card-body text-muted small'>" . $esc(sprintf(__('… et %d autre(s)', 'printgestion'), count($manual) - 200)) . "</div>";
+            }
+            echo "</div>";
+        }
+        echo PluginPrintgestionUi::adminDetails(__('Imprimantes saisies à la main sans numéro de série', 'printgestion'), (string) ob_get_clean());
+    }
+
+    /**
+     * Imprimantes actives saisies à la main (jamais reprises par l'inventaire) sans numéro de série : une sonde qui
+     * les trouve sur le réseau créerait une seconde fiche.
+     *
+     * @return array[] ['id', 'name', 'model', 'entity']
+     */
+    public static function findManualWithoutSerial(bool $restrict_to_session = true): array {
+        global $DB;
+
+        $where = [
+            'p.is_deleted'  => 0,
+            'p.is_template' => 0,
+            'p.is_dynamic'  => 0,
+            'OR'            => [['p.serial' => null], ['p.serial' => '']],
+        ];
+        if ($restrict_to_session) {
+            $where[] = getEntitiesRestrictCriteria('p', '', '', true);
+        }
+        $out = [];
+        foreach ($DB->request([
+            'SELECT'    => ['p.id', 'p.name', 'pm.name AS model', 'e.completename AS entity'],
+            'FROM'      => 'glpi_printers AS p',
+            'LEFT JOIN' => [
+                'glpi_printermodels AS pm' => ['ON' => ['p' => 'printermodels_id', 'pm' => 'id']],
+                'glpi_entities AS e'       => ['ON' => ['p' => 'entities_id', 'e' => 'id']],
+            ],
+            'WHERE'     => $where,
+            'ORDER'     => ['e.completename', 'p.name'],
+        ]) as $row) {
+            $out[] = [
+                'id'     => (int) $row['id'],
+                'name'   => (string) $row['name'],
+                'model'  => (string) ($row['model'] ?? ''),
+                'entity' => (string) ($row['entity'] ?? ''),
+            ];
+        }
+        return $out;
     }
 }

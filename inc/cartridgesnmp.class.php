@@ -146,9 +146,16 @@ class PluginPrintgestionCartridgesnmp extends CommonDBTM {
     }
 
     /**
-     * Affiche l'onglet Print Gestion sur la fiche CartridgeItem.
+     * Affiche l'onglet Print Gestion sur la fiche CartridgeItem : emplacements liés, puis capacité par modèle
+     * (consommables compatibles importés) s'il y en a.
      */
     static function showForCartridge(CartridgeItem $item): void {
+        self::showBindings($item);
+        echo PluginPrintgestionCompatimport::renderCapacities($item, self::canEditBindings($item));
+    }
+
+    /** Carte « Liaison aux propriétés SNMP » de l'onglet. */
+    private static function showBindings(CartridgeItem $item): void {
         $cartridgeitems_id = (int)$item->getID();
         $canedit = self::canEditBindings($item);
 

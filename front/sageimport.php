@@ -77,6 +77,33 @@ if (isset($_POST['apply']) || isset($_POST['abandon'])) {
         Html::redirect($page . '?preview=' . $pending['token']);
     }
 
+    if ((string) $pending['type'] === PluginPrintgestionSageimport::TYPE_COMPAT) {
+        // Choix de l'écran de contrôle, regroupés en un seul champ à l'envoi (pas de limite de champs PHP).
+        $choices = json_decode((string) ($_POST['pg_choices'] ?? ''), true);
+        if (!is_array($choices)) {
+            $flash([__('Choix de l\'écran de contrôle non reçus : rechargez la page, puis importez de nouveau.', 'printgestion')], ERROR);
+            Html::redirect($page . '?preview=' . $pending['token']);
+        }
+        $result = PluginPrintgestionCompatimport::apply((array) $pending['rows'], (string) $pending['filename'], $choices);
+        if (!$result['ok']) {
+            $flash(array_merge([__('Import non réalisé :', 'printgestion')], $result['errors']), ERROR);
+            Html::redirect($page . '?preview=' . $pending['token']);
+        }
+        unset($_SESSION[$key]);
+        $counts = $result['counts'];
+        $flash([sprintf(
+            __('Import réalisé : %1$d cartouche(s) créée(s), %2$d reprise(s) et complétée(s), %3$d déjà à jour, %4$d référence(s) ignorée(s) ; %5$d compatibilité(s), %6$d emplacement(s) et %7$d capacité(s) enregistrés.', 'printgestion'),
+            $counts['created'],
+            $counts['updated'],
+            $counts['unchanged'],
+            $counts['skipped'],
+            $counts['links'],
+            $counts['slots'],
+            $counts['capacities']
+        )], INFO);
+        Html::redirect($page);
+    }
+
     $result = PluginPrintgestionSageimport::apply((string) $pending['type'], (array) $pending['rows'], (string) $pending['filename']);
     if (!$result['ok']) {
         $flash(array_merge([__('Import non réalisé :', 'printgestion')], $result['errors']), ERROR);

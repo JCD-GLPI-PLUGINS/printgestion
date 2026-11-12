@@ -13,6 +13,10 @@
  * fichier, cartouches sans référence connue…) sont signalés pour être corrigés dans GLPI.
  * Une ligne absente d'un import suivant n'est jamais supprimée : elle est marquée absente
  * (is_in_last_import = 0) et ne sert plus à la vérification.
+ *
+ * Troisième type de fichier (beta4) : les consommables compatibles d'un fournisseur (modèle, consommable, référence,
+ * capacité). Lui crée ou reprend des cartouches GLPI et les déclare compatibles avec les modèles : analyse, contrôle
+ * et import dans PluginPrintgestionCompatimport.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -25,6 +29,8 @@ class PluginPrintgestionSageimport extends CommonDBTM {
 
     const TYPE_DELIVERIES = 'deliveries';
     const TYPE_ARTICLES   = 'articles';
+    /** Consommables compatibles (fichier fournisseur) : cartouches et compatibilités GLPI, pas un référentiel. */
+    const TYPE_COMPAT     = 'compat';
 
     const TABLE_DELIVERIES = 'glpi_plugin_printgestion_sagedeliveries';
     const TABLE_ARTICLES   = 'glpi_plugin_printgestion_sagearticles';
@@ -56,6 +62,7 @@ class PluginPrintgestionSageimport extends CommonDBTM {
         return [
             self::TYPE_DELIVERIES => __('Adresses de livraison', 'printgestion'),
             self::TYPE_ARTICLES   => __('Articles', 'printgestion'),
+            self::TYPE_COMPAT     => __('Consommables compatibles (fichier fournisseur)', 'printgestion'),
         ];
     }
 
@@ -85,6 +92,19 @@ class PluginPrintgestionSageimport extends CommonDBTM {
                     'postcode'    => ['label' => __('Code postal', 'printgestion'), 'required' => false, 'aliases' => ['code postal', 'li codepostal', 'cp']],
                     'town'        => ['label' => __('Ville', 'printgestion'), 'required' => false, 'aliases' => ['ville', 'li ville']],
                 ];
+            case self::TYPE_COMPAT:
+                return [
+                    'manufacturer' => ['label' => __('Fabricant', 'printgestion'), 'required' => false,
+                                       'aliases' => ['fabricant', 'marque', 'constructeur', 'manufacturer']],
+                    'model'        => ['label' => __('Modèle', 'printgestion'), 'required' => true,
+                                       'aliases' => ['modele', 'modele d imprimante', 'modele imprimante', 'model', 'machine', 'peripherique']],
+                    'name'         => ['label' => __('Nom du consommable', 'printgestion'), 'required' => false,
+                                       'aliases' => ['nom du consommable', 'consommable', 'nom', 'designation', 'libelle']],
+                    'ref'          => ['label' => __('Référence', 'printgestion'), 'required' => true,
+                                       'aliases' => ['piece', 'n piece', 'numero de piece', 'reference', 'ref', 'reference article', 'code article', 'ar ref']],
+                    'capacity'     => ['label' => __('Capacité (pages)', 'printgestion'), 'required' => false,
+                                       'aliases' => ['capacite', 'capacite pages', 'capacite en pages', 'rendement', 'pages', 'nombre de pages']],
+                ];
             default:
                 return [
                     'ref'   => ['label' => __('Référence', 'printgestion'), 'required' => true,
@@ -110,6 +130,9 @@ class PluginPrintgestionSageimport extends CommonDBTM {
         switch ($type) {
             case self::TYPE_DELIVERIES:
                 return mb_strtoupper((string) $row['client_code']) . '|' . mb_strtoupper((string) $row['address_key']);
+            case self::TYPE_COMPAT:
+                // Une même référence revient pour plusieurs modèles, et sous plusieurs noms (tambour commun aux couleurs).
+                return mb_strtoupper((string) $row['model']) . '|' . mb_strtoupper((string) $row['ref']) . '|' . mb_strtoupper((string) $row['name']);
             default:
                 return mb_strtoupper((string) $row['ref']);
         }
@@ -176,7 +199,8 @@ class PluginPrintgestionSageimport extends CommonDBTM {
             return $out;
         }
 
-        $seen = [];
+        $seen    = [];
+        $repeats = [];
         foreach ($data as $index => $cells) {
             $line_no = $index + 2;
             $row     = [];
@@ -209,11 +233,27 @@ class PluginPrintgestionSageimport extends CommonDBTM {
             }
 
             $key = self::rowKey($type, $row);
+            if (isset($seen[$key]) && $type === self::TYPE_COMPAT) {
+                // Fichier fournisseur : une ligne répétée ne change rien, elle est comptée une fois (signalé plus bas,
+                // une ligne d'avertissement par ligne d'origine).
+                $repeats[$seen[$key]][] = $line_no;
+                continue;
+            }
             if (isset($seen[$key])) {
                 $out['errors'][] = sprintf(__('Ligne %1$d : doublon de la ligne %2$d (%3$s).', 'printgestion'), $line_no, $seen[$key], $key);
                 continue;
             }
             $seen[$key] = $line_no;
+
+            if ($type === self::TYPE_COMPAT) {
+                $capacity = PluginPrintgestionCompatimport::parseCapacity($row['capacity']);
+                if ($capacity === false) {
+                    $out['warnings'][] = sprintf(__('Ligne %1$d : capacité « %2$s » illisible, ignorée.', 'printgestion'), $line_no, $row['capacity']);
+                    $capacity = null;
+                }
+                $row['capacity'] = $capacity === null ? '' : (string) $capacity;
+                $row['line']     = $line_no;
+            }
 
             $code = $row['client_code'] ?? null;
             if ($code !== null && preg_match('/[a-z\s]/u', $code)) {
@@ -227,10 +267,46 @@ class PluginPrintgestionSageimport extends CommonDBTM {
             $out['rows'][] = $row;
         }
 
+        foreach ($repeats as $first => $lines) {
+            $out['warnings'][] = sprintf(
+                _n(
+                    'Ligne %1$s : identique à la ligne %2$d (même modèle, même référence, même nom) : comptée une fois.',
+                    'Lignes %1$s : identiques à la ligne %2$d (même modèle, même référence, même nom) : comptées une fois.',
+                    count($lines),
+                    'printgestion'
+                ),
+                self::describeLines($lines),
+                $first
+            );
+        }
+
         if (empty($out['rows']) && empty($out['errors'])) {
             $out['errors'][] = __('Aucune ligne de données dans le fichier.', 'printgestion');
         }
         return $out;
+    }
+
+    /** Numéros de ligne lisibles : « 371 à 377 », « 12, 40 et 41 ». */
+    public static function describeLines(array $lines): string {
+        $lines = array_values(array_unique(array_map('intval', $lines)));
+        sort($lines);
+        $ranges = [];
+        foreach ($lines as $line) {
+            $last = count($ranges) - 1;
+            if ($last >= 0 && $ranges[$last][1] === $line - 1) {
+                $ranges[$last][1] = $line;
+            } else {
+                $ranges[] = [$line, $line];
+            }
+        }
+        $parts = array_map(static fn(array $r) => $r[0] === $r[1]
+            ? (string) $r[0]
+            : ($r[1] === $r[0] + 1 ? $r[0] . ', ' . $r[1] : sprintf(__('%1$d à %2$d', 'printgestion'), $r[0], $r[1])), $ranges);
+        if (count($parts) < 2) {
+            return (string) ($parts[0] ?? '');
+        }
+        $tail = array_pop($parts);
+        return sprintf(__('%1$s et %2$s', 'printgestion'), implode(', ', $parts), $tail);
     }
 
     // ── Prévisualisation et rapport d'écarts ──────────────────────────────────
@@ -556,9 +632,9 @@ class PluginPrintgestionSageimport extends CommonDBTM {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
-            . $esc(__('Déposer un fichier exporté de Sage', 'printgestion')) . "</h3></div><div class='card-body'>";
+            . $esc(__('Déposer un fichier (export Sage ou fichier fournisseur)', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small'>"
-            . $esc(__('Un fichier par référentiel (xlsx, xls, ods ou csv), première feuille, ligne 1 = en-têtes. Le fichier est d\'abord analysé : rien n\'est enregistré avant la validation de la prévisualisation. Une ligne présente en base mais absente du fichier est marquée absente, jamais supprimée.', 'printgestion'))
+            . $esc(__('Un fichier par référentiel (xlsx, xls, ods ou csv), première feuille, ligne 1 = en-têtes. Le fichier est d\'abord analysé : rien n\'est enregistré avant la validation de la prévisualisation. Une ligne présente en base mais absente du fichier est marquée absente, jamais supprimée. Les consommables compatibles d\'un fournisseur créent ou complètent des cartouches GLPI, après un écran de contrôle.', 'printgestion'))
             . "</p>";
 
         echo "<form method='post' enctype='multipart/form-data' action='" . $esc(self::getPageURL()) . "' class='row g-3 align-items-end mb-3'>";
@@ -574,6 +650,7 @@ class PluginPrintgestionSageimport extends CommonDBTM {
         $matching = [
             self::TYPE_DELIVERIES => __('Vérification seulement : l\'export prend le code client dans le nom de l\'entité (ou d\'un parent) et l\'intitulé de livraison dans le champ « Code » du lieu de livraison (ou d\'un lieu parent), sinon dans les commentaires de l\'entité ; un intitulé absent des adresses de son client donne un avertissement.', 'printgestion'),
             self::TYPE_ARTICLES   => __('Cartouche GLPI dont la référence vaut la référence article ; une référence absente du référentiel bloque la ligne.', 'printgestion'),
+            self::TYPE_COMPAT     => __('Cartouche GLPI de même référence, créée si elle manque, déclarée compatible avec les modèles GLPI de même famille (lettre et trois premiers chiffres : E77822 = E778) ; emplacement déduit du nom, capacité du consommable notée pour chaque modèle. Tout est contrôlé et modifiable avant l\'import ; rien n\'est supprimé ni renommé.', 'printgestion'),
         ];
         // Aide statique, toujours deux lignes : jamais vide, aucun lien, donc aucun clic de ligne.
         $entries = [];
@@ -601,6 +678,10 @@ class PluginPrintgestionSageimport extends CommonDBTM {
 
     /** Prévisualisation : volumes, erreurs, écarts, correspondances clients, validation. */
     public static function showPreview(array $pending): void {
+        if ((string) $pending['type'] === self::TYPE_COMPAT) {
+            PluginPrintgestionCompatimport::showPreview($pending);
+            return;
+        }
         $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $type    = (string) $pending['type'];
         $rows    = (array) $pending['rows'];
@@ -729,6 +810,7 @@ class PluginPrintgestionSageimport extends CommonDBTM {
                 'updated'   => (int) $import['nb_updated'],
                 'unchanged' => (int) $import['nb_unchanged'],
                 'absent'    => (int) $import['nb_absent'],
+                'linked'    => (int) $import['nb_linked'],
             ];
         }
         echo PluginPrintgestionUi::datatable([
@@ -739,8 +821,11 @@ class PluginPrintgestionSageimport extends CommonDBTM {
             'created'   => __('Nouvelles', 'printgestion'),
             'updated'   => __('Modifiées', 'printgestion'),
             'unchanged' => __('Inchangées', 'printgestion'),
-            'absent'    => __('Absentes', 'printgestion'),
-        ], $entries, ['created' => 'integer', 'updated' => 'integer', 'unchanged' => 'integer', 'absent' => 'integer']);
+            // Consommables compatibles : références ignorées (décochées, sans modèle GLPI).
+            'absent'    => __('Absentes / ignorées', 'printgestion'),
+            // Consommables compatibles : compatibilités cartouche ↔ modèle ajoutées.
+            'linked'    => __('Liaisons', 'printgestion'),
+        ], $entries, ['created' => 'integer', 'updated' => 'integer', 'unchanged' => 'integer', 'absent' => 'integer', 'linked' => 'integer']);
         echo "</div>";
     }
 

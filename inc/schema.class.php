@@ -291,6 +291,21 @@ class PluginPrintgestionSchema {
             KEY `snmp_property` (`snmp_property`),
             UNIQUE KEY `uniq_binding` (`cartridgeitems_id`, `snmp_property`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // beta4 : capacité (pages) d'un consommable sur un modèle d'imprimante, importée du fichier fournisseur des
+        // consommables compatibles ou corrigée à la main (is_manual : un nouvel import ne la remplace pas) ; sert
+        // d'estimation tant qu'aucun cycle n'a été mesuré.
+        'glpi_plugin_printgestion_cartridgecapacities' => 'CREATE TABLE `glpi_plugin_printgestion_cartridgecapacities` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `cartridgeitems_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `printermodels_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `pages` int NOT NULL DEFAULT 0,
+            `is_manual` tinyint NOT NULL DEFAULT 0,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `date_mod` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `cartridge_model` (`cartridgeitems_id`, `printermodels_id`),
+            KEY `printermodels_id` (`printermodels_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_collectfrequencies' => 'CREATE TABLE `glpi_plugin_printgestion_collectfrequencies` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
@@ -672,7 +687,7 @@ class PluginPrintgestionSchema {
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_sageimports' => 'CREATE TABLE `glpi_plugin_printgestion_sageimports` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
-            `type` enum(\'clients\',\'deliveries\',\'articles\') NOT NULL,
+            `type` enum(\'clients\',\'deliveries\',\'articles\',\'compat\') NOT NULL,
             `filename` varchar(255) NOT NULL DEFAULT \'\',
             `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `nb_created` int NOT NULL DEFAULT 0,
@@ -848,6 +863,25 @@ class PluginPrintgestionSchema {
         }
         if ($DB->doQuery('ALTER TABLE ' . $DB::quoteName($table) . ' ADD COLUMN ' . $DB::quoteName($column) . ' ' . $definition) === false) {
             throw new RuntimeException(sprintf('Print Gestion : ajout de la colonne %s.%s en échec : %s', $table, $column, $DB->error()));
+        }
+    }
+
+    /**
+     * Redéfinit une colonne énumérée qui ne connaît pas encore une valeur (type d'import ajouté après l'installation) :
+     * $definition est la définition complète, valeurs existantes comprises. Sans effet si la valeur y est déjà.
+     */
+    public static function ensureEnumValue(string $table, string $column, string $value, string $definition): void {
+        global $DB;
+
+        if (!$DB->tableExists($table) || !$DB->fieldExists($table, $column, false)) {
+            return;
+        }
+        $type = (string) ($DB->listFields($table, false)[$column]['Type'] ?? '');
+        if (str_contains($type, "'" . $value . "'")) {
+            return;
+        }
+        if ($DB->doQuery('ALTER TABLE ' . $DB::quoteName($table) . ' MODIFY COLUMN ' . $DB::quoteName($column) . ' ' . $definition) === false) {
+            throw new RuntimeException(sprintf('Print Gestion : valeur « %s » non ajoutée à la colonne %s.%s : %s', $value, $table, $column, $DB->error()));
         }
     }
 

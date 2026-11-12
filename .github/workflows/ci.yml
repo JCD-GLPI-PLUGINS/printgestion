@@ -48,6 +48,8 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          # intl : noms normalisés sans accents (Transliterator), comme dans GLPI.
+          extensions: intl, mbstring
           coverage: none
       - name: php -l
         run: |
@@ -89,6 +91,11 @@ jobs:
       # sans page, filtre contrat toujours appliqué, total du client.
       - name: Coût à la page et prix du contrat (tests sans base)
         run: php .github/ci/test_billing.php inc
+      # Consommables compatibles (fichier fournisseur) : familles de modèles (E77822 = E778, Flow = MFP), emplacement
+      # déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs
+      # gardés quand l'inventaire reprend une imprimante saisie à la main.
+      - name: Consommables compatibles et reprise d'une fiche manuelle (tests sans base)
+        run: php .github/ci/test_compat.php inc
       # Ce que l'utilisateur lit : « Toner noir » au lieu de tonerblack, libellé des cartouches, tarifs et montants en euros,
       # imprimante suivie à la main jugée sur son propre délai (35 jours), pas celui des sondes.
       - name: Libellés et formats (tests sans base)
@@ -199,6 +206,11 @@ jobs:
           php -S 127.0.0.1:8088 -t glpi/public glpi/public/index.php > server.log 2>&1 &
           for i in $(seq 1 30); do curl -fs -o /dev/null http://127.0.0.1:8088/index.php && break; sleep 1; done
           python3 plugin/.github/ci/smoke.py http://127.0.0.1:8088 "$PLUGIN" glpi/files/_log
+
+      # Imprimante saisie à la main puis remontée par une sonde (même numéro de série) : une seule fiche, qui garde son
+      # nom, son lieu de livraison et son modèle. Inventaire réseau envoyé comme le fait l'agent.
+      - name: Reprise d'une imprimante saisie à la main par l'inventaire
+        run: bash plugin/.github/ci/test_inventory_link.sh "$PWD/glpi" 8087
 
       # Banc de charge : parc de 2 500 imprimantes (10 000 toners, 1,2 million de relevés), puis les vraies tâches
       # automatiques (requêtes, durée, mémoire) et un nouveau parcours des pages avec ce parc. Plafond de requêtes par

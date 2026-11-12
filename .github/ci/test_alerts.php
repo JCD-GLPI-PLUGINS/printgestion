@@ -46,5 +46,17 @@ $check('250 pages (sous les 3 points de cette cartouche) : pas suspect', $frozen
 $check('compteur de départ inconnu (0) : jamais suspect', $frozen([$reading('2026-09-01 00:00:00', 50, 0), $reading('2026-10-01 00:00:00', 50, 9000, 1)]), false);
 $check('le niveau a bougé au dernier relevé : pas suspect', $frozen(array_merge($base, [$reading('2026-10-20 00:00:00', 45, 6500)])), false);
 
+echo "── Capacité importée (consommables compatibles) ──\n";
+// Cycle trop court pour mesurer (1 point en 28 jours) : capacité de la cartouche, sinon rendement par défaut.
+$short = [$reading(date('Y-m-d H:i:s', strtotime('-40 days')), 60, 1000), $reading(date('Y-m-d H:i:s', strtotime('-1 day')), 59, 1580)];
+$estimate = static fn(string $color, ?float $historical, ?int $capacity) => array_intersect_key(
+    $A::computeRemainingPagesBased(59, $short, $color, 5000, $historical, $capacity),
+    array_flip(['yield_source', 'yield_per_pct'])
+);
+$check('sans mesure : la capacité (29 000 pages) passe avant le défaut (5 000)', $estimate('black', null, 29000), ['yield_source' => 'capacity', 'yield_per_pct' => 290.0]);
+$check('cartouche couleur : la capacité telle quelle, sans le × 3 du défaut', $estimate('cyan', null, 28000), ['yield_source' => 'capacity', 'yield_per_pct' => 280.0]);
+$check('cycle précédent mesuré : il passe avant la capacité', $estimate('black', 120.0, 29000), ['yield_source' => 'historical', 'yield_per_pct' => 120.0]);
+$check('aucune capacité : défaut comme avant', $estimate('black', null, null), ['yield_source' => 'default', 'yield_per_pct' => 50.0]);
+
 echo $failures === 0 ? "Tous les tests passent.\n" : "$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

@@ -81,6 +81,44 @@ class PluginPrintgestionCleanup
         return $efface;
     }
 
+    /** Une cartouche supprimée : ses emplacements liés (onglet Print Gestion) et ses capacités par modèle. */
+    public static function forCartridgeItem(CommonDBTM $cartridge): void
+    {
+        global $DB;
+
+        $id = (int) $cartridge->getID();
+        if ($id <= 0) {
+            return;
+        }
+        foreach (['glpi_plugin_printgestion_cartridge_snmp', PluginPrintgestionCompatimport::TABLE_CAPACITIES] as $table) {
+            try {
+                if ($DB->tableExists($table)) {
+                    $DB->delete($table, ['cartridgeitems_id' => $id]);
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('cleanup', sprintf('Cartouche %1$d supprimée : la table %2$s n\'a pas été nettoyée.', $id, $table), $e);
+            }
+        }
+    }
+
+    /** Un modèle d'imprimante supprimé : les capacités de cartouches notées pour lui. */
+    public static function forPrinterModel(CommonDBTM $model): void
+    {
+        global $DB;
+
+        $id = (int) $model->getID();
+        if ($id <= 0) {
+            return;
+        }
+        try {
+            if ($DB->tableExists(PluginPrintgestionCompatimport::TABLE_CAPACITIES)) {
+                $DB->delete(PluginPrintgestionCompatimport::TABLE_CAPACITIES, ['printermodels_id' => $id]);
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('cleanup', sprintf('Modèle d\'imprimante %d supprimé : ses capacités de cartouches n\'ont pas été effacées.', $id), $e);
+        }
+    }
+
     /** Un utilisateur supprimé : l'ordre de ses cartes d'accueil. Les traces de ce qu'il a fait (relevés, demandes) restent. */
     public static function forUser(CommonDBTM $user): void
     {

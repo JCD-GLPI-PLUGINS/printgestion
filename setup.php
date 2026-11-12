@@ -14,7 +14,7 @@
 // tâches) que si cette version change. La 1.0.0 s'installe sur une base vierge du plugin.
 // La 1.1.0 est le portage pour GLPI 12 (la série 1.0.x reste celle de GLPI 11) : même schéma,
 // PluginPrintgestionSchema::VERSION reste donc 1.0.0 et « Mettre à jour » ne touche à aucune table.
-define('PLUGIN_PRINTGESTION_VERSION', '1.1.0_beta3');
+define('PLUGIN_PRINTGESTION_VERSION', '1.1.0_beta4');
 $_SESSION['PLUGIN_PRINTGESTION_VERSION'] = PLUGIN_PRINTGESTION_VERSION;
 
 define('PLUGIN_PRINTGESTION_MIN_GLPI', '12.0.0');
@@ -55,9 +55,17 @@ function plugin_init_printgestion() {
         // Un objet supprimé emporte ce que le plugin avait créé pour lui, qu'on le supprime dans GLPI ou depuis
         // le PC avec le fichier de retrait. Les expéditions et les demandes d'envoi, elles, restent.
         $PLUGIN_HOOKS['item_purge']['printgestion'] = [
-            'Agent'   => [PluginPrintgestionCleanup::class, 'forAgent'],
-            'Printer' => [PluginPrintgestionCleanup::class, 'forPrinter'],
-            'User'    => [PluginPrintgestionCleanup::class, 'forUser'],
+            'Agent'         => [PluginPrintgestionCleanup::class, 'forAgent'],
+            'Printer'       => [PluginPrintgestionCleanup::class, 'forPrinter'],
+            'User'          => [PluginPrintgestionCleanup::class, 'forUser'],
+            'CartridgeItem' => [PluginPrintgestionCleanup::class, 'forCartridgeItem'],
+            'PrinterModel'  => [PluginPrintgestionCleanup::class, 'forPrinterModel'],
+        ];
+        // Imprimante saisie à la main reprise par l'inventaire (même numéro de série) : ce qui a été saisi (nom,
+        // lieu de livraison, modèle, fabricant, n° d'inventaire, contact) est gardé par des verrous natifs, au lieu
+        // d'être écrasé par les valeurs SNMP au premier passage. Quels que soient les modules actifs.
+        $PLUGIN_HOOKS['pre_item_update']['printgestion'] = [
+            'Printer' => [PluginPrintgestionInventorylink::class, 'keepManualFields'],
         ];
 
         // GLPI Inventory installé, mis à jour ou activé : ce que Print Gestion lui emprunte (tables, colonnes,
