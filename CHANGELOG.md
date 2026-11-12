@@ -36,7 +36,8 @@ Configuration → Print Gestion → Rôles & notifications, comme les trois autr
 
 ### Compteurs envoyés au commercial
 
-**Coût à la page → Facturation → Envois programmés** : pour un client, tous les 1, 2, 3, 6 ou 12 mois, le fichier Excel
+**Coût à la page → Envois programmés** (un onglet du module : tableau natif de GLPI, bouton « + Ajouter » en haut
+comme pour toute liste, fiche courte) : pour un client, tous les 1, 2, 3, 6 ou 12 mois, le fichier Excel
 de ses compteurs part tout seul aux destinataires choisis (utilisateurs GLPI, adresses en plus).
 
 - Chaque envoi porte sur les mois entiers qui précèdent le mois de l'envoi : le 1er décembre tous les mois envoie

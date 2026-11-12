@@ -1017,6 +1017,8 @@ class PluginPrintgestionSchema {
         'PluginPrintgestionDemande'    => [7, 3, 4, 13, 121],
         'PluginPrintgestionContract'   => [20, 7, 9001],
         'PluginPrintgestionRaccordement' => [2, 3, 4, 9, 10, 6, 5],
+        // Envois programmés des compteurs : client, cadence, imprimantes, destinataires, prochain et dernier envoi, résultat, actif.
+        'PluginPrintgestionBillingschedule' => [2, 3, 4, 5, 6, 7, 8, 9],
     ];
 
     /**

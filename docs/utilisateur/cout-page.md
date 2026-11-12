@@ -90,10 +90,10 @@ termine par `_selection`.
 
 ## Recevoir les compteurs d'un client tout seul : les envois programmés
 
-Plus besoin d'ouvrir GLPI chaque mois pour sortir les compteurs d'un client : bouton **Envois programmés**, en haut de
-la Facturation.
+Plus besoin d'ouvrir GLPI chaque mois pour sortir les compteurs d'un client : onglet **Envois programmés**, à côté de
+Facturation. C'est un tableau GLPI comme les autres (recherche, tri, colonnes).
 
-1. **Nouvel envoi programmé** : choisissez le client, puis **Choisir ses imprimantes**.
+1. Bouton **+ Ajouter**, en haut de l'écran : choisissez le client, ses imprimantes s'affichent.
 2. Réglez la **cadence** (tous les mois, tous les 2, 3, 6 mois, tous les ans) et la date du **prochain envoi**. L'écran
    affiche la période que cet envoi couvrira : toujours les mois entiers qui précèdent le mois de l'envoi. Le 1er
    décembre tous les mois envoie novembre ; le 1er janvier tous les 3 mois envoie le quatrième trimestre.
@@ -105,15 +105,16 @@ la Facturation.
 À la date prévue, chaque destinataire reçoit un mail avec le fichier Excel : le même que le bouton vert *Exporter
 Excel* pour ce client, plus une feuille **Compteurs** (relevés de début et de fin de période, numéro de série).
 
-Dans la liste des envois :
+Un clic sur le client ouvre la fiche de l'envoi :
 
 | Bouton | Ce qu'il fait |
 |---|---|
-| **Modifier** | Changer la cadence, la date, les destinataires, les imprimantes, ou mettre l'envoi en pause. |
+| **Enregistrer** | Changer la cadence, la date, les destinataires, les imprimantes, ou mettre l'envoi en pause (interrupteur *Actif*). |
 | **Envoyer maintenant** | Envoie tout de suite le rapport de la dernière période entière. La date du prochain envoi ne change pas. |
 | **Supprimer** | Retire l'envoi programmé. |
 
-La colonne **Dernier envoi** dit ce qui s'est passé. Un envoi qui n'a pas pu partir garde sa date et repart le
+« Envoyer maintenant » existe aussi pour plusieurs envois cochés (bouton **Actions** du tableau). Les colonnes
+**Dernier envoi** et **Résultat du dernier envoi** disent ce qui s'est passé. Un envoi qui n'a pas pu partir garde sa date et repart le
 lendemain.
 
 **Il vous faut :** le droit *Coût à la page → Créer* (celui de l'export Excel) pour créer et modifier ; *Lecture* suffit

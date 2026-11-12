@@ -107,6 +107,10 @@ class PluginPrintgestionMenu extends CommonGLPI {
                 'feature' => 'cout',
                 'tabs'    => [
                     ['key' => 'co_bill', 'label' => __('Facturation', 'printgestion'), 'icon' => 'ti ti-file-invoice', 'path' => '/front/dashboard_billing.php', 'right' => ['plugin_printgestion_billing', READ]],
+                    // Liste native : « Rechercher » et « + Ajouter » de GLPI dans la barre du haut (liens du menu), comme toute liste.
+                    ['key' => 'co_sched', 'label' => __('Envois programmés', 'printgestion'), 'icon' => 'ti ti-mail-forward', 'path' => '/front/billingschedule.php', 'right' => ['plugin_printgestion_billing', READ],
+                     'links' => ['search' => '/' . PLUGIN_PRINTGESTION_NOTFULL_WEBDIR . '/front/billingschedule.php']
+                         + (PluginPrintgestionBillingschedule::canManage() ? ['add' => '/' . PLUGIN_PRINTGESTION_NOTFULL_WEBDIR . '/front/billingschedule.form.php'] : [])],
                 ],
             ],
         ];
@@ -164,7 +168,7 @@ class PluginPrintgestionMenu extends CommonGLPI {
                     'title' => $cat['label'] . ' · ' . $t['label'],
                     'page'  => PLUGIN_PRINTGESTION_NOTFULL_WEBDIR . $t['path'],
                     'icon'  => $t['icon'],
-                ];
+                ] + (isset($t['links']) ? ['links' => $t['links']] : []);
             }
         }
         return $menu;

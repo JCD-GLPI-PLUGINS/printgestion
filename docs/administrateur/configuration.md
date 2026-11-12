@@ -116,7 +116,7 @@ recevoir la même commande deux fois : désactivez-la.
 > Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
 > détail dans l'Excel joint), et un contact qui reçoit plusieurs cartouches reçoit **un** mail de courtoisie.
 
-Les **compteurs programmés** (Facturation → Envois programmés) n'ont pas de rôle non plus : chaque envoi a ses
+Les **compteurs programmés** (Coût à la page → Envois programmés) n'ont pas de rôle non plus : chaque envoi a ses
 propres destinataires. Une adresse qui n'est pas celle d'un utilisateur GLPI ne reçoit le fichier joint que si
 *Configuration → Notifications → Configuration des notifications* autorise les documents pour les utilisateurs
 anonymes.

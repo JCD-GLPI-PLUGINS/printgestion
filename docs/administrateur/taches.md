@@ -24,7 +24,7 @@ en mode « GLPI », elles ne passent que lorsque quelqu'un navigue, et sans rég
 | `PrintgestionProposeDemandes` | Toutes les heures | **Désactivée à l'installation.** Propose les demandes d'envoi à partir des alertes. |
 | `PrintgestionCollectSchedule` | Toutes les 15 minutes | Applique la fréquence de relevé choisie par entité. |
 | `PrintgestionRaccordements` | Toutes les 10 minutes | Fait avancer les raccordements d'imprimantes lancés depuis les entités ; crée le raccordement d'une sonde installée sans adresses (réseau de son PC). |
-| `PrintgestionBillingReports` | 1 fois par jour | Envoie les compteurs programmés dont la date est arrivée (Facturation → Envois programmés). |
+| `PrintgestionBillingReports` | 1 fois par jour | Envoie les compteurs programmés dont la date est arrivée (Coût à la page → Envois programmés). |
 | `PrintgestionClientReadings` | 1 fois par jour, entre 8 h et 18 h | Demande leur relevé aux clients des imprimantes sans sonde, et prévient quand il ne vient pas. Ne fait rien tant que le réglage est coupé. |
 | `PrintgestionCheckAgentVersion` | 1 fois par semaine | Vérifie la dernière version de GLPI Agent. |
 | `PrintgestionSilentProbes` | 1 fois par jour | Signale les sondes muettes. |

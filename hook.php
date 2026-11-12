@@ -351,7 +351,7 @@ function plugin_printgestion_template_definitions(): array {
                 ])
                 . '<p style="margin:0 0 14px;">Le détail par imprimante est dans le <strong>fichier Excel joint</strong> : pages et coût, et les relevés de début et de fin de période dans la feuille « Compteurs ».</p>'
                 . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
-                . '<p style="margin:0;color:#4b5563;">Envoi automatique, réglé dans Print Gestion → Coût à la page → Facturation.</p>'
+                . '<p style="margin:0;color:#4b5563;">Envoi automatique, réglé dans Print Gestion → Coût à la page → Envois programmés.</p>'
             ),
         ],
         // beta5 : relevé demandé au client (imprimante sans sonde), lien de saisie sans compte.

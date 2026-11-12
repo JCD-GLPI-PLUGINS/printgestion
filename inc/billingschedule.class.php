@@ -1,6 +1,6 @@
 <?php
 /**
- * PluginPrintgestionBillingschedule — envoi programmé des compteurs d'un client (Facturation → Envois programmés).
+ * PluginPrintgestionBillingschedule — envoi programmé des compteurs d'un client (Coût à la page → Envois programmés).
  *
  * Le commercial n'a plus à ouvrir GLPI pour sortir les compteurs d'un client : un envoi programmé lui adresse, tous
  * les N mois, le fichier Excel de la Facturation pour ce client — les mêmes chiffres que l'écran, plus une feuille
@@ -305,7 +305,8 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $now = date('Y-m-d H:i:s');
         $row = [
             'entities_id'       => $entities_id,
-            'is_recursive'      => 1,
+            // Visible des seules personnes qui voient l'entité du client (pas de ses sous-entités vers le haut).
+            'is_recursive'      => 0,
             'months'            => $months,
             'printers_excluded' => implode(',', $excluded),
             'users'             => $fields['users'],
@@ -340,18 +341,9 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         return ['ok' => true, 'id' => $id, 'errors' => [], 'warnings' => $warnings];
     }
 
-    /** Supprime un envoi programmé et le dernier fichier qu'il a produit. */
-    public static function remove(int $id): bool {
-        global $DB;
-
-        $schedule = new self();
-        if (!$schedule->getFromDB($id) || !Session::haveAccessToEntity((int) $schedule->fields['entities_id'])) {
-            return false;
-        }
-        self::dropDocuments($id);
-        $DB->delete(self::getTable(), ['id' => $id]);
-        PluginPrintgestionLogger::info('compteurs', sprintf('Envoi programmé #%1$d supprimé par %2$s.', $id, getUserName((int) Session::getLoginUserID())));
-        return true;
+    /** Un envoi purgé (liste native, bouton « Supprimer ») emporte le dernier fichier qu'il a produit. */
+    public function cleanDBonPurge() {
+        self::dropDocuments((int) $this->getID());
     }
 
     // ── Envoi ──────────────────────────────────────────────────────────────────
@@ -539,146 +531,226 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         return $sent > 0 ? 1 : 0;
     }
 
-    // ── Écran ──────────────────────────────────────────────────────────────────
+    // ── Liste native (Coût à la page → Envois programmés) ──────────────────────
 
-    /** Envois programmés des clients du périmètre de l'utilisateur, par client. */
-    public static function listForSession(): array {
+    /** Créer, modifier, supprimer : le droit de l'export Excel, le seul que ce module connaisse au-delà de la lecture. */
+    public static function canCreate(): bool {
+        return self::canManage();
+    }
+
+    public static function canUpdate(): bool {
+        return self::canManage();
+    }
+
+    public static function canDelete(): bool {
+        return self::canManage();
+    }
+
+    public static function canPurge(): bool {
+        return self::canManage();
+    }
+
+    /** Tri, pagination et recherche natifs reviennent à l'écran du plugin, pas à une page générique. */
+    static function getSearchURL($full = true) {
+        return ($full ? PLUGIN_PRINTGESTION_WEBDIR : PLUGIN_PRINTGESTION_NOTFULL_WEBDIR) . '/front/billingschedule.php';
+    }
+
+    /**
+     * Le menu de GLPI est gardé en session : s'il date d'avant cet écran (pas d'entrée « Envois programmés », donc pas
+     * de bouton « + Ajouter »), il est refait une fois. À appeler avant Html::header().
+     */
+    public static function refreshMenuOnce(): void {
+        if (isset($_SESSION['glpimenu']) && !isset($_SESSION['glpimenu']['management']['content']['pluginprintgestionmenu']['options']['co_sched'])) {
+            unset($_SESSION['glpimenu']);
+        }
+    }
+
+    static function getFormURL($full = true) {
+        return ($full ? PLUGIN_PRINTGESTION_WEBDIR : PLUGIN_PRINTGESTION_NOTFULL_WEBDIR) . '/front/billingschedule.form.php';
+    }
+
+    /** @var array<int, array|null> envois déjà lus pour les colonnes calculées de la liste */
+    private static array $rows = [];
+
+    private static function rowOf(int $id): ?array {
         global $DB;
 
-        if (!$DB->tableExists(self::getTable())) {
-            return [];
+        if (!array_key_exists($id, self::$rows)) {
+            $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $id]])->current();
+            self::$rows[$id] = is_array($row) ? $row : null;
         }
-        $out = [];
-        foreach ($DB->request([
-            'SELECT'    => ['s.*', 'e.completename AS client'],
-            'FROM'      => self::getTable() . ' AS s',
-            'LEFT JOIN' => ['glpi_entities AS e' => ['ON' => ['s' => 'entities_id', 'e' => 'id']]],
-            'WHERE'     => getEntitiesRestrictCriteria('s', 'entities_id', '', false),
-            'ORDER'     => ['e.completename', 's.id'],
-        ]) as $row) {
-            $out[] = $row;
-        }
-        return $out;
+        return self::$rows[$id];
     }
 
-    /** Nombre d'envois actifs visibles : le compteur du bouton de l'écran Facturation. */
-    public static function countActive(): int {
-        return count(array_filter(self::listForSession(), static fn(array $row) => (int) $row['is_active'] === 1));
+    /**
+     * Colonnes du tableau natif. Le client (lien vers la fiche), les imprimantes et les destinataires sont calculés à
+     * partir du numéro de la ligne (trois options sur le champ « id », distinguées à l'affichage par leur numéro).
+     */
+    public function rawSearchOptions() {
+        $table = self::getTable();
+        $calc  = ['datatype' => 'specific', 'nosearch' => true, 'massiveaction' => false, 'computation' => 'TABLE.`id`'];
+        return [
+            ['id' => 'common', 'name' => self::getTypeName(Session::getPluralNumber())],
+            ['id' => '2', 'table' => $table, 'field' => 'id', 'name' => __('Client', 'printgestion')] + $calc,
+            ['id' => '80', 'table' => 'glpi_entities', 'field' => 'completename', 'name' => Entity::getTypeName(1), 'datatype' => 'dropdown', 'massiveaction' => false],
+            ['id' => '3', 'table' => $table, 'field' => 'months', 'name' => __('Cadence', 'printgestion'), 'datatype' => 'specific',
+             'searchtype' => ['equals', 'notequals'], 'massiveaction' => false],
+            ['id' => '4', 'table' => $table, 'field' => 'id', 'name' => __('Imprimantes', 'printgestion'), 'nosort' => true] + $calc,
+            ['id' => '5', 'table' => $table, 'field' => 'id', 'name' => __('Destinataires', 'printgestion'), 'nosort' => true] + $calc,
+            ['id' => '6', 'table' => $table, 'field' => 'date_next', 'name' => __('Prochain envoi', 'printgestion'), 'datatype' => 'date', 'massiveaction' => false],
+            ['id' => '7', 'table' => $table, 'field' => 'date_last', 'name' => __('Dernier envoi', 'printgestion'), 'datatype' => 'datetime', 'massiveaction' => false],
+            ['id' => '8', 'table' => $table, 'field' => 'last_result', 'name' => __('Résultat du dernier envoi', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false],
+            ['id' => '9', 'table' => $table, 'field' => 'is_active', 'name' => __('Actif', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false],
+        ];
     }
 
-    /** L'écran : la liste des envois, puis le formulaire (nouvel envoi, ou celui qu'on modifie). */
-    public static function showPage(array $get): void {
-        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $manage = self::canManage();
-        $rows   = self::listForSession();
-
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='" . self::getIcon() . " me-2'></i>"
-            . $esc(__('Envois programmés des compteurs', 'printgestion')) . "</h3></div>";
-        echo "<div class='card-body'><p class='text-muted mb-3'>" . $esc(__('Chaque envoi adresse à ses destinataires, à date fixe, le fichier Excel des compteurs d\'un client : les mêmes chiffres que cet écran, plus une feuille « Compteurs » (relevés de début et de fin de période). Il porte sur les mois entiers qui précèdent le mois de l\'envoi.', 'printgestion')) . "</p>";
-        if ($rows === []) {
-            echo "<div class='alert alert-info mb-0'>" . $esc(__('Aucun envoi programmé pour le moment.', 'printgestion')) . "</div>";
-        } else {
-            echo "<div class='table-responsive'><table class='table table-hover align-middle mb-0'><thead><tr>";
-            foreach ([__('Client', 'printgestion'), __('Destinataires', 'printgestion'), __('Prochain envoi', 'printgestion'), __('Dernier envoi', 'printgestion'), ''] as $head) {
-                echo '<th>' . $esc($head) . '</th>';
-            }
-            echo "</tr></thead><tbody>";
-            foreach ($rows as $row) {
-                $id         = (int) $row['id'];
-                $months     = self::normalizeMonths($row['months']);
-                $offered    = array_keys(self::printersOf((int) $row['entities_id'])['printers']);
-                $kept       = count(array_diff($offered, self::parseIds($row['printers_excluded'] ?? '')));
-                $recipients = array_map(static fn(array $r) => (string) ($r['name'] !== '' ? $r['name'] : $r['email']), self::recipientsOf($row));
-                $period     = self::periodFor($months, (string) $row['date_next']);
-                // Cinq colonnes : la cadence, le nombre d'imprimantes et l'état tiennent sous le nom du client.
-                $state = (int) $row['is_active'] === 1
-                    ? "<span class='badge bg-success-lt'>" . $esc(__('Actif', 'printgestion')) . '</span>'
-                    : "<span class='badge bg-secondary-lt'>" . $esc(__('En pause', 'printgestion')) . '</span>';
-                echo "<tr><td><strong>" . $esc($row['client'] ?? '') . "</strong><div class='text-muted small'>"
-                    . $esc(self::cadenceLabel($months) . ' · ' . sprintf(_n('%1$d imprimante sur %2$d', '%1$d imprimantes sur %2$d', $kept, 'printgestion'), $kept, count($offered)))
-                    . ' ' . $state . '</div></td>';
-                echo '<td>' . ($recipients === [] ? "<span class='text-danger'>" . $esc(__('aucun', 'printgestion')) . '</span>' : $esc(implode(', ', $recipients))) . '</td>';
-                echo "<td class='text-nowrap'>" . $esc(Html::convDate((string) $row['date_next'])) . "<div class='text-muted small'>" . $esc(PluginPrintgestionPeriod::describe($period['start'], $period['end'])) . '</div></td>';
-                echo '<td>' . ($row['date_last'] ? $esc(Html::convDateTime((string) $row['date_last'])) . "<div class='text-muted small'>" . $esc((string) $row['last_result']) . '</div>' : "<span class='text-muted'>" . $esc(__('jamais', 'printgestion')) . '</span>') . '</td>';
-                echo "<td class='text-end text-nowrap'>";
-                if ($manage) {
-                    echo "<a class='btn btn-sm btn-outline-secondary me-1' href='" . $esc(self::getPageURL(['id' => $id])) . "'><i class='ti ti-pencil me-1'></i>" . $esc(__('Modifier', 'printgestion')) . '</a>';
-                    echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='d-inline'>"
-                        . "<input type='hidden' name='id' value='{$id}'>"
-                        . "<button type='submit' name='send_now' value='1' class='btn btn-sm btn-outline-primary me-1' title='"
-                        . $esc(__('Envoie tout de suite le rapport de la dernière période entière, sans changer la date du prochain envoi', 'printgestion')) . "'>"
-                        . "<i class='ti ti-send me-1'></i>" . $esc(__('Envoyer maintenant', 'printgestion')) . '</button>';
-                    Html::closeForm();
-                    echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='d-inline' onsubmit=\"return confirm('"
-                        . $esc(__('Supprimer cet envoi programmé ?', 'printgestion')) . "');\">"
-                        . "<input type='hidden' name='id' value='{$id}'>"
-                        . "<button type='submit' name='delete' value='1' class='btn btn-sm btn-outline-danger'><i class='ti ti-trash me-1'></i>"
-                        . $esc(__('Supprimer', 'printgestion')) . '</button>';
-                    Html::closeForm();
-                }
-                echo '</td></tr>';
-            }
-            echo '</tbody></table></div>';
+    static function getSpecificValueToDisplay($field, $values, array $options = []) {
+        if (!is_array($values)) {
+            $values = [$field => $values];
         }
-        echo '</div></div>';
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        if ($field === 'months') {
+            return $esc(self::cadenceLabel(self::normalizeMonths($values[$field] ?? 1)));
+        }
+        if ($field === 'id') {
+            $row = self::rowOf((int) ($values[$field] ?? 0));
+            if ($row === null) {
+                return '';
+            }
+            switch ((int) ($options['searchopt']['id'] ?? 0)) {
+                case 4:
+                    $offered = array_keys(self::printersOf((int) $row['entities_id'])['printers']);
+                    return $esc(sprintf(__('%1$d sur %2$d', 'printgestion'), count(array_diff($offered, self::parseIds($row['printers_excluded'] ?? ''))), count($offered)));
+                case 5:
+                    $names = array_map(static fn(array $r) => (string) ($r['name'] !== '' ? $r['name'] : $r['email']), self::recipientsOf($row));
+                    return $names === [] ? "<span class='text-danger'>" . $esc(__('aucun', 'printgestion')) . '</span>' : $esc(implode(', ', $names));
+                default:
+                    return "<a href='" . $esc(self::getFormURL() . '?id=' . (int) $row['id']) . "'>"
+                        . $esc(Dropdown::getDropdownName('glpi_entities', (int) $row['entities_id'])) . '</a>';
+            }
+        }
+        return parent::getSpecificValueToDisplay($field, $values, $options);
+    }
 
-        if (!$manage) {
+    static function getSpecificValueToSelect($field, $name = '', $values = '', array $options = []) {
+        if (!is_array($values)) {
+            $values = [$field => $values];
+        }
+        if ($field === 'months') {
+            $options['display'] = false;
+            $options['value']   = $values[$field] ?? '';
+            return Dropdown::showFromArray($name, array_combine(self::MONTHS, array_map([self::class, 'cadenceLabel'], self::MONTHS)), $options);
+        }
+        return parent::getSpecificValueToSelect($field, $name, $values, $options);
+    }
+
+    /** Rien ne se modifie en lot : un envoi se règle dans sa fiche. Restent « Envoyer maintenant » et la suppression. */
+    public function getForbiddenStandardMassiveAction() {
+        return array_merge(parent::getForbiddenStandardMassiveAction(), ['update', 'clone', 'add_transfer_list', 'amend_comment', 'add_note']);
+    }
+
+    function getSpecificMassiveActions($checkitem = null) {
+        $actions = parent::getSpecificMassiveActions($checkitem);
+        if (self::canManage()) {
+            $actions[__CLASS__ . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_send_now']
+                = "<i class='ti ti-send me-1'></i>" . __('Envoyer maintenant', 'printgestion');
+        }
+        return $actions;
+    }
+
+    static function showMassiveActionsSubForm(MassiveAction $ma) {
+        if ($ma->getAction() !== 'pg_send_now') {
+            return parent::showMassiveActionsSubForm($ma);
+        }
+        echo "<p class='text-start'>" . htmlspecialchars(__('Le rapport de la dernière période entière part tout de suite. La date du prochain envoi ne change pas.', 'printgestion'), ENT_QUOTES, 'UTF-8') . '</p>';
+        echo Html::submit(__('Envoyer', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+        return true;
+    }
+
+    static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
+        if ($ma->getAction() !== 'pg_send_now') {
+            parent::processMassiveActionsForOneItemtype($ma, $item, $ids);
             return;
         }
-        $id          = (int) ($get['id'] ?? 0);
-        $entities_id = isset($get['entities_id']) && $get['entities_id'] !== '' ? (int) $get['entities_id'] : -1;
-        $schedule    = new self();
-        if ($id > 0 && $schedule->getFromDB($id) && Session::haveAccessToEntity((int) $schedule->fields['entities_id'])) {
-            self::showScheduleForm($schedule->fields);
-        } elseif ($entities_id >= 0 && Session::haveAccessToEntity($entities_id) && (new Entity())->getFromDB($entities_id)) {
-            self::showScheduleForm([
-                'id'                => 0,
-                'entities_id'       => $entities_id,
-                'months'            => 1,
-                'printers_excluded' => '',
-                'users'             => '',
-                'emails'            => '',
-                'is_active'         => 1,
-                'date_next'         => (new DateTimeImmutable('first day of next month'))->format('Y-m-d'),
-            ]);
-        } else {
-            // Premier pas : le client. Ses imprimantes s'affichent ensuite, à cocher.
-            echo "<form method='get' action='" . $esc(self::getPageURL()) . "' class='card mb-3'><div class='card-header'><h3 class='card-title'>"
-                . "<i class='ti ti-plus me-2'></i>" . $esc(__('Nouvel envoi programmé', 'printgestion')) . "</h3></div><div class='card-body'>";
-            echo "<div class='row g-3 align-items-end'><div class='col-md-5'><label class='form-label mb-1'>" . $esc(__('Client', 'printgestion')) . '</label>';
-            Entity::dropdown(['name' => 'entities_id', 'value' => -1, 'display_emptychoice' => true, 'width' => '100%']);
-            echo "</div><div class='col-md-4'><button type='submit' class='btn btn-primary'><i class='ti ti-arrow-right me-1'></i>"
-                . $esc(__('Choisir ses imprimantes', 'printgestion')) . '</button></div></div></div></form>';
+        foreach ($ids as $id) {
+            if (!self::canManage() || !$item->getFromDB($id) || !Session::haveAccessToEntity((int) $item->fields['entities_id'])) {
+                $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
+                continue;
+            }
+            $result = self::send((int) $id, null, true);
+            $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
+            $ma->addMessage(htmlspecialchars(Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']) . ' : ' . $result['message'], ENT_QUOTES, 'UTF-8'));
         }
     }
 
-    /** Formulaire d'un envoi : cadence, date, destinataires, imprimantes à cocher. */
-    private static function showScheduleForm(array $fields): void {
+    /**
+     * Le tableau des envois programmés, comme tout tableau de GLPI. « + Ajouter » est le bouton natif de la barre du
+     * haut (lien « add » de l'entrée de menu, PluginPrintgestionMenu), comme pour la liste des BL du plugin Gestion.
+     */
+    public static function showList(): void {
+        // Colonnes par défaut posées au premier affichage si « Mettre à jour » est passé avant l'arrivée de cet écran.
+        if (countElementsInTable(DisplayPreference::getTable(), ['itemtype' => self::class, 'users_id' => 0]) === 0) {
+            PluginPrintgestionSchema::installDisplayPreferences();
+        }
+        $params           = Search::manageParams(self::class, $_GET);
+        $params['target'] = self::getSearchURL();
+        if (!isset($_GET['sort'])) {
+            $params['sort']  = 6;
+            $params['order'] = 'ASC';
+        }
+        echo "<div class='search_page row'><div class='col search-container' data-glpi-search-container>";
+        Search::showList(self::class, $params);
+        echo '</div></div>';
+    }
+
+    // ── Fiche d'un envoi ───────────────────────────────────────────────────────
+
+    /** Valeurs d'un nouvel envoi ; le client n'est pas encore choisi tant que $entities_id vaut -1. */
+    public static function blank(int $entities_id = -1): array {
+        return [
+            'id'                => 0,
+            'entities_id'       => $entities_id,
+            'months'            => 1,
+            'printers_excluded' => '',
+            'users'             => '',
+            'emails'            => '',
+            'is_active'         => 1,
+            'date_next'         => (new DateTimeImmutable('first day of next month'))->format('Y-m-d'),
+        ];
+    }
+
+    /** Formulaire d'un envoi : client, cadence, date, destinataires, imprimantes à cocher. Peu de texte, exprès. */
+    public static function showScheduleForm(array $fields): void {
         $esc         = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $id          = (int) $fields['id'];
         $entities_id = (int) $fields['entities_id'];
-        $months      = self::normalizeMonths($fields['months']);
-        $offer       = self::printersOf($entities_id);
+        $chosen      = $entities_id >= 0;
+        $offer       = $chosen ? self::printersOf($entities_id) : ['printers' => [], 'without_contract' => 0];
         $excluded    = array_flip(self::parseIds($fields['printers_excluded'] ?? ''));
-        $client      = (string) Dropdown::getDropdownName('glpi_entities', $entities_id);
+        $url         = self::getFormURL();
 
-        echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='card mb-3' id='pg-schedule-form'>";
-        echo "<div class='card-header'><h3 class='card-title'><i class='ti ti-" . ($id > 0 ? 'pencil' : 'plus') . " me-2'></i>"
-            . $esc(sprintf($id > 0 ? __('Envoi programmé de %s', 'printgestion') : __('Nouvel envoi programmé pour %s', 'printgestion'), $client)) . "</h3></div>";
-        echo "<div class='card-body'>";
-        echo "<input type='hidden' name='id' value='{$id}'><input type='hidden' name='entities_id' value='{$entities_id}'>";
+        echo "<form method='post' action='" . $esc($url) . "' class='card mb-3' id='pg-schedule-form' data-pg-url='" . $esc($url) . "'>";
+        echo "<div class='card-header'><h3 class='card-title'><i class='" . self::getIcon() . " me-2'></i>"
+            . $esc($id > 0 ? __('Envoi programmé', 'printgestion') : __('Nouvel envoi programmé', 'printgestion')) . '</h3></div>';
+        echo "<div class='card-body'><input type='hidden' name='id' value='{$id}'>";
 
         echo "<div class='row g-3'>";
-        echo "<div class='col-md-3'><label class='form-label mb-1'>" . $esc(__('Cadence', 'printgestion')) . '</label>';
-        Dropdown::showFromArray('months', array_combine(self::MONTHS, array_map([self::class, 'cadenceLabel'], self::MONTHS)), ['value' => $months, 'width' => '100%']);
+        echo "<div class='col-md-4'><label class='form-label mb-1'>" . $esc(__('Client', 'printgestion')) . '</label>';
+        if ($id > 0) {
+            echo "<input type='hidden' name='entities_id' value='{$entities_id}'><div class='form-control-plaintext fw-bold'>"
+                . $esc(Dropdown::getDropdownName('glpi_entities', $entities_id)) . '</div>';
+        } else {
+            Entity::dropdown(['name' => 'entities_id', 'value' => $chosen ? $entities_id : -1, 'display_emptychoice' => true, 'width' => '100%']);
+        }
         echo '</div>';
-        echo "<div class='col-md-3'><label class='form-label mb-1' for='pg-schedule-date'>" . $esc(__('Prochain envoi', 'printgestion')) . '</label>'
-            . "<input type='date' class='form-control' id='pg-schedule-date' name='date_next' value='" . $esc($fields['date_next']) . "' required></div>";
-        echo "<div class='col-md-6'><label class='form-label mb-1'>" . $esc(__('Période de ce prochain envoi', 'printgestion')) . '</label>'
-            . "<div class='form-control-plaintext fw-bold' id='pg-schedule-period'></div>"
-            . "<small class='text-muted'>" . $esc(__('Les mois entiers qui précèdent le mois de l\'envoi. Pour des trimestres civils : le 1er janvier, avril, juillet ou octobre, tous les 3 mois.', 'printgestion')) . '</small></div>';
-
-        echo "<div class='col-md-6'><label class='form-label mb-1'>" . $esc(__('Destinataires : utilisateurs GLPI', 'printgestion')) . '</label>';
+        echo "<div class='col-md-4'><label class='form-label mb-1'>" . $esc(__('Cadence', 'printgestion')) . '</label>';
+        Dropdown::showFromArray('months', array_combine(self::MONTHS, array_map([self::class, 'cadenceLabel'], self::MONTHS)),
+            ['value' => self::normalizeMonths($fields['months']), 'width' => '100%']);
+        echo '</div>';
+        echo "<div class='col-md-4'><label class='form-label mb-1' for='pg-schedule-date'>" . $esc(__('Prochain envoi', 'printgestion')) . '</label>'
+            . "<input type='date' class='form-control' id='pg-schedule-date' name='date_next' value='" . $esc($fields['date_next']) . "' required>"
+            . "<small class='text-muted' id='pg-schedule-period' data-pg-label='" . $esc(__('Période envoyée :', 'printgestion')) . "'></small></div>";
+        echo "<div class='col-md-6'><label class='form-label mb-1'>" . $esc(__('Destinataires', 'printgestion')) . '</label>';
         User::dropdown([
             'name'                => 'users',
             'value'               => self::parseIds($fields['users'] ?? ''),
@@ -687,48 +759,61 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             'display_emptychoice' => false,
             'width'               => '100%',
         ]);
-        echo "<small class='text-muted d-block mt-1'>" . $esc(__('Le commercial du client, et qui d\'autre doit recevoir le fichier. Leur adresse par défaut est utilisée.', 'printgestion')) . '</small></div>';
-        echo "<div class='col-md-6'><label class='form-label mb-1' for='pg-schedule-emails'>" . $esc(__('Autres adresses (facultatif)', 'printgestion')) . '</label>'
-            . "<input type='text' class='form-control' id='pg-schedule-emails' name='emails' value='" . $esc($fields['emails'] ?? '') . "' placeholder='prenom.nom@exemple.fr, …'>"
-            . "<small class='text-muted d-block mt-1'>" . $esc(__('Séparées par des virgules. Une adresse qui n\'est pas celle d\'un utilisateur GLPI ne reçoit le fichier joint que si GLPI l\'autorise (message à l\'enregistrement).', 'printgestion')) . '</small></div>';
-
-        echo "<div class='col-12'><div class='form-check form-switch'><input type='hidden' name='is_active' value='0'>"
+        echo '</div>';
+        echo "<div class='col-md-6'><label class='form-label mb-1' for='pg-schedule-emails'>" . $esc(__('Autres adresses', 'printgestion')) . '</label>'
+            . "<input type='text' class='form-control' id='pg-schedule-emails' name='emails' value='" . $esc($fields['emails'] ?? '') . "' placeholder='"
+            . $esc(__('séparées par des virgules', 'printgestion')) . "'></div>";
+        echo "<div class='col-12'><div class='form-check form-switch mb-0'><input type='hidden' name='is_active' value='0'>"
             . "<input type='checkbox' class='form-check-input' id='pg-schedule-active' name='is_active' value='1'" . (!empty($fields['is_active']) ? ' checked' : '') . '>'
-            . "<label class='form-check-label' for='pg-schedule-active'>" . $esc(__('Envoi actif (décoché : en pause, rien ne part)', 'printgestion')) . '</label></div></div>';
+            . "<label class='form-check-label' for='pg-schedule-active'>" . $esc(__('Actif', 'printgestion')) . '</label></div></div>';
         echo '</div>';
 
-        echo "<h4 class='mt-4 mb-2'>" . $esc(__('Imprimantes du rapport', 'printgestion')) . '</h4>';
-        if ($offer['printers'] === []) {
-            echo "<div class='alert alert-warning'>" . $esc(__('Ce client n\'a aucune imprimante liée à un contrat en cours : le rapport serait vide. L\'envoi peut être enregistré, il partira dès qu\'une imprimante sera sous contrat.', 'printgestion')) . '</div>';
+        echo "<div class='d-flex align-items-baseline gap-3 mt-4 mb-2'><h4 class='mb-0'>" . $esc(__('Imprimantes', 'printgestion')) . '</h4>';
+        if ($offer['printers'] !== []) {
+            echo "<a href='#' class='small' data-pg-check='1'>" . $esc(__('Tout cocher', 'printgestion')) . "</a>"
+                . "<a href='#' class='small' data-pg-check='0'>" . $esc(__('Tout décocher', 'printgestion')) . '</a>';
+        }
+        echo '</div>';
+        if (!$chosen) {
+            echo "<div class='text-muted'>" . $esc(__('Choisir le client pour voir ses imprimantes.', 'printgestion')) . '</div>';
+        } elseif ($offer['printers'] === []) {
+            echo "<div class='text-muted'>" . $esc(__('Aucune imprimante sous contrat pour ce client.', 'printgestion')) . '</div>';
         } else {
-            echo "<p class='text-muted mb-2'>" . $esc(__('Toutes les imprimantes du client liées à un contrat en cours. Décocher celles qui ne doivent pas figurer dans le rapport ; une imprimante ajoutée plus tard au client y entre d\'elle-même.', 'printgestion'))
-                . " <a href='#' data-pg-check='1'>" . $esc(__('Tout cocher', 'printgestion')) . "</a> · <a href='#' data-pg-check='0'>" . $esc(__('Tout décocher', 'printgestion')) . '</a></p>';
             echo "<input type='hidden' name='printers_listed' value='" . $esc(implode(',', array_keys($offer['printers']))) . "'>";
-            echo "<div class='table-responsive' style='max-height:420px;overflow:auto'><table class='table table-sm table-hover align-middle mb-0'><thead><tr><th style='width:40px'></th>";
+            echo "<div class='table-responsive' style='max-height:380px;overflow:auto'><table class='table table-sm table-hover align-middle mb-0'><thead><tr><th style='width:40px'></th>";
             foreach ([__('Imprimante', 'printgestion'), __('N° de série', 'printgestion'), __('Site', 'printgestion'), __('Contrat', 'printgestion')] as $head) {
                 echo '<th>' . $esc($head) . '</th>';
             }
             echo '</tr></thead><tbody>';
             foreach ($offer['printers'] as $printers_id => $printer) {
                 echo "<tr><td><input type='checkbox' class='form-check-input' name='printers[]' value='" . (int) $printers_id . "' id='pg-sp-" . (int) $printers_id . "'"
-                    . (isset($excluded[$printers_id]) ? '' : ' checked') . "></td>"
+                    . (isset($excluded[$printers_id]) ? '' : ' checked') . '></td>'
                     . "<td><label class='mb-0' for='pg-sp-" . (int) $printers_id . "'>" . $esc($printer['name']) . '</label></td>'
                     . '<td>' . $esc($printer['serial']) . '</td><td>' . $esc($printer['entity']) . '</td><td>' . $esc($printer['contract']) . '</td></tr>';
             }
             echo '</tbody></table></div>';
         }
         if ($offer['without_contract'] > 0) {
-            echo "<p class='text-muted small mt-2 mb-0'>" . $esc(sprintf(
-                _n('%d imprimante de ce client n\'a pas de contrat en cours : elle n\'est pas dans le rapport.', '%d imprimantes de ce client n\'ont pas de contrat en cours : elles ne sont pas dans le rapport.', $offer['without_contract'], 'printgestion'),
+            echo "<div class='text-muted small mt-2'>" . $esc(sprintf(
+                _n('%d imprimante sans contrat en cours : absente du rapport.', '%d imprimantes sans contrat en cours : absentes du rapport.', $offer['without_contract'], 'printgestion'),
                 $offer['without_contract']
-            )) . '</p>';
+            )) . '</div>';
         }
         echo '</div>';
-        echo "<div class='card-footer d-flex gap-2'><button type='submit' name='save' value='1' class='btn btn-primary'><i class='ti ti-device-floppy me-1'></i>"
-            . $esc(__('Enregistrer', 'printgestion')) . "</button><a class='btn btn-outline-secondary' href='" . $esc(self::getPageURL()) . "'>" . $esc(__('Annuler', 'printgestion')) . '</a></div>';
+
+        echo "<div class='card-footer d-flex flex-wrap gap-2'>";
+        echo "<button type='submit' name='save' value='1' class='btn btn-primary'" . ($chosen ? '' : ' disabled') . "><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . '</button>';
+        if ($id > 0) {
+            echo "<button type='submit' name='send_now' value='1' class='btn btn-outline-primary' formnovalidate title='"
+                . $esc(__('Envoie tout de suite le rapport de la dernière période entière ; la date du prochain envoi ne change pas', 'printgestion')) . "'>"
+                . "<i class='ti ti-send me-1'></i>" . $esc(__('Envoyer maintenant', 'printgestion')) . '</button>';
+            echo "<button type='submit' name='delete' value='1' class='btn btn-outline-danger' formnovalidate data-pg-confirm-delete='"
+                . $esc(__('Supprimer cet envoi programmé ?', 'printgestion')) . "'><i class='ti ti-trash me-1'></i>" . $esc(__('Supprimer', 'printgestion')) . '</button>';
+        }
+        echo "<a class='btn btn-outline-secondary ms-auto' href='" . $esc(self::getSearchURL()) . "'>" . $esc(__('Retour à la liste', 'printgestion')) . '</a></div>';
         Html::closeForm();
 
-        // Période du prochain envoi, recalculée quand la date ou la cadence change : la même règle que periodFor().
+        // Période du prochain envoi (la règle de periodFor()), cases à cocher, rechargement quand le client change.
         echo <<<HTML
 <script>
 (function () {
@@ -740,17 +825,21 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
   function sync() {
     var months = parseInt((form.querySelector('[name=months]') || {}).value || '1', 10);
     var parts = (dateEl.value || '').split('-');
-    if (parts.length !== 3) { out.textContent = '—'; return; }
+    if (parts.length !== 3) { out.textContent = ''; return; }
     var first = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, 1);
     var start = new Date(first.getFullYear(), first.getMonth() - months, 1);
     var end = new Date(first.getFullYear(), first.getMonth(), 0);
-    out.textContent = 'du ' + fr(start) + ' au ' + fr(end);
+    out.textContent = out.getAttribute('data-pg-label') + ' ' + fr(start) + ' – ' + fr(end);
   }
   dateEl.addEventListener('change', sync);
   var monthsEl = form.querySelector('[name=months]');
-  if (monthsEl) {
-    monthsEl.addEventListener('change', sync);
-    if (typeof jQuery !== 'undefined') { jQuery(monthsEl).on('change', sync); }
+  if (monthsEl && window.jQuery) { window.jQuery(monthsEl).on('change', sync); }
+  var clientEl = form.querySelector('select[name=entities_id]');
+  if (clientEl && window.jQuery) {
+    window.jQuery(clientEl).on('change', function () {
+      var value = parseInt(clientEl.value, 10);
+      if (!isNaN(value) && value >= 0) { window.location.href = form.getAttribute('data-pg-url') + '?entities_id=' + value; }
+    });
   }
   form.querySelectorAll('[data-pg-check]').forEach(function (link) {
     link.addEventListener('click', function (event) {
@@ -759,6 +848,12 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
       form.querySelectorAll('input[name="printers[]"]').forEach(function (box) { box.checked = on; });
     });
   });
+  var del = form.querySelector('[data-pg-confirm-delete]');
+  if (del) {
+    del.addEventListener('click', function (event) {
+      if (!window.confirm(del.getAttribute('data-pg-confirm-delete'))) { event.preventDefault(); }
+    });
+  }
   sync();
 })();
 </script>
