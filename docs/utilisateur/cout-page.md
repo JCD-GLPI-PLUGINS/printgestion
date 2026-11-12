@@ -115,7 +115,9 @@ Un clic sur le client ouvre la fiche de l'envoi :
 | **Envoyer maintenant** | Envoie tout de suite le rapport de la dernière période entière. La date du prochain envoi ne change pas. |
 | **Supprimer** | Retire l'envoi programmé. |
 
-« Envoyer maintenant » existe aussi pour plusieurs envois cochés (bouton **Actions** du tableau). Les colonnes
+Pour plusieurs envois à la fois, cochez-les dans le tableau puis bouton **Actions** : **Modifier** change d'un coup
+l'état (*Actif* oui ou non), la cadence ou la date du prochain envoi ; **Envoyer maintenant** et **Supprimer
+définitivement** s'y trouvent aussi. Les colonnes
 **Dernier envoi** et **Résultat du dernier envoi** disent ce qui s'est passé. Un envoi qui n'a pas pu partir garde sa date et repart le
 lendemain.
 

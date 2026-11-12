@@ -60,3 +60,18 @@ Faites le clic droit sur une case de texte de la ligne, pas sur un lien : sur un
 navigateur qui s'ouvre.
 
 Le bouton **⋯ Actions** au bout d'une carte ou d'une ligne ouvre le même menu.
+
+## Choisir ce que vous affichez
+
+Un écran dont vous ne vous servez pas vous encombre ? Cliquez sur votre nom en haut à droite de GLPI → **Mes
+préférences** → onglet **Print Gestion**. Trois interrupteurs, pas plus :
+
+| Interrupteur | Coupé, vous ne voyez plus… |
+|---|---|
+| **Onglet « Alertes »** | L'onglet et sa pastille rouge. |
+| **Onglet « Demandes d'envoi »** | L'onglet, et « Mettre en demande d'envoi… » dans les alertes toner. |
+| **Bouton « Commande du jour »** | Le bouton en haut des alertes toner. |
+
+**Enregistrer**, et c'est fait : le réglage ne vaut que pour vous, vos collègues ne voient aucun changement, et vous le
+rallumez au même endroit. Un interrupteur absent de la liste est un écran que l'administrateur a coupé pour tout le
+monde, ou que vos droits ne vous montrent pas.

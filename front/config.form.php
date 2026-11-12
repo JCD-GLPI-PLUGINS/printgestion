@@ -205,6 +205,9 @@ if (isset($_POST['activate_contract_alerts'])) {
         'clientreading_alert_days' => max(1, min(90, (int)($_POST['clientreading_alert_days'] ?? 7))),
         // beta5 : installation d'une sonde sans adresse saisie → GLPI balaie le réseau du poste.
         'auto_raccordement'      => ((int)($_POST['auto_raccordement'] ?? 0) === 1) ? 1 : 0,
+        // beta6 : absents du formulaire (module Toner coupé) = laissés allumés.
+        'enable_prioalerts'      => ((int)($_POST['enable_prioalerts'] ?? 1) === 1) ? 1 : 0,
+        'enable_ordertoday'      => ((int)($_POST['enable_ordertoday'] ?? 1) === 1) ? 1 : 0,
     ];
 
     // Suivi GLS : identifiant en clair (ce n'est pas un secret), secret chiffré (GLPIKey), jamais réaffiché.

@@ -408,7 +408,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         if (Session::haveRight('plugin_printgestion_validation', UPDATE)) {
             $actions[$self . $sep . 'pg_order'] = "<i class='ti ti-shopping-cart me-1'></i>" . __('Commander', 'printgestion');
             // Seulement si le circuit des demandes d'envoi sert (un seul chemin de commande sinon).
-            if (PluginPrintgestionDemande::isPathActive()) {
+            if (PluginPrintgestionUserpref::isShown('demandes')) {
                 $actions[$self . $sep . 'pg_to_demande'] = "<i class='ti ti-clipboard-plus me-1'></i>" . __('Mettre en demande d\'envoi…', 'printgestion');
             }
         }
@@ -1258,7 +1258,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
 
     /** Bouton « Commande du jour » de l'écran des alertes, avec le nombre de cartouches prêtes ; vide sans le droit. */
     public static function renderTodayButton(): string {
-        if (!Session::haveRight('plugin_printgestion_validation', UPDATE)) {
+        // Allumé par l'administrateur (Configuration → Print Gestion) et pas masqué par l'utilisateur (Mes préférences).
+        if (!Session::haveRight('plugin_printgestion_validation', UPDATE) || !PluginPrintgestionUserpref::isShown('ordertoday')) {
             return '';
         }
         $ready = count(self::getReadyRows());

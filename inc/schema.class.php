@@ -254,6 +254,17 @@ class PluginPrintgestionSchema {
             PRIMARY KEY (`id`),
             UNIQUE KEY `users_id` (`users_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // beta6 : préférences personnelles (Mes préférences → Print Gestion) : ce que l'utilisateur masque pour lui-même.
+        'glpi_plugin_printgestion_userprefs' => 'CREATE TABLE `glpi_plugin_printgestion_userprefs` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `hide_alerts` tinyint NOT NULL DEFAULT 0,
+            `hide_demandes` tinyint NOT NULL DEFAULT 0,
+            `hide_ordertoday` tinyint NOT NULL DEFAULT 0,
+            `date_mod` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `users_id` (`users_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         // Version de GLPI Agent de chaque sonde et son dernier changement, pour vérifier qu'elle relève encore après
         // une mise à jour (Agentversion::track(), créée au premier calcul de la vue des sondes).
         'glpi_plugin_printgestion_agentversions' => 'CREATE TABLE `glpi_plugin_printgestion_agentversions` (
@@ -438,6 +449,8 @@ class PluginPrintgestionSchema {
             `clientreading_days` int NOT NULL DEFAULT 30,
             `clientreading_alert_days` int NOT NULL DEFAULT 7,
             `auto_raccordement` tinyint NOT NULL DEFAULT 1,
+            `enable_prioalerts` tinyint NOT NULL DEFAULT 1,
+            `enable_ordertoday` tinyint NOT NULL DEFAULT 1,
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_contractrates' => 'CREATE TABLE `glpi_plugin_printgestion_contractrates` (

@@ -635,6 +635,23 @@ HTML;
             echo "</div></div>";
         }
 
+        // ── beta6 : ce que le module Toner montre à tout le monde ; chacun affine dans « Mes préférences » ──
+        if (self::isFeatureEnabled('toner')) {
+            $pg_e = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $pg_e(__('Écrans du module Toner', 'printgestion')) . "</h3></div><div class='card-body'>";
+            foreach ([
+                'enable_prioalerts' => [__('Onglet « Alertes »', 'printgestion'), __('Livraisons en retard, commandes sans nouvelles, cartouches pas posées. Coupé : l\'onglet disparaît pour tout le monde.', 'printgestion')],
+                'enable_ordertoday' => [__('Bouton « Commande du jour »', 'printgestion'), __('En haut des alertes toner : toutes les cartouches critiques prêtes, en une commande. Coupé : il disparaît pour tout le monde.', 'printgestion')],
+            ] as $column => [$label, $hint]) {
+                $on = (int) ($config->fields[$column] ?? 1) === 1;
+                echo "<div class='form-check form-switch mb-3'><input type='hidden' name='{$column}' value='0'>"
+                    . "<input type='checkbox' class='form-check-input' id='pg-{$column}' name='{$column}' value='1'" . ($on ? ' checked' : '') . ">"
+                    . "<label class='form-check-label' for='pg-{$column}'>" . $pg_e($label) . "</label>"
+                    . "<div class='form-hint'>" . $pg_e($hint) . "</div></div>";
+            }
+            echo "<p class='text-muted small mb-0'>" . $pg_e(__('Ce qui est allumé ici, chaque utilisateur peut le masquer pour lui-même : Mes préférences → Print Gestion.', 'printgestion')) . "</p></div></div>";
+        }
+
         // ── Proposition automatique des demandes d'envoi ──
         // Un choix de fonctionnement, pas une correction : sa place est ici, avec un interrupteur, et non dans la
         // carte de santé qui ne montre que ce qui est cassé. Absente si le module Toner est coupé (l'automatisation

@@ -1,5 +1,29 @@
 # Journal des changements
 
+## 1.0.0_beta6 — 2026-11-13
+
+**Version de test.** Base : une table (`userprefs`, préférences personnelles) et deux réglages de plus dans la
+configuration (`enable_prioalerts`, `enable_ordertoday`). Depuis la beta5 : après la copie des fichiers, cliquer « Mettre
+à jour » dans Configuration → Plugins (le plugin est désactivé tant que ce n'est pas fait), puis « Activer ». Aucune
+donnée existante n'est modifiée ; tout reste affiché comme avant tant que personne ne change un réglage.
+
+### Deux niveaux pour ce qui s'affiche
+
+- **L'administrateur** (Configuration → Print Gestion, carte « Écrans du module Toner ») allume ou coupe pour tout le
+  monde l'onglet « Alertes » et le bouton « Commande du jour ». La proposition automatique des demandes d'envoi garde
+  son interrupteur, juste en dessous.
+- **Chaque utilisateur** (Mes préférences → onglet « Print Gestion ») choisit ensuite ce qu'il affiche pour lui-même,
+  parmi ce qui est allumé et que ses droits lui montrent : l'onglet « Alertes » (et sa pastille), l'onglet « Demandes
+  d'envoi » (et « Mettre en demande d'envoi… »), le bouton « Commande du jour ». Rien d'autre.
+- Masquer n'est pas un droit : les alertes existent toujours pour les autres et les mails ne changent pas.
+
+### Envois programmés
+
+- **Actions → Modifier** : l'état (actif ou non), la cadence et la date du prochain envoi se changent pour plusieurs
+  envois cochés, avec les mêmes contrôles que dans la fiche.
+- Les actions « Ajouter un document » et « Supprimer un document » ne sont plus proposées : le fichier joint est géré
+  par l'envoi lui-même.
+
 ## 1.0.0_beta5 — 2026-11-12
 
 **Version de test.** Base : trois tables (`alerttransfers`, `billingschedules`, `readingrequests`), onze réglages de plus

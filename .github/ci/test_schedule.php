@@ -22,6 +22,7 @@ require $inc . '/period.class.php';
 require $inc . '/billingschedule.class.php';
 require $inc . '/readingrequest.class.php';
 require $inc . '/raccordement.class.php';
+require $inc . '/userpref.class.php';
 
 $failures = 0;
 $check = static function (string $what, $got, $expected) use (&$failures): void {
@@ -91,6 +92,12 @@ $check('172.32 n\'est pas privé, 172.16 et 172.31 le sont', [$N::pickSubnet([['
 $check('deux cartes réelles : la première', $N::pickSubnet([['ip' => '192.168.1.37', 'port' => 'Ethernet'], ['ip' => '192.168.50.2', 'port' => 'Wi-Fi']]), '192.168.1.0/24');
 $check('IPv6, texte vide et adresse fausse ignorés', $N::pickSubnet([['ip' => 'fe80::1', 'port' => 'Ethernet'], ['ip' => '', 'port' => ''], ['ip' => '300.1.1.1', 'port' => 'x'], []]), '');
 $check('le réseau retenu donne bien 254 adresses à balayer', count($N::parseIps($N::pickSubnet([['ip' => '192.168.1.37', 'port' => 'Ethernet']]))['ips']), 254);
+
+// ── Préférences personnelles (beta6) ──────────────────────────────────────────────────────────────
+$U = 'PluginPrintgestionUserpref';
+$check('préférences : seuls les éléments proposés sont écrits ; décoché = masqué', $U::fromForm(['show' => ['alerts' => '1', 'demandes' => '0', 'ordertoday' => '1', 'autre' => '1']], ['alerts' => [], 'demandes' => []]), ['hide_alerts' => 0, 'hide_demandes' => 1]);
+$check('préférences : case absente du formulaire = masqué, parmi les éléments proposés seulement', $U::fromForm([], ['ordertoday' => []]), ['hide_ordertoday' => 1]);
+$check('préférences : rien de proposé, rien d\'écrit', $U::fromForm(['show' => ['alerts' => '1']], []), []);
 
 echo $failures === 0 ? "Tout est bon.\n" : "$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

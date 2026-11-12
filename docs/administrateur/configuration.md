@@ -121,6 +121,23 @@ propres destinataires. Une adresse qui n'est pas celle d'un utilisateur GLPI ne 
 *Configuration → Notifications → Configuration des notifications* autorise les documents pour les utilisateurs
 anonymes.
 
+## Écrans du module Toner
+
+Deux interrupteurs, allumés d'origine, décident de ce que **tout le monde** voit dans Gestion toner & expéditions :
+
+| Interrupteur | Coupé |
+|---|---|
+| **Onglet « Alertes »** | L'onglet et sa pastille disparaissent pour tout le monde. Les mails de rappel ne changent pas. |
+| **Bouton « Commande du jour »** | Le bouton disparaît des Alertes toner. « Commander… » sur les lignes cochées reste. |
+
+L'onglet **Demandes d'envoi** suit, lui, la proposition automatique ci-dessous.
+
+Ce qui est allumé ici, chaque utilisateur peut ensuite le masquer **pour lui-même** : son nom en haut à droite → *Mes
+préférences* → onglet **Print Gestion**
+([guide utilisateur](../utilisateur/index.md#choisir-ce-que-vous-affichez)). Il n'y trouve que ces trois écrans, et
+seulement ceux qui sont allumés et que ses droits lui montrent. Masquer n'est pas un droit : rien n'est retiré aux
+autres.
+
 ## Proposition automatique des demandes d'envoi
 
 ![Proposition automatique](../images/admin_proposition.png)

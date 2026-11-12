@@ -91,7 +91,8 @@ les lignes une à une :
 
 Au-delà de 150 cartouches, la commande se fait en plusieurs fois : les plus urgentes d'abord.
 
-**Il vous faut :** le droit de valider les demandes d'envoi (le même que pour « Commander… »).
+**Il vous faut :** le droit de valider les demandes d'envoi (le même que pour « Commander… »). Le bouton se masque
+et se rallume dans [Mes préférences](index.md#choisir-ce-que-vous-affichez).
 
 ## Transférer une alerte
 

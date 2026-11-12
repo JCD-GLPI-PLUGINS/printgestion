@@ -12,7 +12,8 @@ nav_order: 6
 **Où :** Print Gestion → Gestion toner & expéditions → **Alertes**. La pastille rouge sur l'onglet donne le nombre
 d'alertes en cours.
 
-Cet onglet ne montre que ce qui **attend quelqu'un** : le reste avance tout seul.
+Cet onglet ne montre que ce qui **attend quelqu'un** : le reste avance tout seul. Vous ne le voyez pas ? Il se
+rallume dans [Mes préférences](index.md#choisir-ce-que-vous-affichez), sauf si l'administrateur l'a coupé.
 
 ![L'onglet Alertes, menu « Ne plus alerter »](../images/alertes_onglet.png)
 

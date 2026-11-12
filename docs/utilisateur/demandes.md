@@ -17,7 +17,8 @@ Pour une cartouche à envoyer tout de suite, sans demande ni validation, utilise
 > **L'onglet « Demandes d'envoi » n'apparaît pas ?**
 > C'est normal tant que votre administrateur n'a pas activé la proposition automatique des demandes et qu'aucune
 > demande n'est en cours : il n'y a alors qu'un chemin, **Commander…** (ou la **Commande du jour**) depuis les Alertes
-> toner. L'onglet et l'action « Mettre en demande d'envoi… » reviennent dès que les demandes sont activées.
+> toner. L'onglet et l'action « Mettre en demande d'envoi… » reviennent dès que les demandes sont activées. Autre
+> raison possible : vous l'avez masqué vous-même dans [Mes préférences](index.md#choisir-ce-que-vous-affichez).
 
 ```mermaid
 flowchart LR

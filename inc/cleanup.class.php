@@ -135,6 +135,9 @@ class PluginPrintgestionCleanup
             if ($DB->tableExists(PluginPrintgestionHubpref::TABLE)) {
                 $DB->delete(PluginPrintgestionHubpref::TABLE, ['users_id' => $id]);
             }
+            if ($DB->tableExists(PluginPrintgestionUserpref::TABLE)) {
+                $DB->delete(PluginPrintgestionUserpref::TABLE, ['users_id' => $id]);
+            }
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('cleanup', sprintf('Utilisateur %d supprimé : l\'ordre de ses cartes d\'accueil n\'a pas été effacé.', $id), $e);
         }
