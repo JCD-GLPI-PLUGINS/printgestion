@@ -81,7 +81,7 @@ class PluginPrintgestionAgentcompat {
         return [
             'msi' => [
                 'label' => __('Installation Windows : propriétés du MSI', 'printgestion'),
-                'sert'  => __('SERVER, TAG, ADDLOCAL (feat_AGENT, feat_NETINV), HTTPD_TRUST, SNMP_RETRIES, RUNNOW, EXECMODE et QUICKINSTALL, passés à msiexec par l\'installeur Windows ; ADDLOCAL aussi par la mise à jour winget.', 'printgestion'),
+                'sert'  => __('SERVER, TAG, ADDLOCAL (feat_AGENT, feat_NETINV), HTTPD_TRUST, SNMP_RETRIES, NO_CATEGORY, RUNNOW, EXECMODE et QUICKINSTALL, passés à msiexec par l\'installeur Windows ; ADDLOCAL aussi par la mise à jour winget.', 'printgestion'),
                 'files' => [
                     'contrib/windows/packaging/MSI_main-v2.wxs.tt',
                     'contrib/windows/packaging/Variables-v2.wxi.tt',
@@ -115,7 +115,7 @@ class PluginPrintgestionAgentcompat {
             ],
             'config' => [
                 'label' => __('Configuration de l\'agent', 'printgestion'),
-                'sert'  => __('Clés server, tag, tasks, httpd-trust, snmp-retries, logger, logfile et logfile-maxsize, et lecture de conf.d : réglages posés par les installeurs Linux et macOS.', 'printgestion'),
+                'sert'  => __('Clés server, tag, tasks, httpd-trust, snmp-retries, no-category, logger, logfile et logfile-maxsize, et lecture de conf.d : réglages posés par les installeurs Linux et macOS.', 'printgestion'),
                 'files' => ['lib/GLPI/Agent/Config.pm', 'etc/agent.cfg'],
             ],
             'version' => [

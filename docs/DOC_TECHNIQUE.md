@@ -2351,6 +2351,10 @@ changement de statut. Deux hooks, déclarés dans `setup.php` : `pre_inventory` 
 cherche ce hook par classe de l'objet reçu) appelle `filterInventory()`, qui vide les rubriques `DROPPED` de
 l'inventaire d'un PC du type « Sonde imprimantes » dont l'agent est une sonde — vidées et non retirées, pour que GLPI retire ce qu'un inventaire précédent avait
 importé — et ne lève jamais d'exception ; `pre_item_form` affiche le bandeau de la fiche de l'ordinateur.
+À la source, les installeurs posent `NO_CATEGORY` (MSI) et `no-category` (conf.d, local.cfg) avec
+`PluginPrintgestionAgentdeploy::NO_CATEGORY` : l'agent d'une sonde neuve n'envoie plus ces rubriques. Les `.bat`
+demandent eux-mêmes les droits d'administrateur (`Agentsetting::buildAdminCheckLines()` : relance par
+`Start-Process -Verb RunAs`, repère `pg-admin` contre la boucle).
 Écrans : `PluginPrintgestionUi::hint()` (bulle), `modalButton()` (détail dans une fenêtre), `statusRow()` (ligne
 d'état d'un bloc).
 

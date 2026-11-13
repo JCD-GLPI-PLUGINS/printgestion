@@ -40,6 +40,17 @@ donnée existante n'est modifiée ; tout reste affiché comme avant tant que per
   ordinateur inventorié pour lui-même, même s'il héberge une sonde, garde son type, son statut et son inventaire
   complet.
 
+### Installeurs
+
+- **La sonde ne collecte plus les logiciels.** Les fichiers d'installation des trois systèmes règlent l'agent pour
+  qu'il n'inventorie ni logiciels, ni licences, ni processus, ni variables, ni comptes, ni bases de données
+  (`NO_CATEGORY` sous Windows, `no-category` sous Linux et macOS) : rien d'inutile ne quitte le PC, et l'inventaire
+  est plus court. Vaut pour les sondes installées à partir de cette version ; les sondes déjà posées gardent leur
+  réglage, et c'est l'allègement à la réception (ci-dessus) qui joue pour elles.
+- **Windows : un double-clic.** Les fichiers `.bat` (installation, retrait, mise à jour) demandent eux-mêmes les droits
+  d'administrateur : Windows affiche sa demande d'autorisation, on répond « Oui ». Plus de clic droit « Exécuter en
+  tant qu'administrateur ». Linux et macOS ne changent pas.
+
 ### Écrans de la collecte simplifiés
 
 - **Page « Installeur GLPI Agent »** : une carte d'état (fichiers, compatibilité, prérequis : une ligne chacun, le
