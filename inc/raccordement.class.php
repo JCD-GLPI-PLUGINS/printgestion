@@ -2077,15 +2077,14 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         // refait à chaque affichage de l'onglet.
         $coverage = PluginPrintgestionAgentsetting::getCoverage(true);
         $statuses = self::getStatusLabels();
-        $versions = [
-            'old'     => ['bg-red text-red-fg', __('Trop ancienne', 'printgestion')],
-            'update'  => ['bg-orange text-orange-fg', __('À mettre à jour', 'printgestion')],
-            'ok'      => ['bg-green text-green-fg', __('À jour', 'printgestion')],
-            'unknown' => ['bg-secondary text-secondary-fg', __('Inconnue', 'printgestion')],
-        ];
-        $columns = ['probe' => __('Sonde', 'printgestion'), 'contact' => __('Dernier contact', 'printgestion'), 'state' => __('État', 'printgestion')];
+        // Un état par colonne, en clair : une icône et un mot. Les pastilles pleines posées côte à côte (état,
+        // version, statut du raccordement, résultats) ne disaient plus laquelle lire. Le dernier contact passe sous
+        // le nom de la sonde ; le TAG ne se montre que s'il diffère de celui du client — le seul cas où il parle.
+        $mark    = static fn(string $color, string $icon, string $text): string => "<span class='text-{$color}'><i class='ti {$icon} me-1'></i>" . $esc($text) . "</span>";
+        $results = self::getResultLabels();
+        $columns = ['probe' => __('Sonde', 'printgestion'), 'state' => __('État', 'printgestion')];
         if ($admin) {
-            $columns += ['version' => __('Version', 'printgestion'), 'tag' => __('TAG', 'printgestion')];
+            $columns += ['version' => __('Version', 'printgestion')];
         }
         $columns += ['raccordement' => __('Raccordement', 'printgestion'), 'printers' => __('Imprimantes collectées', 'printgestion')];
         $entries = [];
@@ -2094,44 +2093,58 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             $is_silent = $agent['last_contact'] === null || strtotime((string) $agent['last_contact']) < time() - $silent * DAY_TIMESTAMP;
             $network   = (int) $agent['use_module_network_discovery'] === 1 && (int) $agent['use_module_network_inventory'] === 1;
             $state     = $is_silent
-                ? "<span class='badge bg-red text-red-fg'>" . $esc(__('Muette', 'printgestion')) . "</span>"
+                ? $mark('danger', 'ti-alert-octagon', __('Muette', 'printgestion'))
                 : ($network
-                    ? "<span class='badge bg-green text-green-fg'>" . $esc(__('Active', 'printgestion')) . "</span>"
-                    : "<span class='badge bg-red text-red-fg'>" . $esc(__('À réinstaller avec l\'installeur de l\'entité', 'printgestion')) . "</span>");
+                    ? $mark('success', 'ti-circle-check', __('Active', 'printgestion'))
+                    : $mark('danger', 'ti-alert-octagon', __('À réinstaller', 'printgestion'))
+                        . PluginPrintgestionUi::hint(__('À réinstaller avec l\'installeur de l\'entité (bloc 2).', 'printgestion')));
             $racc = $last[$agents_id] ?? null;
             if ($racc !== null) {
-                [$status_label, $status_class] = $statuses[$racc['status']] ?? [$racc['status'], 'bg-secondary text-secondary-fg'];
-                $open = in_array($racc['status'], [self::STATUS_OPEN, self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true);
-                $cell = "<a href='" . $esc(self::getPageURL((int) $racc['id'])) . "' class='me-1'>" . $esc(sprintf(__('n° %d', 'printgestion'), (int) $racc['id'])) . "</a>"
-                    . "<span class='badge {$status_class} me-1'>" . $esc($status_label) . "</span>" . self::getResultBadges($counts[(int) $racc['id']] ?? [])
-                    . ($open ? " <a href='" . $esc(self::getPageURL((int) $racc['id'])) . "'>" . $esc(__('Reprendre', 'printgestion')) . "</a>" : '');
+                [$status_label] = $statuses[$racc['status']] ?? [$racc['status']];
+                $open  = in_array($racc['status'], [self::STATUS_OPEN, self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true);
+                $found = [];
+                foreach ($results as $result => [$label]) {
+                    $number = (int) (($counts[(int) $racc['id']] ?? [])[$result] ?? 0);
+                    if ($result !== 'pending' && $number > 0) {
+                        $found[] = $esc($label . ' : ' . $number);
+                    }
+                }
+                $cell = "<a href='" . $esc(self::getPageURL((int) $racc['id'])) . "'>" . $esc(sprintf(__('n° %d', 'printgestion'), (int) $racc['id'])) . "</a>"
+                    . "<span class='text-muted'> · " . $esc($status_label) . "</span>"
+                    . ($open ? " <a class='btn btn-sm btn-outline-primary ms-2' href='" . $esc(self::getPageURL((int) $racc['id'])) . "'>" . $esc(__('Reprendre', 'printgestion')) . "</a>" : '')
+                    . (empty($found) ? '' : "<div class='text-muted small'>" . implode(' · ', $found) . "</div>");
             } else {
                 $cell = "<span class='text-muted'>" . $esc(__('Aucun', 'printgestion')) . "</span>"
-                    . ($can_start ? " <a href='" . $esc(self::getPageURL(null, $id)) . "'>" . $esc(__('Raccorder', 'printgestion')) . "</a>" : '');
+                    . ($can_start ? " <a class='btn btn-sm btn-outline-primary ms-2' href='" . $esc(self::getPageURL(null, $id)) . "'>" . $esc(__('Raccorder', 'printgestion')) . "</a>" : '');
             }
-            $entry = [
+            $contact = $agent['last_contact'] === null || $agent['last_contact'] === '' ? __('jamais', 'printgestion') : Html::convDateTime((string) $agent['last_contact']);
+            $probe   = "<a href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "'>" . $esc($agent['name']) . "</a>"
+                . "<div class='text-muted small'>" . $esc(sprintf(__('Dernier contact : %s', 'printgestion'), $contact)) . "</div>";
+            $entry   = [
                 'itemtype'     => Agent::class,
                 'id'           => $agents_id,
-                'probe'        => "<a href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "'>" . $esc($agent['name']) . "</a>",
-                'contact'      => $agent['last_contact'] === null || $agent['last_contact'] === '' ? '—' : Html::convDateTime((string) $agent['last_contact']),
                 'state'        => $state,
                 'raccordement' => $cell,
                 'printers'     => count($coverage[$agents_id] ?? []),
             ];
             if ($admin) {
-                [$badge_class, $badge_label] = $versions[PluginPrintgestionCollect::getAgentVersionStatus((string) $agent['version_value'], PluginPrintgestionAgentsetting::getSettings($agents_id))];
-                $agent_tag        = trim((string) $agent['tag']);
-                $entry['version'] = $esc($agent['version_value'] !== '' ? $agent['version_value'] : '—') . " <span class='badge {$badge_class}'>" . $esc($badge_label) . "</span>";
-                $entry['tag']     = ($agent_tag !== '' ? "<code>" . $esc($agent_tag) . "</code>" : '—')
-                    . ($agent_tag !== $tag ? " <span class='badge bg-orange text-orange-fg'>" . $esc(__('≠ TAG de l\'entité', 'printgestion')) . "</span>" : '');
+                $agent_tag = trim((string) $agent['tag']);
+                if ($agent_tag !== $tag) {
+                    $probe .= "<div class='small' data-pg-admin='1'>" . $mark('warning', 'ti-alert-triangle', sprintf(__('TAG « %s » différent de celui du client', 'printgestion'), $agent_tag !== '' ? $agent_tag : '—')) . "</div>";
+                }
+                $entry['version'] = $esc($agent['version_value'] !== '' ? $agent['version_value'] : '—') . match (PluginPrintgestionCollect::getAgentVersionStatus((string) $agent['version_value'], PluginPrintgestionAgentsetting::getSettings($agents_id))) {
+                    'old'    => "<div class='small'>" . $mark('danger', 'ti-alert-octagon', __('trop ancienne', 'printgestion')) . "</div>",
+                    'update' => "<div class='small'>" . $mark('warning', 'ti-arrow-up-circle', __('à mettre à jour', 'printgestion')) . "</div>",
+                    default  => '',
+                };
             }
-            $entries[] = $entry;
+            $entry['probe'] = $probe;
+            $entries[]      = $entry;
         }
         echo PluginPrintgestionUi::datatable($columns, $entries, [
             'probe'        => 'raw_html',
             'state'        => 'raw_html',
             'version'      => 'raw_html',
-            'tag'          => 'raw_html',
             'raccordement' => 'raw_html',
             'printers'     => 'integer',
         ], Agent::class, Session::haveRight(Agent::$rightname, UPDATE));

@@ -436,7 +436,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         return (int) (PluginPrintgestionConfig::getInstance()->fields['agent_probe_states_id'] ?? 0);
     }
 
-    /** Ordinateurs qui portent ces agents : computers_id => ['id', 'name', 'states_id', 'entities_id']. */
+    /** Ordinateurs qui portent ces agents : computers_id => ['id', 'name', 'states_id', 'computertypes_id', 'entities_id']. */
     public static function getHosts(array $agents): array {
         global $DB;
 
@@ -449,7 +449,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         $out = [];
         if (!empty($ids)) {
             foreach ($DB->request([
-                'SELECT' => ['id', 'name', 'states_id', 'entities_id'],
+                'SELECT' => ['id', 'name', 'states_id', 'computertypes_id', 'entities_id'],
                 'FROM'   => Computer::getTable(),
                 'WHERE'  => ['id' => array_keys($ids)],
             ]) as $row) {
@@ -469,11 +469,12 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         $html = Computer::canView()
             ? "<a href='" . $esc(Computer::getFormURLWithID((int) $host['id'])) . "'>" . $esc($host['name']) . "</a>"
             : $esc($host['name']);
-        if ($probe_state > 0) {
-            $html .= (int) $host['states_id'] === $probe_state
-                ? " <span class='badge bg-blue-lt'>" . $esc(__('PC sonde', 'printgestion')) . "</span>"
-                : " <span class='badge bg-orange-lt'>" . $esc(__('Non marqué PC sonde', 'printgestion')) . "</span>";
-        }
+        // Le type « Sonde imprimantes » fait foi : c'est lui que la liste des ordinateurs montre, et lui qui allège
+        // l'inventaire. $probe_state (le statut facultatif) n'entre plus dans ce jugement.
+        $type  = PluginPrintgestionProbe::getTypeId();
+        $html .= $type > 0 && (int) ($host['computertypes_id'] ?? 0) === $type
+            ? " <span class='badge bg-blue-lt'>" . $esc(__('PC sonde', 'printgestion')) . "</span>"
+            : " <span class='badge bg-orange-lt'>" . $esc(__('Non marqué PC sonde', 'printgestion')) . "</span>";
         return $html;
     }
 
@@ -504,16 +505,13 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
     }
 
     /**
-     * Donne au PC de la sonde le statut « PC sonde » choisi par l'administrateur. Modification ordinaire de
-     * l'ordinateur : sur un ordinateur inventorié, GLPI verrouille alors le champ contre les inventaires suivants.
+     * Bouton « Marquer ce PC comme sonde » : pour un PC qui porte déjà un statut choisi par quelqu'un, et que le
+     * marquage d'office a donc laissé tranquille. Modification ordinaire de l'ordinateur : sur une fiche
+     * inventoriée, GLPI verrouille alors ces champs contre les inventaires suivants.
      *
      * @return array ['ok' => bool, 'message' => string]
      */
     public static function markProbeHost(Agent $agent): array {
-        $states_id = self::getProbeStateId();
-        if ($states_id <= 0) {
-            return ['ok' => false, 'message' => __('Aucun statut « PC sonde » choisi : réglez-le en haut de cette page (droit de configuration du plugin).', 'printgestion')];
-        }
         $computer = new Computer();
         if ((string) $agent->fields['itemtype'] !== Computer::class || !$computer->getFromDB((int) $agent->fields['items_id'])) {
             return ['ok' => false, 'message' => __('Cette sonde n\'est rattachée à aucun ordinateur : attendez l\'inventaire de son PC.', 'printgestion')];
@@ -521,22 +519,16 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         if (!Session::haveAccessToEntity((int) $computer->fields['entities_id'])) {
             return ['ok' => false, 'message' => __('Ordinateur de la sonde hors de vos entités.', 'printgestion')];
         }
-        // La mention en commentaire accompagne le statut, comme pour un marquage d'office.
-        PluginPrintgestionProbe::mark($agent, false, true);
+        // Geste voulu par quelqu'un : le type (et le statut choisi, s'il y en a un) remplace ce que la fiche portait.
+        PluginPrintgestionProbe::mark($agent, true, true);
         $computer->getFromDB((int) $computer->getID());
-        $state = Dropdown::getDropdownName(State::getTable(), $states_id);
-        if ((int) $computer->fields['states_id'] === $states_id) {
-            return ['ok' => true, 'message' => sprintf(__('Le PC « %1$s » porte déjà le statut « %2$s ».', 'printgestion'), $computer->fields['name'], $state)];
-        }
-        if (!$computer->update(['id' => (int) $computer->getID(), 'states_id' => $states_id])) {
-            return ['ok' => false, 'message' => __('Statut du PC non modifié.', 'printgestion')];
+        if ((int) $computer->fields['computertypes_id'] !== PluginPrintgestionProbe::getTypeId() || PluginPrintgestionProbe::getTypeId() <= 0) {
+            return ['ok' => false, 'message' => __('PC non marqué comme sonde.', 'printgestion')];
         }
         return ['ok' => true, 'message' => sprintf(
-            $computer->isDynamic()
-                ? __('PC « %1$s » marqué comme sonde (statut « %2$s »). Comme après une modification à la main, GLPI verrouille ce champ contre les inventaires suivants.', 'printgestion')
-                : __('PC « %1$s » marqué comme sonde (statut « %2$s »).', 'printgestion'),
+            __('PC « %1$s » marqué comme sonde (type « %2$s ») : son inventaire sera allégé dès le prochain.', 'printgestion'),
             $computer->fields['name'],
-            $state
+            PluginPrintgestionProbe::TYPE_NAME
         )];
     }
 
@@ -1390,31 +1382,43 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
     }
 
     /**
-     * Statut GLPI donné aux PC qui servent de sonde, réglé là où on s'en sert : la page « Sondes », à côté du bouton
-     * qui marque un PC. Il n'avait rien à faire au milieu des versions.
+     * PC des sondes dans le parc : une carte à part de la page « Installeur GLPI Agent », sur toute la largeur. Le
+     * type « Sonde imprimantes » se pose tout seul ; seul le statut facultatif se choisit ici. Administrateur
+     * seulement ; sans le droit de modifier la configuration, le statut est seulement dit.
      */
-    public static function showProbeStateForm(string $page): void {
-        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $state = self::getProbeStateId();
-        if (!Session::haveRight('plugin_printgestion_config', UPDATE)) {
-            echo "<p class='text-muted small mb-0'>" . $esc(sprintf(
-                __('Statut donné aux PC sondes : %s.', 'printgestion'),
-                $state > 0 ? Dropdown::getDropdownName(State::getTable(), $state) : __('aucun', 'printgestion')
-            )) . "</p>";
+    public static function showProbeStateCard(string $page): void {
+        if (!PluginPrintgestionUi::isAdmin()) {
             return;
         }
-        // Un statut réservé aux sondes les distingue d'un coup d'œil dans la liste des ordinateurs : proposé d'un
-        // clic tant que le statut choisi n'est pas celui-là.
-        $dedie = $state > 0 && Dropdown::getDropdownName(State::getTable(), $state) === PluginPrintgestionProbe::STATE_NAME;
-        echo "<form method='post' action='" . $esc($page) . "' class='row g-2 align-items-end' data-pg-admin='1'>";
-        echo "<div class='col-md-5'><label class='form-label'>" . $esc(__('Statut GLPI des PC sondes', 'printgestion'))
-            . PluginPrintgestionUi::hint(__('Posé d\'office sur le PC de chaque sonde : il la distingue des ordinateurs inventoriés dans la liste du parc (colonne Statut), et son inventaire est allégé (pas de logiciels). Un PC qui porte déjà un autre statut n\'est jamais modifié d\'office.', 'printgestion')) . "</label>"
-            . State::dropdown(['name' => 'agent_probe_states_id', 'value' => $state, 'display' => false, 'entity' => 0, 'entity_sons' => true]) . "</div>";
-        echo "<div class='col-md-7 d-flex flex-wrap gap-2'><button type='submit' data-pg-submit-once='1' name='save_probe_state' value='1' class='btn btn-outline-primary'><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>"
-            . ($dedie ? '' : "<button type='submit' data-pg-submit-once='1' name='create_probe_state' value='1' class='btn btn-outline-secondary'><i class='ti ti-tag me-1'></i>"
-                . $esc(sprintf(__('Créer et utiliser le statut « %s »', 'printgestion'), PluginPrintgestionProbe::STATE_NAME)) . "</button>")
-            . "</div>";
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $state = self::getProbeStateId();
+        echo "<div class='card mb-3' data-pg-admin='1'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('PC des sondes dans le parc', 'printgestion')) . "</h3>"
+            . PluginPrintgestionUi::hint(sprintf(__('Rien à régler : le PC de chaque sonde reçoit de lui-même le type « %s ». La liste des ordinateurs les montre (colonne Type) et leur inventaire est allégé (pas de logiciels). Un PC qui porte déjà un statut choisi par quelqu\'un n\'est jamais modifié d\'office.', 'printgestion'), PluginPrintgestionProbe::TYPE_NAME));
+        // Combien de PC sondes portent le type : la preuve, d'un coup d'œil, que le marquage d'office a bien eu lieu.
+        try {
+            [$marked, $total] = PluginPrintgestionProbe::countMarked();
+            if ($total > 0) {
+                echo "<span class='ms-auto text-muted small'>" . $esc(sprintf(
+                    _n('%1$d PC sonde sur %2$d est du type « %3$s »', '%1$d PC sondes sur %2$d sont du type « %3$s »', $marked, 'printgestion'),
+                    $marked,
+                    $total,
+                    PluginPrintgestionProbe::TYPE_NAME
+                )) . "</span>";
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('sonde', 'Compte des PC sondes marqués non affiché.', $e);
+        }
+        echo "</div><div class='card-body'>";
+        $label = "<span class='me-1'>" . $esc(__('Statut à leur donner aussi (facultatif) :', 'printgestion')) . "</span>";
+        if (!Session::haveRight('plugin_printgestion_config', UPDATE)) {
+            echo "<p class='text-muted mb-0'>" . $label . $esc($state > 0 ? Dropdown::getDropdownName(State::getTable(), $state) : __('aucun', 'printgestion')) . "</p></div></div>";
+            return;
+        }
+        echo "<form method='post' action='" . $esc($page) . "' class='d-flex flex-wrap align-items-center gap-2'>" . $label;
+        echo "<div style='min-width:16rem'>" . State::dropdown(['name' => 'agent_probe_states_id', 'value' => $state, 'display' => false, 'entity' => 0, 'entity_sons' => true]) . "</div>";
+        echo "<button type='submit' data-pg-submit-once='1' name='save_probe_state' value='1' class='btn btn-outline-primary'><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>";
         echo Html::closeForm(false);
+        echo "</div></div>";
     }
 
     /**
@@ -1595,18 +1599,15 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         echo "<span class='text-muted'><i class='ti ti-building me-1'></i>" . $esc(Dropdown::getDropdownName(Entity::getTable(), (int) $agent->fields['entities_id'])) . "</span>";
         echo "<span class='text-muted'><i class='ti ti-clock me-1'></i>" . $esc(sprintf(__('Dernier contact : %s', 'printgestion'), empty($agent->fields['last_contact']) ? '—' : Html::convDateTime((string) $agent->fields['last_contact']))) . "</span>";
         echo "<span><i class='ti ti-device-desktop me-1 text-muted'></i>" . self::getHostHtml($agent->fields, $hosts, $probe_state) . "</span>";
-        if ($host !== null && $probe_state > 0 && (int) $host['states_id'] !== $probe_state) {
-            // Statut choisi par quelqu'un : il n'est pas remplacé d'office. Le dire, et laisser le geste.
+        if ($host !== null && (int) ($host['computertypes_id'] ?? 0) !== PluginPrintgestionProbe::getTypeId()) {
+            // Statut choisi par quelqu'un : la fiche n'est pas modifiée d'office. Le dire, et laisser le geste.
             echo "<span class='text-muted small'>" . $esc(sprintf(__('statut actuel : %s', 'printgestion'), (int) $host['states_id'] > 0 ? Dropdown::getDropdownName(State::getTable(), (int) $host['states_id']) : __('aucun', 'printgestion')))
                 . PluginPrintgestionUi::hint(__('Un PC qui porte déjà un statut n\'est pas modifié d\'office : c\'est peut-être un ordinateur inventorié pour lui-même. Tant qu\'il n\'est pas marqué, son inventaire reste complet.', 'printgestion')) . "</span>";
             if (Session::haveRight(self::$rightname, UPDATE)) {
                 echo "<form method='post' action='" . $esc(self::getPageURL($agents_id)) . "' class='d-inline'>" . Html::hidden('id', ['value' => $agents_id])
                     . "<button type='submit' name='mark_probe_host' value='1' class='btn btn-sm btn-outline-primary'><i class='ti ti-tag me-1'></i>"
-                    . $esc(sprintf(__('Marquer ce PC comme sonde (statut « %s »)', 'printgestion'), Dropdown::getDropdownName(State::getTable(), $probe_state))) . "</button>" . Html::closeForm(false);
+                    . $esc(__('Marquer ce PC comme sonde', 'printgestion')) . "</button>" . Html::closeForm(false);
             }
-        }
-        if ($probe_state === 0 && PluginPrintgestionUi::isAdmin()) {
-            echo "<span class='text-muted small' data-pg-admin='1'>" . $esc(__('Aucun statut « PC sonde » choisi : il se règle sur la page « Installeur GLPI Agent ».', 'printgestion')) . "</span>";
         }
         echo "</div></div></div>";
         self::showForAgent($agent);

@@ -6010,12 +6010,6 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             PluginPrintgestionAgentsetting::showUpdateRuleColumn(false, 'col-md-8');
             echo "</div>";
         }
-        // Statut GLPI des PC sondes : un réglage, donc ici avec les autres, et non au milieu de l'écran de
-        // consultation des sondes. Hors du formulaire ci-dessus : un <form> dans un <form> n'existe pas.
-        if ($can_edit) {
-            echo "<hr class='my-3'>";
-            PluginPrintgestionAgentsetting::showProbeStateForm($page);
-        }
         $params_html = (string) ob_get_clean();
 
         // Prérequis communs à tous les clients.
@@ -6088,6 +6082,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 . "<div class='card-body'>" . $params_html . "</div></div></div>";
         }
         echo "</div>";
+        // Statut GLPI des PC sondes : sa propre carte, sur toute la largeur, sous les deux autres. Ce n'est pas un
+        // réglage du fichier d'installation, et il se perdait au bas de la carte des réglages.
+        PluginPrintgestionAgentsetting::showProbeStateCard($page);
     }
 
     static function install(Migration $migration) {

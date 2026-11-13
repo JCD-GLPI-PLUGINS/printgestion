@@ -6,16 +6,17 @@
  * comme n'importe quel ordinateur : rien ne le distinguait d'un poste inventorié pour lui-même, et son inventaire
  * remplissait le parc de logiciels dont personne ne se sert.
  *
- * Trois gestes, tous automatiques :
- *  - le PC reçoit le statut « PC sonde » choisi par l'administrateur (visible et filtrable dans la liste des
- *    ordinateurs) et une mention en tête de ses commentaires ;
+ * Tout est automatique, sans rien régler :
+ *  - le PC reçoit le TYPE « Sonde imprimantes » (créé au besoin) : visible et filtrable dans la liste des
+ *    ordinateurs, c'est lui qui dit « ceci est une sonde » ; une mention en tête de ses commentaires le redit ;
+ *  - s'il en a choisi un, l'administrateur lui fait aussi donner un statut (« Installé », par exemple) ;
  *  - sa fiche d'ordinateur l'annonce par un bandeau, avec le lien vers la sonde ;
  *  - son inventaire est allégé à la réception : matériel, système et réseau sont gardés (ce qui sert à le
  *    reconnaître et à s'y connecter), les logiciels, comptes et processus sont écartés avant l'import.
  *
  * Un PC n'est jamais marqué d'office s'il porte déjà un statut que quelqu'un lui a donné : un poste inventorié pour
- * lui-même, qui héberge aussi une sonde, garde son statut et son inventaire complet. L'allègement ne vaut que pour
- * un PC qui porte le statut « PC sonde » ET dont l'agent est bien une sonde.
+ * lui-même, qui héberge aussi une sonde, garde son type, son statut et son inventaire complet. L'allègement ne vaut
+ * que pour un PC du type « Sonde imprimantes » ET dont l'agent est bien une sonde.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -24,8 +25,8 @@ if (!defined('GLPI_ROOT')) {
 
 class PluginPrintgestionProbe {
 
-    /** Statut proposé d'un clic (page « Installeur GLPI Agent ») pour reconnaître les PC sondes dans le parc. */
-    const STATE_NAME = 'Sonde imprimantes';
+    /** Type d'ordinateur des PC sondes : créé au premier marquage, jamais à régler. */
+    const TYPE_NAME = 'Sonde imprimantes';
 
     /** Mention posée en tête des commentaires de l'ordinateur ; MARK suffit à la reconnaître. */
     const MARK    = 'SONDE PRINT GESTION';
@@ -43,8 +44,34 @@ class PluginPrintgestionProbe {
     /** Une fiche d'ordinateur née à moins de ce délai du premier raccordement est née avec la sonde. */
     const BORN_WINDOW = 2 * DAY_TIMESTAMP;
 
+    /** Identifiant du type, lu une fois par requête (0 : pas encore créé). */
+    private static ?int $type_id = null;
+
     public static function isEnabled(): bool {
         return PluginPrintgestionConfig::isFeatureEnabled('deploiement');
+    }
+
+    /**
+     * Identifiant du type « Sonde imprimantes ». $create : le crée s'il n'existe pas (au premier marquage) ; sinon
+     * 0 tant qu'aucune sonde n'a été marquée.
+     */
+    public static function getTypeId(bool $create = false): int {
+        global $DB;
+
+        if (self::$type_id === null || (self::$type_id === 0 && $create)) {
+            self::$type_id = 0;
+            foreach ($DB->request(['SELECT' => ['id'], 'FROM' => ComputerType::getTable(), 'WHERE' => ['name' => self::TYPE_NAME], 'ORDER' => ['id'], 'LIMIT' => 1]) as $row) {
+                self::$type_id = (int) $row['id'];
+            }
+            if (self::$type_id === 0 && $create) {
+                $type          = new ComputerType();
+                self::$type_id = (int) $type->add([
+                    'name'    => self::TYPE_NAME,
+                    'comment' => __('PC qui relève les imprimantes d\'un client pour Print Gestion. Posé automatiquement sur le PC de chaque sonde ; son inventaire est allégé (pas de logiciels).', 'printgestion'),
+                ]);
+            }
+        }
+        return self::$type_id;
     }
 
     /**
@@ -88,7 +115,7 @@ class PluginPrintgestionProbe {
     }
 
     /**
-     * Le statut de ce PC peut-il être remplacé d'office ? Oui s'il n'en a pas. Oui aussi s'il porte le statut que
+     * Ce PC n'appartient-il à personne d'autre ? Oui s'il n'a pas de statut. Oui aussi s'il porte le statut que
      * l'inventaire de GLPI donne à tout nouvel ordinateur (Administration > Inventaire) et que la fiche est née avec
      * la sonde : personne ne l'a choisi. Jamais dans les autres cas.
      */
@@ -117,8 +144,10 @@ class PluginPrintgestionProbe {
     }
 
     /**
-     * Marque le PC d'une sonde : statut « PC sonde » (s'il est libre, ou $force : bouton de la fiche) et mention en
-     * commentaire. $known : l'appelant sait que c'est une sonde (raccordement en cours de création).
+     * Marque le PC d'une sonde : type « Sonde imprimantes », statut choisi par l'administrateur s'il y en a un,
+     * mention en commentaire. D'office seulement si ce PC est bien celui d'une sonde et de personne d'autre : déjà
+     * du type, porteur du statut des PC sondes, ou sans statut (isUnclaimed). $force : bouton de la fiche de la
+     * sonde. $known : l'appelant sait que c'est une sonde (raccordement en cours de création).
      *
      * Modification ordinaire de l'ordinateur : sur une fiche inventoriée, GLPI verrouille alors ces champs contre
      * les inventaires suivants — c'est voulu, l'inventaire ne doit pas les défaire.
@@ -135,9 +164,21 @@ class PluginPrintgestionProbe {
             return false;
         }
         $state   = $state ?? PluginPrintgestionAgentsetting::getProbeStateId();
-        $input   = [];
         $current = (int) ($computer->fields['states_id'] ?? 0);
-        if ($state > 0 && $current !== $state && ($force || self::isUnclaimed($computer, (int) $agent->getID()))) {
+        $known_type = self::getTypeId();
+        $ours    = $force
+            || ($known_type > 0 && (int) ($computer->fields['computertypes_id'] ?? 0) === $known_type)
+            || ($state > 0 && $current === $state)
+            || self::isUnclaimed($computer, (int) $agent->getID());
+        if (!$ours) {
+            return false;
+        }
+        $type  = self::getTypeId(true);
+        $input = [];
+        if ($type > 0 && (int) ($computer->fields['computertypes_id'] ?? 0) !== $type) {
+            $input['computertypes_id'] = $type;
+        }
+        if ($state > 0 && $current !== $state) {
             $input['states_id'] = $state;
         }
         $comment = self::withMention((string) ($computer->fields['comment'] ?? ''));
@@ -208,17 +249,17 @@ class PluginPrintgestionProbe {
     }
 
     /**
-     * Le statut « PC sonde » vient de changer : les PC sondes qui portaient l'ancien passent au nouveau, puis ceux
-     * qui n'en avaient pas sont marqués. Un PC d'un autre statut n'est pas touché.
+     * Le statut donné aux PC sondes vient de changer : ceux qui portaient l'ancien passent au nouveau, puis les
+     * autres PC sondes sont marqués. Un PC d'un autre statut n'est pas touché.
      *
      * @return int fiches modifiées
      */
     public static function applyStateChange(int $old, int $new): int {
-        if (!self::isEnabled() || $new <= 0) {
+        if (!self::isEnabled()) {
             return 0;
         }
         $done = 0;
-        if ($old > 0 && $old !== $new) {
+        if ($new > 0 && $old > 0 && $old !== $new) {
             $computer = new Computer();
             foreach (self::getProbeAgents() as $row) {
                 if ($computer->getFromDB((int) $row['items_id']) && (int) $computer->fields['states_id'] === $old
@@ -230,53 +271,34 @@ class PluginPrintgestionProbe {
         return $done + self::markAll($new);
     }
 
-    /**
-     * Statut dédié « Sonde imprimantes » : créé à la racine s'il n'existe pas, choisi comme statut des PC sondes,
-     * puis posé sur eux. Un clic de l'administrateur (page « Installeur GLPI Agent »).
-     *
-     * @return array ['ok' => bool, 'message' => string]
-     */
-    public static function createState(): array {
+    /** Nombre de PC sondes du type « Sonde imprimantes », et nombre de sondes : [marqués, total]. */
+    public static function countMarked(): array {
         global $DB;
 
-        $id = 0;
-        foreach ($DB->request(['SELECT' => ['id'], 'FROM' => State::getTable(), 'WHERE' => ['name' => self::STATE_NAME], 'ORDER' => ['id'], 'LIMIT' => 1]) as $row) {
-            $id = (int) $row['id'];
+        $probes = self::getProbeAgents();
+        $type   = self::getTypeId();
+        $marked = 0;
+        $ids    = array_values(array_unique(array_map(static fn(array $row): int => (int) $row['items_id'], $probes)));
+        if ($type > 0 && !empty($ids)) {
+            $marked = countElementsInTable(Computer::getTable(), ['id' => $ids, 'computertypes_id' => $type, 'is_deleted' => 0]);
         }
-        if ($id === 0) {
-            $state = new State();
-            $id    = (int) $state->add([
-                'name'                => self::STATE_NAME,
-                'entities_id'         => 0,
-                'is_recursive'        => 1,
-                'is_visible_computer' => 1,
-                'comment'             => __('PC qui relève les imprimantes d\'un client pour Print Gestion. Posé automatiquement sur le PC de chaque sonde.', 'printgestion'),
-            ]);
-        }
-        if ($id <= 0) {
-            return ['ok' => false, 'message' => sprintf(__('Statut « %s » non créé.', 'printgestion'), self::STATE_NAME)];
-        }
-        $errors = PluginPrintgestionAgentsetting::saveProbeState(['agent_probe_states_id' => $id]);
-        if (!empty($errors)) {
-            return ['ok' => false, 'message' => implode(' ', $errors)];
-        }
-        return ['ok' => true, 'message' => sprintf(__('Statut « %s » choisi pour les PC sondes : ils le portent désormais, et le recevront d\'office.', 'printgestion'), self::STATE_NAME)];
+        return [$marked, count($probes)];
     }
 
-    /** Ce PC est-il une sonde marquée (statut « PC sonde » et agent sonde) ? Seul cas où son inventaire est allégé. */
+    /** Ce PC est-il une sonde marquée (type « Sonde imprimantes » et agent sonde) ? Seul cas où son inventaire est allégé. */
     public static function isReducedDevice(string $deviceid): bool {
         global $DB;
 
-        $state = PluginPrintgestionAgentsetting::getProbeStateId();
-        if ($deviceid === '' || $state <= 0) {
+        $type = self::getTypeId();
+        if ($deviceid === '' || $type <= 0) {
             return false;
         }
         foreach ($DB->request(['FROM' => Agent::getTable(), 'WHERE' => ['deviceid' => $deviceid], 'LIMIT' => 1]) as $agent) {
             if (!self::isProbeAgent($agent)) {
                 return false;
             }
-            foreach ($DB->request(['SELECT' => ['states_id'], 'FROM' => Computer::getTable(), 'WHERE' => ['id' => (int) $agent['items_id']]]) as $computer) {
-                return (int) $computer['states_id'] === $state;
+            foreach ($DB->request(['SELECT' => ['computertypes_id'], 'FROM' => Computer::getTable(), 'WHERE' => ['id' => (int) $agent['items_id']]]) as $computer) {
+                return (int) $computer['computertypes_id'] === $type;
             }
         }
         return false;
@@ -331,14 +353,12 @@ class PluginPrintgestionProbe {
                 return;
             }
             $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-            $state  = PluginPrintgestionAgentsetting::getProbeStateId();
-            $marked = $state > 0 && (int) ($item->fields['states_id'] ?? 0) === $state;
-            $text   = match (true) {
-                $marked    => __('Ce PC relève les imprimantes du client en SNMP. Inventaire allégé : matériel, système et réseau, sans les logiciels.', 'printgestion'),
-                $state > 0 => sprintf(__('Ce PC porte une sonde, mais pas le statut « %s » : il est traité comme un ordinateur inventorié, inventaire complet.', 'printgestion'), Dropdown::getDropdownName(State::getTable(), $state)),
-                default    => __('Ce PC relève les imprimantes du client en SNMP.', 'printgestion'),
-            };
-            echo "<div class='w-100 px-3 pt-3'><div class='alert " . ($marked || $state === 0 ? 'alert-info' : 'alert-warning') . " d-flex align-items-center gap-3 mb-0'>"
+            $type   = self::getTypeId();
+            $marked = $type > 0 && (int) ($item->fields['computertypes_id'] ?? 0) === $type;
+            $text   = $marked
+                ? __('Ce PC relève les imprimantes du client en SNMP. Inventaire allégé : matériel, système et réseau, sans les logiciels.', 'printgestion')
+                : sprintf(__('Ce PC porte une sonde, mais n\'est pas du type « %s » : il est traité comme un ordinateur inventorié, inventaire complet.', 'printgestion'), self::TYPE_NAME);
+            echo "<div class='w-100 px-3 pt-3'><div class='alert " . ($marked ? 'alert-info' : 'alert-warning') . " d-flex align-items-center gap-3 mb-0'>"
                 . "<i class='ti ti-printer fs-2'></i><div class='flex-fill'><strong>" . $esc(__('PC sonde Print Gestion', 'printgestion')) . "</strong> — " . $esc($text) . "</div>"
                 . "<a class='btn btn-sm btn-outline-primary flex-shrink-0' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL((int) $agent['id'])) . "'><i class='ti ti-robot me-1'></i>"
                 . $esc(__('Ouvrir la sonde', 'printgestion')) . "</a></div></div>";

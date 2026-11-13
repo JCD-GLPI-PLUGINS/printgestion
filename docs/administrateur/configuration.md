@@ -181,17 +181,18 @@ a déjà un raccordement. Coupé : sans adresse saisie, rien n'est créé, le ra
 
 ### Reconnaître un PC sonde dans le parc
 
-Le PC qui porte une sonde est un ordinateur comme un autre dans GLPI. Pour le distinguer des ordinateurs inventoriés :
-
-1. **Collecte SNMP → Installeur GLPI Agent**, carte *Réglages des sondes* : choisissez le **Statut GLPI des PC
-   sondes**, ou cliquez **Créer et utiliser le statut « Sonde imprimantes »**.
-2. C'est tout : chaque PC sonde reçoit ce statut de lui-même. Dans *Parc → Ordinateurs*, la colonne **Statut** les
-   montre, et un filtre sur ce statut les isole.
+Le PC qui porte une sonde est un ordinateur comme un autre dans GLPI. Pour le distinguer des ordinateurs
+inventoriés, **il n'y a rien à régler** : chaque PC sonde reçoit de lui-même le type **« Sonde imprimantes »**. Dans
+*Parc → Ordinateurs*, la colonne **Type** les montre, et un filtre sur ce type les isole.
 
 Sur la fiche de l'ordinateur, un bandeau « PC sonde Print Gestion » mène à la sonde. Son **inventaire est allégé** :
 matériel, système et réseau sont gardés, les logiciels ne sont plus importés (ceux déjà enregistrés partent au prochain
-inventaire). Un ordinateur qui porte déjà un autre statut n'est jamais modifié d'office : c'est peut-être un poste
-inventorié pour lui-même. Pour le traiter en sonde, ouvrez la sonde et cliquez **Marquer ce PC comme sonde**.
+inventaire). Un ordinateur qui porte déjà un statut choisi par quelqu'un n'est jamais modifié d'office : c'est
+peut-être un poste inventorié pour lui-même. Pour le traiter en sonde, ouvrez la sonde et cliquez **Marquer ce PC
+comme sonde**.
+
+Facultatif : *Collecte SNMP → Installeur GLPI Agent*, carte **PC des sondes dans le parc**, pour leur donner aussi un
+statut (« Installé », par exemple).
 
 ### Relevé demandé au client (imprimantes sans sonde)
 
