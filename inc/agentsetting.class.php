@@ -489,9 +489,18 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             return [__('Statut des PC sondes introuvable.', 'printgestion')];
         }
         $config = PluginPrintgestionConfig::getInstance();
-        return $config->update(['id' => (int) $config->getID(), 'agent_probe_states_id' => $state])
-            ? []
-            : [__('Statut des PC sondes non enregistré.', 'printgestion')];
+        $old    = (int) ($config->fields['agent_probe_states_id'] ?? 0);
+        if (!$config->update(['id' => (int) $config->getID(), 'agent_probe_states_id' => $state])) {
+            return [__('Statut des PC sondes non enregistré.', 'printgestion')];
+        }
+        // Le statut suit aussitôt sur les PC sondes : ceux qui portaient l'ancien passent au nouveau, ceux qui n'en
+        // avaient pas le reçoivent. Un PC d'un autre statut n'est pas touché.
+        try {
+            PluginPrintgestionProbe::applyStateChange($old, $state);
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('sonde', 'Statut des PC sondes enregistré, mais pas reporté sur les ordinateurs.', $e);
+        }
+        return [];
     }
 
     /**
@@ -512,6 +521,9 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         if (!Session::haveAccessToEntity((int) $computer->fields['entities_id'])) {
             return ['ok' => false, 'message' => __('Ordinateur de la sonde hors de vos entités.', 'printgestion')];
         }
+        // La mention en commentaire accompagne le statut, comme pour un marquage d'office.
+        PluginPrintgestionProbe::mark($agent, false, true);
+        $computer->getFromDB((int) $computer->getID());
         $state = Dropdown::getDropdownName(State::getTable(), $states_id);
         if ((int) $computer->fields['states_id'] === $states_id) {
             return ['ok' => true, 'message' => sprintf(__('Le PC « %1$s » porte déjà le statut « %2$s ».', 'printgestion'), $computer->fields['name'], $state)];
@@ -1391,11 +1403,17 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             )) . "</p>";
             return;
         }
+        // Un statut réservé aux sondes les distingue d'un coup d'œil dans la liste des ordinateurs : proposé d'un
+        // clic tant que le statut choisi n'est pas celui-là.
+        $dedie = $state > 0 && Dropdown::getDropdownName(State::getTable(), $state) === PluginPrintgestionProbe::STATE_NAME;
         echo "<form method='post' action='" . $esc($page) . "' class='row g-2 align-items-end' data-pg-admin='1'>";
-        echo "<div class='col-md-5'><label class='form-label'>" . $esc(__('Statut GLPI des PC sondes', 'printgestion')) . "</label>"
-            . State::dropdown(['name' => 'agent_probe_states_id', 'value' => $state, 'display' => false, 'entity' => 0, 'entity_sons' => true])
-            . "<div class='form-hint'>" . $esc(__('Créez-le à la racine (récursif) dans Configuration > Intitulés > Statuts des éléments. Il sert à repérer les PC sondes dans le parc ; « Marquer ce PC comme sonde » le pose sur l\'ordinateur.', 'printgestion')) . "</div></div>";
-        echo "<div class='col-md-3'><button type='submit' data-pg-submit-once='1' name='save_probe_state' value='1' class='btn btn-outline-primary'><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button></div>";
+        echo "<div class='col-md-5'><label class='form-label'>" . $esc(__('Statut GLPI des PC sondes', 'printgestion'))
+            . PluginPrintgestionUi::hint(__('Posé d\'office sur le PC de chaque sonde : il la distingue des ordinateurs inventoriés dans la liste du parc (colonne Statut), et son inventaire est allégé (pas de logiciels). Un PC qui porte déjà un autre statut n\'est jamais modifié d\'office.', 'printgestion')) . "</label>"
+            . State::dropdown(['name' => 'agent_probe_states_id', 'value' => $state, 'display' => false, 'entity' => 0, 'entity_sons' => true]) . "</div>";
+        echo "<div class='col-md-7 d-flex flex-wrap gap-2'><button type='submit' data-pg-submit-once='1' name='save_probe_state' value='1' class='btn btn-outline-primary'><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>"
+            . ($dedie ? '' : "<button type='submit' data-pg-submit-once='1' name='create_probe_state' value='1' class='btn btn-outline-secondary'><i class='ti ti-tag me-1'></i>"
+                . $esc(sprintf(__('Créer et utiliser le statut « %s »', 'printgestion'), PluginPrintgestionProbe::STATE_NAME)) . "</button>")
+            . "</div>";
         echo Html::closeForm(false);
     }
 
@@ -1407,14 +1425,21 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
      * l'installation, jamais ce que quelqu'un a pu changer depuis sur le PC.
      */
     private static function showRealState(Agent $agent): string {
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $rapport = PluginPrintgestionAgentreport::find(
             (int) $agent->fields['entities_id'],
             self::getHostName($agent->fields)
         );
-        $texte = PluginPrintgestionAgentreport::describe($rapport);
-        return $rapport === null
-            ? "<p class='text-muted small mb-0'>" . htmlspecialchars($texte, ENT_QUOTES, 'UTF-8') . "</p>"
-            : PluginPrintgestionUi::statusLine(!empty($rapport['scheduled']) ? 'ok' : 'info', $texte);
+        // La première phrase dit l'état ; les précisions (ce que GLPI ignore, les adresses déclarées) passent dans
+        // la bulle : trois lignes en gras ne se lisaient pas.
+        [$court, $suite] = array_pad(explode('. ', PluginPrintgestionAgentreport::describe($rapport), 2), 2, '');
+        $court           = $suite !== '' ? $court . '.' : $court;
+        $bulle           = PluginPrintgestionUi::hint($suite);
+        if ($rapport === null) {
+            return "<p class='text-muted mb-2'>" . $esc($court) . $bulle . "</p>";
+        }
+        [$icon, $color] = !empty($rapport['scheduled']) ? ['ti-circle-check', 'text-success'] : ['ti-info-circle', 'text-info'];
+        return "<div class='d-flex align-items-center gap-2 py-1 mb-2'><i class='ti {$icon} {$color} fs-2'></i><span class='fw-bold'>" . $esc($court) . "</span>{$bulle}</div>";
     }
 
     /** Conformité, mise à jour automatique, imprimantes collectées : ce qui manque à la fiche Agent native. */
@@ -1430,40 +1455,33 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         $compliance = self::getCompliance($installed, $settings, $latest);
 
         $admin = PluginPrintgestionUi::isAdmin();
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Version de l\'agent', 'printgestion')) . "</h3></div><div class='card-body'>";
-        if (!$admin) {
+        // Une seule carte pour la version et sa mise à jour : c'est la même question, « est-elle à jour, et sinon
+        // que faire ? ». Les explications sont derrière le « i », les précisions dans une bulle.
+        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Version et mise à jour', 'printgestion')) . "</h3>"
+            . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Mise à jour automatique', 'printgestion'), $admin ? '<p>' . $esc(__('GLPI ne pousse aucune mise à jour : rien ne part d\'ici vers ce PC. La tâche de mise à jour y est posée par le fichier d\'installation (imposée si la page « Installeur GLPI Agent » le demande, sinon proposée au technicien) ; ensuite, seuls ces deux fichiers la posent ou la retirent, une fois lancés sur le PC. La ligne ci-dessus est la seule chose que GLPI sache de ce PC : ce que l\'installation lui a déclaré ce jour-là. La tâche elle-même ne met pas à jour sur commande — elle s\'exécute le 1er du mois à 3 h, et seulement si l\'agent est en attente. Retour à une version plus ancienne : renseignez la version cible, posez la consigne, et sachez que l\'installeur peut refuser de rétrograder (signalé dans le journal de la tâche) ; il faut alors désinstaller puis réinstaller avec le fichier de l\'entité.', 'printgestion')) . '</p>' : '')
+            . "</div></div><div class='card-body'>";
+        echo "<div class='d-flex flex-wrap align-items-center gap-3 mb-2'>";
+        if ($admin) {
             // Technicien : l'état seul, sans numéro de version.
-            echo "<span class='badge " . $compliance['class'] . "'>" . $esc($compliance['label']) . "</span></div></div>";
-        } else {
-        echo "<div class='row g-3' data-pg-admin='1'>";
-        echo "<div class='col-md-3'><div class='text-muted small'>" . $esc(__('Version installée', 'printgestion')) . "</div><div class='fw-bold'>" . $esc($installed !== '' ? $installed : '—') . "</div></div>";
-        echo "<div class='col-md-3'><div class='text-muted small'>" . $esc(__('Dernière version connue', 'printgestion')) . "</div><div class='fw-bold'>" . $esc($latest['version']) . "</div>"
-            . "<div class='text-muted small'>" . $esc(self::getLatestSourceLabel($latest)) . "</div></div>";
-        echo "<div class='col-md-3'><div class='text-muted small'>" . $esc(__('Version visée', 'printgestion')) . "</div><div class='fw-bold'>" . $esc($compliance['target'] !== '' ? $compliance['target'] : '—') . "</div>"
-            . ($settings['target_version'] !== '' ? "<div class='text-muted small'>" . $esc(__('épinglée pour tout le parc', 'printgestion')) . "</div>" : '') . "</div>";
-        echo "<div class='col-md-3'><div class='text-muted small'>" . $esc(__('État', 'printgestion')) . "</div><span class='badge " . $compliance['class'] . "'>" . $esc($compliance['label']) . "</span></div>";
-        echo "</div></div></div>";
+            echo "<span class='fs-3' data-pg-admin='1'>" . $esc($installed !== '' ? $installed : '—')
+                . ($compliance['target'] !== '' && $compliance['target'] !== $installed ? "<i class='ti ti-arrow-right mx-2 text-muted'></i>" . $esc($compliance['target']) : '') . "</span>";
         }
-
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Mise à jour automatique', 'printgestion')) . "</h3></div><div class='card-body'>";
+        echo "<span class='badge " . $compliance['class'] . "'>" . $esc($compliance['label']) . "</span>";
+        if ($admin) {
+            echo "<span class='text-muted small' data-pg-admin='1'>" . $esc(sprintf(__('Dernière version connue : %s', 'printgestion'), $latest['version']))
+                . PluginPrintgestionUi::hint(self::getLatestSourceLabel($latest) . ($settings['target_version'] !== ''
+                    ? ' — ' . sprintf(__('Version visée : %s, épinglée pour tout le parc (page « Installeur GLPI Agent »).', 'printgestion'), $settings['target_version'])
+                    : '')) . "</span>";
+        }
+        echo "</div>";
         // La seule chose que GLPI sache de ce PC : ce que l'installation lui a déclaré. Plus de case cochée qui
         // affirmerait un état que personne n'a vérifié.
         echo self::showRealState($agent);
-        if ($admin && $settings['target_version'] !== '') {
-            // La version cible est celle du parc : on la rappelle, et on dit où elle se règle. Une seule fois, au
-            // même endroit pour toutes les sondes.
-            echo "<p class='mt-2 mb-0' data-pg-admin='1'>" . $esc(sprintf(
-                __('Version cible du parc : %s (page « Installeur GLPI Agent »).', 'printgestion'),
-                $settings['target_version']
-            )) . "</p>";
-        }
-        echo "<p class='mt-3 mb-2'>" . $esc(__('Ces trois boutons fabriquent un fichier à lancer sur le PC sonde : GLPI ne pousse rien. « Mettre à jour maintenant » met à jour une fois, sur le champ, sans rien changer à l\'automatisation.', 'printgestion')) . ' '
-            . PluginPrintgestionUi::infoButton(__('Mise à jour automatique', 'printgestion'), $admin ? '<p>' . $esc(__('GLPI ne pousse aucune mise à jour : rien ne part d\'ici vers ce PC. La tâche de mise à jour y est posée par le fichier d\'installation (imposée si la page « Installeur GLPI Agent » le demande, sinon proposée au technicien) ; ensuite, seuls ces deux fichiers la posent ou la retirent, une fois lancés sur le PC. La ligne ci-dessus est la seule chose que GLPI sache de ce PC : ce que l\'installation lui a déclaré ce jour-là. La tâche elle-même ne met pas à jour sur commande — elle s\'exécute le 1er du mois à 3 h, et seulement si l\'agent est en attente. Retour à une version plus ancienne : renseignez la version cible, posez la consigne, et sachez que l\'installeur peut refuser de rétrograder (signalé dans le journal de la tâche) ; il faut alors désinstaller puis réinstaller avec le fichier de l\'entité.', 'printgestion')) . '</p>' : '') . "</p>";
         $platform = self::getHostPlatform($agent->fields);
         if ($platform === 'macos') {
             echo "<p class='mb-0'>" . $esc(__('Mac : la mise à jour automatique (service launchd, le 1er du mois à 3 h) se pose ou se retire en relançant le fichier d\'installation de l\'entité ; pas de consigne à part sous macOS.', 'printgestion')) . "</p>";
         } else {
-            echo "<div class='d-flex flex-wrap gap-2'>";
+            echo "<div class='d-flex flex-wrap align-items-center gap-2'>";
             // Un bouton par action, et l'action dans le libellé : personne n'a à deviner ce que le fichier fera.
             foreach (['windows' => 'ti-brand-windows', 'linux' => 'ti-brand-ubuntu'] as $os => $icon) {
                 if ($platform !== null && $platform !== $os) {
@@ -1472,11 +1490,12 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
                 $suffixe = $platform === null ? sprintf(' (%s)', $os === 'windows' ? __('Windows', 'printgestion') : __('Linux', 'printgestion')) : '';
                 echo "<a class='btn btn-primary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_MAINTENANT)) . "'><i class='ti ti-refresh me-1'></i>"
                     . $esc(__('Mettre à jour maintenant', 'printgestion') . $suffixe) . "</a>";
-                echo "<a class='btn btn-outline-primary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_POSER)) . "'><i class='ti {$icon} me-1'></i>"
+                echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_POSER)) . "'><i class='ti {$icon} me-1'></i>"
                     . $esc(__('Poser la mise à jour automatique', 'printgestion') . $suffixe) . "</a>";
                 echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_RETIRER)) . "'><i class='ti {$icon} me-1'></i>"
                     . $esc(__('Retirer la mise à jour automatique', 'printgestion') . $suffixe) . "</a>";
             }
+            echo PluginPrintgestionUi::hint(__('Chaque bouton fabrique un fichier à lancer sur le PC sonde : GLPI ne pousse rien. « Mettre à jour maintenant » met à jour une fois, sur le champ, sans rien changer à l\'automatisation.', 'printgestion'));
             echo "</div>";
             if ($platform === null) {
                 echo "<p class='text-muted small mt-2 mb-0'>" . $esc(__('Système du PC pas encore connu : prendre la consigne de son système.', 'printgestion')) . "</p>";
@@ -1547,34 +1566,47 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
 
     /** Page « Sondes » du module, vue d'une sonde : en-tête (PC et statut « PC sonde »), puis le contenu de l'onglet. */
     public static function showDetail(Agent $agent): void {
-        $esc         = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $agents_id   = (int) $agent->getID();
+        $esc       = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $agents_id = (int) $agent->getID();
+        // Le PC d'une sonde est marqué d'office (statut « PC sonde », mention en commentaire) : plus de bouton à
+        // chercher. Le bouton ne reste que pour un PC qui porte déjà un autre statut, choisi par quelqu'un.
+        if (Session::haveRight(self::$rightname, UPDATE)) {
+            try {
+                PluginPrintgestionProbe::mark($agent);
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('sonde', sprintf('Sonde #%d : marquage du PC interrompu.', $agents_id), $e);
+            }
+        }
         $probe_state = self::getProbeStateId();
         $hosts       = self::getHosts([$agent->fields]);
         $host        = (string) $agent->fields['itemtype'] === Computer::class ? ($hosts[(int) $agent->fields['items_id']] ?? null) : null;
 
-        echo "<div class='card mb-3'><div class='card-body'><div class='d-flex flex-wrap align-items-center gap-3'>";
-        echo "<h2 class='mb-0'>" . $esc($agent->fields['name']) . "</h2>";
-        echo "<span class='fs-3'>" . $esc(Dropdown::getDropdownName(Entity::getTable(), (int) $agent->fields['entities_id'])) . "</span>";
-        echo "<span class='text-muted'>" . $esc(sprintf(__('Dernier contact : %s', 'printgestion'), empty($agent->fields['last_contact']) ? '—' : Html::convDateTime((string) $agent->fields['last_contact']))) . "</span>";
-        echo "<div class='ms-auto d-flex gap-2'>";
+        // Un en-tête, deux lignes : qui (nom, retours), puis où et quand (client, dernier contact, PC et son statut).
+        echo "<div class='card mb-3'><div class='card-body'><div class='d-flex flex-wrap align-items-center gap-2'>";
+        echo "<h2 class='mb-0 me-2'>" . $esc($agent->fields['name']) . "</h2>";
+        echo "<div class='ms-auto d-flex flex-wrap gap-2'>";
         if (Agent::canView()) {
-            echo "<a class='btn btn-outline-secondary' href='" . $esc(Agent::getFormURLWithID($agents_id)) . "'><i class='ti ti-robot me-1'></i>" . $esc(__('Fiche agent native', 'printgestion')) . "</a>";
+            echo "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(Agent::getFormURLWithID($agents_id)) . "'><i class='ti ti-robot me-1'></i>" . $esc(__('Fiche agent native', 'printgestion')) . "</a>";
         }
-        echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getPageURL()) . "'><i class='ti ti-list me-1'></i>" . $esc(__('Toutes les sondes', 'printgestion')) . "</a>";
+        echo "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(self::getPageURL()) . "'><i class='ti ti-list me-1'></i>" . $esc(__('Toutes les sondes', 'printgestion')) . "</a>";
         echo "</div></div>";
 
-        echo "<div class='d-flex flex-wrap align-items-center gap-2 mt-3'><span>" . $esc(__('PC hôte :', 'printgestion')) . "</span> " . self::getHostHtml($agent->fields, $hosts, $probe_state);
-        if ($host !== null) {
-            echo " <span class='text-muted'>" . $esc(sprintf(__('statut : %s', 'printgestion'), (int) $host['states_id'] > 0 ? Dropdown::getDropdownName(State::getTable(), (int) $host['states_id']) : __('aucun', 'printgestion'))) . "</span>";
-            if ($probe_state > 0 && (int) $host['states_id'] !== $probe_state && Session::haveRight(self::$rightname, UPDATE)) {
+        echo "<div class='d-flex flex-wrap align-items-center gap-3 mt-2'>";
+        echo "<span class='text-muted'><i class='ti ti-building me-1'></i>" . $esc(Dropdown::getDropdownName(Entity::getTable(), (int) $agent->fields['entities_id'])) . "</span>";
+        echo "<span class='text-muted'><i class='ti ti-clock me-1'></i>" . $esc(sprintf(__('Dernier contact : %s', 'printgestion'), empty($agent->fields['last_contact']) ? '—' : Html::convDateTime((string) $agent->fields['last_contact']))) . "</span>";
+        echo "<span><i class='ti ti-device-desktop me-1 text-muted'></i>" . self::getHostHtml($agent->fields, $hosts, $probe_state) . "</span>";
+        if ($host !== null && $probe_state > 0 && (int) $host['states_id'] !== $probe_state) {
+            // Statut choisi par quelqu'un : il n'est pas remplacé d'office. Le dire, et laisser le geste.
+            echo "<span class='text-muted small'>" . $esc(sprintf(__('statut actuel : %s', 'printgestion'), (int) $host['states_id'] > 0 ? Dropdown::getDropdownName(State::getTable(), (int) $host['states_id']) : __('aucun', 'printgestion')))
+                . PluginPrintgestionUi::hint(__('Un PC qui porte déjà un statut n\'est pas modifié d\'office : c\'est peut-être un ordinateur inventorié pour lui-même. Tant qu\'il n\'est pas marqué, son inventaire reste complet.', 'printgestion')) . "</span>";
+            if (Session::haveRight(self::$rightname, UPDATE)) {
                 echo "<form method='post' action='" . $esc(self::getPageURL($agents_id)) . "' class='d-inline'>" . Html::hidden('id', ['value' => $agents_id])
                     . "<button type='submit' name='mark_probe_host' value='1' class='btn btn-sm btn-outline-primary'><i class='ti ti-tag me-1'></i>"
                     . $esc(sprintf(__('Marquer ce PC comme sonde (statut « %s »)', 'printgestion'), Dropdown::getDropdownName(State::getTable(), $probe_state))) . "</button>" . Html::closeForm(false);
             }
         }
         if ($probe_state === 0 && PluginPrintgestionUi::isAdmin()) {
-            echo " <span class='text-muted small' data-pg-admin='1'>" . $esc(__('(aucun statut « PC sonde » choisi : il se règle sur la page « Sondes »)', 'printgestion')) . "</span>";
+            echo "<span class='text-muted small' data-pg-admin='1'>" . $esc(__('Aucun statut « PC sonde » choisi : il se règle sur la page « Installeur GLPI Agent ».', 'printgestion')) . "</span>";
         }
         echo "</div></div></div>";
         self::showForAgent($agent);

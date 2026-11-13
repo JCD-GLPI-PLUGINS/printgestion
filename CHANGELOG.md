@@ -24,6 +24,31 @@ donnée existante n'est modifiée ; tout reste affiché comme avant tant que per
 - Les actions « Ajouter un document » et « Supprimer un document » ne sont plus proposées : le fichier joint est géré
   par l'envoi lui-même.
 
+### PC sonde : reconnu d'office, inventaire allégé
+
+- **Statut posé tout seul.** Le PC de chaque sonde reçoit le statut « PC sonde » choisi sur la page « Installeur GLPI
+  Agent », sans cliquer « Marquer ce PC comme sonde » : au raccordement, à l'affichage des sondes et par la tâche
+  automatique des raccordements. Un PC qui porte déjà un statut choisi par quelqu'un n'est jamais modifié d'office
+  (le bouton reste pour lui). Mention en tête des commentaires de l'ordinateur : « SONDE PRINT GESTION ».
+- **Un statut dédié d'un clic** : « Créer et utiliser le statut « Sonde imprimantes » ». Les PC sondes se repèrent et
+  se filtrent alors dans la liste des ordinateurs par la colonne Statut ; ceux qui portaient l'ancien statut suivent.
+- **Bandeau sur la fiche de l'ordinateur** : « PC sonde Print Gestion », avec le lien vers la sonde.
+- **Inventaire allégé à la réception.** Pour un PC sonde marqué, GLPI ne garde plus que le matériel, le système et le
+  réseau (ce qui sert à le reconnaître et à s'y connecter) : logiciels, licences, processus, variables, comptes et
+  bases de données sont écartés avant l'import, et ceux déjà enregistrés sont retirés au prochain inventaire. Un
+  ordinateur inventorié pour lui-même, même s'il héberge une sonde, garde son statut et son inventaire complet.
+
+### Écrans de la collecte simplifiés
+
+- **Page « Installeur GLPI Agent »** : une carte d'état (fichiers, compatibilité, prérequis : une ligne chacun, le
+  détail dans une fenêtre) et une carte de réglages, côte à côte. La liste technique et les explications passent
+  derrière le « i ».
+- **Onglet « Déploiement Agent » d'un client** : blocs 1 et 2 côte à côte ; une seule phrase d'aide, celle du système
+  choisi ; « Retirer l'agent d'un PC » devient un menu discret ; l'aide complète est ouverte à tous.
+- **Fiche d'un raccordement** : un seul en-tête (titre, statut, étapes, rappel), une seule carte « Configuration et
+  découverte », le geste attendu en premier.
+- **Fiche d'une sonde** : en-tête sur deux lignes, une seule carte « Version et mise à jour », précisions en bulle.
+
 ## 1.1.0_beta5 — 2026-11-12
 
 **Version de test.** Base : trois tables (`alerttransfers`, `billingschedules`, `readingrequests`), onze réglages de plus

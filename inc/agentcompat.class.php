@@ -600,6 +600,27 @@ class PluginPrintgestionAgentcompat {
             . Html::closeForm(false);
     }
 
+    /** Ligne d'état de la page « Installeur » pour la version servie : [niveau, phrase courte]. Ne joint jamais GitHub. */
+    public static function getRowStatus(string $served): array {
+        try {
+            if (self::isValidated($served)) {
+                return ['ok', sprintf(__('Compatibilité : GLPI Agent %s validée', 'printgestion'), $served)];
+            }
+            $report = self::getReport($served);
+            if ($report === null) {
+                return ['info', sprintf(__('Compatibilité de GLPI Agent %s : pas encore vérifiée', 'printgestion'), $served)];
+            }
+            return match ($report['verdict']) {
+                self::VERDICT_OK      => ['ok', sprintf(__('Compatibilité : GLPI Agent %s compatible avec les installeurs', 'printgestion'), $served)],
+                self::VERDICT_WARNING => ['warning', sprintf(__('Compatibilité de GLPI Agent %s : points à vérifier', 'printgestion'), $served)],
+                default               => ['error', sprintf(__('Compatibilité : GLPI Agent %s incompatible avec les installeurs', 'printgestion'), $served)],
+            };
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('agentcompat', 'État de compatibilité de GLPI Agent non lu.', $e);
+            return ['info', __('Compatibilité de GLPI Agent : état non lu (détail dans le journal printgestion)', 'printgestion')];
+        }
+    }
+
     /**
      * Contenu de la carte « Compatibilité de GLPI Agent avec les installeurs » de la page « Installeur ». Ne joint
      * jamais GitHub : rapports gardés seulement (les boutons, la tâche hebdomadaire et l'enregistrement les font).

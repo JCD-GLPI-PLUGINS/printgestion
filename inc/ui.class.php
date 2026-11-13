@@ -155,17 +155,74 @@ class PluginPrintgestionUi {
     }
 
     /** Bouton « i » ouvrant une fenêtre d'explications, pour l'administrateur seulement ; chaîne vide sinon. */
-    public static function infoButton(string $title, string $html): string {
-        if (!self::isAdmin() || $html === '') {
+    public static function infoButton(string $title, string $html, bool $everyone = false): string {
+        // $everyone : aide utile à tous les profils (comment lancer un fichier) ; sinon réservée à l'administrateur.
+        if ((!$everyone && !self::isAdmin()) || $html === '') {
             return '';
         }
         $id    = 'pg-info-' . bin2hex(random_bytes(5));
         $title = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-        return "<span data-pg-admin='1'><button type='button' class='btn btn-sm btn-ghost-secondary' data-bs-toggle='modal' data-bs-target='#{$id}' title='{$title}' aria-label='{$title}'>"
+        return "<span" . ($everyone ? '' : " data-pg-admin='1'") . "><button type='button' class='btn btn-sm btn-ghost-secondary' data-bs-toggle='modal' data-bs-target='#{$id}' title='{$title}' aria-label='{$title}'>"
             . "<i class='ti ti-info-circle'></i></button>"
             . "<div class='modal fade' id='{$id}' tabindex='-1' aria-hidden='true'><div class='modal-dialog modal-lg modal-dialog-scrollable'><div class='modal-content'>"
             . "<div class='modal-header'><h5 class='modal-title'>{$title}</h5><button type='button' class='btn-close' data-bs-dismiss='modal' aria-label='" . htmlspecialchars(__('Fermer', 'printgestion'), ENT_QUOTES, 'UTF-8') . "'></button></div>"
             . "<div class='modal-body'>{$html}</div></div></div></div></span>";
+    }
+
+    /** Aide au survol : une icône « i », la phrase dans la bulle. Pour une phrase ; au-delà, infoButton(). */
+    public static function hint(string $text): string {
+        if ($text === '') {
+            return '';
+        }
+        $text = htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+        return "<span class='text-muted ms-1' style='cursor:help' data-bs-toggle='tooltip' data-bs-placement='top' title='{$text}' aria-label='{$text}'><i class='ti ti-info-circle'></i></span>";
+    }
+
+    /**
+     * Bouton qui ouvre une fenêtre : sort d'une carte un détail, un tableau ou un formulaire qu'on consulte rarement.
+     * Options : icon (classes Tabler), class (classes du bouton), size (modal-lg, modal-xl), admin (réservé à
+     * l'administrateur, marqué data-pg-admin), open (fenêtre rouverte au chargement, après une action faite dedans).
+     */
+    public static function modalButton(string $label, string $title, string $html, array $options = []): string {
+        $admin = !empty($options['admin']);
+        if ($html === '' || ($admin && !self::isAdmin())) {
+            return '';
+        }
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $id    = 'pg-modal-' . bin2hex(random_bytes(5));
+        $icon  = (string) ($options['icon'] ?? '');
+        $out   = "<span" . ($admin ? " data-pg-admin='1'" : '') . "><button type='button' class='" . $esc($options['class'] ?? 'btn btn-sm btn-outline-secondary') . "' data-bs-toggle='modal' data-bs-target='#{$id}'>"
+            . ($icon !== '' ? "<i class='" . $esc($icon) . " me-1'></i>" : '') . $esc($label) . "</button>"
+            . "<div class='modal fade' id='{$id}' tabindex='-1' aria-hidden='true'><div class='modal-dialog " . $esc($options['size'] ?? 'modal-lg') . " modal-dialog-scrollable'><div class='modal-content'>"
+            . "<div class='modal-header'><h5 class='modal-title'>" . $esc($title) . "</h5><button type='button' class='btn-close' data-bs-dismiss='modal' aria-label='" . $esc(__('Fermer', 'printgestion')) . "'></button></div>"
+            . "<div class='modal-body'>{$html}</div></div></div></div></span>";
+        if (!empty($options['open'])) {
+            $out .= "<script>document.addEventListener('DOMContentLoaded', function () { var m = document.getElementById('{$id}'); if (!m) { return; }"
+                . " if (window.bootstrap && bootstrap.Modal) { bootstrap.Modal.getOrCreateInstance(m).show(); } else if (window.jQuery) { jQuery(m).modal('show'); } });</script>";
+        }
+        return $out;
+    }
+
+    /**
+     * Ligne d'un bloc d'état : icône et phrase courte à gauche, action à droite (bouton, fenêtre). À poser dans un
+     * <div class='list-group list-group-flush'>. $admin : ligne absente de la page des autres profils.
+     *
+     * @param string $level ok, warning, error ou info
+     */
+    public static function statusRow(string $level, string $text, string $action_html = '', bool $admin = false): string {
+        if ($admin && !self::isAdmin()) {
+            return '';
+        }
+        $styles = [
+            'ok'      => ['ti-circle-check', 'text-success'],
+            'warning' => ['ti-alert-triangle', 'text-warning'],
+            'error'   => ['ti-alert-octagon', 'text-danger'],
+            'info'    => ['ti-info-circle', 'text-info'],
+        ];
+        [$icon, $color] = $styles[$level] ?? $styles['info'];
+        return "<div class='list-group-item px-0 d-flex align-items-center gap-2'" . ($admin ? " data-pg-admin='1'" : '') . "><i class='ti {$icon} {$color} fs-2'></i>"
+            . "<span class='fw-bold flex-fill'>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . "</span>"
+            . ($action_html !== '' ? "<span class='flex-shrink-0'>{$action_html}</span>" : '') . "</div>";
     }
 
     /**

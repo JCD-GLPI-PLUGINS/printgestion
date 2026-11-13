@@ -621,7 +621,7 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         $pilote  = PluginPrintgestionCollectsetup::isAvailable();
         $details = '';
         if ($pilote && $current['hours'] < $contact) {
-            $details .= "<div class='alert alert-warning'>" . $esc(sprintf(__('GLPI ne contacte les agents que toutes les %d h (Administration > Inventaire, fréquence d\'inventaire) : les relevés ne seront pas plus fréquents. Réglez-la à 1 heure pour permettre des relevés plus rapprochés.', 'printgestion'), $contact)) . "</div>";
+            echo "<div class='alert alert-warning mt-2 mb-0'>" . $esc(sprintf(__('GLPI ne contacte les agents que toutes les %d h (Administration > Inventaire, fréquence d\'inventaire) : les relevés ne seront pas plus fréquents. Réglez-la à 1 heure pour permettre des relevés plus rapprochés.', 'printgestion'), $contact)) . "</div>";
         }
         $details .= "<p class='small mb-1'>" . $esc($pilote ? sprintf(
             __('Appliquée par GLPI aux tâches de découverte et d\'inventaire réseau des raccordements de cette entité : rien à régler sur la sonde, rien à réinstaller pour la changer. Au plus souvent, la fréquence d\'inventaire de GLPI (%d h), à laquelle les agents le contactent. Une imprimante n\'est dite muette qu\'après %d jours sans relevé.', 'printgestion'),
@@ -653,8 +653,9 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
             }
             $details .= "</ul>";
         }
-        // Déjà dans le chevron « Fréquence des relevés » : le détail suit, sans second chevron.
-        echo "<div class='mt-2'>" . $details . "</div>";
+        // Comment la fréquence s'applique, et les tâches concernées : derrière un chevron, la ligne et son réglage
+        // suffisent à l'écran.
+        echo PluginPrintgestionUi::adminDetails(__('Comment la fréquence s\'applique', 'printgestion'), $details);
     }
 
     static function uninstall(Migration $migration) {

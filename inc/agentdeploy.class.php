@@ -5561,7 +5561,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $tag_ok     = $tag !== '' && self::isValidTag($tag) && empty($owners);
         $rule_ok    = $rule['active'] !== null && empty($rule['earlier']) && $rule['tag_criterion'];
         $can_tag    = $entity->can($id, UPDATE);
-        echo "<div class='card mb-3 mt-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('1. Rattachement des équipements', 'printgestion')) . "</h3></div><div class='card-body'>";
+        // Blocs 1 et 2 côte à côte sur un écran large : deux cartes courtes l'une sous l'autre laissaient la moitié
+        // de l'écran vide et repoussaient les sondes (bloc 3) sous le pli.
+        echo "<div class='row g-3 mt-1 mb-3'><div class='col-xl-5'><div class='card h-100'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('1. Rattachement des équipements', 'printgestion')) . "</h3></div><div class='card-body'>";
 
         // Toujours visible, sans dépliage : erreur irréversible (les règles d'affectation ne jouent qu'au premier import).
         if (!empty($owners)) {
@@ -5598,7 +5600,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             },
             $details
         );
-        echo "</div></div>";
+        echo "</div></div></div>";
 
         // Actions qui lèvent le blocage du rattachement, affichées dans le bloc 2 à côté du blocage.
         ob_start();
@@ -5642,12 +5644,13 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         foreach (array_keys($platforms) as $platform) {
             $blockers[$platform] = self::getPackageBlockers($entity, $platform);
         }
-        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('2. Télécharger l\'installeur', 'printgestion')) . "</h3>"
+        echo "<div class='col-xl-7'><div class='card h-100'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('2. Télécharger l\'installeur', 'printgestion')) . "</h3>"
             // Panneau replié : « comment lancer » pour tout le monde (il n'y a plus de LISEZMOI dans une archive,
             // puisqu'il n'y a plus d'archive), le détail technique et les archives de recours pour l'administrateur.
             . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(
                 __('Comment lancer le fichier téléchargé', 'printgestion'),
-                self::getLaunchHelpHtml() . ($admin ? self::getPackageDetailsHtml($tag, $version, $id) : '')
+                self::getLaunchHelpHtml() . ($admin ? "<div data-pg-admin='1'>" . self::getPackageDetailsHtml($tag, $version, $id) . "</div>" : ''),
+                true
             ) . "</div></div><div class='card-body'>";
         $attachment   = self::getDeployBlockers($entity);
         $all_blockers = array_values(array_diff(array_unique(array_merge(...array_values($blockers))), $attachment));
@@ -5665,36 +5668,39 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         // Le bouton en avant est celui du système depuis lequel on regarde, et non Windows pour tout le monde :
         // sur un Mac, on cherchait le sien parmi les trois. Les deux autres restent à côté, également cliquables.
         $sien = self::getVisitorPlatform();
-        echo "<div class='d-flex flex-wrap gap-2 my-2'>";
+        // Une phrase à la fois, celle du système choisi : le mode d'emploi des trois systèmes en un seul paragraphe
+        // ne se lisait pas. Elle suit le bouton survolé ou cliqué ; l'aide complète est derrière le « i » de la carte.
+        $gestes = [
+            'windows' => __('Sur le PC : clic droit sur le fichier téléchargé, puis « Exécuter en tant qu\'administrateur ».', 'printgestion'),
+            'linux'   => __('Sur le PC : dans un terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
+            'macos'   => __('Sur le Mac : dans Terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
+        ];
+        echo "<div class='d-flex flex-wrap align-items-center gap-2 my-2' id='pg-installers'>";
         foreach ($platforms as $platform => $label) {
             $class = $platform === $sien ? 'btn-primary' : 'btn-outline-primary';
-            $titre = $platform === $sien ? " title='" . $esc(__('Le système depuis lequel vous consultez cet écran', 'printgestion')) . "'" : '';
+            $geste = " data-pg-geste='" . $esc($gestes[$platform] ?? '') . "'";
             if (empty($blockers[$platform])) {
-                echo "<a class='btn {$class}' href='" . $esc(self::getDownloadURL($id, $platform)) . "'{$titre}><i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</a>";
+                echo "<a class='btn {$class}' href='" . $esc(self::getDownloadURL($id, $platform)) . "'{$geste}><i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</a>";
             } else {
-                echo "<button type='button' class='btn {$class}' disabled{$titre}><i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</button>";
+                echo "<button type='button' class='btn {$class}' disabled{$geste}><i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</button>";
             }
+        }
+        // Retirer une sonde : au même endroit que ce qui l'installe, mais en retrait — c'est le geste rare, et un
+        // droit à part (« Retirer une sonde »). Sans lui, pas de menu — et l'URL est refusée de la même façon.
+        if (Session::haveRight('plugin_printgestion_deploiement', PURGE)) {
+            echo "<div class='dropdown ms-auto'><button type='button' class='btn btn-sm btn-ghost-secondary dropdown-toggle' data-bs-toggle='dropdown' aria-expanded='false'>"
+                . "<i class='ti ti-plug-connected-x me-1'></i>" . $esc(__('Retirer l\'agent d\'un PC', 'printgestion')) . "</button><div class='dropdown-menu dropdown-menu-end'>";
+            foreach ($platforms as $platform => $label) {
+                echo "<a class='dropdown-item' href='" . $esc(self::getDownloadURL($id, self::REMOVE_OS[$platform])) . "'>"
+                    . "<i class='ti {$icons[$platform]} me-2'></i>" . $esc($label) . "</a>";
+            }
+            echo "</div></div>";
         }
         echo "</div>";
-
-        // Linux et macOS ne se lancent pas comme Windows : dit ici, sous les boutons, et pas seulement dans le
-        // panneau replié — c'est au moment où l'on tient le fichier qu'on se le demande. Un double-clic sur un .sh
-        // n'ouvre qu'un éditeur de texte : rien ne se passe, et rien ne l'explique.
-        echo "<p class='text-muted small mb-2'><i class='ti ti-info-circle me-1'></i>"
-            . $esc(__('Windows : clic droit sur le fichier, « Exécuter en tant qu\'administrateur ». Linux et macOS : un double-clic ne lance rien — ouvrir un terminal, taper « sudo sh » suivi d\'un espace SANS VALIDER, glisser le fichier dans la fenêtre du terminal, puis appuyer sur Entrée ; le mot de passe administrateur est demandé. Valider trop tôt ouvre un shell root, et le fichier glissé ensuite répond « permission denied ». Installation comme retrait.', 'printgestion'))
-            . "</p>";
-
-        // Retirer une sonde : au même endroit que ce qui l'installe, mais en retrait — c'est le geste rare, et un
-        // droit à part (« Retirer une sonde »). Sans lui, pas de boutons — et l'URL est refusée de la même façon.
-        if (Session::haveRight('plugin_printgestion_deploiement', PURGE)) {
-            echo "<div class='d-flex flex-wrap align-items-center gap-2 mb-2'><span class='text-muted small'>"
-                . $esc(__('Retirer l\'agent d\'un PC :', 'printgestion')) . "</span>";
-            foreach ($platforms as $platform => $label) {
-                echo "<a class='btn btn-sm btn-outline-danger' href='" . $esc(self::getDownloadURL($id, self::REMOVE_OS[$platform])) . "'>"
-                    . "<i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</a>";
-            }
-            echo "</div>";
-        }
+        echo "<p class='text-muted small mb-2'><i class='ti ti-hand-click me-1'></i><span id='pg-installers-geste'>" . $esc($gestes[$sien] ?? $gestes['windows']) . "</span></p>";
+        echo "<script>(function () { var zone = document.getElementById('pg-installers'), cible = document.getElementById('pg-installers-geste'); if (!zone || !cible) { return; }"
+            . " var suivre = function (e) { var b = e.target.closest('[data-pg-geste]'); if (b) { cible.textContent = b.getAttribute('data-pg-geste'); } };"
+            . " zone.addEventListener('mouseover', suivre); zone.addEventListener('focusin', suivre); zone.addEventListener('click', suivre); })();</script>";
 
         // Ce qui empêche toute remontée sans bloquer le déploiement (réparable après coup, à distance) : le
         // technicien voit l'état, l'administrateur ce qui manque et où le corriger. Jamais vert quand rien ne remontera.
@@ -5745,7 +5751,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 "<p class='mb-0'>" . $esc(__('Le fichier d\'installation écrit la plage IP, la communauté SNMP et la cadence dans la ToolBox de l\'agent, sur le PC : les imprimantes remontent dans GLPI, avec leurs cartouches et leurs compteurs. En revanche, rien ne se pilote depuis GLPI — ni plage, ni tâche, ni raccordement — et la cadence se change sur le PC, ou en réinstallant la sonde.', 'printgestion')) . "</p>"
             );
         }
-        echo "</div></div>";
+        echo "</div></div></div></div>";
 
         // ── 3. Raccordement ──
         PluginPrintgestionRaccordement::showForEntity($entity);
@@ -5851,6 +5857,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
     /** Marque de session : le détail « Installeurs servis » est rouvert déplié à la page suivante. */
     const SESSION_INSTALLERS_OPEN = 'plugin_printgestion_installers_open';
 
+    /** Marque de session : fenêtre à rouvrir à la page suivante, après une action faite dedans (« compat »). */
+    const SESSION_MODAL = 'plugin_printgestion_installer_modal';
+
     /** Page « Installeur GLPI Agent » : installeur servi, adresses, prérequis ; actions avec le droit de configuration. */
     public static function showPage(): void {
         global $CFG_GLPI;
@@ -5865,7 +5874,6 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
 
         // Installeurs servis : détail de l'administrateur.
         ob_start();
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(sprintf(__('Installeurs servis : GLPI Agent %s', 'printgestion'), $version)) . "</h3></div><div class='card-body'>";
         // Colonne d'action seulement avec le droit de configuration : sans lui, elle n'existe pas (comme avant).
         $columns = [
             'label' => __('Fichier officiel', 'printgestion'),
@@ -5911,6 +5919,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ]) . "</div>";
         echo "<p class='text-muted small'>" . $esc(__('Paquet de l\'entité disponible dès que ses fichiers sont vérifiés : le MSI pour Windows, l\'installeur Perl pour Linux, les deux paquets (Apple Silicon et Intel) pour macOS. Empreinte comparée à celle que GitHub publie pour chaque fichier.', 'printgestion')) . "</p>";
         if ($can_edit) {
+            // Le dépôt à la main est le recours d'un serveur coupé de GitHub : replié, il ne pèse plus sur l'écran.
+            echo "<details class='mt-2'><summary class='text-muted' style='cursor:pointer'>" . $esc(__('Serveur sans accès à GitHub : dépôt à la main', 'printgestion')) . "</summary><div class='border rounded p-3 my-2'>";
             echo "<p class='small mb-1'>" . $esc(sprintf(
                 __('Serveur sans accès à GitHub : déposer le fichier dans le dossier %1$s, puis coller son empreinte SHA-256 publiée avec la release (fichier glpi-agent-%2$s.sha256).', 'printgestion'),
                 self::getCacheDir(),
@@ -5925,10 +5935,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             echo "<div class='col-md-6'><input type='text' class='form-control' name='sha256' maxlength='64' pattern='[0-9a-fA-F]{64}' placeholder='" . $esc(__('Empreinte SHA-256 (64 caractères)', 'printgestion')) . "' required></div>";
             echo "<div class='col-md-3'><button type='submit' data-pg-submit-once='1' name='verify_deposit' value='1' class='btn btn-outline-primary'><i class='ti ti-file-check me-1'></i>" . $esc(__('Vérifier le fichier déposé', 'printgestion')) . "</button></div>";
             Html::closeForm();
+            echo "</div></details>";
         } else {
             echo "<p class='text-muted small mb-0'>" . $esc(__('Récupération et vérification de l\'installeur : droit de configuration du plugin.', 'printgestion')) . "</p>";
         }
-        echo "</div></div>";
         $installers_html = (string) ob_get_clean();
 
         // Adresses et version.
@@ -5955,6 +5965,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         echo "</ul>";
         echo "<p class='text-muted small'>" . $esc(__('La sonde appelle GLPI d\'elle-même, et GLPI lui rend à ce moment-là les tâches à exécuter : une découverte préparée part donc seule, derrière la box d\'un client, sans VPN. Seul le sens inverse est fermé — réveiller une sonde (statut, inventaire à la demande) suppose de la joindre sur son port 62354. Ce qu\'on y perd n\'est pas la commande, c\'est l\'attente : au plus tard un intervalle d\'inventaire. L\'accès depuis le poste lui-même (127.0.0.1) reste toujours ouvert.', 'printgestion'))
             . ($resolved !== '' && $resolved !== $host ? ' ' . $esc(sprintf(__('Adresse du serveur GLPI selon le DNS : %s.', 'printgestion'), $resolved)) : '') . "</p>";
+        // Ce que le fichier d'installation transmet (liste technique, explication, rappel sur les mises à jour) :
+        // derrière le « i » de la carte. Au-dessus des réglages, c'était un mur de texte avant le premier champ.
+        $transmis_html = (string) ob_get_clean()
+            . "<p class='text-muted small mb-0'>" . $esc(PluginPrintgestionAgentsetting::getUpdateNotice()) . "</p>";
+        ob_start();
         // Avertissement hors du formulaire : pleine largeur, il couperait la grille en deux s'il était dedans.
         echo PluginPrintgestionAgentsetting::getServedVersionWarning();
         if ($can_edit) {
@@ -5995,7 +6010,6 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             PluginPrintgestionAgentsetting::showUpdateRuleColumn(false, 'col-md-8');
             echo "</div>";
         }
-        echo "<p class='text-muted small mt-3 mb-0'>" . $esc(PluginPrintgestionAgentsetting::getUpdateNotice()) . "</p>";
         // Statut GLPI des PC sondes : un réglage, donc ici avec les autres, et non au milieu de l'écran de
         // consultation des sondes. Hors du formulaire ci-dessus : un <form> dans un <form> n'existe pas.
         if ($can_edit) {
@@ -6023,45 +6037,57 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             self::checkItem($with_tag > 0, __('Entités avec un TAG', 'printgestion'), $esc(sprintf(__('%d entité(s) ont un TAG renseigné.', 'printgestion'), $with_tag))),
         ];
 
-        // Technicien : l'état seul (ni version, ni fichier, ni menu) ; administrateur : les mêmes lignes et le détail replié.
+        // Une carte d'état et une carte de réglages, côte à côte sur un écran large. Chaque ligne d'état dit une
+        // chose et range son détail dans une fenêtre : l'écran se lit d'un coup d'œil, rien n'est perdu.
+        // Technicien : les états seuls (ni version, ni fichier, ni réglage).
         $admin  = PluginPrintgestionUi::isAdmin();
         $ready  = true;
         foreach (array_keys(self::getAssets($version)) as $asset) {
             $ready = $ready && self::getCachedInstaller(false, $asset) !== null;
         }
         $latest = PluginPrintgestionAgentsetting::getLatestVersion();
-        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Installeur GLPI Agent', 'printgestion')) . "</h3>"
-            . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Installeur GLPI Agent', 'printgestion'), $admin ? $intro_html : '') . "</div></div><div class='card-body'>";
-        // Retour de « Récupérer depuis GitHub » ou « Vérifier le fichier déposé » : le détail où l'on vient de cliquer
-        // reste déplié, une fois (marque posée par front/agentdeploy.php). Sinon replié, comme toujours.
-        $installers_open = !empty($_SESSION[self::SESSION_INSTALLERS_OPEN]);
-        unset($_SESSION[self::SESSION_INSTALLERS_OPEN]);
-        echo PluginPrintgestionUi::statusLine(
+        // Retour d'une action faite dans une fenêtre (« Récupérer depuis GitHub », « Vérifier la compatibilité ») :
+        // elle se rouvre, une fois (marques posées par front/agentdeploy.php).
+        $reopen = (string) ($_SESSION[self::SESSION_MODAL] ?? (!empty($_SESSION[self::SESSION_INSTALLERS_OPEN]) ? 'files' : ''));
+        unset($_SESSION[self::SESSION_INSTALLERS_OPEN], $_SESSION[self::SESSION_MODAL]);
+        $prerequisites_ok = $inventory_on && empty($inventory['blocking']) && $rule['active'] !== null && $with_tag > 0;
+
+        echo "<div class='row g-3 mb-3'><div class='" . ($admin ? 'col-xl-5' : 'col-12') . "'><div class='card h-100'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Installeur GLPI Agent', 'printgestion')) . "</h3>"
+            . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Installeur GLPI Agent', 'printgestion'), $admin ? $intro_html : '') . "</div></div><div class='card-body py-2'><div class='list-group list-group-flush'>";
+        echo PluginPrintgestionUi::statusRow(
             $ready ? 'ok' : 'error',
             $ready
-                ? ($admin ? sprintf(__('Installeur prêt : GLPI Agent %s', 'printgestion'), $version) : __('Installeur prêt', 'printgestion'))
+                ? ($admin ? sprintf(__('Fichiers prêts : GLPI Agent %s', 'printgestion'), $version) : __('Installeur prêt', 'printgestion'))
                 : __('Installeur incomplet — contactez l\'administrateur', 'printgestion'),
-            $installers_html,
-            $installers_open
+            PluginPrintgestionUi::modalButton(__('Fichiers', 'printgestion'), sprintf(__('Installeurs servis : GLPI Agent %s', 'printgestion'), $version), $installers_html, [
+                'icon' => 'ti ti-files', 'admin' => true, 'size' => 'modal-xl', 'open' => $reopen === 'files',
+            ])
         );
-        if ($admin && version_compare($version, $latest['version'], '<')) {
-            echo "<div data-pg-admin='1'>" . PluginPrintgestionUi::statusLine('warning', sprintf(__('Nouvelle version de GLPI Agent disponible : %1$s (servie : %2$s)', 'printgestion'), $latest['version'], $version)) . "</div>";
+        if (version_compare($version, $latest['version'], '<')) {
+            echo PluginPrintgestionUi::statusRow('warning', sprintf(__('Nouvelle version disponible : %1$s (servie : %2$s)', 'printgestion'), $latest['version'], $version), '', true);
         }
-        echo "</div></div>";
-        // Compatibilité des versions de GLPI Agent avec les installeurs, et sondes suivies après leur mise à jour.
-        echo PluginPrintgestionUi::adminCard(__('Compatibilité de GLPI Agent avec les installeurs', 'printgestion'), PluginPrintgestionAgentcompat::renderCard($version, (string) $latest['version'], $can_edit), false);
-        // Toujours dépliée : ce sont des réglages qu'on vient changer, pas un détail qu'on consulte.
-        echo PluginPrintgestionUi::adminCard(__('Réglages des sondes — transmis par le fichier d\'installation', 'printgestion'), $params_html, false);
-
-        $prerequisites_ok = $inventory_on && empty($inventory['blocking']) && $rule['active'] !== null && $with_tag > 0;
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Prérequis', 'printgestion')) . "</h3></div><div class='card-body'>";
-        echo PluginPrintgestionUi::statusLine(
+        if ($admin) {
+            [$compat_level, $compat_text] = PluginPrintgestionAgentcompat::getRowStatus($version);
+            echo PluginPrintgestionUi::statusRow($compat_level, $compat_text, PluginPrintgestionUi::modalButton(
+                __('Détail', 'printgestion'),
+                __('Compatibilité de GLPI Agent avec les installeurs', 'printgestion'),
+                PluginPrintgestionAgentcompat::renderCard($version, (string) $latest['version'], $can_edit),
+                ['icon' => 'ti ti-shield-check', 'admin' => true, 'size' => 'modal-xl', 'open' => $reopen === 'compat']
+            ), true);
+        }
+        echo PluginPrintgestionUi::statusRow(
             $prerequisites_ok ? 'ok' : 'error',
             $prerequisites_ok ? __('Prérequis : corrects', 'printgestion') : __('Configuration incomplète — contactez l\'administrateur', 'printgestion'),
-            "<div class='row g-3'>" . implode('', $checks) . "</div>"
+            PluginPrintgestionUi::modalButton(__('Détail', 'printgestion'), __('Prérequis', 'printgestion'), "<div class='row g-3'>" . implode('', $checks) . "</div>", ['icon' => 'ti ti-list-check', 'admin' => true])
         );
-        echo self::getTagRuleForm(-1, $rule);
-        echo "</div></div>";
+        echo "</div>" . self::getTagRuleForm(-1, $rule) . "</div></div></div>";
+        if ($admin) {
+            // Toujours visibles : ce sont des réglages qu'on vient changer, pas un détail qu'on consulte.
+            echo "<div class='col-xl-7' data-pg-admin='1'><div class='card h-100'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Réglages des sondes', 'printgestion')) . "</h3>"
+                . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Ce que le fichier d\'installation transmet aux sondes', 'printgestion'), $transmis_html) . "</div></div>"
+                . "<div class='card-body'>" . $params_html . "</div></div></div>";
+        }
+        echo "</div>";
     }
 
     static function install(Migration $migration) {
