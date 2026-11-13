@@ -694,15 +694,26 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
 
     // ── Scripts Windows posés sur le PC sonde ─────────────────────────────────
 
-    /** Contrôle administrateur en tête des .bat (sans PowerShell). */
+    /**
+     * Droits d'administrateur en tête des .bat : le fichier les demande lui-même. Un double-clic suffit — Windows
+     * affiche sa demande d'autorisation, et le fichier repart avec les droits. Plus de clic droit à connaître.
+     *
+     * Le second lancement porte le repère « pg-admin » : s'il n'a toujours pas les droits (autorisation refusée,
+     * poste verrouillé), il le dit et s'arrête, au lieu de redemander sans fin. Texte ASCII, comme tout le .bat.
+     */
     public static function buildAdminCheckLines(): array {
         return [
             'fsutil dirty query %SystemDrive% >nul 2>&1',
-            'if errorlevel 1 (',
-            '  echo A lancer en administrateur : clic droit sur ce fichier, Executer en tant qu administrateur.',
-            '  pause',
-            '  exit /b 1',
-            ')',
+            'if not errorlevel 1 goto pgadmin',
+            'if "%~1"=="pg-admin" goto pgrefus',
+            'set "PGELEV=%~f0"',
+            'powershell -NoProfile -Command "try { Start-Process -FilePath $env:PGELEV -ArgumentList \'pg-admin\' -Verb RunAs; exit 0 } catch { exit 1 }"',
+            'if not errorlevel 1 exit /b 0',
+            ':pgrefus',
+            'echo Droits d administrateur refuses. Clic droit sur ce fichier, Executer en tant qu administrateur.',
+            'pause',
+            'exit /b 1',
+            ':pgadmin',
         ];
     }
 
@@ -1214,7 +1225,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             __('Aucun identifiant, mot de passe ni jeton dans ce dossier.', 'printgestion'),
             '',
             __('1. Sur le PC sonde : clic droit sur le fichier ZIP > Extraire tout.', 'printgestion'),
-            sprintf(__('2. Clic droit sur %s > Exécuter en tant qu\'administrateur.', 'printgestion'), $maintenant ? 'mise-a-jour-maintenant.bat' : 'consigne-mise-a-jour.bat'),
+            sprintf(__('2. Double-clic sur %s, puis « Oui » quand Windows demande l\'autorisation.', 'printgestion'), $maintenant ? 'mise-a-jour-maintenant.bat' : 'consigne-mise-a-jour.bat'),
             __('3. Le message final confirme la consigne appliquée.', 'printgestion'),
             '',
             __('Important : GLPI ne pousse rien. Rien ne change sur ce PC tant que ce fichier n\'y a pas été lancé.', 'printgestion'),

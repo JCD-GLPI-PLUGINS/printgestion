@@ -30,6 +30,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
     const ADDLOCAL = 'feat_AGENT,feat_NETINV';
     /** Réessais SNMP (0 par défaut : un paquet perdu fait disparaître les consommables d'un relevé). */
     const SNMP_RETRIES = 2;
+    /**
+     * Rubriques que l'agent d'une sonde ne collecte pas (option no-category, noms de « glpi-agent --list-categories ») :
+     * logiciels, licences, processus, variables, comptes et bases de données. Le PC d'une sonde sert à relever des
+     * imprimantes : son matériel, son système et son réseau suffisent à le reconnaître, et l'inventaire est plus
+     * court. Les mêmes rubriques sont écartées à la réception (PluginPrintgestionProbe::DROPPED) pour les sondes
+     * déjà posées. Un nom inconnu d'une version de l'agent n'arrête rien : il est signalé dans son journal.
+     */
+    const NO_CATEGORY = 'software,licenseinfo,process,environment,user,local_user,local_group,database';
     /** Interface locale de l'agent ouverte au poste lui-même (valeur par défaut du MSI), toujours conservée. */
     const LOCAL_TRUST = '127.0.0.1/32';
     /** En-tête d'un fichier MSI (format Compound File Binary). */
@@ -738,6 +746,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             'ADDLOCAL'     => self::ADDLOCAL,
             'HTTPD_TRUST'  => self::getHttpdTrust(),
             'SNMP_RETRIES' => (string) self::SNMP_RETRIES,
+            'NO_CATEGORY'  => self::NO_CATEGORY,
             'RUNNOW'       => '1',
             'EXECMODE'     => '1',
             'QUICKINSTALL' => '1',
@@ -1285,7 +1294,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             [
                 '@echo off',
                 'rem GLPI Agent ' . $version . ' - installation pre-parametree pour le TAG ' . $tag,
-                'rem Seul fichier a lancer du dossier. Clic droit, puis Executer en tant qu administrateur.',
+                'rem Seul fichier a lancer du dossier : double-clic, puis Oui quand Windows demande l autorisation.',
                 'rem Lance le MSI officiel signe avec ses proprietes. ' . (self::carriesAgentSecret() ? 'Porte l authentification des agents exigee par GLPI : a ne pas conserver.' : 'Aucun identifiant ni secret.'),
                 'title Installation de GLPI Agent ' . $version,
             ],
@@ -1354,7 +1363,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '',
                 __('MARCHE À SUIVRE', 'printgestion'),
                 __('1. Sur le PC qui servira de sonde (allumé en permanence, sur le réseau des imprimantes) : clic droit sur le fichier ZIP > Extraire tout.', 'printgestion'),
-                sprintf(__('2. Dans le dossier extrait : clic droit sur %s > Exécuter en tant qu\'administrateur. Une fenêtre s\'ouvre : elle rappelle le client, le TAG et le serveur, et propose la mise à jour automatique. Cliquer sur « Installer » — l\'installation se fait ensuite sans aucune question. Attendre le message final avant de fermer la fenêtre noire.', 'printgestion'), self::WINDOWS_INSTALL_BAT),
+                sprintf(__('2. Dans le dossier extrait : double-clic sur %s, puis « Oui » quand Windows demande l\'autorisation. Une fenêtre s\'ouvre : elle rappelle le client, le TAG et le serveur, et propose la mise à jour automatique. Cliquer sur « Installer » — l\'installation se fait ensuite sans aucune question. Attendre le message final avant de fermer la fenêtre noire.', 'printgestion'), self::WINDOWS_INSTALL_BAT),
                 __('3. Dans GLPI (fiche de l\'entité, onglet « Déploiement Agent ») : vérifier que l\'agent apparaît avec un contact récent, puis raccorder les imprimantes avec l\'assistant (bloc 3), avant de partir.', 'printgestion'),
                 sprintf(__('Si Windows refuse de lancer le fichier .bat : ouvrir l\'invite de commandes en administrateur (cmd, pas PowerShell) dans le dossier extrait et coller la commande du fichier %scommande-cmd.txt.', 'printgestion'), self::WINDOWS_DATA_DIR),
                 __('En cas d\'échec de l\'installation : journal %TEMP%\\GLPI-Agent-install.log sur le PC.', 'printgestion'),
@@ -2864,7 +2873,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
 
         $batch = self::buildWindowsLauncherLines('Installation de GLPI Agent ' . $version, [
             'GLPI Agent ' . $version . ' - fichier unique d installation, pre-parametre pour le TAG ' . $tag . '.',
-            'Clic droit, puis Executer en tant qu administrateur. Rien a extraire, rien a saisir.',
+            'Double-clic, puis Oui quand Windows demande l autorisation. Rien a extraire, rien a saisir.',
             'Il ouvre une fenetre, telecharge l agent officiel signe depuis ce serveur GLPI, verifie son',
             'empreinte SHA-256, puis l installe. Journal de chaque etape : dossier temporaire, PrintGestion.',
             'Cle de telechargement : une seule utilisation, jusqu au ' . $expires . '. Ce fichier ne vaut plus rien ensuite.',
@@ -4076,7 +4085,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $server = self::getServerUrl()['url'];
         $batch  = self::buildWindowsLauncherLines('Retrait de GLPI Agent', [
             'Retrait de GLPI Agent de ce PC - ' . $client . ' (TAG ' . $tag . '), genere le ' . date('Y-m-d H:i') . ' par Print Gestion.',
-            'Clic droit, puis Executer en tant qu administrateur.',
+            'Double-clic, puis Oui quand Windows demande l autorisation.',
             'Il retire les taches planifiees, GLPI Agent et les fichiers du plugin. Journal : dossier temporaire, PrintGestion.',
         ], 'printgestion-retrait');
 
@@ -5026,6 +5035,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         }
         $lines[] = '# Un paquet SNMP perdu ne fait plus disparaitre les consommables d un releve (0 par defaut).';
         $lines[] = 'snmp-retries = ' . self::SNMP_RETRIES;
+        $lines[] = '# PC sonde : inventaire du poste allege (materiel, systeme, reseau), sans logiciels ni comptes ni processus.';
+        $lines[] = 'no-category = ' . self::NO_CATEGORY;
         $lines[] = '# Journal de l agent dans un fichier, pour relire ce qu il a fait : 4 Mo au plus, comme le MSI sous Windows.';
         $lines[] = 'logger = file';
         $lines[] = 'logfile = ' . self::AGENT_LOG_UNIX;
@@ -5671,7 +5682,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         // Une phrase à la fois, celle du système choisi : le mode d'emploi des trois systèmes en un seul paragraphe
         // ne se lisait pas. Elle suit le bouton survolé ou cliqué ; l'aide complète est derrière le « i » de la carte.
         $gestes = [
-            'windows' => __('Sur le PC : clic droit sur le fichier téléchargé, puis « Exécuter en tant qu\'administrateur ».', 'printgestion'),
+            'windows' => __('Sur le PC : double-clic sur le fichier téléchargé, puis « Oui » quand Windows demande l\'autorisation.', 'printgestion'),
             'linux'   => __('Sur le PC : dans un terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
             'macos'   => __('Sur le Mac : dans Terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
         ];
@@ -5770,7 +5781,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         return "<p class='mb-1'>" . $esc(__('Un seul fichier à lancer par système, sur le PC qui servira de sonde (allumé en permanence, sur le réseau des imprimantes). Une fenêtre s\'ouvre et rappelle le client : rien à saisir.', 'printgestion')) . "</p>"
             . "<ul class='mb-2'>"
-            . "<li>" . $esc(__('Windows : clic droit sur le fichier téléchargé > Exécuter en tant qu\'administrateur.', 'printgestion')) . "</li>"
+            . "<li>" . $esc(__('Windows : double-clic sur le fichier téléchargé, puis « Oui » quand Windows demande l\'autorisation (le fichier demande lui-même les droits d\'administrateur).', 'printgestion')) . "</li>"
             . "<li>" . $esc(__('Linux : dans un terminal, taper « sudo sh » suivi d\'un espace — sans valider —, glisser le fichier téléchargé dans la fenêtre du terminal, puis appuyer sur Entrée.', 'printgestion')) . "</li>"
             . "<li>" . $esc(__('macOS : ouvrir Terminal (Applications > Utilitaires), taper « sudo sh » suivi d\'un espace — sans valider —, glisser le fichier téléchargé dans la fenêtre, puis appuyer sur Entrée. Le mot de passe administrateur du Mac est demandé.', 'printgestion')) . "</li>"
             // Le faux pas le plus courant, nommé par le mot qui s'affiche à l'écran : sans cette ligne, on
@@ -5816,6 +5827,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             'ADDLOCAL'     => __('Inventaire du poste plus découverte et inventaire réseau : seul l\'inventaire du poste est installé par défaut depuis l\'agent 1.8.', 'printgestion'),
             'HTTPD_TRUST'  => __('Interface locale de l\'agent ouverte au poste lui-même (forcer une exécution sur place).', 'printgestion'),
             'SNMP_RETRIES' => __('Un paquet SNMP perdu ne fait plus disparaître les consommables d\'un relevé (0 par défaut).', 'printgestion'),
+            'NO_CATEGORY'  => __('Le PC d\'une sonde ne remonte ni logiciels, ni comptes, ni processus : son matériel, son système et son réseau suffisent.', 'printgestion'),
             'RUNNOW'       => __('Premier inventaire aussitôt l\'installation terminée.', 'printgestion'),
             'EXECMODE'     => __('Agent installé comme service Windows.', 'printgestion'),
             'QUICKINSTALL' => __('Installation directe, sans les écrans de configuration détaillée (l\'installation est muette de toute façon : /qn).', 'printgestion'),
@@ -5961,7 +5973,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             . (!empty($auth['options']) ? " <span class='text-muted small'>" . $esc(__('Posée par l\'installeur sur chaque nouvelle sonde. Une sonde déjà installée garde ses réglages : après un changement, relancer l\'installeur dessus.', 'printgestion')) . "</span>" : '')
             . ($auth['error'] !== '' ? " <span class='text-danger'>" . $esc($auth['error']) . "</span>" : '') . "</li>";
         echo "<li>" . $esc(__('Fonctions (ADDLOCAL), réessais SNMP, mode :', 'printgestion')) . " <code>" . $esc(self::ADDLOCAL) . "</code>, <code>SNMP_RETRIES=" . (int) self::SNMP_RETRIES . "</code>, <code>RUNNOW=1 EXECMODE=1 QUICKINSTALL=1</code></li>";
-        echo "<li>" . $esc(__('Linux et macOS : mêmes réglages, en options de l\'installeur Linux (--type=network) et dans conf.d, ou dans local.cfg sur macOS (tasks = inventory,netdiscovery,netinventory ; snmp-retries = 2).', 'printgestion')) . "</li>";
+        echo "<li>" . $esc(__('Inventaire du PC sonde allégé (NO_CATEGORY) : rubriques non collectées :', 'printgestion')) . " <code>" . $esc(self::NO_CATEGORY) . "</code></li>";
+        echo "<li>" . $esc(__('Linux et macOS : mêmes réglages, en options de l\'installeur Linux (--type=network) et dans conf.d, ou dans local.cfg sur macOS (tasks = inventory,netdiscovery,netinventory ; snmp-retries = 2 ; no-category).', 'printgestion')) . "</li>";
         echo "</ul>";
         echo "<p class='text-muted small'>" . $esc(__('La sonde appelle GLPI d\'elle-même, et GLPI lui rend à ce moment-là les tâches à exécuter : une découverte préparée part donc seule, derrière la box d\'un client, sans VPN. Seul le sens inverse est fermé — réveiller une sonde (statut, inventaire à la demande) suppose de la joindre sur son port 62354. Ce qu\'on y perd n\'est pas la commande, c\'est l\'attente : au plus tard un intervalle d\'inventaire. L\'accès depuis le poste lui-même (127.0.0.1) reste toujours ouvert.', 'printgestion'))
             . ($resolved !== '' && $resolved !== $host ? ' ' . $esc(sprintf(__('Adresse du serveur GLPI selon le DNS : %s.', 'printgestion'), $resolved)) : '') . "</p>";
