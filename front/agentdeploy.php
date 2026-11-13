@@ -52,6 +52,14 @@ if (isset($_POST['save_probe_state'])) {
     Html::redirect($page);
 }
 
+// Statut dédié « Sonde imprimantes » : créé, choisi et posé sur les PC sondes d'un clic.
+if (isset($_POST['create_probe_state'])) {
+    Session::checkRight('plugin_printgestion_config', UPDATE);
+    $result = PluginPrintgestionProbe::createState();
+    Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
+    Html::redirect($page);
+}
+
 // Compatibilité de GLPI Agent avec les installeurs : un bouton par action, droit de configuration du plugin.
 if (isset($_POST['compat_check']) || isset($_POST['compat_serve'])) {
     Session::checkRight('plugin_printgestion_config', UPDATE);
@@ -76,6 +84,8 @@ if (isset($_POST['compat_check']) || isset($_POST['compat_serve'])) {
         $result = PluginPrintgestionAgentcompat::serveAnyway((string) $_POST['compat_serve']);
         Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? WARNING : ERROR);
     }
+    // Le résultat se lit dans la fenêtre « Compatibilité » : elle se rouvre au retour.
+    $_SESSION[PluginPrintgestionAgentdeploy::SESSION_MODAL] = 'compat';
     Html::redirect($page);
 }
 

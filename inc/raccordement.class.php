@@ -540,19 +540,10 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      * mention déjà là n'est pas répétée ; l'ancienne mention saisie à la main (« AGENT IMPRIMANTE ») est remplacée.
      */
     private static function markProbeComputer(int $agents_id): void {
-        $agent    = new Agent();
-        $computer = new Computer();
-        if (!$agent->getFromDB($agents_id) || $agent->fields['itemtype'] !== Computer::class
-            || !$computer->getFromDB((int) $agent->fields['items_id'])) {
-            return;
-        }
-        $comment = trim((string) ($computer->fields['comment'] ?? ''));
-        if (mb_stripos($comment, self::PROBE_COMMENT) !== false) {
-            return;
-        }
-        $comment = trim((string) preg_replace('/^AGENT IMPRIMANTE\s*/iu', '', $comment));
-        if (!$computer->update(['id' => $computer->getID(), 'comment' => trim(self::PROBE_COMMENT . "\n" . $comment)])) {
-            PluginPrintgestionLogger::warning('raccordement', sprintf('Commentaire « %s » non écrit sur l\'ordinateur #%d de la sonde.', self::PROBE_COMMENT, $computer->getID()));
+        // Statut « PC sonde » et mention en commentaire : un seul endroit les pose (PluginPrintgestionProbe).
+        $agent = new Agent();
+        if ($agent->getFromDB($agents_id)) {
+            PluginPrintgestionProbe::mark($agent, false, true);
         }
     }
 
@@ -892,6 +883,15 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     public static function cronPrintgestionRaccordements($task = null) {
         global $DB;
 
+        // PC des sondes : statut « PC sonde » et mention posés d'office, avec ou sans GLPI Inventory.
+        try {
+            $marques = PluginPrintgestionProbe::markAll();
+            if ($marques > 0 && $task instanceof CronTask) {
+                $task->log(sprintf('PC de sonde marqués d\'office : %d.', $marques));
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('sonde', 'Marquage des PC de sonde interrompu, repris au prochain passage.', $e);
+        }
         if (!PluginPrintgestionConfig::isFeatureEnabled('deploiement') || !PluginPrintgestionCollectsetup::isAvailable()) {
             return 0;
         }
@@ -1221,24 +1221,35 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $entities_id = (int) $entity->getID();
         $can_edit    = Session::haveRight(self::$rightname, UPDATE);
 
-        echo "<div class='card mb-3'><div class='card-body d-flex flex-wrap align-items-center gap-3'>";
-        echo "<h2 class='mb-0'>" . $esc($racc !== null ? sprintf(__('Raccordement n° %d', 'printgestion'), (int) $racc->getID()) : __('Nouveau raccordement', 'printgestion')) . "</h2>";
-        echo "<span class='fs-3'>" . $esc($entity->fields['completename'] ?? $entity->fields['name']) . "</span>";
+        // Un seul bloc d'en-tête : quoi (titre, statut, retours), pour qui et depuis quand, puis — raccordement
+        // ouvert — les cinq étapes et le rappel de ce qui est déjà décidé. Avant : une carte, deux lignes d'état, la
+        // barre et le rappel, chacun posé à sa façon.
+        echo "<div class='card mb-3'><div class='card-body'><div class='d-flex flex-wrap align-items-center gap-2'>";
+        echo "<h2 class='mb-0 me-2'>" . $esc($racc !== null ? sprintf(__('Raccordement n° %d', 'printgestion'), (int) $racc->getID()) : __('Nouveau raccordement', 'printgestion')) . "</h2>";
         if ($racc !== null) {
             [$label, $class] = self::getStatusLabels()[$racc->fields['status']] ?? [$racc->fields['status'], 'bg-secondary text-secondary-fg'];
             echo "<span class='badge {$class}'>" . $esc($label) . "</span>";
-            echo "<span class='text-muted small'>" . $esc(sprintf(__('Créé le %1$s par %2$s', 'printgestion'), Html::convDateTime((string) $racc->fields['date_creation']), getUserName((int) $racc->fields['users_id']))) . "</span>";
         }
         echo "<div class='ms-auto d-flex flex-wrap gap-2'>";
-        echo "<a class='btn btn-outline-secondary' href='" . $esc(Entity::getFormURLWithID($entities_id) . '&forcetab=' . urlencode('PluginPrintgestionAgentdeploy$1')) . "'><i class='ti ti-building me-1'></i>" . $esc(__('Onglet Déploiement Agent de l\'entité', 'printgestion')) . "</a>";
-        echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getPageURL()) . "'><i class='ti ti-list me-1'></i>" . $esc(__('Tous les raccordements', 'printgestion')) . "</a>";
-        echo "</div></div></div>";
+        echo "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(Entity::getFormURLWithID($entities_id) . '&forcetab=' . urlencode('PluginPrintgestionAgentdeploy$1')) . "'><i class='ti ti-building me-1'></i>" . $esc(__('Fiche du client', 'printgestion')) . "</a>";
+        echo "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(self::getPageURL()) . "'><i class='ti ti-list me-1'></i>" . $esc(__('Tous les raccordements', 'printgestion')) . "</a>";
+        echo "</div></div>";
+        echo "<div class='d-flex flex-wrap align-items-center gap-3 mt-2 text-muted small'><span><i class='ti ti-building me-1'></i>" . $esc($entity->fields['completename'] ?? $entity->fields['name']) . "</span>";
+        if ($racc !== null) {
+            echo "<span><i class='ti ti-calendar me-1'></i>" . $esc(sprintf(__('Créé le %1$s par %2$s', 'printgestion'), Html::convDateTime((string) $racc->fields['date_creation']), getUserName((int) $racc->fields['users_id']))) . "</span>";
+        }
+        echo "</div>";
 
         // Prérequis de GLPI Inventory, tous vérifiés avant la première étape : s'il en manque un, l'assistant
-        // s'arrête ici ; un raccordement existant garde son journal et son abandon.
+        // s'arrête ici ; un raccordement existant garde son journal et son abandon. Rien à dire quand tout va bien.
         $prerequisites = PluginPrintgestionCollectsetup::getPrerequisites();
-        self::showPrerequisites($prerequisites, true);
+        if (!empty($prerequisites['blocking']) || (!empty($prerequisites['warnings']) && PluginPrintgestionUi::isAdmin())) {
+            echo "<div class='mt-2'>";
+            self::showPrerequisites($prerequisites, false);
+            echo "</div>";
+        }
         if (!empty($prerequisites['blocking'])) {
+            echo "</div></div>";
             if ($racc !== null) {
                 $racc->showLogs($can_edit);
                 $racc->showAbandonForm($can_edit);
@@ -1248,6 +1259,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
 
         // Pas encore de raccordement : il n'y a qu'une chose à faire, choisir la sonde.
         if ($racc === null) {
+            echo "</div></div>";
             self::showStep1($entity, null, $can_edit);
             return;
         }
@@ -1259,8 +1271,10 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $step       = ($asked >= 1 && $asked <= $reachable) ? $asked : $racc->getCurrentStep();
         self::$view = $step;
 
+        echo "<hr class='my-3'>";
         self::showStepBar($racc, $step, $reachable);
         $racc->showRecap();
+        echo "</div></div>";
 
         if ($step === 1) {
             self::showStep1($entity, $racc, $can_edit);
@@ -1310,7 +1324,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      */
     private static function showStepBar(self $racc, int $step, int $reachable): void {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        echo "<ul class='steps steps-counter steps-blue mb-3'>";
+        echo "<ul class='steps steps-counter steps-blue mb-2'>";
         foreach (self::getStepLabels() as $number => $label) {
             $classes = 'step-item' . ($number === $step ? ' active' : '');
             if ($number <= $reachable) {
@@ -1346,7 +1360,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if (empty($parts)) {
             return;
         }
-        echo "<div class='text-muted small mb-3 d-flex flex-wrap gap-3'><span>" . implode("</span><span>", $parts) . "</span></div>";
+        echo "<div class='text-muted small d-flex flex-wrap justify-content-center gap-3'><span>" . implode("</span><span>", $parts) . "</span></div>";
     }
 
     /**
@@ -1547,19 +1561,12 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
 
     private function showStep3(bool $can_edit): void {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Configuration de la collecte', 'printgestion')) . "</h3></div><div class='card-body'>";
         if ($this->fields['status'] !== self::STATUS_OPEN) {
-            // Technicien : l'état ; administrateur : les objets créés ou réutilisés, repliés.
-            ob_start();
-            $this->showConfiguration();
-            $objects = (string) ob_get_clean();
-            echo PluginPrintgestionUi::statusLine('ok', empty($this->fields['date_configured'])
-                ? __('Collecte configurée', 'printgestion')
-                : sprintf(__('Collecte configurée le %s', 'printgestion'), Html::convDateTime((string) $this->fields['date_configured'])));
-            echo PluginPrintgestionUi::adminDetails(__('Objets créés ou réutilisés', 'printgestion'), $objects);
-            echo "</div></div>";
+            // Collecte déjà configurée : une ligne en tête de la carte de la découverte (showStep4), plus une carte
+            // entière pour une seule phrase.
             return;
         }
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Configuration de la collecte', 'printgestion')) . "</h3></div><div class='card-body'>";
 
         $credentials = PluginPrintgestionCollectsetup::getCredentials();
         $default     = $this->getDefaultCredentialId($credentials);
@@ -1595,6 +1602,17 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             echo Html::closeForm(false);
         }
         echo "</div></div>";
+    }
+
+    /** Collecte configurée : l'état en une ligne ; les objets créés ou réutilisés derrière un chevron (administrateur). */
+    private function showConfiguredLine(): void {
+        ob_start();
+        $this->showConfiguration();
+        $objects = (string) ob_get_clean();
+        echo PluginPrintgestionUi::statusLine('ok', empty($this->fields['date_configured'])
+            ? __('Collecte configurée', 'printgestion')
+            : sprintf(__('Collecte configurée le %s', 'printgestion'), Html::convDateTime((string) $this->fields['date_configured'])));
+        echo PluginPrintgestionUi::adminDetails(__('Objets créés ou réutilisés', 'printgestion'), $objects);
     }
 
     /** Plan de l'étape 3 : existant réutilisé, objets à créer, et ce qui bloque. */
@@ -1680,7 +1698,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $counts  = $this->getResultCounts();
         $waiting = !empty($counts['waiting_discovery']) || !empty($counts['waiting_inventory']) || !empty($counts['pending']);
         $running = in_array($status, [self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true);
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Découverte', 'printgestion')) . "</h3></div><div class='card-body'>";
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Configuration et découverte', 'printgestion')) . "</h3></div><div class='card-body'>";
+        $this->showConfiguredLine();
+        echo "<hr class='my-3'>";
 
         if ($status === self::STATUS_CONFIGURED) {
             echo "<p>" . $esc(__('La collecte est configurée. Lancez la découverte : la sonde recevra sa consigne, et GLPI tentera de la réveiller.', 'printgestion')) . "</p>";
@@ -1690,11 +1710,13 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         if ($can_edit && $running) {
             echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='d-flex flex-wrap gap-2 mb-3'>" . self::stepField() . Html::hidden('id', ['value' => $id]);
-            echo "<button type='submit' name='trigger' value='1' class='btn " . ($status === self::STATUS_CONFIGURED ? 'btn-primary' : 'btn-outline-primary') . "'><i class='ti ti-radar me-1'></i>"
-                . $esc($status === self::STATUS_CONFIGURED ? __('Lancer la découverte', 'printgestion') : __('Relancer la découverte', 'printgestion')) . "</button>";
+            // Le geste attendu d'abord, en couleur ; « Relancer » est le recours, discret et à l'écart.
             if ($status === self::STATUS_TRIGGERED) {
                 echo "<button type='submit' name='verify' value='1' class='btn btn-primary'><i class='ti ti-refresh me-1'></i>" . $esc(__('Vérifier maintenant', 'printgestion')) . "</button>";
                 echo "<button type='submit' name='close' value='1' class='btn btn-success'><i class='ti ti-check me-1'></i>" . $esc(__('Terminer le raccordement', 'printgestion')) . "</button>";
+                echo "<button type='submit' name='trigger' value='1' class='btn btn-ghost-secondary ms-auto'><i class='ti ti-radar me-1'></i>" . $esc(__('Relancer la découverte', 'printgestion')) . "</button>";
+            } else {
+                echo "<button type='submit' name='trigger' value='1' class='btn btn-primary'><i class='ti ti-radar me-1'></i>" . $esc(__('Lancer la découverte', 'printgestion')) . "</button>";
             }
             echo Html::closeForm(false);
         }
@@ -2120,7 +2142,8 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     /** Page « Raccordements » du module : la liste native de GLPI (recherche, tri, filtres, export, actions massives). */
     public static function showList(): void {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        echo "<p class='text-muted'>" . $esc(__('Un raccordement se lance depuis la fiche de l\'entité du client, onglet « Déploiement Agent », bloc 3. Ici, tous les raccordements de vos entités : filtrer par client, par sonde ou par statut ; clic droit sur une ligne pour l\'ouvrir.', 'printgestion')) . "</p>";
+        echo "<p class='text-muted small mb-2'><i class='ti ti-info-circle me-1'></i>" . $esc(__('Un raccordement se lance depuis la fiche du client, onglet « Déploiement Agent ».', 'printgestion'))
+            . PluginPrintgestionUi::hint(__('Ici, tous les raccordements de vos entités : filtrer par client, par sonde ou par statut ; clic droit sur une ligne pour l\'ouvrir.', 'printgestion')) . "</p>";
         $params           = Search::manageParams(self::class, $_GET);
         $params['target'] = self::getSearchURL();
         if (!isset($_GET['sort'])) {

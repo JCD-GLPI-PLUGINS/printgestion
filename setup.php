@@ -118,6 +118,9 @@ function plugin_init_printgestion() {
         if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::STALE_AGENT_CONFIG]['printgestion'] = PluginPrintgestionAgentalert::getStaleAgentHook();
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::DASHBOARD_CARDS]['printgestion']    = [PluginPrintgestionAgentalert::class, 'getDashboardCards'];
+            // PC d'une sonde : inventaire allégé à la réception (pas de logiciels). Déclaré hors session : c'est
+            // l'agent qui appelle. GLPI passe l'inventaire en objet et cherche le hook par classe : stdClass.
+            $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_INVENTORY]['printgestion'] = ['stdClass' => [PluginPrintgestionProbe::class, 'filterInventory']];
         }
 
         if (Session::getLoginUserID()) {
@@ -162,6 +165,9 @@ function plugin_init_printgestion() {
             // Sous la fiche d'une imprimante : la sonde responsable (module Déploiement) et la carte du relevé manuel
             // (module toner) ; chaque carte revérifie son module et ses droits.
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::POST_ITEM_FORM]['printgestion'] = 'plugin_printgestion_printer_probe_form';
+            // En tête de la fiche d'un ordinateur qui porte une sonde : bandeau « PC sonde » (module et droit
+            // revérifiés à l'affichage).
+            $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_ITEM_FORM]['printgestion'] = [PluginPrintgestionProbe::class, 'showComputerBanner'];
 
             // Relevé manuel : bouton dans les onglets natifs « Cartouches » et « Compteurs de pages » d'une
             // imprimante, par le hook officiel autour du contenu d'un onglet (droits revérifiés à l'affichage).

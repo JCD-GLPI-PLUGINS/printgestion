@@ -2338,6 +2338,21 @@ l'action et l'entrée de clic droit « Mettre en demande d'envoi… ». Réglage
 (`getChoices()`) ; l'enregistrement (`front/userpref.form.php`) refait le menu de session. Règle sans base testée :
 `fromForm()`. Envois programmés : « Modifier » natif des Actions sur trois champs (`prepareInputForUpdate()`).
 
+### beta6 : le PC d'une sonde (`inc/probe.class.php`)
+
+`PluginPrintgestionProbe` reconnaît le PC d'une sonde et le distingue d'un ordinateur inventorié pour lui-même.
+`isProbeAgent()` : agent porté par un ordinateur, modules de découverte et d'inventaire réseau activés ou déjà
+raccordé. `mark()` pose le statut « PC sonde » (`configs.agent_probe_states_id`) et la mention en commentaire ;
+d'office seulement si le statut est libre (`isUnclaimed()` : vide, ou statut par défaut de l'inventaire sur une fiche
+née avec la sonde). Appelé par le raccordement, les écrans des sondes et la tâche `PrintgestionRaccordements`
+(`markAll()`). `createState()` crée et choisit le statut « Sonde imprimantes » ; `applyStateChange()` reporte un
+changement de statut. Deux hooks, déclarés dans `setup.php` : `pre_inventory` (hors session, clé `stdClass` : GLPI
+cherche ce hook par classe de l'objet reçu) appelle `filterInventory()`, qui vide les rubriques `DROPPED` de
+l'inventaire d'un PC sonde marqué — vidées et non retirées, pour que GLPI retire ce qu'un inventaire précédent avait
+importé — et ne lève jamais d'exception ; `pre_item_form` affiche le bandeau de la fiche de l'ordinateur.
+Écrans : `PluginPrintgestionUi::hint()` (bulle), `modalButton()` (détail dans une fenêtre), `statusRow()` (ligne
+d'état d'un bloc).
+
 ### Points d'entrée (ajax/)
 
 | Endpoint | Action |
