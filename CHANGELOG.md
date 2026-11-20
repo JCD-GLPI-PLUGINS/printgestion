@@ -1,5 +1,34 @@
 # Journal des changements
 
+## 1.0.1 — 2026-11-20
+
+**Première version stable**, la même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.1_glpi11` et
+`printgestion-1.0.1_glpi12`. Elle succède à la 1.0.0_beta6 (GLPI 11) et à la 1.1.0_beta6 (GLPI 12). Aucun changement de
+base : remplacer le dossier du plugin, puis « Mettre à jour » dans Configuration → Plugins, puis « Activer ».
+
+### PC sonde
+
+- Le PC d'une sonde est reconnu d'office : type d'ordinateur « Sonde imprimantes », créé au premier marquage et posé
+  sans rien régler ; c'est lui que la liste des ordinateurs montre (colonne Type) et lui qui allège l'inventaire. Le
+  statut choisi par l'administrateur devient facultatif et s'ajoute au type ; un PC qui porte déjà un statut choisi
+  par quelqu'un n'est pas modifié d'office. Mention du raccordement en commentaire de l'ordinateur.
+- Bandeau « PC sonde Print Gestion » en tête de la fiche de l'ordinateur.
+- Inventaire d'un PC sonde allégé : à la réception (matériel, système et réseau gardés ; logiciels, licences,
+  processus, variables, comptes et bases de données écartés), et dès l'installation de l'agent (propriété
+  `NO_CATEGORY` du MSI sous Windows, option `no-category` sous Linux et macOS). Un ordinateur inventorié pour lui-même
+  garde son inventaire complet.
+- Installeurs : les fichiers `.bat` (installation, retrait, mise à jour) demandent eux-mêmes les droits
+  d'administrateur (double-clic, puis « Oui ») ; sans droits, le second lancement le dit et s'arrête.
+
+### Écrans
+
+- Page « Installeur GLPI Agent » : une carte d'état (une ligne par sujet, détail dans une fenêtre) et une carte de
+  réglages, côte à côte ; le statut des PC sondes dans sa propre carte, avec le nombre de PC sondes marqués.
+- Onglet « Déploiement Agent » d'un client : blocs côte à côte, « Retirer l'agent d'un PC » en menu ; tableau des
+  sondes en clair (un état par colonne, dernier contact sous le nom, TAG seulement s'il diffère de celui du client,
+  « Reprendre » et « Raccorder » en boutons).
+- Fiche d'un raccordement et fiche d'une sonde : un seul en-tête, une seule carte.
+
 ## 1.1.0_beta6 — 2026-11-13
 
 **Version de test.** Base : une table (`userprefs`, préférences personnelles) et deux réglages de plus dans la
