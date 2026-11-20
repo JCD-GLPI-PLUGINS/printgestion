@@ -67,6 +67,11 @@
 .btn.pg-chevron[aria-expanded="true"] .ti-chevron-down {
     rotate: 180deg;
 }
+/* Toute la barre d'un détail repliable l'ouvre et le ferme (printgestion.js). */
+[data-pg-toggle] {
+    cursor: pointer;
+    user-select: none;
+}
 
 /* Listes natives (components/datatable.html.twig) du plugin, classe pg-datatable (PluginPrintgestionUi::datatable).
    La barre d'actions massives, premier enfant du conteneur, reste cachée tant qu'aucune ligne n'est cochée :

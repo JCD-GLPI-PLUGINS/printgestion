@@ -131,7 +131,7 @@ class PluginPrintgestionUi {
         [$icon, $color] = $styles[$level] ?? $styles['info'];
         $details = $details_html !== '' && self::isAdmin();
         $id      = 'pg-detail-' . bin2hex(random_bytes(5));
-        $out     = "<div class='d-flex align-items-center gap-2 py-1'><i class='ti {$icon} {$color} fs-2'></i>"
+        $out     = "<div class='d-flex align-items-center gap-2 py-1'" . ($details ? " data-pg-toggle='1'" : '') . "><i class='ti {$icon} {$color} fs-2'></i>"
             . "<span class='fw-bold'>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . "</span>";
         if ($details) {
             $out .= self::chevron($id, $open);
@@ -149,7 +149,7 @@ class PluginPrintgestionUi {
             return '';
         }
         $id = 'pg-detail-' . bin2hex(random_bytes(5));
-        return "<div class='mt-2' data-pg-admin='1'><div class='d-flex align-items-center gap-2'>"
+        return "<div class='mt-2' data-pg-admin='1'><div class='d-flex align-items-center gap-2' data-pg-toggle='1'>"
             . "<span class='text-muted'>" . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . "</span>" . self::chevron($id) . "</div>"
             . "<div class='collapse' id='{$id}'><div class='border rounded p-3 my-2'>{$html}</div></div></div>";
     }
@@ -245,7 +245,7 @@ class PluginPrintgestionUi {
                 . "<h3 class='card-title mb-0'>{$titre}</h3></div><div class='card-body'>{$html}</div></div>";
         }
         $id = 'pg-detail-' . bin2hex(random_bytes(5));
-        return "<div class='card mb-3' data-pg-admin='1'><div class='card-header d-flex align-items-center'>"
+        return "<div class='card mb-3' data-pg-admin='1'><div class='card-header d-flex align-items-center' data-pg-toggle='1'>"
             . "<h3 class='card-title mb-0'>{$titre}</h3><div class='ms-auto'>" . self::chevron($id) . "</div></div>"
             . "<div class='collapse' id='{$id}'><div class='card-body'>{$html}</div></div></div>";
     }
