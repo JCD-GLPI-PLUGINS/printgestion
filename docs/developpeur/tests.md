@@ -53,8 +53,8 @@ Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif
 1. Numéro dans `setup.php` (`PLUGIN_PRINTGESTION_VERSION`) ; le schéma garde sa propre version
    (`PluginPrintgestionSchema::VERSION`).
 2. Section du `CHANGELOG.md` ; la release GitHub la reprend.
-3. Pousser, attendre la CI verte, créer la release : tags `PrintGestion_GLPI11_<version>` et
-   `PrintGestion_GLPI12_<version>`.
+3. Pousser, attendre la CI verte, créer la release : étiquettes `printgestion-<version>_glpi11` et
+   `printgestion-<version>_glpi12`, même numéro sur les deux branches.
 
 La procédure complète, avec la liste de contrôle de mise en production, est dans la
 [documentation de maintenance](../DOC_MAINTENANCE.md).

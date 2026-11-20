@@ -46,4 +46,4 @@ Voir [Tests et CI](tests.md).
   (`PluginPrintgestionSchema::VERSION`), inchangée pendant la bêta : les ajouts passent par `ensureColumn()` et
   `ensureIndexes()`, rejoués à chaque « Mettre à jour ».
 - Chaque version a sa section dans `CHANGELOG.md` ; la release GitHub reprend cette section.
-- Tags : `PrintGestion_GLPI11_<version>` et `PrintGestion_GLPI12_<version>`.
+- Étiquettes : `printgestion-<version>_glpi11` et `printgestion-<version>_glpi12`, même numéro sur les deux branches.

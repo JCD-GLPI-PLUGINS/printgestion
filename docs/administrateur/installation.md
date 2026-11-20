@@ -34,7 +34,7 @@ Mettre à jour**. Les données sont conservées ; les colonnes et index nouveaux
 
 ### Réappliquer une version sans changer de numéro
 
-Pendant la bêta, une correction peut être publiée sous le même numéro de version : GLPI ne propose alors pas
+Une correction peut être publiée sous le même numéro de version : GLPI ne propose alors pas
 « Mettre à jour ». Après avoir remplacé les fichiers, relancer l'installation en ligne de commande :
 
 ```bash
