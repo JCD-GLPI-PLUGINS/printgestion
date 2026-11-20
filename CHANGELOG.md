@@ -2,6 +2,8 @@
 
 ## 1.0.1 — 2026-11-20
 
+Licence (20/11/2026) : GNU GPL v3 ou ultérieure, la même pour tous les plugins ; texte complet dans `LICENSE`. Auteur affiché dans GLPI : REINERT Joris.
+
 **Première version stable**, la même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.1_glpi11` et
 `printgestion-1.0.1_glpi12`. Elle succède à la 1.0.0_beta6 (GLPI 11) et à la 1.1.0_beta6 (GLPI 12). Aucun changement de
 base : remplacer le dossier du plugin, puis « Mettre à jour » dans Configuration → Plugins, puis « Activer ».
