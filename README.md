@@ -53,4 +53,4 @@ Pour une mise à jour, les droits et les réglages, suivez le [guide administrat
 
 ## Licence
 
-Distribué sous licence GNU GPL v3 ou ultérieure. © 2026 JCD Groupe — Joris Reinert. Le texte complet est dans le fichier [LICENSE](LICENSE).
+Distribué sous licence GNU GPL v3 ou ultérieure. © JCD Groupe — Joris Reinert. Le texte complet est dans le fichier [LICENSE](LICENSE).
