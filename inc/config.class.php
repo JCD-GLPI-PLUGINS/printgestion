@@ -614,7 +614,7 @@ HTML;
             // L'état réel sous l'interrupteur : ce que la position de l'interrupteur ne peut pas dire à elle seule.
             if (!$link_usable) {
                 echo "<p class='text-warning mb-0'><i class='ti ti-alert-triangle me-1'></i>"
-                    . $esc(__('Le plugin Gestion est là mais inutilisable en l\'état (plugin désactivé, ou table des BL absente) : rien ne remontera tant qu\'il n\'est pas actif, interrupteur sur « activée » ou non.', 'printgestion')) . "</p>";
+                    . $esc(__('Le plugin Gestion est là mais inutilisable en l\'état (plugin désactivé, module « Bons de livraison » coupé dans ses réglages, ou table des BL absente) : rien ne remontera tant qu\'il n\'est pas actif, interrupteur sur « activée » ou non.', 'printgestion')) . "</p>";
             } elseif (!$link_on) {
                 echo "<p class='text-muted mb-0'>"
                     . $esc(__('Coupée : aucun BL signé ne fera passer une expédition en « livrée », et l\'association de BL à une expédition est refusée. Les expéditions déjà livrées le restent.', 'printgestion')) . "</p>";

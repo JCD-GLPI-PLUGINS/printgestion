@@ -35,12 +35,15 @@ class PluginPrintgestionTracking {
     }
 
     /**
-     * La liaison est-elle techniquement possible ? Plugin Gestion actif et sa table des BL présente. Déduit du réel,
-     * jamais réglé : un GLPI sans le plugin Gestion, ou avec le plugin désactivé, n'a rien à lire.
+     * La liaison est-elle techniquement possible ? Plugin Gestion actif, son module « Bons de livraison » allumé
+     * (Gestion 1.8.7 et plus) et sa table des BL présente. Déduit du réel, jamais réglé : un GLPI sans le plugin
+     * Gestion, avec le plugin désactivé ou ses bons coupés, n'a rien à lire.
      */
     public static function isGestionUsable(): bool {
         global $DB;
-        return Plugin::isPluginActive('gestion') && $DB->tableExists('glpi_plugin_gestion_surveys');
+        return Plugin::isPluginActive('gestion')
+            && (!class_exists('PluginGestionHub') || !method_exists('PluginGestionHub', 'moduleOn') || PluginGestionHub::moduleOn('bl'))
+            && $DB->tableExists('glpi_plugin_gestion_surveys');
     }
 
     /**

@@ -33,6 +33,11 @@ base : remplacer le dossier du plugin, puis « Mettre à jour » dans Configurat
 - Détails repliables (lignes d'état, sections de l'administrateur, cartes) : un clic n'importe où sur la barre les
   ouvre ou les ferme.
 
+### Liaison avec le plugin Gestion
+
+- Avec Gestion 1.8.7, son module « Bons de livraison » coupé dans ses réglages vaut Gestion absent : aucun BL ne fait
+  passer une expédition en « livrée », la carte « Liaison avec le plugin Gestion » le dit.
+
 ## 1.1.0_beta6 — 2026-11-13
 
 **Version de test.** Base : une table (`userprefs`, préférences personnelles) et deux réglages de plus dans la

@@ -608,7 +608,8 @@ saisis à la main), et le technicien ne voit rien d'une intégration. Les autres
 - **Transporteurs proposés** : GLS, UPS, Autre. Chronopost se lit sur les anciennes expéditions, ne se choisit plus.
 - **Liaison avec le plugin Gestion** : carte « Liaison avec le plugin Gestion » de la configuration, interrupteur
   « Activée » (**oui par défaut**). La carte ne s'affiche pas du tout sur un GLPI qui n'a jamais eu le plugin
-  Gestion. Coupée : aucun BL signé ne fait passer d'expédition en « livrée » et l'association de BL est refusée ;
+  Gestion. Plugin Gestion désactivé, ou son module « Bons de livraison » coupé dans ses réglages (Gestion 1.8.7) : la
+  carte le signale et rien ne remonte. Coupée : aucun BL signé ne fait passer d'expédition en « livrée » et l'association de BL est refusée ;
   les expéditions déjà livrées le restent. Le passage en « livrée » est immédiat : le plugin Gestion
   appelle Print Gestion à la signature. En secours, les écrans Expéditions et Alertes reprennent les BL signés à
   leur ouverture, et la tâche horaire rattrape le reste — au pire une heure.
