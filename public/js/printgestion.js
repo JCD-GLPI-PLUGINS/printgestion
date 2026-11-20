@@ -4,6 +4,20 @@
 (function () {
     'use strict';
 
+    // Détails repliables (PluginPrintgestionUi) : un clic n'importe où sur la barre actionne son chevron, qui garde
+    // son rôle (Bootstrap ouvre ou ferme le détail et tourne la flèche). Les boutons et liens de la barre gardent
+    // leur propre action.
+    document.addEventListener('click', function (event) {
+        var bar = event.target.closest('[data-pg-toggle]');
+        if (!bar || event.defaultPrevented || event.target.closest('button, a, input, select, label, textarea')) {
+            return;
+        }
+        var chevron = bar.querySelector('.pg-chevron');
+        if (chevron) {
+            chevron.click();
+        }
+    });
+
     // Les actions ponctuelles de la carte de santé ne doivent pas soumettre tout le grand formulaire de
     // configuration. Construit un POST minimal hors de ce formulaire. Aucun jeton à joindre : depuis GLPI 12, le
     // noyau contrôle l'origine de la requête (en-têtes Sec-Fetch-Site / Origin) et la balise

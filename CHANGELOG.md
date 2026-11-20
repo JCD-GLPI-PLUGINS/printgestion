@@ -28,6 +28,8 @@ base : remplacer le dossier du plugin, puis « Mettre à jour » dans Configurat
   sondes en clair (un état par colonne, dernier contact sous le nom, TAG seulement s'il diffère de celui du client,
   « Reprendre » et « Raccorder » en boutons).
 - Fiche d'un raccordement et fiche d'une sonde : un seul en-tête, une seule carte.
+- Détails repliables (lignes d'état, sections de l'administrateur, cartes) : un clic n'importe où sur la barre les
+  ouvre ou les ferme.
 
 ## 1.1.0_beta6 — 2026-11-13
 
