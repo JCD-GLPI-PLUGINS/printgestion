@@ -98,6 +98,7 @@ printgestion/
 | `Agentdeploy` | Déploiement Agent : onglet de l'entité (TAG, règle d'affectation, agents), installeur GLPI Agent servi et vérifié, paquet Windows pré-paramétré |
 | `Raccordement` | Assistant de raccordement des imprimantes (5 étapes, **une seule ouverte à la fois**, journal horodaté replié), page « Raccordements » (actions massives natives, `cleanDBonPurge()`), bloc 3 de l'onglet Déploiement Agent de l'entité |
 | `Collectsetup` | Service (sans table) : configuration de collecte créée dans GLPI Inventory (plage, identifiants SNMP, modules de la sonde, tâches), déclenchement, vérification adresse par adresse |
+| `Probefilter` | 1.0.2, sans table : règle d'import de GLPI « Print Gestion — sondes : seulement les imprimantes » et son critère (découverte réseau d'une sonde), état et remise en état, refus répétés |
 | `Raccordementdetail` | Lieu, commentaire et contrat des imprimantes d'un raccordement : saisie en attente avec les sélecteurs natifs de GLPI (étape 3), application aux imprimantes remontées avec verrou natif (étape 5) |
 | `Printeragent` | Fiche imprimante : sonde responsable (plage et tâche GLPI Inventory), version, dernier contact, dernier inventaire réseau réussi ; dans la carte native « Informations d'inventaire », sinon sous le formulaire |
 | `Agentsetting` | Sondes : dernière version connue de GLPI Agent (GitHub, saisie), conformité, réglages de mise à jour par sonde, paquet de consigne, imprimantes collectées, statut du PC sonde ; onglet de la fiche Agent et page « Sondes » |
@@ -2335,8 +2336,9 @@ l'action et l'entrée de clic droit « Mettre en demande d'envoi… ». Réglage
 ### beta6 : le PC d'une sonde (`inc/probe.class.php`)
 
 `PluginPrintgestionProbe` reconnaît le PC d'une sonde et le distingue d'un ordinateur inventorié pour lui-même.
-`isProbeAgent()` : agent porté par un ordinateur, modules de découverte et d'inventaire réseau activés ou déjà
-raccordé. `mark()` pose le type d'ordinateur « Sonde imprimantes » (`getTypeId()`, créé au premier marquage), le
+`isProbeAgent()` : agent porté par un ordinateur et utilisé par Print Gestion (`isUsedByPrintgestion()` : cité par
+un raccordement, ou acteur d'une tâche « Print Gestion · … ») ; avant la 1.0.2, les modules de découverte et
+d'inventaire réseau suffisaient, ce qui marquait aussi des agents installés autrement. `mark()` pose le type d'ordinateur « Sonde imprimantes » (`getTypeId()`, créé au premier marquage), le
 statut facultatif (`configs.agent_probe_states_id`) et la mention en commentaire ; d'office seulement si le PC est
 bien celui d'une sonde et de personne d'autre (déjà du type, porteur du statut des PC sondes, ou `isUnclaimed()` :
 statut vide, ou statut par défaut de l'inventaire sur une fiche née avec la sonde). Appelé par le raccordement, les
@@ -2351,6 +2353,46 @@ demandent eux-mêmes les droits d'administrateur (`Agentsetting::buildAdminCheck
 `Start-Process -Verb RunAs`, repère `pg-admin` contre la boucle).
 Écrans : `PluginPrintgestionUi::hint()` (bulle), `modalButton()` (détail dans une fenêtre), `statusRow()` (ligne
 d'état d'un bloc).
+
+### 1.0.2 : sondes limitées aux imprimantes (`inc/probefilter.class.php`)
+
+`PluginPrintgestionProbefilter` pose et tient une règle d'import de GLPI (`RuleImportAsset`, uuid
+`printgestion_probe_filter`, entité racine récursive, ET) : critère du plugin `_printgestion_probe_discovery` = 1 et
+`itemtype` différent de `Printer` → action native `_ignore_import` (« Refuser l'import », inscrit dans
+`glpi_refusedequipments` avec `rules_id`, et dans le journal de la tâche GLPI Inventory : « ==importdenied== »).
+
+- **Critère** (hooks déclarés dans `hook.php`, `use_rules` dans `setup.php` seulement si le module des sondes ET
+  l'interrupteur `probe_filter` sont allumés) : `getRuleCriteria` le décrit (oui/non, condition « est ») ;
+  `ruleCollectionPrepareInputDataForProcess` le calcule pour chaque import : « 1 » seulement pour l'équipement
+  principal (`$params['class']` instance de `Glpi\Inventory\MainAsset\MainAsset`), en découverte réseau
+  (`MainAsset::$is_discovery`, protégée, lue par réflexion ; `isSupported()` vérifie qu'elle existe), envoyé par un
+  agent que Print Gestion utilise (`PluginPrintgestionProbe::isUsedByPrintgestion()`, mis en cache par Device_id pour
+  la requête). Jamais d'exception : tout échec rend « 0 ».
+- **Deux hooks obligatoires** pour tout plugin déclaré sur `RuleImportAsset` : `ruleImportAsset_addGlobalCriteria`
+  (GLPI remplace ses critères globaux par ce qu'il rend : rendus tels quels) et `ruleImportAsset_getSqlRestriction`
+  (fusionné par `array_merge_recursive` dans la recherche d'un équipement existant, sans contrôle : tableau vide).
+  Sans l'un ou l'autre, tous les imports de tous les agents casseraient (critères globaux perdus, ou erreur 500 vue au
+  banc).
+- **Pourquoi l'identité ne lit ni le type de l'agent ni le type du PC** : pendant une découverte, `Agent::handleAgent()`
+  écrit sur la fiche de l'agent le type rapporté s'il fait partie de `$CFG_GLPI['agent_types']` (Computer, Phone) : une
+  sonde qui croise un téléphone devient « Phone » jusqu'au prochain inventaire de son PC. Et un poste qui a son propre
+  statut n'est jamais marqué « Sonde imprimantes ». D'où : raccordement (`agents_id`) ou acteur `[{"Agent":"<id>"}]`
+  d'un job `networkdiscovery` / `networkinventory` d'une tâche « Print Gestion · … » (nom jamais traduit).
+- **Tenue de la règle** : `ensureRules($full, $active)` la crée si elle manque (puis la place en tête par
+  `RuleImportAssetCollection::moveRule(…, MOVE_BEFORE)`) ; en mode complet, remet aussi nom, état, critères, action et
+  place. Appelé par l'installation (complet), le formulaire de configuration (interrupteur ou module changé), le
+  bouton « Remettre la règle en état », et la tâche `PrintgestionRaccordements` (`maintain()` : seulement si elle
+  manque — une règle coupée ou déplacée à la main reste ainsi, l'écran le signale). `getStatus()` / `describeStatus()`
+  pour la carte Collecte et la santé de la configuration.
+- **Refus répétés** : `cleanRefused()` garde, pour chaque groupe (type, nom, IP, MAC, entité, au moins une adresse) des
+  refus de la règle, le plus récent ; les autres sont purgés par `RefusedEquipment::delete(…, true)` (fichier
+  d'inventaire compris, `Inventoriable::pre_purgeInventory()`), 500 au plus par passage. Les refus sans adresse
+  (ordinateur, téléphone : GLPI n'y garde ni nom ni adresse) ne sont jamais regroupés. L'âge relève de la purge native
+  (`purge_refusedequipment`, un mois par défaut).
+- **Diagnostic du raccordement** : `Collectsetup::parseDenied()` lit les lignes « ==importdenied== » ([type], [ips])
+  du journal de découverte ; une adresse sans équipement dans GLPI mais refusée reçoit un équipement fictif (id 0) du
+  type lu : Unmanaged → « pas en SNMP », autre type → `not_printer` avec « non importé dans GLPI ».
+- **Désinstallation** : refus de la règle purgés par la classe, puis la règle.
 
 ### Points d'entrée (ajax/)
 

@@ -892,6 +892,20 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('sonde', 'Marquage des PC de sonde interrompu, repris au prochain passage.', $e);
         }
+        // 1.0.2 : règle d'import des sondes reposée si elle manque ; refus répétés de cette règle retirés.
+        if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
+            try {
+                $filtre = PluginPrintgestionProbefilter::maintain();
+                if ($task instanceof CronTask && ($filtre['created'] > 0 || $filtre['cleaned'] > 0)) {
+                    $task->log(implode(' ; ', array_filter([
+                        $filtre['created'] > 0 ? 'Règle d\'import des sondes reposée' : '',
+                        $filtre['cleaned'] > 0 ? sprintf('Refus répétés des sondes retirés : %d', $filtre['cleaned']) : '',
+                    ])) . '.');
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('sonde', 'Règle d\'import des sondes : entretien interrompu, repris au prochain passage.', $e);
+            }
+        }
         if (!PluginPrintgestionConfig::isFeatureEnabled('deploiement') || !PluginPrintgestionCollectsetup::isAvailable()) {
             return 0;
         }
@@ -1921,7 +1935,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     ? sprintf(__('L\'imprimante a répondu, mais sa fiche est dans « %s » ET dans la corbeille : tant qu\'elle y est, aucun relevé n\'est possible.', 'printgestion'), Dropdown::getDropdownName('glpi_entities', (int) $row['items_entities_id']))
                     : sprintf(__('L\'imprimante a répondu, mais sa fiche est dans « %s » : les relevés iront à cette entité-là.', 'printgestion'), Dropdown::getDropdownName('glpi_entities', (int) $row['items_entities_id']));
             case 'not_printer':
-                return __('Répond en SNMP, mais ce n\'est pas une imprimante.', 'printgestion');
+                return (int) ($row['items_id'] ?? 0) > 0
+                    ? __('Répond en SNMP, mais ce n\'est pas une imprimante.', 'printgestion')
+                    : __('Répond, mais ce n\'est pas une imprimante : non importé dans GLPI (les sondes n\'importent que les imprimantes).', 'printgestion');
             case 'no_snmp':
                 return ($row['itemtype'] ?? '') === Unmanaged::class
                     ? __('Répond sur le réseau, pas en SNMP avec ces identifiants (communauté, SNMP désactivé sur l\'imprimante).', 'printgestion')

@@ -1,5 +1,40 @@
 # Journal des changements
 
+## 1.0.2 — 2026-11-23
+
+La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.2_glpi11` et `printgestion-1.0.2_glpi12`. Aucune table
+ni colonne nouvelle : un réglage (`probe_filter`, allumé par défaut) et une règle d'import de GLPI, posés par « Mettre
+à jour ». Remplacer le dossier du plugin, puis « Mettre à jour » dans Configuration → Plugins, puis « Activer ».
+
+### Sondes : n'importer que les imprimantes
+
+- Ce qu'une sonde trouve en découverte réseau n'entre dans GLPI que si c'est une imprimante : un PC sans agent, un
+  téléphone, une box, un switch ou un NAS croisé par une sonde n'est plus créé. Une règle d'import de GLPI, « Print
+  Gestion — sondes : seulement les imprimantes », en tête des règles d'import et de liaison des équipements, avec
+  l'action native « Refuser l'import » : chaque refus se voit dans Administration → Inventaire → Équipements refusés.
+- Pas concernés : un agent installé autrement, l'inventaire du PC sonde lui-même (écrans compris), le relevé SNMP des
+  équipements déjà dans GLPI. Rien n'est supprimé du parc : ce qu'une sonde a créé avant reste.
+- Interrupteur « Sondes : n'importer que les imprimantes » dans Configuration → Print Gestion → Collecte. Coupé (ou
+  module « Collecte SNMP / Déploiement Agent » coupé) : la règle est désactivée et le plugin n'entre plus du tout dans
+  l'import des équipements. Sous l'interrupteur, l'état de la règle ; « Remettre la règle en état » si elle a été
+  désactivée, modifiée, déplacée ou supprimée dans GLPI. Même constat dans la santé de la configuration. Une règle
+  supprimée est reposée par la tâche automatique des raccordements.
+- Refus répétés : une sonde qui balaie chaque jour le même réseau refuse chaque jour les mêmes équipements ; la tâche
+  automatique ne garde que le dernier refus de chacun (purge native de GLPI, fichier d'inventaire compris). Les refus
+  anciens partent par la purge native des équipements refusés (un mois par défaut).
+- Raccordement : une adresse où la sonde a trouvé autre chose qu'une imprimante est classée « Répond, mais ce n'est
+  pas une imprimante : non importé dans GLPI », d'après le journal de la tâche de découverte.
+
+### Qui est une sonde
+
+- Une sonde est un agent que Print Gestion utilise : cité par un raccordement, ou acteur d'une tâche de collecte créée
+  par Print Gestion (« Print Gestion · … »). Les modules découverte et inventaire réseau ne suffisent plus : un agent
+  installé autrement avec ces modules n'est plus marqué « Sonde imprimantes » et garde son inventaire complet. Un PC
+  marqué à tort par une version précédente garde son type (à changer à la main) et retrouve ses logiciels au
+  prochain inventaire.
+- Une sonde posée sur un poste qui garde son propre statut est filtrée aussi ; ce poste, lui, n'est toujours pas
+  modifié d'office.
+
 ## 1.0.1 — 2026-11-20
 
 Licence (20/11/2026) : GNU GPL v3 ou ultérieure, la même pour tous les plugins ; texte complet dans `LICENSE`. Auteur affiché dans GLPI : REINERT Joris.

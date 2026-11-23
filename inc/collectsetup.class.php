@@ -1158,7 +1158,7 @@ class PluginPrintgestionCollectsetup {
     private static function getRuns(array $jobs_ids, int $agents_id, string $since): array {
         global $DB;
 
-        $runs = ['done' => [], 'messages' => [], 'errors' => [], 'seen' => [], 'pending' => 0];
+        $runs = ['done' => [], 'messages' => [], 'errors' => [], 'seen' => [], 'denied' => [], 'pending' => 0];
         if (empty($jobs_ids) || $since === '') {
             return $runs;
         }
@@ -1196,6 +1196,8 @@ class PluginPrintgestionCollectsetup {
                     $runs['seen'][$match[1] . '::' . (int) $match[2]] = true;
                 }
             }
+            // Équipement que la sonde a vu mais qu'une règle d'import a refusé (ce qui n'est pas une imprimante, 1.0.2).
+            $runs['denied'] = self::parseDenied($comment) + $runs['denied'];
             $log_state = (int) $log['state'];
             if ($log_state === PluginGlpiinventoryTaskjoblog::TASK_OK || $log_state === PluginGlpiinventoryTaskjoblog::TASK_ERROR) {
                 $key                    = $jobstate['itemtype'] . '::' . (int) $jobstate['items_id'];
@@ -1297,12 +1299,18 @@ class PluginPrintgestionCollectsetup {
         }
 
         $keys  = array_keys($progress['discovery']['seen'] + $progress['inventory']['seen'] + $progress['inventory']['done']);
-        $by_ip = self::getItemsByIp($keys);
-        $now   = Session::getCurrentTime();
+        $by_ip  = self::getItemsByIp($keys);
+        $denied = $progress['discovery']['denied'] ?? [];
+        $now    = Session::getCurrentTime();
         foreach ($racc->getIps() as $row) {
+            $items = $by_ip[(string) $row['ip']] ?? [];
+            // Rien dans GLPI à cette adresse, mais la sonde y a vu un équipement refusé à l'import : il répond.
+            if ($items === [] && isset($denied[(string) $row['ip']])) {
+                $items = [['itemtype' => $denied[(string) $row['ip']], 'id' => 0, 'name' => '', 'entities_id' => null, 'is_deleted' => false]];
+            }
             $result = self::classify(
                 $entities_id,
-                $by_ip[(string) $row['ip']] ?? [],
+                $items,
                 $progress['discovery_finished'] && !$progress['discovery_failed'],
                 $progress['inventory']['done']
             );
@@ -1310,6 +1318,44 @@ class PluginPrintgestionCollectsetup {
         }
         $racc->update(['id' => (int) $racc->getID(), 'date_verified' => $now]);
         return ['events' => $events];
+    }
+
+    /**
+     * Équipement refusé à l'import, d'après une ligne du journal de découverte de GLPI Inventory
+     * (« ==importdenied== [type]: …, [name]: …, [mac]: …, [ips]: a, b ») : adresse → type GLPI. Les imprimantes sont
+     * laissées de côté (jamais refusées par les règles des sondes ; une imprimante refusée par une autre règle garde le
+     * diagnostic d'avant).
+     *
+     * @return array<string, string> adresse IPv4 => Unmanaged, NetworkEquipment, Computer ou Phone
+     */
+    public static function parseDenied(string $comment): array {
+        if (strpos($comment, '==importdenied==') === false || !preg_match('/\[ips\]: ([0-9., ]+)/', $comment, $ips)) {
+            return [];
+        }
+        $type = preg_match('/\[type\]: ([A-Za-z]+)/', $comment, $m) ? strtolower($m[1]) : '';
+        switch ($type) {
+            case 'printer':
+                return [];
+            case '':
+            case 'unmanaged':
+                $itemtype = Unmanaged::class;
+                break;
+            case 'computer':
+                $itemtype = Computer::class;
+                break;
+            case 'phone':
+                $itemtype = Phone::class;
+                break;
+            default:
+                $itemtype = NetworkEquipment::class;
+        }
+        $out = [];
+        foreach (preg_split('/[\s,]+/', trim($ips[1]), -1, PREG_SPLIT_NO_EMPTY) as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
+                $out[$ip] = $itemtype;
+            }
+        }
+        return $out;
     }
 
     /** Équipements cités par les journaux, par adresse IPv4. */

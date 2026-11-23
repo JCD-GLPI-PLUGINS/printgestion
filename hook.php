@@ -113,7 +113,55 @@ function plugin_printgestion_install() {
     // Jamais bloquant : un élément manquant éteint une partie du plugin, il ne le rend pas inutilisable.
     PluginPrintgestionDependencies::reportAtInstall();
 
+    // 1.0.2 : règle d'import des sondes (imprimantes seulement), posée en tête, allumée selon le réglage.
+    PluginPrintgestionProbefilter::install();
+
     return true;
+}
+
+/*
+ * Règles d'import d'équipements (crochet use_rules déclaré dans setup.php) : les découvertes des sondes n'importent que
+ * les imprimantes. Aucune de ces fonctions ne lève d'exception : GLPI refuserait l'inventaire de l'agent.
+ */
+
+/** Critère ajouté par le plugin : « Découverte réseau par une sonde Print Gestion ». */
+function plugin_printgestion_getRuleCriteria($params) {
+    try {
+        return PluginPrintgestionProbefilter::getRuleCriteria(is_array($params) ? $params : []);
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+/** Aucune action ajoutée : la règle du plugin n'utilise que « Refuser l'import », action native. */
+function plugin_printgestion_getRuleActions($params) {
+    return [];
+}
+
+/** Valeur du critère pour l'équipement que GLPI s'apprête à importer. */
+function plugin_printgestion_ruleCollectionPrepareInputDataForProcess($params) {
+    try {
+        return PluginPrintgestionProbefilter::prepareRuleInput(is_array($params) ? $params : []);
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+/**
+ * OBLIGATOIRE dès que le plugin déclare les règles d'import : GLPI remplace ses critères globaux par ce que rend cette
+ * fonction. Rendus tels quels — le plugin n'en ajoute aucun.
+ */
+function plugin_printgestion_ruleImportAsset_addGlobalCriteria($criteria) {
+    return is_array($criteria) ? $criteria : [];
+}
+
+/**
+ * OBLIGATOIRE aussi : GLPI fusionne ce que rend cette fonction dans sa recherche d'un équipement déjà connu
+ * (array_merge_recursive, sans vérifier que c'est un tableau). Absente, chaque import qui cherche un équipement
+ * échouerait (erreur 500), pour tous les agents. Le plugin n'ajoute aucune restriction : tableau vide.
+ */
+function plugin_printgestion_ruleImportAsset_getSqlRestriction($params) {
+    return [];
 }
 
 function plugin_printgestion_uninstall() {

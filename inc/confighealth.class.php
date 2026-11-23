@@ -501,6 +501,29 @@ class PluginPrintgestionConfighealth {
                 : __('Fichier pas encore créé : aucune erreur ni avertissement journalisé depuis l\'installation, ou journal non inscriptible.', 'printgestion')),
         ];
 
+        // 1.0.2 : sondes limitées aux imprimantes — la règle d'import du plugin, en tête et allumée.
+        if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
+            $probe = PluginPrintgestionProbefilter::getStatus();
+            $checks[] = [
+                'key'    => 'probe_filter',
+                'group'  => 'recommended',
+                'label'  => __('Sondes : n\'importer que les imprimantes', 'printgestion'),
+                'state'  => !$probe['setting'] ? self::STATE_INFO : ($probe['ok'] ? self::STATE_OK : self::STATE_ERROR),
+                'status' => PluginPrintgestionProbefilter::describeStatus($probe),
+                'breaks' => $probe['setting']
+                    ? __('Une sonde peut faire entrer dans le parc ce qu\'elle croise en balayant le réseau : PC sans agent, téléphones, box, switches.', 'printgestion')
+                    : __('Choix de l\'administrateur : les découvertes des sondes importent tout ce que les règles de GLPI acceptent.', 'printgestion'),
+                'fix'    => !$probe['setting']
+                    ? __('Configuration → Print Gestion → Collecte, « Sondes : n\'importer que les imprimantes »', 'printgestion')
+                    : ($probe['supported']
+                        ? __('Bouton de cette carte, ou Configuration → Print Gestion → Collecte', 'printgestion')
+                        : __('Version de Print Gestion prévue pour cette version de GLPI', 'printgestion')),
+                'url'    => RuleImportAsset::getSearchURL(),
+                'detail' => '',
+                'button' => PluginPrintgestionProbefilter::canRepair($probe) ? self::getFixButton('probe_filter_repair', 'ti-tool', __('Remettre la règle en état', 'printgestion')) : '',
+            ];
+        }
+
         return $checks;
     }
 

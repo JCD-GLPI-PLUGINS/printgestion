@@ -75,17 +75,84 @@ class PluginPrintgestionProbe {
     }
 
     /**
-     * Cet agent est-il une sonde ? Porté par un ordinateur, et chargé du réseau : découverte et inventaire réseau
-     * activés (ce que fait un raccordement), ou déjà raccordé une fois.
+     * Cet agent est-il une sonde ? Porté par un ordinateur, et utilisé par Print Gestion (isUsedByPrintgestion).
+     *
+     * 1.0.2 : les modules découverte et inventaire réseau ne suffisent plus. Un agent installé autrement peut les avoir
+     * (installé avec la collecte réseau, paquet complet) : son PC n'était pas à marquer, ni son inventaire à alléger.
      */
     public static function isProbeAgent(array $agent): bool {
         if ((string) ($agent['itemtype'] ?? '') !== Computer::class || (int) ($agent['items_id'] ?? 0) <= 0) {
             return false;
         }
-        if ((int) ($agent['use_module_network_discovery'] ?? 0) === 1 && (int) ($agent['use_module_network_inventory'] ?? 0) === 1) {
+        return self::isUsedByPrintgestion((int) ($agent['id'] ?? 0));
+    }
+
+    /**
+     * Agent utilisé par Print Gestion : cité par un raccordement (installé par ses fichiers, ou choisi dans l'assistant),
+     * ou acteur d'une tâche de collecte que Print Gestion a créée — nom « Print Gestion · … », jamais traduit
+     * (PluginPrintgestionCollectsetup), gardée quand un raccordement est supprimé. GLPI Inventory enregistre l'acteur
+     * sous la forme [{"Agent":"<id>"}]. Ne dépend ni du type du PC, ni du type que GLPI écrit sur la fiche de l'agent
+     * pendant une découverte (Agent::handleAgent écrit « Phone » quand la découverte rapporte un téléphone).
+     */
+    public static function isUsedByPrintgestion(int $agents_id): bool {
+        global $DB;
+
+        if ($agents_id <= 0) {
+            return false;
+        }
+        if (countElementsInTable(PluginPrintgestionRaccordement::getTable(), ['agents_id' => $agents_id]) > 0) {
             return true;
         }
-        return countElementsInTable(PluginPrintgestionRaccordement::getTable(), ['agents_id' => (int) ($agent['id'] ?? 0)]) > 0;
+        if (!$DB->tableExists('glpi_plugin_glpiinventory_taskjobs') || !$DB->tableExists('glpi_plugin_glpiinventory_tasks')) {
+            return false;
+        }
+        return count($DB->request([
+            'SELECT'     => ['j.id'],
+            'FROM'       => 'glpi_plugin_glpiinventory_taskjobs AS j',
+            'INNER JOIN' => [
+                'glpi_plugin_glpiinventory_tasks AS t' => ['ON' => ['j' => 'plugin_glpiinventory_tasks_id', 't' => 'id']],
+            ],
+            'WHERE'      => [
+                't.name'   => ['LIKE', 'Print Gestion · %'],
+                'j.method' => array_keys(PluginPrintgestionCollectsetup::METHODS),
+                'j.actors' => ['LIKE', '%"' . Agent::class . '":"' . $agents_id . '"%'],
+            ],
+            'LIMIT'      => 1,
+        ])) > 0;
+    }
+
+    /** Identifiants des agents utilisés par Print Gestion (voir isUsedByPrintgestion). */
+    private static function getUsedAgentIds(): array {
+        global $DB;
+
+        $ids = [];
+        foreach ($DB->request([
+            'SELECT'   => ['agents_id'],
+            'DISTINCT' => true,
+            'FROM'     => PluginPrintgestionRaccordement::getTable(),
+        ]) as $row) {
+            if ((int) $row['agents_id'] > 0) {
+                $ids[(int) $row['agents_id']] = true;
+            }
+        }
+        if ($DB->tableExists('glpi_plugin_glpiinventory_taskjobs') && $DB->tableExists('glpi_plugin_glpiinventory_tasks')) {
+            foreach ($DB->request([
+                'SELECT'     => ['j.actors'],
+                'FROM'       => 'glpi_plugin_glpiinventory_taskjobs AS j',
+                'INNER JOIN' => [
+                    'glpi_plugin_glpiinventory_tasks AS t' => ['ON' => ['j' => 'plugin_glpiinventory_tasks_id', 't' => 'id']],
+                ],
+                'WHERE'      => ['t.name' => ['LIKE', 'Print Gestion · %'], 'j.method' => array_keys(PluginPrintgestionCollectsetup::METHODS)],
+            ]) as $row) {
+                $actors = importArrayFromDB((string) $row['actors']);
+                foreach (is_array($actors) ? $actors : [] as $actor) {
+                    if (is_array($actor) && (int) ($actor[Agent::class] ?? 0) > 0) {
+                        $ids[(int) $actor[Agent::class]] = true;
+                    }
+                }
+            }
+        }
+        return array_keys($ids);
     }
 
     /** Sonde portée par cet ordinateur (ligne de glpi_agents), ou null. */
@@ -195,29 +262,17 @@ class PluginPrintgestionProbe {
         return true;
     }
 
-    /** Les sondes connues : agents chargés du réseau, et agents déjà raccordés. id => ligne de glpi_agents. */
+    /** Les sondes connues : agents utilisés par Print Gestion, portés par un ordinateur. id => ligne de glpi_agents. */
     public static function getProbeAgents(): array {
         global $DB;
 
+        $ids = self::getUsedAgentIds();
+        if ($ids === []) {
+            return [];
+        }
         $agents = [];
-        foreach ($DB->request([
-            'FROM'  => Agent::getTable(),
-            'WHERE' => ['itemtype' => Computer::class, 'use_module_network_discovery' => 1, 'use_module_network_inventory' => 1],
-        ]) as $row) {
-            $agents[(int) $row['id']] = $row;
-        }
-        $ids = [];
-        foreach ($DB->request([
-            'SELECT'   => ['agents_id'],
-            'DISTINCT' => true,
-            'FROM'     => PluginPrintgestionRaccordement::getTable(),
-        ]) as $row) {
-            if ((int) $row['agents_id'] > 0 && !isset($agents[(int) $row['agents_id']])) {
-                $ids[] = (int) $row['agents_id'];
-            }
-        }
-        if (!empty($ids)) {
-            foreach ($DB->request(['FROM' => Agent::getTable(), 'WHERE' => ['id' => $ids, 'itemtype' => Computer::class]]) as $row) {
+        foreach ($DB->request(['FROM' => Agent::getTable(), 'WHERE' => ['id' => $ids, 'itemtype' => Computer::class]]) as $row) {
+            if ((int) $row['items_id'] > 0) {
                 $agents[(int) $row['id']] = $row;
             }
         }

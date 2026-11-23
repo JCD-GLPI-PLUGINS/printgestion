@@ -82,6 +82,15 @@ if (isset($_POST['activate_contract_alerts'])) {
     }
     $result = PluginPrintgestionConfighealth::declareSystemCron();
     Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
+} elseif (isset($_POST['probe_filter_repair'])) {
+    // « Remettre la règle en état » (carte Collecte et santé de la configuration) : règle d'import des sondes
+    // reposée, réécrite, allumée selon le réglage et remise en tête. Règles natives de GLPI : droit de configuration.
+    if (!Session::haveRight('config', UPDATE)) {
+        throw new \Glpi\Exception\Http\AccessDeniedHttpException();
+    }
+    PluginPrintgestionProbefilter::ensureRules(true);
+    $probe_status = PluginPrintgestionProbefilter::getStatus();
+    Session::addMessageAfterRedirect(htmlspecialchars(PluginPrintgestionProbefilter::describeStatus($probe_status), ENT_QUOTES, 'UTF-8'), false, $probe_status['ok'] ? INFO : ERROR);
 } elseif (isset($_POST['fix_inventory']) || isset($_POST['fix_xlsx'])) {
     // Corrections en un clic de la carte « Santé de la configuration » : réglages natifs de GLPI (inventaire, type
     // de document), donc droit GLPI de configuration en plus de celui du plugin. Un bouton par correction.
@@ -287,10 +296,34 @@ if (isset($_POST['activate_contract_alerts'])) {
         }
     }
 
+    // 1.0.2 : sondes limitées aux imprimantes. L'état de la règle suit l'interrupteur ET le module des sondes : relu
+    // après l'enregistrement si l'un des deux change dans ce formulaire.
+    $probe_before = PluginPrintgestionProbefilter::isActive();
+    if (!empty($_POST['probe_filter_posted'])) {
+        $probe_wanted = (int) ($_POST['probe_filter'] ?? 0) === 1;
+        if ($probe_wanted !== PluginPrintgestionProbefilter::isSettingOn()) {
+            PluginPrintgestionProbefilter::setSetting($probe_wanted);
+            Session::addMessageAfterRedirect($probe_wanted
+                ? __('Sondes limitées aux imprimantes : ce qu\'une sonde trouve sur le réseau n\'est plus importé que si c\'est une imprimante. Ce qui a été créé avant reste dans le parc.', 'printgestion')
+                : __('Sondes non limitées : la règle de Print Gestion est désactivée, les découvertes des sondes importent tout ce que les règles de GLPI acceptent.', 'printgestion'),
+                true, INFO);
+        }
+    }
+    $probe_after = ((int) $values['enable_deploiement'] === 1) && PluginPrintgestionProbefilter::isSettingOn();
+
     if ($config->update($values)) {
         Session::addMessageAfterRedirect(__('Configuration mise à jour', 'printgestion'), true, INFO);
     } else {
         Session::addMessageAfterRedirect(__('Erreur lors de la mise à jour', 'printgestion'), true, ERROR);
+    }
+
+    if ($probe_after !== $probe_before) {
+        try {
+            PluginPrintgestionProbefilter::ensureRules(true, $probe_after);
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('sonde', 'Règle d\'import des sondes non mise à jour.', $e);
+            Session::addMessageAfterRedirect(__('Règle d\'import des sondes non mise à jour : voir la santé de la configuration.', 'printgestion'), true, ERROR);
+        }
     }
 
     // Règles de lecture SNMP par constructeur (suppressions cochées, ajout).
