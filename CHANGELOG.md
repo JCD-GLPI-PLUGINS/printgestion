@@ -35,6 +35,14 @@ ni colonne nouvelle : un réglage (`probe_filter`, allumé par défaut) et une r
 - Une sonde posée sur un poste qui garde son propre statut est filtrée aussi ; ce poste, lui, n'est toujours pas
   modifié d'office.
 
+### Configuration : réglages de la Collecte SNMP enregistrés
+
+- Une balise en trop après la section Transport refermait le formulaire de Configuration → Print Gestion : tout ce
+  qui suit (Collecte SNMP, relevé demandé au client, règles et correspondances SNMP) restait hors du formulaire.
+  « Sauvegarder » ne l'envoyait pas, et remettait « Imprimante muette après » à 3 jours, coupait « Raccordement sans
+  saisie » et « Relevé demandé au client » et remettait leurs délais par défaut. Ces réglages s'enregistrent de
+  nouveau ; un enregistrement sans modification ne change plus rien.
+
 ## 1.0.1 — 2026-11-20
 
 Licence (20/11/2026) : GNU GPL v3 ou ultérieure, la même pour tous les plugins ; texte complet dans `LICENSE`. Auteur affiché dans GLPI : REINERT Joris.

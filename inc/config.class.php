@@ -777,8 +777,8 @@ HTML;
         // Un numéro UPS et un code GLS inventés, que chacun dit inconnus : la page est jointe et sa réponse comprise.
         self::showConnectionTest('test_public', []);
         echo "</div></div>";
-
-        echo "</div></div>";
+        // 1.0.2 : un second « </div></div> » fermait ici le bloc du formulaire : tout ce qui suit (Collecte SNMP, relevé
+        // demandé au client, règles SNMP…) était hors du formulaire, et « Sauvegarder » ne l'envoyait pas.
 
 
         $section('collecte', __('Ce qui juge la remontée des imprimantes. Les réglages des sondes elles-mêmes — version des agents, mise à jour automatique, statut des PC — sont sur la page « Installeur GLPI Agent » du module.', 'printgestion'));
@@ -823,7 +823,9 @@ HTML;
         echo "<div class='form-check form-switch mt-3'><input type='hidden' name='probe_filter' value='0'>"
             . "<input type='checkbox' class='form-check-input' id='pg-probe-filter' name='probe_filter' value='1'" . ($probe_status['setting'] ? ' checked' : '') . ">"
             . "<label class='form-check-label' for='pg-probe-filter'>" . $escape(__('Sondes : n\'importer que les imprimantes', 'printgestion')) . "</label></div>";
-        echo "<div class='form-hint'>" . $escape(__('Ce qu\'une sonde trouve en balayant le réseau n\'entre dans GLPI que si c\'est une imprimante : un PC sans agent, un téléphone, une box ou un switch croisé par une sonde n\'est pas créé. Une règle d\'import de GLPI, gérée par Print Gestion, en tête de liste. Pas concernés : les agents installés autrement, l\'inventaire du PC sonde lui-même et le relevé des équipements déjà dans GLPI. Rien n\'est supprimé : ce qui a été créé avant reste dans le parc. Coupé : la règle est désactivée, GLPI importe comme avant.', 'printgestion')) . "</div>";
+        echo "<div class='form-hint'>" . $escape(__('Ce qu\'une sonde trouve en balayant le réseau n\'entre dans GLPI que si c\'est une imprimante. Coupé : GLPI importe comme avant.', 'printgestion'))
+            . PluginPrintgestionUi::hint(__('Un PC sans agent, un téléphone, une box ou un switch croisé par une sonde n\'est pas créé. Une règle d\'import de GLPI, gérée par Print Gestion, en tête de liste. Pas concernés : les agents installés autrement, l\'inventaire du PC sonde lui-même et le relevé des équipements déjà dans GLPI. Rien n\'est supprimé : ce qui a été créé avant reste dans le parc.', 'printgestion'))
+            . "</div>";
         $probe_icon = $probe_status['ok'] ? 'ti-circle-check text-green' : 'ti-alert-triangle text-orange';
         echo "<div class='small mt-1'><i class='ti " . $probe_icon . " me-1'></i>" . $escape(PluginPrintgestionProbefilter::describeStatus($probe_status))
             . " <a href='" . $escape(RuleImportAsset::getSearchURL()) . "'>" . $escape(__('Règles d\'import', 'printgestion')) . "</a></div>";
