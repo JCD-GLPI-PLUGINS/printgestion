@@ -787,8 +787,8 @@ HTML;
         // Un numéro UPS et un code GLS inventés, que chacun dit inconnus : la page est jointe et sa réponse comprise.
         self::showConnectionTest('test_public', []);
         echo "</div></div>";
-
-        echo "</div></div>";
+        // 1.0.2 : un second « </div></div> » fermait ici le bloc du formulaire : tout ce qui suit (Collecte SNMP, relevé
+        // demandé au client, règles SNMP…) était hors du formulaire, et « Sauvegarder » ne l'envoyait pas.
 
 
         $section('collecte', __('Ce qui juge la remontée des imprimantes. Les réglages des sondes elles-mêmes — version des agents, mise à jour automatique, statut des PC — sont sur la page « Installeur GLPI Agent » du module.', 'printgestion'));
@@ -826,6 +826,23 @@ HTML;
             . "<input type='checkbox' class='form-check-input' id='pg-auto-raccordement' name='auto_raccordement' value='1'" . ($auto_racc ? ' checked' : '') . ">"
             . "<label class='form-check-label' for='pg-auto-raccordement'>" . $escape(__('Raccordement sans saisie', 'printgestion')) . "</label></div>";
         echo "<div class='form-hint'>" . $escape(__('Quand une sonde est installée sans qu\'aucune adresse d\'imprimante soit saisie, GLPI balaie de lui-même le réseau du poste (254 adresses au plus, communauté SNMP « public ») et crée le raccordement. Les imprimantes trouvées n\'ont plus qu\'à recevoir leur lieu et leur contrat. Coupé : sans adresse saisie, rien n\'est créé, comme avant.', 'printgestion')) . "</div>";
+        // 1.0.2 : découvertes des sondes limitées aux imprimantes (règle d'import gérée par le plugin). Même témoin
+        // caché que la liaison Gestion : un formulaire rendu sans ce bloc ne coupe rien.
+        $probe_status = PluginPrintgestionProbefilter::getStatus();
+        echo "<input type='hidden' name='probe_filter_posted' value='1'>";
+        echo "<div class='form-check form-switch mt-3'><input type='hidden' name='probe_filter' value='0'>"
+            . "<input type='checkbox' class='form-check-input' id='pg-probe-filter' name='probe_filter' value='1'" . ($probe_status['setting'] ? ' checked' : '') . ">"
+            . "<label class='form-check-label' for='pg-probe-filter'>" . $escape(__('Sondes : n\'importer que les imprimantes', 'printgestion')) . "</label></div>";
+        echo "<div class='form-hint'>" . $escape(__('Ce qu\'une sonde trouve en balayant le réseau n\'entre dans GLPI que si c\'est une imprimante. Coupé : GLPI importe comme avant.', 'printgestion'))
+            . PluginPrintgestionUi::hint(__('Un PC sans agent, un téléphone, une box ou un switch croisé par une sonde n\'est pas créé. Une règle d\'import de GLPI, gérée par Print Gestion, en tête de liste. Pas concernés : les agents installés autrement, l\'inventaire du PC sonde lui-même et le relevé des équipements déjà dans GLPI. Rien n\'est supprimé : ce qui a été créé avant reste dans le parc.', 'printgestion'))
+            . "</div>";
+        $probe_icon = $probe_status['ok'] ? 'ti-circle-check text-green' : 'ti-alert-triangle text-orange';
+        echo "<div class='small mt-1'><i class='ti " . $probe_icon . " me-1'></i>" . $escape(PluginPrintgestionProbefilter::describeStatus($probe_status))
+            . " <a href='" . $escape(RuleImportAsset::getSearchURL()) . "'>" . $escape(__('Règles d\'import', 'printgestion')) . "</a></div>";
+        if (PluginPrintgestionProbefilter::canRepair($probe_status) && Session::haveRight('config', UPDATE)) {
+            echo "<button type='submit' name='probe_filter_repair' value='1' data-pg-submit-once='1' class='btn btn-sm btn-outline-primary mt-2' formnovalidate>"
+                . "<i class='ti ti-tool me-1'></i>" . $escape(__('Remettre la règle en état', 'printgestion')) . "</button>";
+        }
         echo "<p class='text-muted small mt-3 mb-0'><i class='ti ti-arrow-right me-1'></i><a href='" . $escape(PLUGIN_PRINTGESTION_WEBDIR . '/front/agentdeploy.php') . "'>"
             . $escape(__('Réglages des sondes : page « Installeur GLPI Agent »', 'printgestion')) . "</a></p>";
         echo "</div></div>";

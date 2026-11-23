@@ -39,8 +39,8 @@ jours restants, suivi des colis, détection de la pose. Vous intervenez pour **v
 
 | GLPI | Version du plugin | Branche |
 |---|---|---|
-| GLPI 11.0.x | 1.0.1 | `GLPI_11` |
-| GLPI 12.0.x | 1.0.1 | `GLPI_12` |
+| GLPI 11.0.x | 1.0.2 | `GLPI_11` |
+| GLPI 12.0.x | 1.0.2 | `GLPI_12` |
 
 Les écrans sont les mêmes dans les deux versions. Les captures de cette documentation viennent d'une instance de
 test : **toutes les données sont fictives** (clients, adresses, mails).

@@ -179,10 +179,32 @@ connaît pas encore l'adresse du PC à ce moment-là, c'est fait dans les minute
 Jamais un réseau public ; jamais une carte virtuelle (Hyper-V, VMware, VPN) si une vraie carte existe ; rien si la sonde
 a déjà un raccordement. Coupé : sans adresse saisie, rien n'est créé, le raccordement reste à faire dans l'assistant.
 
+### Sondes : n'importer que les imprimantes
+
+Une sonde balaie le réseau de son client, parfois 254 adresses : tout ce qui y répond pourrait entrer dans le parc
+(PC sans agent, téléphones, box, switches, NAS). Interrupteur **Sondes : n'importer que les imprimantes**, allumé par
+défaut : ce qu'une sonde trouve en balayant le réseau n'entre dans GLPI **que si c'est une imprimante**.
+
+- C'est une règle d'import de GLPI, **« Print Gestion — sondes : seulement les imprimantes »**, placée en tête de
+  *Administration → Règles → Règles d'import et de liaison des équipements* et tenue par le plugin : ne la modifiez
+  pas. Sous l'interrupteur, une ligne dit si elle est en service ; si quelqu'un l'a désactivée, modifiée, déplacée ou
+  supprimée, le bouton **Remettre la règle en état** la répare (même constat dans la santé de la configuration).
+- **Pas concernés** : un agent installé autrement que par Print Gestion (il importe tout, comme avant), l'inventaire
+  du PC sonde lui-même, et le relevé des équipements déjà dans GLPI. **Rien n'est supprimé** : ce qu'une sonde a créé
+  avant reste dans le parc ; mettez à la corbeille ce qui ne sert à rien, la sonde ne le recréera pas.
+- Ce qui a été écarté se voit dans *Administration → Inventaire → Équipements refusés* ; à l'étape 4 d'un
+  raccordement, l'adresse est classée « Répond, mais ce n'est pas une imprimante : non importé dans GLPI ».
+- Pour faire entrer quand même un équipement trouvé par une sonde : ajoutez-le à la main, ou installez-lui son propre
+  agent. Couper l'interrupteur fait de nouveau tout importer, chez tous les clients.
+
+Une **sonde**, pour le plugin, est un agent qu'il utilise : celui d'un raccordement, ou celui d'une tâche de collecte
+créée par Print Gestion. Un agent installé autrement n'en est jamais une, même s'il fait de la découverte réseau.
+
 ### Reconnaître un PC sonde dans le parc
 
 Le PC qui porte une sonde est un ordinateur comme un autre dans GLPI. Pour le distinguer des ordinateurs
-inventoriés, **il n'y a rien à régler** : chaque PC sonde reçoit de lui-même le type **« Sonde imprimantes »**. Dans
+inventoriés, **il n'y a rien à régler** : chaque PC sonde (le PC d'un agent que le plugin utilise, voir plus haut)
+reçoit de lui-même le type **« Sonde imprimantes »**. Dans
 *Parc → Ordinateurs*, la colonne **Type** les montre, et un filtre sur ce type les isole.
 
 Sur la fiche de l'ordinateur, un bandeau « PC sonde Print Gestion » mène à la sonde. Son **inventaire est allégé** :

@@ -12,7 +12,7 @@
 // À incrémenter à chaque nouvelle étape de schéma (inc/schema.class.php) ou nouvelle
 // tâche automatique : GLPI ne rejoue l'installation (schéma, enregistrement des
 // tâches) que si cette version change. La 1.0.0 s'installe sur une base vierge du plugin.
-define('PLUGIN_PRINTGESTION_VERSION', '1.0.1');
+define('PLUGIN_PRINTGESTION_VERSION', '1.0.2');
 $_SESSION['PLUGIN_PRINTGESTION_VERSION'] = PLUGIN_PRINTGESTION_VERSION;
 
 define('PLUGIN_PRINTGESTION_MIN_GLPI', '11.0.0');
@@ -121,6 +121,15 @@ function plugin_init_printgestion() {
             // PC d'une sonde : inventaire allégé à la réception (pas de logiciels). Déclaré hors session : c'est
             // l'agent qui appelle. GLPI passe l'inventaire en objet et cherche le hook par classe : stdClass.
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_INVENTORY]['printgestion'] = ['stdClass' => [PluginPrintgestionProbe::class, 'filterInventory']];
+            // 1.0.2 : critère « Découverte réseau par une sonde Print Gestion » des règles d'import d'équipements — les
+            // découvertes des sondes n'importent que les imprimantes (PluginPrintgestionProbefilter). Interrupteur coupé :
+            // le plugin n'entre pas du tout dans l'import des équipements. Déclaré hors session : c'est l'agent qui
+            // appelle. Fonctions dans hook.php, dont deux OBLIGATOIRES pour tout plugin déclaré ici :
+            // ruleImportAsset_addGlobalCriteria et ruleImportAsset_getSqlRestriction — sans elles, GLPI perdrait ses
+            // critères globaux ou échouerait (erreur 500) sur chaque import, pour tous les agents.
+            if (PluginPrintgestionProbefilter::isSettingOn()) {
+                $PLUGIN_HOOKS['use_rules']['printgestion'] = ['RuleImportAsset'];
+            }
         }
 
         if (Session::getLoginUserID()) {

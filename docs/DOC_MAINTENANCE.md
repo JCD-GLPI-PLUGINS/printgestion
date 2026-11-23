@@ -19,15 +19,16 @@ nav_order: 2
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.1`, le même sur GLPI 11
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.2`, le même sur GLPI 11
   et GLPI 12 ;
-- la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et en 1.0.1.
+- la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta, en 1.0.1 et en 1.0.2 (la 1.0.2 ajoute un réglage et une règle
+  d'import de GLPI, posés par « Mettre à jour », sans table ni colonne).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
 **« Notifications du plugin »** (Rôles & notifications).
 
-**Base en schéma 1.0.0** (toute version bêta, ou la 1.0.1) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+**Base en schéma 1.0.0** (toute version bêta, la 1.0.1 ou la 1.0.2) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
 `ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits (§3). Aucune donnée n'est perdue.
 
@@ -371,6 +372,33 @@ et rien n'est tracé.
 - **Mauvais réseau balayé** (PC à plusieurs cartes) : abandonner le raccordement et en créer un avec les bonnes
   adresses ; les cartes virtuelles (Hyper-V, VMware, VPN…) sont écartées d'office quand une vraie carte existe.
 - Le scan confié au poste (« mode local ») et une sonde déjà raccordée ne sont jamais touchés.
+
+### Sondes : n'importer que les imprimantes (1.0.2)
+
+- Configuration → Print Gestion → Collecte, interrupteur **Sondes : n'importer que les imprimantes** (allumé par
+  défaut). Une règle d'import de GLPI, **« Print Gestion — sondes : seulement les imprimantes »**, en tête de
+  Administration → Règles → Règles d'import et de liaison des équipements : découverte réseau envoyée par une sonde,
+  type autre qu'Imprimante → « Refuser l'import ». Ne pas la modifier : le plugin la tient (état sous l'interrupteur,
+  ligne de la santé de la configuration, bouton **Remettre la règle en état**). Supprimée, la tâche
+  `PrintgestionRaccordements` la repose ; désactivée ou déplacée à la main, elle le reste jusqu'au bouton.
+- **Qui est une sonde** : un agent cité par un raccordement, ou acteur d'une tâche GLPI Inventory nommée
+  « Print Gestion · … ». Un agent installé autrement n'est jamais filtré, même avec les modules réseau.
+- **Voir ce qui a été refusé** : Administration → Inventaire → Équipements refusés, colonne Règle. Le journal de la
+  tâche de découverte porte aussi « ==importdenied== » avec l'adresse et le type ; l'étape 4 du raccordement classe
+  l'adresse « Répond, mais ce n'est pas une imprimante ». La tâche automatique ne garde que le dernier refus de chaque
+  équipement (même type, nom, adresses) ; les refus anciens partent par la purge native de GLPI (Configuration →
+  Générale → Journaux, « Équipements refusés »).
+- **Importer quand même un équipement trouvé par une sonde** : l'ajouter à la main, ou l'inventorier avec son propre
+  agent. Rejouer un refus depuis Équipements refusés repasse par la même règle (même sonde) : il est refusé de nouveau.
+  Couper l'interrupteur importe à nouveau tout ce que les sondes trouvent, sur tous les clients.
+- **Une imprimante n'arrive pas** : la règle ne refuse jamais le type Imprimante. Une imprimante qui ne répond pas en
+  SNMP avec la communauté de la plage arrive en « Unmanaged » : celui-là est refusé (« Répond sur le réseau, pas en
+  SNMP » à l'étape 4). Corriger la communauté, la découverte suivante la crée en imprimante.
+- **Pas concerné** : l'inventaire du PC sonde lui-même, et le relevé SNMP des équipements déjà dans GLPI (un switch créé
+  par une sonde avant la 1.0.2 continue d'être relevé ; le mettre à la corbeille s'il ne sert à rien, la sonde ne le
+  recréera pas). Rien n'est jamais supprimé du parc.
+- Version de GLPI qui ne permettrait plus de reconnaître une découverte réseau : la ligne de la santé de la
+  configuration le dit (« Sans effet sur cette version de GLPI ») ; la règle ne refuse alors rien.
 
 ### Déployer GLPI Agent chez un client (Windows, Linux, macOS)
 

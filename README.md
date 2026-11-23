@@ -23,12 +23,12 @@ Print Gestion est un plugin pour GLPI qui suit un parc d'imprimantes sous contra
 
 | GLPI | Branche | Version du plugin | Téléchargement |
 |---|---|---|---|
-| 12.0.x | `GLPI_12` | 1.0.1 | `printgestion-1.0.1_glpi12` |
-| 11.0.x | `GLPI_11` | 1.0.1 | `printgestion-1.0.1_glpi11` |
+| 12.0.x | `GLPI_12` | 1.0.2 | `printgestion-1.0.2_glpi12` |
+| 11.0.x | `GLPI_11` | 1.0.2 | `printgestion-1.0.2_glpi11` |
 
 Prenez la version qui correspond à votre GLPI : une version prévue pour une série de GLPI ne s'installe pas sur une autre.
 La 1.0.1 est la première version stable, la même sur les deux séries ; elle succède aux bêtas (1.0.0_beta1 à
-beta6 pour GLPI 11, 1.1.0_beta1 à beta6 pour GLPI 12).
+beta6 pour GLPI 11, 1.1.0_beta1 à beta6 pour GLPI 12). La 1.0.2 limite les découvertes des sondes aux imprimantes.
 
 ## Prérequis
 
