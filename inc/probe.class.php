@@ -286,12 +286,40 @@ class PluginPrintgestionProbe {
      * @return int fiches modifiées
      */
     public static function markAll(?int $state = null): int {
+        global $DB;
+
         if (!self::isEnabled()) {
             return 0;
         }
+        $agents = self::getProbeAgents();
+        if ($agents === []) {
+            return 0;
+        }
+        // PC déjà en règle (type, statut, mention) lus en une requête : ce passage revient toutes les 10 minutes et à
+        // chaque liste des sondes ; il relisait chaque agent et chaque ordinateur (3 requêtes par sonde).
+        $state    = $state ?? PluginPrintgestionAgentsetting::getProbeStateId();
+        $type     = self::getTypeId();
+        $in_order = [];
+        if ($type > 0) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'computertypes_id', 'states_id', 'comment', 'is_deleted'],
+                'FROM'   => Computer::getTable(),
+                'WHERE'  => ['id' => array_values(array_unique(array_map(static fn(array $row) => (int) $row['items_id'], $agents)))],
+            ]) as $computer) {
+                if (!empty($computer['is_deleted'])
+                    || ((int) $computer['computertypes_id'] === $type
+                        && ($state <= 0 || (int) $computer['states_id'] === $state)
+                        && self::withMention((string) ($computer['comment'] ?? '')) === null)) {
+                    $in_order[(int) $computer['id']] = true;
+                }
+            }
+        }
         $done  = 0;
         $agent = new Agent();
-        foreach (array_keys(self::getProbeAgents()) as $agents_id) {
+        foreach ($agents as $agents_id => $row) {
+            if (isset($in_order[(int) $row['items_id']])) {
+                continue;
+            }
             try {
                 if ($agent->getFromDB($agents_id) && self::mark($agent, false, true, $state)) {
                     $done++;

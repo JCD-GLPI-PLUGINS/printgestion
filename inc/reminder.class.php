@@ -88,7 +88,9 @@ class PluginPrintgestionReminder extends CommonGLPI {
         // rien de ce qui suit ne change ce qu'il calcule (niveaux, relevés, envois en cours, verrous). Un relevé
         // manuel rendu caduc par l'inventaire est retiré avant, comme le fait le recalcul de la vue.
         PluginPrintgestionManualreading::supersedeByInventory();
+        $rows_started   = microtime(true);
         $alert_rows     = PluginPrintgestionAlert::listAll(null, false);
+        $rows_seconds   = microtime(true) - $rows_started;
         $alerts_sent    = PluginPrintgestionAlert::sendPendingAlerts($alert_rows);
         $reminders_sent = PluginPrintgestionExpedition::sendInstallReminders();
         // Avancement des expéditions (poses détectées, réattributions) → demandes d'envoi.
@@ -116,7 +118,7 @@ class PluginPrintgestionReminder extends CommonGLPI {
         // Invalide le cache dashboard alerts — force un recalcul frais au prochain fetch
         PluginPrintgestionAlert::invalidateCache();
         // Matérialise les alertes pour le tableau Search natif (Phase 3).
-        $materialized = PluginPrintgestionAlertview::rebuild(null, $alert_rows);
+        $materialized = PluginPrintgestionAlertview::rebuild(null, $alert_rows, $rows_seconds);
         unset($alert_rows);
         // Vues « Sondes » et « Imprimantes collectées » (état de la collecte, sondes) : même cadence.
         if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {

@@ -158,19 +158,49 @@ class PluginPrintgestionContractrate extends CommonDBTM {
     public static function getRatesForContract(int $contracts_id): array {
         global $DB;
 
-        $out = ['nb' => 0.0, 'color' => 0.0];
         if ($contracts_id <= 0) {
-            return $out;
+            return ['nb' => 0.0, 'color' => 0.0];
         }
-
-        $both = null;
-        foreach ($DB->request([
+        return self::foldRates(iterator_to_array($DB->request([
             'FROM'  => self::getTable(),
             'WHERE' => [
                 'contracts_id' => $contracts_id,
                 'actif'        => 1,
             ],
-        ]) as $row) {
+            'ORDER' => ['id'],
+        ]), false));
+    }
+
+    /**
+     * Tarifs actifs de plusieurs contrats, en une requête (un écran sur tout le parc lisait les tarifs contrat par
+     * contrat) : contracts_id => ['nb' => float, 'color' => float], mêmes règles que getRatesForContract().
+     */
+    public static function getRatesForContracts(array $contracts_ids): array {
+        global $DB;
+
+        $ids  = array_values(array_unique(array_filter(array_map('intval', $contracts_ids))));
+        $rows = [];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            foreach ($DB->request([
+                'FROM'  => self::getTable(),
+                'WHERE' => ['contracts_id' => $chunk, 'actif' => 1],
+                'ORDER' => ['contracts_id', 'id'],
+            ]) as $row) {
+                $rows[(int) $row['contracts_id']][] = $row;
+            }
+        }
+        $out = [];
+        foreach ($ids as $id) {
+            $out[$id] = self::foldRates($rows[$id] ?? []);
+        }
+        return $out;
+    }
+
+    /** Tarifs d'un contrat à partir de ses lignes actives : « both » vaut pour le type resté à 0. */
+    private static function foldRates(array $rates): array {
+        $out  = ['nb' => 0.0, 'color' => 0.0];
+        $both = null;
+        foreach ($rates as $row) {
             $rate = (float)$row['rate'];
             switch ($row['type_cout']) {
                 case 'nb':

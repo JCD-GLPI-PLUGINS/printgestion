@@ -43,6 +43,33 @@ ni colonne nouvelle : un réglage (`probe_filter`, allumé par défaut) et une r
   saisie » et « Relevé demandé au client » et remettait leurs délais par défaut. Ces réglages s'enregistrent de
   nouveau ; un enregistrement sans modification ne change plus rien.
 
+### Écran des alertes : plus de « Premier calcul » sans fin
+
+- Un parc où aucun toner n'est encore lisible (sondes pas encore posées, imprimantes sans niveau remonté) restait sur
+  « Premier calcul des alertes en cours » : le calcul se terminait en une fraction de seconde, mais sans aucune ligne,
+  et l'écran en redemandait un toutes les 15 secondes, sans fin (une ligne « Recalcul demandé lancé par l'écran »
+  toutes les 15 s dans le journal printgestion) ; la tâche PrintgestionRebuildAlerts refaisait elle aussi un calcul
+  complet à chacun de ses passages. La date du dernier calcul est maintenant gardée même sans aucun toner : l'écran
+  affiche « Aucune alerte pour l'instant » et cette date, et plus rien n'est recalculé sans demande.
+- Durée du dernier calcul complet et nombre de toners : en bulle sur « Alertes calculées le … ». Le détail de chaque
+  passage reste dans le journal printgestion (« Recalcul complet des alertes : … s — … toner(s) ») et dans l'onglet
+  Journaux des actions automatiques PrintgestionCheckAlerts et PrintgestionRebuildAlerts.
+
+### Tenue sur un gros parc
+
+Vérifiée sur un banc de 2 500 imprimantes, 300 clients, 300 sondes, 1,5 million de relevés de toner et 600 tâches de
+collecte : toutes les tâches automatiques et tous les écrans du plugin.
+
+- Catalogue de traductions livré (`locales/en_GB.mo`, vide : aucun texte ne change). Sans lui, GLPI recherchait la
+  traduction de chaque texte du plugin, à chaque fois, dans son cache ; le calcul des alertes y passait la plus grande
+  partie de son temps.
+- Une requête au lieu d'une par client, par contrat, par sonde ou par tâche de collecte : fréquence des relevés
+  (Imprimantes collectées), tarifs des contrats (Coût à la page), marquage des PC sondes (liste des Sondes, tâche des
+  raccordements toutes les 10 minutes), état des tâches de collecte (onglet Déploiement Agent, santé de la
+  configuration) et planification des relevés (tâche toutes les 15 minutes).
+- Contrôle quotidien de l'entité des données (PrintgestionEntityScope) : une simple lecture d'abord ; les tables de
+  relevés ne sont plus parcourues en écriture, donc verrouillées, quand rien n'a bougé.
+
 ## 1.0.1 — 2026-11-20
 
 Licence (20/11/2026) : GNU GPL v3 ou ultérieure, la même pour tous les plugins ; texte complet dans `LICENSE`. Auteur affiché dans GLPI : REINERT Joris.

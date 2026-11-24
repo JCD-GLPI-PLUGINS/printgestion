@@ -2029,6 +2029,69 @@ Ce qui a changé :
   fin de journée), noms des contrats en une requête. Mesuré sur GLPI 12 de test, 2 505 imprimantes et 375 000
   compteurs : calcul du trimestre 7,8 s → 0,7 s, les 2 505 lignes identiques (pages, tarifs, contrats, montants).
 
+### 1.0.2 : tout le plugin sur un gros parc (banc du 24/11/2026)
+
+Demande de vérification après la mise en production : un écran resté sur « Premier calcul des alertes en cours » sur un
+parc de 1 266 imprimantes sans niveau lu (voir plus bas). Banc refait pour tout le fonctionnement, pas seulement le
+calcul : GLPI 11 avec GLPI Inventory 1.6.12, 300 clients, 300 sondes raccordées et 2 000 postes inventoriés pour eux-mêmes
+(2 301 agents), 2 500 imprimantes (20 inventaires réseau réels recopiés en SQL groupé, mêmes colonnes), 8 750 emplacements
+de cartouche, 200 jours d'historique (1,55 million de relevés de toner, 500 000 compteurs natifs, 24 700 changements de
+cartouche), 7 700 expéditions, 10 000 alertes envoyées, 300 contrats, 31 cartouches au catalogue, 600 tâches de collecte
+créées par `Collectsetup::plan()` / `apply()`. Base distante (28 ms la requête) : on compte les requêtes (`Questions`
+de MariaDB) et le temps processeur de PHP (`getrusage`), et l'estimation « prod » vaut CPU + requêtes × 0,3 ms. Pages
+servies en local avec OPcache, compte en mode débogage : requêtes et temps lus dans la barre de débogage de GLPI.
+Scripts : `scratchpad/scale/` (`t_scale.php`, `t_clone.php`, `t_cron.php`, `pages.py`, `t_eq.php`, `t_sched.php`).
+
+| Mesure (2 500 imprimantes) | 1.0.2 publiée le 24/11 | 1.0.2 corrigée |
+|---|---|---|
+| `CheckAlerts` (chaque heure, alertes + vues de la collecte) | 1 195 requêtes, 65 s de CPU | 705 requêtes, 5,7 s de CPU |
+| `RebuildAlerts`, « Recalculer maintenant » | 243 requêtes, 60 s de CPU | 244 requêtes, 5,1 s de CPU |
+| `Raccordements` (toutes les 10 min), PC déjà marqués | 924 requêtes | 25 requêtes |
+| `CollectSchedule` (toutes les 15 min), 600 tâches | 1 837 requêtes | 460 requêtes, mêmes dates posées |
+| État de préparation des 600 tâches (onglet Déploiement Agent, santé) | 606 requêtes | 7 requêtes |
+| Page Sondes | 941 requêtes | 41 requêtes |
+| Page Coût à la page | 361 requêtes | 67 requêtes |
+| Page Imprimantes collectées (vue fraîche) | 365 requêtes | 65 requêtes |
+| Vue de la collecte et des sondes recalculée (2 301 agents) | 4 652 requêtes | 50 requêtes |
+| `SnapshotReadings` (chaque nuit, 8 725 relevés) | — | 229 requêtes, 0,5 s de CPU |
+| Inventaire réseau d'une imprimante, plugin actif / coupé (20 inventaires réels) | — | 278 / 286 requêtes : rien d'ajouté |
+
+Ce qui a changé :
+- **Catalogue de traductions** `locales/en_GB.mo` (vide, en-tête seul, règle de pluriel anglaise : celle que GLPI
+  appliquait déjà, aucun texte ne change). Sans catalogue, `Plugin::loadLang()` n'ajoute rien au traducteur : pour le
+  domaine `printgestion`, Laminas ne garde aucun message chargé et relance la recherche (cache GLPI compris) à CHAQUE
+  `__()`. Mesuré sur le banc : 8 ms par appel, contre 0 pour le domaine `glpi` ; le calcul des alertes en fait des
+  milliers (un message par toner sans référence dans `Snmpmapping::decide()`), toutes les pages en font des centaines.
+  Sur Linux le coût par appel est bien plus faible, mais il était payé partout.
+- **Alertes : date du dernier calcul** (`Alertview::COMPUTED_KEY`, cache GLPI) posée à chaque recalcul complet, même
+  sans aucun toner, lue par `Alertview::getComputedAt()` (date des lignes, sinon cette clé). `rebuildIfEmpty()` et la tâche
+  minute (`processRequest()`) ne recalculent plus qu'en l'absence de tout calcul abouti, et non plus quand la table est
+  vide : un parc sans niveau lu gardait une table vide, et l'écran redemandait un calcul à chaque affichage, toutes les
+  15 s (relais `ajax/alerts_rebuild.php`, puis rechargement par `ajax/alerts_status.php`). Cache vidé : un seul calcul
+  redemandé. Durée et volume du dernier calcul complet (`Alertview::LAST_RUN_KEY`, `getLastRun()`) en bulle sur « Alertes
+  calculées le … » ; la tâche horaire passe la durée de son calcul (`rebuild(null, $rows, $rows_seconds)`).
+- **Une requête au lieu d'une par client, contrat, sonde ou tâche** :
+  `Collectfrequency::getForEntity()` (réglages lus une fois, `$settings`, remis à zéro à l'enregistrement ; même choix :
+  l'entité la plus profonde de la chaîne), `Contractrate::getRatesForContracts()` (mêmes règles, `foldRates()` partagé
+  avec `getRatesForContract()`), `Probe::markAll()` (PC déjà en règle — type, statut, mention — lus en une requête,
+  `mark()` seulement pour les autres), `Collectfrequency::getPreparationStatus()` et `applySchedule()` (travaux en cours,
+  dernière préparation, fin du dernier relevé : une requête groupée par `plugin_glpiinventory_taskjobs_id`),
+  `Agentview::rebuild()` (nom du PC d'un agent cherché seulement dans les entités qui ont un compte rendu d'installeur,
+  en une requête pour les ordinateurs ; la boucle porte sur TOUS les agents de GLPI).
+- **`Entityscope::reconcile()`, passe complète** : une lecture `LIMIT 1` d'abord ; la mise à jour par jointure (qui
+  parcourt et verrouille toute la table, 1,5 million de relevés) n'est lancée que s'il y a un écart.
+
+Équivalence vérifiée sur le banc (`t_eq.php`, `t_sched.php`) : fréquences des 304 entités (héritage compris) ;
+tarifs des 300 contrats (N&B, couleur, « both », inactifs, deux lignes du même type) ; marquage (aucune fiche touchée
+quand tout est en règle ; mention remise en gardant le commentaire, type remis) ; écarts d'entité corrigés ; planification
+de 600 tâches sur un historique simulé (120 en cours, 90 repoussées, mêmes dates à la seconde) ; écran des alertes vide
+mais calculé (ni relance ni « Premier calcul », date et bulle), et l'ancien code remis sur le même état reproduit la boucle.
+
+Reste lourd, et voulu : la création des cartouches natives au premier relevé d'un toner dont la référence est connue
+(`bootstrapNativeCartridges()`, `Cartridge::add()` de GLPI, une soixantaine de requêtes par cartouche). En prod elle suit
+le déploiement des sondes, client par client ; elle ne pèse d'un coup que si un catalogue entier devient résolvable
+pour un parc déjà relevé.
+
 ### Simplifications pour remplacer FMAudit (08/11/2026)
 
 Le parcours complet a été refait comme un utilisateur, sur des données fictives ; ce qui compliquait la tâche a été

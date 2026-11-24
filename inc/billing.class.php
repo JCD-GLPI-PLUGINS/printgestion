@@ -100,7 +100,8 @@ class PluginPrintgestionBilling extends CommonDBTM {
                 $names_by_contract[(int) $c['id']] = (string) $c['name'];
             }
         }
-        $rates_by_contract = [];
+        // Tarifs de tous les contrats en une requête (une par contrat avant : 300 clients, 300 requêtes).
+        $rates_by_contract = PluginPrintgestionContractrate::getRatesForContracts(array_values(array_unique(array_filter($contracts))));
         $zero              = ['start_nb' => 0, 'end_nb' => 0, 'start_color' => 0, 'end_color' => 0];
         // Prix du contrat (forfait mensuel, rare) : × mois entamés de la période (1 pour un mois, 3 pour un trimestre).
         $months            = PluginPrintgestionPeriod::monthsCovered($start, $end);
