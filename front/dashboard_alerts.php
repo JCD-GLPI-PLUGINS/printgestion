@@ -106,10 +106,13 @@ $silent  = $collect[PluginPrintgestionCollect::STATE_STALE]
 
 // Recalcul complet (droit de modification) et date du dernier calcul dessous : à droite de la barre de stats. Un
 // recalcul demandé tourne dans la tâche minute : l'écran l'annonce et se recharge seul quand il est fini.
-$computed         = (string) ($counts['computed'] ?? '');
+// Date du dernier calcul : celle des lignes visibles, sinon celle du dernier calcul (aucun toner lisible, ou rien
+// dans les entités de l'utilisateur).
+$computed         = (string) (($counts['computed'] ?? '') ?: (PluginPrintgestionAlertview::getComputedAt() ?? ''));
 $pending          = PluginPrintgestionAlertview::getPendingRequest();
 $waiting          = PluginPrintgestionAlertview::getRequestedAt(); // pas encore pris (ni tâche ni relais)
 $late             = $waiting !== null && strtotime($waiting) < time() - PluginPrintgestionAlertview::REQUEST_LATE_SECONDS;
+$last_run         = PluginPrintgestionAlertview::getLastRun();
 // Date du calcul et « Recalculer maintenant » : dans la barre d'onglets, à droite (les vignettes restent seules).
 $recompute_button = "<div class='d-flex align-items-center gap-2 flex-wrap justify-content-end flex-shrink-0 align-self-center'>"
     . (Session::haveRight('plugin_printgestion_dashboard', UPDATE)
@@ -120,7 +123,11 @@ $recompute_button = "<div class='d-flex align-items-center gap-2 flex-wrap justi
             . Html::closeForm(false)
         : '')
     . ($pending === null
-        ? "<span class='text-muted small'>" . $esc(sprintf(__('Alertes calculées le %s', 'printgestion'), Html::convDateTime($computed))) . "</span>"
+        ? "<span class='text-muted small'" . ($last_run !== null ? " title='" . $esc(sprintf(
+            __('Dernier calcul complet : %1$s s pour %2$d toner(s). Détail de chaque passage : journal printgestion, et onglet Journaux des actions automatiques PrintgestionCheckAlerts et PrintgestionRebuildAlerts.', 'printgestion'),
+            Html::formatNumber((float) $last_run['seconds'], false, 1),
+            (int) $last_run['toners']
+        )) . "' style='cursor: help'" : '') . ">" . $esc(sprintf(__('Alertes calculées le %s', 'printgestion'), Html::convDateTime($computed))) . "</span>"
         : "<span class='small " . ($late ? 'text-danger' : 'text-muted') . "' id='pg-alerts-pending' data-pg-computed='" . $esc($computed) . "'>"
             . ($late ? "<i class='ti ti-alert-triangle me-1'></i>" : "<span class='spinner-border spinner-border-sm me-1'></span>")
             . $esc($late
@@ -179,7 +186,7 @@ if ($stale !== null && ($computed === '' || $stale > $computed)) {
 }
 
 // Rien à montrer : dire par quoi commencer, pas un tableau vide.
-if (countElementsInTable('glpi_plugin_printgestion_alertview') === 0 && $pending !== null) {
+if (countElementsInTable('glpi_plugin_printgestion_alertview') === 0 && $pending !== null && $computed === '') {
     echo "<div class='alert alert-info'><div class='w-100'><span class='spinner-border spinner-border-sm me-2'></span>"
         . $esc(__('Premier calcul des alertes en cours, en arrière-plan : l\'écran se met à jour tout seul quand il est fini.', 'printgestion'))
         . "</div></div>";

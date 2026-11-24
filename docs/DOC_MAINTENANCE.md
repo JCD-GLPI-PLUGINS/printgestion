@@ -249,6 +249,11 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
   en-deçà, le calcul utilise la fenêtre disponible).
 - Écran des alertes : bouton « Recalculer maintenant » (`Alertview::rebuild()`) ; un bandeau signale les
   actions (commandes, annulations…) pas encore reflétées depuis le dernier calcul complet.
+- « Premier calcul des alertes en cours » qui ne finit pas : versions d'avant la 1.0.2 du 24/11/2026, sur un parc sans
+  aucun niveau lu (chaque calcul finit vide, l'écran en redemande un toutes les 15 s ; journal : « Recalcul demandé
+  lancé par l'écran » en boucle). Depuis : date du dernier calcul gardée même sans toner (`Alertview::getComputedAt()`).
+- Durée d'un calcul : bulle sur « Alertes calculées le … », journal `printgestion.log` (« Recalcul complet des alertes :
+  … s — … toner(s) »), onglet Journaux des actions automatiques `PrintgestionCheckAlerts` / `PrintgestionRebuildAlerts`.
 - Seuils : config globale + seuils par imprimante (`printer_thresholds`), réglés dans l'onglet « Seuils d'alerte »
   de la fiche imprimante (droit Alertes toner : lecture pour voir, modification pour enregistrer). L'onglet
   « Coût à la page » de la fiche imprimante exige le droit Coût à la page : le droit sur les imprimantes ne suffit pas.

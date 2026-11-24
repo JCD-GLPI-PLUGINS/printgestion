@@ -61,6 +61,30 @@ class PluginPrintgestionAgentview extends CommonDBTM {
         $reports  = PluginPrintgestionAgentreport::index();
         $cutoff   = date('Y-m-d H:i:s', time() - PluginPrintgestionCollect::getSilentDays() * DAY_TIMESTAMP);
 
+        // Nom du PC de chaque agent : seulement dans les entités où un installeur a laissé un compte rendu (ailleurs,
+        // rien à rapprocher), et en une requête pour les ordinateurs. La boucle porte sur TOUS les agents de GLPI,
+        // postes inventoriés compris, et chargeait la fiche de chacun (deux requêtes par agent).
+        $report_entities = [];
+        foreach ($reports as $entry) {
+            $report_entities[(int) ($entry['entities_id'] ?? 0)] = true;
+        }
+        $computer_names = [];
+        if ($report_entities !== []) {
+            $computer_ids = [];
+            foreach ($DB->request([
+                'SELECT' => ['items_id'],
+                'FROM'   => Agent::getTable(),
+                'WHERE'  => ['itemtype' => Computer::class, 'entities_id' => array_keys($report_entities)],
+            ]) as $row) {
+                $computer_ids[] = (int) $row['items_id'];
+            }
+            foreach (array_chunk(array_values(array_unique(array_filter($computer_ids))), 1000) as $chunk) {
+                foreach ($DB->request(['SELECT' => ['id', 'name'], 'FROM' => Computer::getTable(), 'WHERE' => ['id' => $chunk]]) as $row) {
+                    $computer_names[(int) $row['id']] = (string) ($row['name'] ?? '');
+                }
+            }
+        }
+
         // Dernier inventaire réseau réussi par sonde : la plus récente des dates d'inventaire de ses imprimantes.
         $last_inventory = [];
         foreach ($analysis['printers'] as $printer) {
@@ -83,7 +107,13 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             $agents_id = (int) $agent['id'];
             $probe     = $probes[$agents_id] ?? null;
             $version   = PluginPrintgestionAgentsetting::getAgentVersion($agent);
-            $report    = $reports[PluginPrintgestionAgentreport::key((int) $agent['entities_id'], PluginPrintgestionAgentsetting::getHostName($agent))] ?? null;
+            $report    = null;
+            if (isset($report_entities[(int) $agent['entities_id']])) {
+                $host   = (string) $agent['itemtype'] === Computer::class
+                    ? ($computer_names[(int) $agent['items_id']] ?? '')
+                    : PluginPrintgestionAgentsetting::getHostName($agent);
+                $report = $reports[PluginPrintgestionAgentreport::key((int) $agent['entities_id'], $host)] ?? null;
+            }
             $declared  = 'none';
             if ($report !== null) {
                 $declared = !empty($report['removed']) ? 'retire' : (!empty($report['scheduled']) ? 'posee' : 'non_posee');

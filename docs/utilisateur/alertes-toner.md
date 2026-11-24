@@ -55,6 +55,8 @@ Le tableau est un tableau GLPI classique : tri en cliquant sur un titre de colon
 > Chaque jour, les sondes relèvent le niveau des toners et les compteurs de pages. Le plugin compare ces relevés,
 > calcule la consommation de chaque imprimante et en déduit les jours restants. Les alertes sont recalculées toutes
 > les heures. Le bouton **Recalculer maintenant** force ce calcul tout de suite, par exemple juste après un relevé.
+> Il tourne en arrière-plan : l'écran se met à jour tout seul quand il est fini. Passez la souris sur « Alertes
+> calculées le … » : la bulle donne la durée du dernier calcul et le nombre de toners.
 
 ## Agir sur une ligne
 

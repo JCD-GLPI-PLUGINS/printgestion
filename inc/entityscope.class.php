@@ -124,6 +124,17 @@ class PluginPrintgestionEntityscope {
             ]];
             if ($parent_table !== null) {
                 $where = ['AND' => [$where, ["{$source}.id" => (int) $parent_id]]];
+            } elseif (count($DB->request([
+                'SELECT'     => ["{$table}.id"],
+                'FROM'       => $table,
+                'INNER JOIN' => [$source => ['ON' => [$table => $column, $source => 'id']]],
+                'WHERE'      => $where,
+                'LIMIT'      => 1,
+            ])) === 0) {
+                // Passe complète (tâche quotidienne) : une simple lecture d'abord, qui ne verrouille rien. Le plus
+                // souvent aucun écart, et la mise à jour par jointure parcourait et verrouillait toute la table
+                // (1,5 million de relevés pour 2 500 imprimantes) le temps du parcours.
+                continue;
             }
             $DB->update(
                 $table,

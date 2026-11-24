@@ -94,6 +94,12 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
     /** Fréquence effective par entité, calculée une fois par requête. */
     private static array $cache = [];
 
+    /**
+     * Fréquences réglées (une ligne par entité qui en a une), lues en une requête pour toute la requête HTTP : une
+     * page qui passe par les 300 clients lisait la table 300 fois. entities_id => [frequency, modifier, level].
+     */
+    private static ?array $settings = null;
+
     static function getTypeName($nb = 0) {
         return __('Fréquence des relevés', 'printgestion');
     }
@@ -126,15 +132,25 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         if (isset(self::$cache[$entities_id])) {
             return self::$cache[$entities_id];
         }
+        if (self::$settings === null) {
+            self::$settings = [];
+            foreach ($DB->request([
+                'SELECT'     => ['f.entities_id', 'f.frequency', 'f.modifier', 'e.level'],
+                'FROM'       => self::getTable() . ' AS f',
+                'INNER JOIN' => ['glpi_entities AS e' => ['ON' => ['f' => 'entities_id', 'e' => 'id']]],
+            ]) as $setting) {
+                self::$settings[(int) $setting['entities_id']] = $setting;
+            }
+        }
+        // Réglage de l'entité, sinon de l'ancêtre le plus proche (niveau le plus profond), comme avant.
         $chain = array_merge([$entities_id], array_map('intval', array_values(getAncestorsOf(Entity::getTable(), $entities_id))));
-        $row   = $DB->request([
-            'SELECT'     => ['f.entities_id', 'f.frequency', 'f.modifier'],
-            'FROM'       => self::getTable() . ' AS f',
-            'INNER JOIN' => ['glpi_entities AS e' => ['ON' => ['f' => 'entities_id', 'e' => 'id']]],
-            'WHERE'      => ['f.entities_id' => $chain],
-            'ORDER'      => ['e.level DESC'],
-            'LIMIT'      => 1,
-        ])->current();
+        $row   = null;
+        foreach ($chain as $id) {
+            $candidate = self::$settings[$id] ?? null;
+            if ($candidate !== null && ($row === null || (int) $candidate['level'] > (int) $row['level'])) {
+                $row = $candidate;
+            }
+        }
 
         $frequency = is_array($row) && isset(self::UNITS[$row['frequency']]) ? (string) $row['frequency'] : self::DEFAULT_FREQUENCY;
         [$min, $max] = self::UNITS[$frequency];
@@ -227,7 +243,8 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
                 ? $row->update(['id' => (int) $row->getID()] + $values)
                 : $row->add(['entities_id' => $entities_id] + $values) > 0;
         }
-        self::$cache = [];
+        self::$cache    = [];
+        self::$settings = null;
         if (!$ok) {
             return ['ok' => false, 'message' => __('Fréquence des relevés non enregistrée.', 'printgestion')];
         }
@@ -370,7 +387,45 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         global $DB;
 
         $stats = ['tasks' => 0, 'deferred' => 0, 'released' => 0, 'running' => 0, 'manual' => 0];
-        foreach (self::getManagedTasks($entities_ids) as $tasks_id => $task) {
+        $tasks = self::getManagedTasks($entities_ids);
+
+        // Travaux en cours et fin du dernier relevé de chaque travail, en deux requêtes pour toutes les tâches : ce
+        // passage revient toutes les 15 minutes et lisait deux fois par tâche (deux tâches par client raccordé).
+        $running_jobs = [];
+        $end_by_job   = [];
+        $all_jobs     = array_values(array_unique(array_merge(...array_values(array_map(static fn(array $task) => array_map('intval', (array) $task['jobs']), $tasks)))));
+        foreach (array_chunk($all_jobs, 1000) as $chunk) {
+            foreach ($DB->request([
+                'SELECT'   => ['plugin_glpiinventory_taskjobs_id AS jobs_id'],
+                'DISTINCT' => true,
+                'FROM'     => PluginGlpiinventoryTaskjobstate::getTable(),
+                'WHERE'    => [
+                    'plugin_glpiinventory_taskjobs_id' => $chunk,
+                    'state'                            => [PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA, PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA],
+                ],
+            ]) as $row) {
+                $running_jobs[(int) $row['jobs_id']] = true;
+            }
+            foreach ($DB->request([
+                'SELECT'     => [
+                    's.plugin_glpiinventory_taskjobs_id AS jobs_id',
+                    new \Glpi\DBAL\QueryExpression('MAX(' . $DB->quoteName('l.date') . ') AS ' . $DB->quoteName('last_end')),
+                ],
+                'FROM'       => PluginGlpiinventoryTaskjoblog::getTable() . ' AS l',
+                'INNER JOIN' => [PluginGlpiinventoryTaskjobstate::getTable() . ' AS s' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']]],
+                'WHERE'      => [
+                    's.plugin_glpiinventory_taskjobs_id' => $chunk,
+                    's.state'                            => [PluginGlpiinventoryTaskjobstate::FINISHED, PluginGlpiinventoryTaskjobstate::IN_ERROR],
+                ],
+                'GROUPBY'    => ['s.plugin_glpiinventory_taskjobs_id'],
+            ]) as $row) {
+                if (!empty($row['last_end'])) {
+                    $end_by_job[(int) $row['jobs_id']] = (string) $row['last_end'];
+                }
+            }
+        }
+
+        foreach ($tasks as $tasks_id => $task) {
             $stats['tasks']++;
             if ($task['datetime_end'] !== null) {
                 $stats['manual']++;
@@ -380,23 +435,19 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
                 continue;
             }
             // Relevé transmis à la sonde et pas encore rendu : on attend sa fin.
-            $running = countElementsInTable(PluginGlpiinventoryTaskjobstate::getTable(), [
-                'plugin_glpiinventory_taskjobs_id' => $task['jobs'],
-                'state'                            => [PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA, PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA],
-            ]);
-            if ($running > 0) {
+            $running = false;
+            $last    = ['last_end' => null];
+            foreach ($task['jobs'] as $jobs_id) {
+                $running = $running || isset($running_jobs[(int) $jobs_id]);
+                $end     = $end_by_job[(int) $jobs_id] ?? null;
+                if ($end !== null && ($last['last_end'] === null || strcmp($end, $last['last_end']) > 0)) {
+                    $last['last_end'] = $end;
+                }
+            }
+            if ($running) {
                 $stats['running']++;
                 continue;
             }
-            $last = $DB->request([
-                'SELECT'     => [new QueryExpression('MAX(' . $DB->quoteName('l.date') . ') AS ' . $DB->quoteName('last_end'))],
-                'FROM'       => PluginGlpiinventoryTaskjoblog::getTable() . ' AS l',
-                'INNER JOIN' => [PluginGlpiinventoryTaskjobstate::getTable() . ' AS s' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']]],
-                'WHERE'      => [
-                    's.plugin_glpiinventory_taskjobs_id' => $task['jobs'],
-                    's.state'                            => [PluginGlpiinventoryTaskjobstate::FINISHED, PluginGlpiinventoryTaskjobstate::IN_ERROR],
-                ],
-            ])->current();
 
             $desired = null;
             if (!empty($last['last_end'])) {
@@ -509,19 +560,37 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         $retention = is_array($config) && is_numeric($config['value']) ? max(0, (int) $config['value']) : 20;
         $contact   = self::getContactHours();
 
+        // Dernière préparation de chaque travail, en une requête pour toutes les tâches (une par tâche avant : deux
+        // tâches par client raccordé, 600 requêtes pour 300 clients à chaque onglet Déploiement Agent).
+        $prepared_by_job = [];
+        $all_jobs        = array_values(array_unique(array_merge(...array_values(array_map(static fn(array $task) => array_map('intval', (array) $task['jobs']), $tasks)))));
+        foreach (array_chunk($all_jobs, 1000) as $chunk) {
+            foreach ($DB->request([
+                'SELECT'     => [
+                    's.plugin_glpiinventory_taskjobs_id AS jobs_id',
+                    new \Glpi\DBAL\QueryExpression('MAX(' . $DB->quoteName('l.date') . ') AS ' . $DB->quoteName('last_prepared')),
+                ],
+                'FROM'       => PluginGlpiinventoryTaskjoblog::getTable() . ' AS l',
+                'INNER JOIN' => [PluginGlpiinventoryTaskjobstate::getTable() . ' AS s' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']]],
+                'WHERE'      => [
+                    's.plugin_glpiinventory_taskjobs_id' => $chunk,
+                    'l.state'                            => PluginGlpiinventoryTaskjoblog::TASK_PREPARED,
+                ],
+                'GROUPBY'    => ['s.plugin_glpiinventory_taskjobs_id'],
+            ]) as $row) {
+                if (!empty($row['last_prepared'])) {
+                    $prepared_by_job[(int) $row['jobs_id']] = (string) $row['last_prepared'];
+                }
+            }
+        }
+
         foreach ($tasks as $tasks_id => $task) {
             $last = null;
-            if (!empty($task['jobs'])) {
-                $row  = $DB->request([
-                    'SELECT'     => [new QueryExpression('MAX(' . $DB->quoteName('l.date') . ') AS ' . $DB->quoteName('last_prepared'))],
-                    'FROM'       => PluginGlpiinventoryTaskjoblog::getTable() . ' AS l',
-                    'INNER JOIN' => [PluginGlpiinventoryTaskjobstate::getTable() . ' AS s' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']]],
-                    'WHERE'      => [
-                        's.plugin_glpiinventory_taskjobs_id' => $task['jobs'],
-                        'l.state'                            => PluginGlpiinventoryTaskjoblog::TASK_PREPARED,
-                    ],
-                ])->current();
-                $last = !empty($row['last_prepared']) ? (string) $row['last_prepared'] : null;
+            foreach ((array) $task['jobs'] as $jobs_id) {
+                $date = $prepared_by_job[(int) $jobs_id] ?? null;
+                if ($date !== null && ($last === null || strcmp($date, $last) > 0)) {
+                    $last = $date;
+                }
             }
             $cadence  = (int) self::getForEntity((int) $task['entities_id'])['hours'];
             $expected = max($cadence, $contact) + $contact + 2;

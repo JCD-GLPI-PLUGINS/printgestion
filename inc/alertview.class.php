@@ -137,9 +137,12 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
      *
      * @param ?array $rows       calcul des alertes déjà fait (tâche horaire, recalcul complet seulement) : pas de second
      *                           calcul pour la vue.
+     * @param float  $rows_seconds durée du calcul déjà fait ($rows) : comptée dans la durée affichée et journalisée.
      * @return int Nombre de lignes matérialisées (0 si le calcul a été reporté).
      */
-    public static function rebuild(?array $printer_ids = null, ?array $rows = null): int {
+    public static function rebuild(?array $printer_ids = null, ?array $rows = null, float $rows_seconds = 0.0): int {
+        global $GLPI_CACHE;
+
         $ids = null;
         if ($printer_ids !== null) {
             $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids))));
@@ -157,7 +160,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             }
             return 0;
         }
-        $timer = microtime(true);
+        // Calcul déjà fait par l'appelant (tâche horaire) : sa durée compte, comme si le chrono était parti avec lui.
+        $timer = microtime(true) - ($ids === null && $rows !== null ? max(0.0, $rows_seconds) : 0.0);
         try {
             $count = self::doRebuild($ids, $ids === null ? $rows : null);
         } finally {
@@ -169,7 +173,22 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $timer,
             sprintf('%d toner(s)', $count)
         );
+        // Durée et volume du dernier recalcul complet : en bulle sur sa date, à l'écran des alertes.
+        if ($ids === null && isset($GLPI_CACHE)) {
+            $GLPI_CACHE->set(self::LAST_RUN_KEY, ['seconds' => round(microtime(true) - $timer, 1), 'toners' => $count]);
+        }
         return $count;
+    }
+
+    /** Cache GLPI : durée (s) et nombre de toners du dernier recalcul complet. */
+    const LAST_RUN_KEY = 'plugin_printgestion_alertview_lastrun';
+
+    /** Durée et volume du dernier recalcul complet (['seconds' => float, 'toners' => int]), sinon null. */
+    public static function getLastRun(): ?array {
+        global $GLPI_CACHE;
+
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::LAST_RUN_KEY) : null;
+        return (is_array($value) && isset($value['seconds'], $value['toners'])) ? $value : null;
     }
 
     /** Verrou du calcul (Logger::lock()). */
@@ -202,6 +221,12 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $DB->rollBack();
             PluginPrintgestionLogger::error('alertes', 'Recalcul des alertes annulé : la table garde le calcul précédent.', $e);
             throw $e;
+        }
+
+        // Recalcul complet abouti, même sans aucun toner (parc sans relevé) : c'est lui qui dit « déjà calculé », pas
+        // une table non vide. Sans lui, un parc sans niveau lisible redemandait un calcul à chaque affichage.
+        if ($ids === null && isset($GLPI_CACHE)) {
+            $GLPI_CACHE->set(self::COMPUTED_KEY, $now);
         }
 
         // Recalcul complet postérieur à la dernière action : la vue n'est plus périmée.
@@ -336,13 +361,35 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         return (is_string($value) && $value !== '') ? $value : null;
     }
 
+    /** Cache GLPI : date du dernier recalcul complet abouti, posée même quand il n'a trouvé aucun toner. */
+    const COMPUTED_KEY = 'plugin_printgestion_alertview_computed';
+
+    /**
+     * Date du dernier recalcul complet : celle des lignes, ou à défaut celle du dernier calcul sans aucun toner ; null
+     * si aucun calcul n'a encore abouti. Un cache vidé ne fait que redemander un calcul, une fois.
+     */
+    public static function getComputedAt(): ?string {
+        global $DB, $GLPI_CACHE;
+
+        $row = $DB->request([
+            'SELECT' => [new \Glpi\DBAL\QueryExpression('MAX(`date_compute`) AS `last`')],
+            'FROM'   => self::getTable(),
+        ])->current();
+        if (!empty($row['last'])) {
+            return (string) $row['last'];
+        }
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::COMPUTED_KEY) : null;
+        return (is_string($value) && $value !== '') ? $value : null;
+    }
+
     /** Dernier appel de rebuild() reporté (verrou déjà pris). */
     private static bool $last_skipped = false;
 
     /**
-     * Tâche minute : traite la demande en attente, ou une table vide (première installation). La demande est retirée
-     * avant le calcul : une demande posée pendant le calcul (action non prise en compte) attend le passage suivant ;
-     * un calcul reporté remet la demande, avec sa date d'origine.
+     * Tâche minute : traite la demande en attente, ou le tout premier calcul (aucun encore abouti). La demande est
+     * retirée avant le calcul : une demande posée pendant le calcul (action non prise en compte) attend le passage
+     * suivant ; un calcul reporté remet la demande, avec sa date d'origine. Un parc sans aucun toner lisible garde
+     * une table vide : la date du dernier calcul (getComputedAt) évite de le recalculer à chaque passage.
      *
      * @return ?int toners recalculés, null s'il n'y avait rien à faire
      */
@@ -350,7 +397,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         global $GLPI_CACHE;
 
         $requested = self::getRequestedAt();
-        if ($requested === null && (int) countElementsInTable(self::getTable()) > 0) {
+        if ($requested === null && self::getComputedAt() !== null) {
             return null;
         }
         if ($requested !== null && isset($GLPI_CACHE)) {
@@ -370,9 +417,13 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         return $count;
     }
 
-    /** Table vide (1ʳᵉ visite avant le passage de la tâche horaire) : calcul demandé, jamais fait dans la page. */
+    /**
+     * Aucun calcul encore abouti (1ʳᵉ visite avant le passage de la tâche horaire) : calcul demandé, jamais fait dans
+     * la page. Une table vide après un calcul (aucun toner lisible) ne redemande rien : avant, l'écran se rechargeait
+     * et redemandait un calcul toutes les 15 secondes, sans fin.
+     */
     public static function rebuildIfEmpty(): void {
-        if ((int) countElementsInTable(self::getTable()) === 0) {
+        if (self::getComputedAt() === null) {
             self::requestRebuild();
         }
     }

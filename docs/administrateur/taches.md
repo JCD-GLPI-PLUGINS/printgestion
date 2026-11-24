@@ -32,6 +32,11 @@ en mode « GLPI », elles ne passent que lorsque quelqu'un navigue, et sans rég
 | `PrintgestionTemoinCron` | Toutes les minutes | Témoin : prouve que le cron système passe (la carte Santé s'en sert). |
 
 > **Rapidité**
-> Les tâches sont écrites pour un gros parc : sur un banc de 2 500 imprimantes, le calcul horaire des alertes tient en
-> quelques centaines de requêtes et quelques secondes. Le détail est dans la
-> [documentation technique](../DOC_TECHNIQUE.md).
+> Les tâches sont écrites pour un gros parc. Vérifié en 1.0.2 sur un banc de 2 500 imprimantes, 300 clients et
+> 300 sondes : le calcul complet des alertes prend quelques secondes et tourne toujours en arrière-plan ; les autres
+> tâches tiennent en moins d'une seconde. Le détail est dans la [documentation technique](../DOC_TECHNIQUE.md).
+
+**Combien de temps a pris une tâche ?** Configuration → Actions automatiques → la tâche → onglet **Journaux** : chaque
+passage, avec sa durée. Pour le calcul des alertes, la durée du dernier calcul est aussi en bulle sur « Alertes
+calculées le … » (écran Alertes toner), et le journal `printgestion.log` note chaque calcul (« Recalcul complet des
+alertes : 3,2 s — 4 210 toner(s) »).
