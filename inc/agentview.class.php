@@ -19,6 +19,10 @@ class PluginPrintgestionAgentview extends CommonDBTM {
     const OPTION_PRINTERS   = 74004;
     const OPTION_UPDATE     = 74005;
     const OPTION_INVENTORY  = 74006;
+    /** 1.0.3 : dernière vérification de version par le script de sonde, et son issue. */
+    const OPTION_CHECK      = 74007;
+    /** 1.0.3 : erreur rencontrée sur la sonde (PluginPrintgestionProbeevent), en une ligne. */
+    const OPTION_ERRORS     = 74008;
 
     static string $rightname = 'plugin_printgestion_deploiement';
 
@@ -40,6 +44,8 @@ class PluginPrintgestionAgentview extends CommonDBTM {
         }
         self::$table_checked = true;
         PluginPrintgestionSchema::createIfMissing(self::getTable());
+        // 1.0.3 : colonnes « Erreurs de la sonde », posées sur une vue créée avant elles.
+        PluginPrintgestionProbeevent::ensureSchema();
     }
 
     /**
@@ -95,6 +101,9 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             }
         }
 
+        // 1.0.3 : erreurs ouvertes des sondes, lues en une fois (jamais une requête par agent).
+        $errors   = PluginPrintgestionProbeevent::ensureSchema() ? PluginPrintgestionProbeevent::getAllOpen() : null;
+
         $now      = date('Y-m-d H:i:s');
         $count    = 0;
         $versions = [];
@@ -121,7 +130,7 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             }
             $agent_settings = $settings[$agents_id] ?? PluginPrintgestionAgentsetting::getSettings($agents_id);
             $compliance     = $probe !== null ? PluginPrintgestionAgentsetting::getCompliance($version, $agent_settings, $latest) : null;
-            $records[] = [
+            $record = [
                 'agents_id'              => $agents_id,
                 'entities_id'            => (int) $agent['entities_id'],
                 'is_probe'               => $probe !== null ? 1 : 0,
@@ -134,6 +143,10 @@ class PluginPrintgestionAgentview extends CommonDBTM {
                 'last_network_inventory' => $last_inventory[$agents_id] ?? null,
                 'date_compute'           => $now,
             ];
+            if ($errors !== null) {
+                $record += PluginPrintgestionProbeevent::viewFields($errors[$agents_id] ?? []);
+            }
+            $records[] = $record;
             $versions[$agents_id] = [
                 'version'        => $version,
                 'is_probe'       => $probe !== null,
@@ -168,11 +181,22 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             'FROM'   => self::getTable(),
             'WHERE'  => array_merge(['is_probe' => 1], getEntitiesRestrictCriteria(self::getTable(), '', '', false)),
         ])->current();
+        // 1.0.3 : sondes en erreur — toutes les lignes de la vue (une sonde dont l'installation a échoué n'est pas
+        // forcément encore reconnue comme sonde).
+        $errors = 0;
+        if (PluginPrintgestionProbeevent::ensureSchema()) {
+            $errors = (int) ($DB->request([
+                'SELECT' => [new \Glpi\DBAL\QueryExpression('COUNT(*) AS `n`')],
+                'FROM'   => self::getTable(),
+                'WHERE'  => array_merge(['probe_error' => 1], getEntitiesRestrictCriteria(self::getTable(), '', '', false)),
+            ])->current()['n'] ?? 0);
+        }
         return [
             'probes' => (int) ($row['probes'] ?? 0),
             'silent' => (int) ($row['silent'] ?? 0),
             'update' => (int) ($row['update'] ?? 0),
             'ahead'  => (int) ($row['ahead'] ?? 0),
+            'errors' => $errors,
         ];
     }
 
@@ -246,6 +270,15 @@ class PluginPrintgestionAgentview extends CommonDBTM {
              'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'searchequalsonfield' => true, 'joinparams' => $join, 'massiveaction' => false],
             ['id' => self::OPTION_INVENTORY, 'table' => $table, 'field' => 'last_network_inventory', 'name' => __('Dernier inventaire réseau réussi', 'printgestion'),
              'datatype' => 'datetime', 'searchequalsonfield' => true, 'joinparams' => $join, 'massiveaction' => false],
+            // 1.0.3 : ce que le script de sonde a rendu compte, jointure directe sur sa clé (agents_id).
+            ['id' => self::OPTION_CHECK, 'table' => PluginPrintgestionProbekey::getTable(), 'field' => 'update_state', 'name' => __('Dernière vérification', 'printgestion'),
+             'datatype' => 'specific', 'additionalfields' => ['update_date', 'update_to', 'update_from', 'update_message', 'last_contact'],
+             'nosearch' => true, 'nosort' => true, 'joinparams' => $join, 'massiveaction' => false],
+            // 1.0.3 : erreur rencontrée sur la sonde (installation, lanceur, script, agent, mise à jour, relevé), distincte
+            // de la conformité de version.
+            ['id' => self::OPTION_ERRORS, 'table' => $table, 'field' => 'probe_error', 'name' => __('Erreurs de la sonde', 'printgestion'),
+             'datatype' => 'specific', 'additionalfields' => ['probe_error_label'], 'searchtype' => ['equals', 'notequals'],
+             'searchequalsonfield' => true, 'joinparams' => $join, 'massiveaction' => false],
         ];
         return $with_group ? array_merge([['id' => 'printgestion', 'name' => 'Print Gestion']], $options) : $options;
     }
@@ -271,6 +304,15 @@ class PluginPrintgestionAgentview extends CommonDBTM {
 
             case 'update_declared':
                 return $value === '' ? "<span class='text-muted'>—</span>" : $esc(self::getUpdateLabels()[$value] ?? $value);
+
+            case 'probe_error':
+                if ((int) $value !== 1) {
+                    return "<span class='text-muted'>—</span>";
+                }
+                $label = (string) ($values['probe_error_label'] ?? ($options['raw_data']['probe_error_label'] ?? ''));
+                // Où et pourquoi dans la bulle : le détail, avec l'historique, est sur la page de la sonde.
+                return "<span class='badge bg-red text-red-fg' title='" . $esc($label) . "'><i class='ti ti-alert-octagon me-1'></i>" . $esc(__('Erreur rencontrée', 'printgestion')) . "</span>"
+                    . PluginPrintgestionUi::hint($label);
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
     }
@@ -286,6 +328,8 @@ class PluginPrintgestionAgentview extends CommonDBTM {
                 return Dropdown::showFromArray($name, array_map(static fn(array $c): string => $c[0], self::getComplianceLabels()), $options);
             case 'update_declared':
                 return Dropdown::showFromArray($name, self::getUpdateLabels(), $options);
+            case 'probe_error':
+                return Dropdown::showFromArray($name, ['1' => __('Erreur rencontrée', 'printgestion'), '0' => __('Aucune', 'printgestion')], $options);
         }
         return parent::getSpecificValueToSelect($field, $name, $values, $options);
     }

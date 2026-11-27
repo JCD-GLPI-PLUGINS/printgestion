@@ -212,6 +212,17 @@ if (!PluginPrintgestionAgentreport::record((int) $entry['entities_id'], $compute
     // Nom de PC vide ou configuration non écrite : rien à dire au PC, tout est déjà dans le journal du plugin.
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }
+// 1.0.3 : agent retiré du poste, son script de sonde avec lui — sa clé ne vaut plus rien.
+if ($removed) {
+    PluginPrintgestionProbekey::revoke((int) $entry['entities_id'], $computer);
+} else {
+    // Script de sonde posé ou non par le fichier d'installation (« sonde=ok|echec|sanscron », cause bornée) : un échec
+    // est une erreur de la sonde, refermée quand le script finit par s'enregistrer. Un ancien fichier n'en dit rien.
+    $pose = (string) ($_GET['sonde'] ?? '');
+    if (in_array($pose, ['ok', 'echec', 'sanscron'], true)) {
+        PluginPrintgestionProbeevent::fromInstaller((int) $entry['entities_id'], $computer, $sonde, $pose, mb_substr(trim((string) ($_GET['sondecause'] ?? '')), 0, 250));
+    }
+}
 
 PluginPrintgestionLogger::info('agentreport', $removed
     ? sprintf(

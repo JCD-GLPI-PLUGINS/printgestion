@@ -30,6 +30,8 @@ class PluginPrintgestionContractrate {
     static function clearLinkedContracts(): void {}
     static function getContractIdForPrinter(int $id): int { return self::$contracts[$id] ?? 0; }
     static function getRatesForContract(int $id): array { return $id === 1 ? ['nb' => 0.01, 'color' => 0.10] : ['nb' => 0.0, 'color' => 0.0]; }
+    // Tous les contrats d'un coup, comme le vrai (une requête au lieu d'une par contrat, depuis la 1.0.2).
+    static function getRatesForContracts(array $ids): array { $out = []; foreach ($ids as $id) { $out[(int) $id] = self::getRatesForContract((int) $id); } return $out; }
 }
 
 /** Compteurs de la période : début et fin par imprimante (absente : aucun relevé). */

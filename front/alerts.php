@@ -5,7 +5,10 @@
  * (PluginPrintgestionPriorityalert).
  */
 Session::checkLoginUser();
-if (!Session::haveRight('plugin_printgestion_expedition', READ) && !Session::haveRight('plugin_printgestion_validation', READ)) {
+// 1.0.3 : les erreurs d'imprimante s'y voient aussi avec le seul droit Alertes toner, les sondes avec le seul droit
+// Collecte SNMP / Déploiement Agent.
+if (!Session::haveRight('plugin_printgestion_expedition', READ) && !Session::haveRight('plugin_printgestion_validation', READ)
+    && !Session::haveRight('plugin_printgestion_dashboard', READ) && !Session::haveRight('plugin_printgestion_deploiement', READ)) {
     throw new \Glpi\Exception\Http\AccessDeniedHttpException();
 }
 if (!PluginPrintgestionConfig::isFeatureEnabled('toner') || !PluginPrintgestionUserpref::isEnabledByAdmin('alerts')) {

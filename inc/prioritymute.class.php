@@ -21,7 +21,10 @@ class PluginPrintgestionPrioritymute {
     const TABLE = 'glpi_plugin_printgestion_priority_mutes';
 
     /** Types d'alertes prioritaires qu'on peut masquer (Alert::listPriorityAlerts()). */
-    const KINDS = ['wrong_printer', 'late_shipment', 'late_delivery', 'stale_order'];
+    const KINDS = ['wrong_printer', 'late_shipment', 'late_delivery', 'stale_order', 'printer_error', 'probe_update'];
+
+    /** 1.0.3 : natures dont l'identifiant n'est pas une expédition — table et objet qui portent l'entité. */
+    const OBJECT_TABLES = ['printer_error' => 'glpi_printers', 'probe_update' => 'glpi_agents'];
 
     /** Durée maximale d'un masquage daté ; au-delà, « définitivement ». */
     const MAX_DAYS = 3650;
@@ -90,9 +93,11 @@ class PluginPrintgestionPrioritymute {
             return false;
         }
         self::ensureTable();
+        // L'entité du masquage : celle de l'expédition, ou de l'imprimante, ou de l'agent (1.0.3).
+        $table      = self::OBJECT_TABLES[$kind] ?? PluginPrintgestionExpedition::getTable();
         $expedition = $DB->request([
             'SELECT' => ['entities_id', 'is_recursive'],
-            'FROM'   => PluginPrintgestionExpedition::getTable(),
+            'FROM'   => $table,
             'WHERE'  => ['id' => $expeditions_id],
             'LIMIT'  => 1,
         ])->current();

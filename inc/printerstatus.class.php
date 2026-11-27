@@ -1,0 +1,954 @@
+<?php
+/**
+ * PluginPrintgestionPrinterstatus — erreurs et alertes d'une imprimante (1.0.3).
+ *
+ * GLPI Agent ne lit ni la table des alertes de l'imprimante (Printer-MIB, prtAlertTable), ni son écran, ni l'état
+ * d'erreur de Host-Resources (hrPrinterDetectedErrorState) : un bourrage, un capot ouvert ou un appel au technicien ne
+ * remontaient jamais. Le script de sonde (PluginPrintgestionProbekey) les lit au rythme des relevés de l'entité et les
+ * envoie tels quels ; c'est ici qu'ils sont compris :
+ *  - chaque situation devient une ligne d'historique, ouverte tant que l'imprimante la signale, fermée avec sa durée
+ *    quand elle disparaît (12 mois gardés) — onglet « Erreurs et alertes » de la fiche de l'imprimante ;
+ *  - quelques-unes seulement deviennent une alerte, dans l'onglet Alertes du module (aucun mail) :
+ *      intervention ou panne : tout de suite ;
+ *      entretien dû (kit, fusion, tambour, bac de récupération) : tout de suite, sauf si son niveau est déjà suivi
+ *      par les alertes toner ;
+ *      imprimante bloquée (bourrage, capot, papier, bac de sortie plein) : au-delà de N heures (4 par défaut, réglage
+ *      « Imprimante bloquée »). L'imprimante donne l'heure de début : un bourrage de trois minutes reste une ligne
+ *      d'historique, jamais une alerte ;
+ *      le reste (toner bas, papier bientôt fini, préchauffage…) : historique seulement — les alertes toner et
+ *      « Muette » existent déjà, rien n'est signalé deux fois.
+ *
+ * Droits : voir = Alertes toner en lecture ; « Ne plus alerter » = Alertes toner en modification. Module Collecte SNMP /
+ * Déploiement coupé : rien n'est relevé, l'onglet disparaît.
+ */
+
+if (!defined('GLPI_ROOT')) {
+    die("Sorry. You can't access this file directly");
+}
+
+class PluginPrintgestionPrinterstatus extends CommonGLPI {
+
+    static string $rightname = 'plugin_printgestion_dashboard';
+
+    const EVENTS = 'glpi_plugin_printgestion_printerevents';
+    const STATES = 'glpi_plugin_printgestion_printerstates';
+
+    /** Historique gardé : douze mois. */
+    const RETENTION_DAYS = 365;
+
+    /** Ligne ouverte que l'imprimante n'a plus confirmée depuis ce délai (imprimante muette) : fermée, fin inconnue. */
+    const STALE_OPEN_DAYS = 7;
+
+    /** Seuil « imprimante bloquée » par défaut, en heures (réglage printer_block_hours de la configuration). */
+    const DEFAULT_BLOCK_HOURS = 4;
+
+    const CAT_SERVICE     = 'service';
+    const CAT_MAINTENANCE = 'maintenance';
+    const CAT_BLOCKING    = 'blocking';
+    const CAT_SUPPLY      = 'supply';
+    const CAT_INFO        = 'info';
+
+    static function getTypeName($nb = 0) {
+        return __('Erreurs et alertes', 'printgestion');
+    }
+
+    static function getIcon() {
+        return 'ti ti-alert-octagon';
+    }
+
+    // ── Ce que veut dire ce que l'imprimante signale ─────────────────────────
+
+    /** Catégories : libellé, icône, couleur. */
+    public static function getCategories(): array {
+        return [
+            self::CAT_SERVICE     => [__('Intervention', 'printgestion'), 'ti ti-tool', 'danger'],
+            self::CAT_MAINTENANCE => [__('Entretien', 'printgestion'), 'ti ti-settings', 'warning'],
+            self::CAT_BLOCKING    => [__('Blocage', 'printgestion'), 'ti ti-hand-stop', 'warning'],
+            self::CAT_SUPPLY      => [__('Consommable', 'printgestion'), 'ti ti-droplet', 'secondary'],
+            self::CAT_INFO        => [__('Information', 'printgestion'), 'ti ti-info-circle', 'secondary'],
+        ];
+    }
+
+    /**
+     * Codes d'alerte de la Printer-MIB (RFC 3805, PrtAlertCodeTC) : [catégorie, libellé, famille]. La famille sert à ne
+     * pas compter deux fois la même chose quand l'imprimante la dit aussi par son état Host-Resources.
+     */
+    public static function getAlertCodes(): array {
+        return [
+            3    => [self::CAT_BLOCKING, __('Capot ouvert', 'printgestion'), 'open'],
+            5    => [self::CAT_BLOCKING, __('Verrou ouvert', 'printgestion'), 'open'],
+            8    => [self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            9    => [self::CAT_BLOCKING, __('Élément manquant', 'printgestion'), 'missing'],
+            10   => [self::CAT_MAINTENANCE, __('Fin de vie proche', 'printgestion'), 'life'],
+            11   => [self::CAT_MAINTENANCE, __('Fin de vie atteinte', 'printgestion'), 'life'],
+            12   => [self::CAT_SUPPLY, __('Presque vide', 'printgestion'), 'low'],
+            13   => [self::CAT_SUPPLY, __('Vide', 'printgestion'), 'empty'],
+            14   => [self::CAT_INFO, __('Presque plein', 'printgestion'), 'nearfull'],
+            15   => [self::CAT_BLOCKING, __('Plein', 'printgestion'), 'full'],
+            16   => [self::CAT_MAINTENANCE, __('Limite bientôt atteinte', 'printgestion'), 'life'],
+            17   => [self::CAT_MAINTENANCE, __('Limite atteinte', 'printgestion'), 'life'],
+            18   => [self::CAT_BLOCKING, __('Ouvert', 'printgestion'), 'open'],
+            22   => [self::CAT_BLOCKING, __('Hors ligne', 'printgestion'), 'offline'],
+            29   => [self::CAT_SERVICE, __('Panne récupérable', 'printgestion'), 'service'],
+            30   => [self::CAT_SERVICE, __('Panne', 'printgestion'), 'service'],
+            31   => [self::CAT_SERVICE, __('Erreur de stockage', 'printgestion'), 'service'],
+            32   => [self::CAT_SERVICE, __('Erreur de stockage', 'printgestion'), 'service'],
+            33   => [self::CAT_SERVICE, __('Panne de moteur', 'printgestion'), 'service'],
+            34   => [self::CAT_INFO, __('Mémoire saturée', 'printgestion'), 'memory'],
+            35   => [self::CAT_SERVICE, __('Température trop basse', 'printgestion'), 'service'],
+            36   => [self::CAT_SERVICE, __('Température trop haute', 'printgestion'), 'service'],
+            37   => [self::CAT_SERVICE, __('Défaut de synchronisation', 'printgestion'), 'service'],
+            38   => [self::CAT_SERVICE, __('Défaut de sonde de température', 'printgestion'), 'service'],
+            501  => [self::CAT_BLOCKING, __('Porte ouverte', 'printgestion'), 'open'],
+            801  => [self::CAT_BLOCKING, __('Bac papier absent', 'printgestion'), 'tray'],
+            807  => [self::CAT_INFO, __('Papier bientôt épuisé', 'printgestion'), 'paperlow'],
+            808  => [self::CAT_BLOCKING, __('Plus de papier', 'printgestion'), 'paper'],
+            809  => [self::CAT_BLOCKING, __('Alimentation manuelle demandée', 'printgestion'), 'manual'],
+            810  => [self::CAT_SERVICE, __('Défaut de positionnement du bac', 'printgestion'), 'service'],
+            811  => [self::CAT_SERVICE, __('Défaut d\'élévation du bac', 'printgestion'), 'service'],
+            812  => [self::CAT_BLOCKING, __('Format de papier indisponible', 'printgestion'), 'size'],
+            901  => [self::CAT_BLOCKING, __('Bac de sortie absent', 'printgestion'), 'outtray'],
+            902  => [self::CAT_INFO, __('Bac de sortie presque plein', 'printgestion'), 'outnear'],
+            903  => [self::CAT_BLOCKING, __('Bac de sortie plein', 'printgestion'), 'outfull'],
+            904  => [self::CAT_INFO, __('Boîte aux lettres indisponible', 'printgestion'), 'mailbox'],
+            1001 => [self::CAT_SERVICE, __('Unité de fusion trop froide', 'printgestion'), 'service'],
+            1002 => [self::CAT_SERVICE, __('Unité de fusion trop chaude', 'printgestion'), 'service'],
+            1003 => [self::CAT_SERVICE, __('Défaut de l\'unité de fusion', 'printgestion'), 'service'],
+            1004 => [self::CAT_SERVICE, __('Défaut de sonde de l\'unité de fusion', 'printgestion'), 'service'],
+            1101 => [self::CAT_SUPPLY, __('Toner vide', 'printgestion'), 'toner'],
+            1102 => [self::CAT_SUPPLY, __('Encre vide', 'printgestion'), 'toner'],
+            1103 => [self::CAT_SUPPLY, __('Ruban vide', 'printgestion'), 'toner'],
+            1104 => [self::CAT_SUPPLY, __('Toner presque vide', 'printgestion'), 'toner'],
+            1105 => [self::CAT_SUPPLY, __('Encre presque vide', 'printgestion'), 'toner'],
+            1106 => [self::CAT_SUPPLY, __('Ruban presque vide', 'printgestion'), 'toner'],
+            1107 => [self::CAT_MAINTENANCE, __('Bac de récupération presque plein', 'printgestion'), 'waste'],
+            1108 => [self::CAT_MAINTENANCE, __('Bac de récupération d\'encre presque plein', 'printgestion'), 'waste'],
+            1109 => [self::CAT_MAINTENANCE, __('Bac de récupération plein', 'printgestion'), 'waste'],
+            1110 => [self::CAT_MAINTENANCE, __('Bac de récupération d\'encre plein', 'printgestion'), 'waste'],
+            1111 => [self::CAT_MAINTENANCE, __('Tambour : fin de vie proche', 'printgestion'), 'drum'],
+            1112 => [self::CAT_MAINTENANCE, __('Tambour : fin de vie atteinte', 'printgestion'), 'drum'],
+            1113 => [self::CAT_MAINTENANCE, __('Développeur presque vide', 'printgestion'), 'developer'],
+            1114 => [self::CAT_MAINTENANCE, __('Développeur vide', 'printgestion'), 'developer'],
+            1115 => [self::CAT_BLOCKING, __('Cartouche de toner absente', 'printgestion'), 'missing'],
+            1301 => [self::CAT_BLOCKING, __('Bac absent sur le chemin du papier', 'printgestion'), 'tray'],
+            1302 => [self::CAT_INFO, __('Bac presque plein', 'printgestion'), 'outnear'],
+            1303 => [self::CAT_BLOCKING, __('Bac plein', 'printgestion'), 'outfull'],
+            1304 => [self::CAT_INFO, __('Recto verso impossible sur ce papier', 'printgestion'), 'duplex'],
+            1507 => [self::CAT_INFO, __('Ressource d\'impression indisponible', 'printgestion'), 'resource'],
+            1509 => [self::CAT_INFO, __('Page trop complexe', 'printgestion'), 'complex'],
+        ];
+    }
+
+    /**
+     * Événements de passage, jamais historisés : fermeture d'un capot, mise sous tension, veille, préchauffage,
+     * changement de papier… L'imprimante les signale une fois ; ils ne disent rien d'un état.
+     */
+    const NOISE_CODES = [4, 6, 7, 19, 20, 21, 23, 24, 25, 26, 27, 28, 502, 503, 504, 505, 506, 507, 802, 803, 804, 805, 806, 1005, 1501, 1502, 1503, 1504, 1505, 1506, 1801];
+
+    /**
+     * État d'erreur de Host-Resources (hrPrinterDetectedErrorState) : [octet, masque, catégorie, libellé, famille]. Il
+     * sert quand l'imprimante n'a pas de table d'alertes, ou qu'elle n'y dit pas tout.
+     */
+    public static function getErrorBits(): array {
+        return [
+            'lowPaper'            => [0, 0x80, self::CAT_INFO, __('Papier bientôt épuisé', 'printgestion'), 'paperlow'],
+            'noPaper'             => [0, 0x40, self::CAT_BLOCKING, __('Plus de papier', 'printgestion'), 'paper'],
+            'lowToner'            => [0, 0x20, self::CAT_SUPPLY, __('Toner presque vide', 'printgestion'), 'toner'],
+            'noToner'             => [0, 0x10, self::CAT_SUPPLY, __('Toner vide', 'printgestion'), 'toner'],
+            'doorOpen'            => [0, 0x08, self::CAT_BLOCKING, __('Porte ou capot ouvert', 'printgestion'), 'open'],
+            'jammed'              => [0, 0x04, self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            'offline'             => [0, 0x02, self::CAT_BLOCKING, __('Hors ligne', 'printgestion'), 'offline'],
+            'serviceRequested'    => [0, 0x01, self::CAT_SERVICE, __('Intervention demandée', 'printgestion'), 'service'],
+            'inputTrayMissing'    => [1, 0x80, self::CAT_BLOCKING, __('Bac papier absent', 'printgestion'), 'tray'],
+            'outputTrayMissing'   => [1, 0x40, self::CAT_BLOCKING, __('Bac de sortie absent', 'printgestion'), 'outtray'],
+            'markerSupplyMissing' => [1, 0x20, self::CAT_BLOCKING, __('Consommable absent', 'printgestion'), 'missing'],
+            'outputNearFull'      => [1, 0x10, self::CAT_INFO, __('Bac de sortie presque plein', 'printgestion'), 'outnear'],
+            'outputFull'          => [1, 0x08, self::CAT_BLOCKING, __('Bac de sortie plein', 'printgestion'), 'outfull'],
+            'inputTrayEmpty'      => [1, 0x04, self::CAT_BLOCKING, __('Bac papier vide', 'printgestion'), 'paper'],
+            'overduePreventMaint' => [1, 0x02, self::CAT_MAINTENANCE, __('Entretien préventif en retard', 'printgestion'), 'life'],
+        ];
+    }
+
+    /** Groupes de la Printer-MIB, pour préciser un libellé générique (« Plein » → « Bac de sortie : plein »). */
+    private static function groupLabel(int $group): string {
+        return match ($group) {
+            5       => __('Imprimante', 'printgestion'),
+            6       => __('Capot', 'printgestion'),
+            8       => __('Bac papier', 'printgestion'),
+            9       => __('Bac de sortie', 'printgestion'),
+            10      => __('Moteur d\'impression', 'printgestion'),
+            11      => __('Consommable', 'printgestion'),
+            12      => __('Colorant', 'printgestion'),
+            13      => __('Chemin du papier', 'printgestion'),
+            30, 31, 32, 33 => __('Finisseur', 'printgestion'),
+            default => '',
+        };
+    }
+
+    /**
+     * Une alerte de la table de l'imprimante, ramenée à ce que Print Gestion en fait. null : bruit (événement de
+     * passage, sévérité « changement d'état »), rien à historiser.
+     *
+     * @param array $alert  ligne envoyée par le script de sonde (sev, train, grp, grpi, loc, code, desc, age)
+     * @param array $supply consommables de la même lecture, par index (pour nommer celui dont parle l'alerte)
+     */
+    public static function classifyAlert(array $alert, array $supplies = []): ?array {
+        $code     = (int) ($alert['code'] ?? 0);
+        $severity = (int) ($alert['sev'] ?? 0);
+        $training = (int) ($alert['train'] ?? 0);
+        $group    = (int) ($alert['grp'] ?? 0);
+        $gindex   = (int) ($alert['grpi'] ?? 0);
+        // 5 : warningBinaryChangeEvent, un événement et non un état.
+        if ($severity === 5 || in_array($code, self::NOISE_CODES, true)) {
+            return null;
+        }
+        $codes = self::getAlertCodes();
+        [$category, $label, $family] = $codes[$code] ?? [null, '', 'other'];
+        $description = trim((string) ($alert['desc'] ?? ''));
+
+        // Codes génériques (« vide », « plein », « fin de vie ») : le groupe dit de quoi il s'agit.
+        if ($group === 8 && in_array($code, [12, 13], true)) {
+            [$category, $label, $family] = $code === 13
+                ? [self::CAT_BLOCKING, __('Plus de papier', 'printgestion'), 'paper']
+                : [self::CAT_INFO, __('Papier bientôt épuisé', 'printgestion'), 'paperlow'];
+        } elseif ($group === 9 && in_array($code, [14, 15], true)) {
+            [$category, $label, $family] = $code === 15
+                ? [self::CAT_BLOCKING, __('Bac de sortie plein', 'printgestion'), 'outfull']
+                : [self::CAT_INFO, __('Bac de sortie presque plein', 'printgestion'), 'outnear'];
+        } elseif ($group === 11 && in_array($code, [14, 15], true)) {
+            [$category, $label, $family] = [self::CAT_MAINTENANCE, $code === 15 ? __('Bac de récupération plein', 'printgestion') : __('Bac de récupération presque plein', 'printgestion'), 'waste'];
+        } elseif ($label !== '' && in_array($code, [9, 10, 11, 12, 13, 16, 17, 18, 22], true)) {
+            $what = '';
+            if ($group === 11 && isset($supplies[$gindex])) {
+                $what = (string) ($supplies[$gindex]['desc'] ?? '');
+            }
+            $what = $what !== '' ? $what : self::groupLabel($group);
+            if ($what !== '') {
+                $label = $what . ' : ' . mb_strtolower($label);
+            }
+        }
+        if ($category === null) {
+            // Code « autre » ou inconnu : la description de l'imprimante sert de libellé, le niveau de formation dit
+            // qui doit intervenir, la sévérité si elle bloque.
+            $category = $severity === 3 ? self::CAT_BLOCKING : self::CAT_INFO;
+            $label    = $description !== '' ? $description : sprintf(__('Alerte %d de l\'imprimante', 'printgestion'), $code);
+        }
+        // Niveau de formation « technicien » (fieldService) : l'imprimante demande une intervention, quel que soit
+        // le code — sauf s'il s'agit d'un consommable ou d'un entretien, qui gardent leur nature.
+        if ($training === 5 && in_array($category, [self::CAT_BLOCKING, self::CAT_INFO], true)) {
+            $category = self::CAT_SERVICE;
+            $family   = 'service';
+        }
+        return [
+            'source'      => 'alert',
+            'signature'   => sprintf('A:%d:%d:%d:%d', $group, $gindex, $code, (int) ($alert['loc'] ?? 0)),
+            'category'    => $category,
+            'family'      => $family,
+            'code'        => $code,
+            'alert_group' => $group,
+            'severity'    => $severity,
+            'training'    => $training,
+            'location'    => (int) ($alert['loc'] ?? 0),
+            'label'       => mb_substr($label, 0, 255),
+            'description' => $description !== '' ? mb_substr($description, 0, 255) : null,
+            'supply'      => $group === 11 ? $gindex : null,
+            'age'         => isset($alert['age']) && is_numeric($alert['age']) ? max(0, (int) $alert['age']) : null,
+        ];
+    }
+
+    /** Situations dites par l'état Host-Resources (octets en hexadécimal). */
+    public static function classifyErrorBits(string $hex): array {
+        $hex = strtolower(trim($hex));
+        if ($hex === '' || preg_match('/^(?:[0-9a-f]{2})+$/', $hex) !== 1) {
+            return [];
+        }
+        $bytes = array_map('hexdec', str_split($hex, 2));
+        $out   = [];
+        foreach (self::getErrorBits() as $name => [$byte, $mask, $category, $label, $family]) {
+            if ((($bytes[$byte] ?? 0) & $mask) === 0) {
+                continue;
+            }
+            $out[] = [
+                'source'      => 'state',
+                'signature'   => 'B:' . $name,
+                'category'    => $category,
+                'family'      => $family,
+                'code'        => 0,
+                'alert_group' => null,
+                'severity'    => null,
+                'training'    => null,
+                'location'    => null,
+                'label'       => $label,
+                'description' => null,
+                'supply'      => null,
+                'age'         => null,
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Ce que l'imprimante signale dans une lecture : ses alertes, puis ce que son état d'erreur ajoute et que les
+     * alertes ne disaient pas déjà (même famille = même situation).
+     */
+    public static function interpret(array $reading): array {
+        $supplies = [];
+        foreach ((array) ($reading['supplies'] ?? []) as $supply) {
+            if (preg_match('/^1\.(\d+)$/', (string) ($supply['i'] ?? ''), $m)) {
+                $supplies[(int) $m[1]] = $supply;
+            }
+        }
+        $events   = [];
+        $families = [];
+        foreach ((array) ($reading['alerts'] ?? []) as $alert) {
+            if (!is_array($alert)) {
+                continue;
+            }
+            $event = self::classifyAlert($alert, $supplies);
+            if ($event === null || isset($events[$event['signature']])) {
+                continue;
+            }
+            $events[$event['signature']] = $event;
+            $families[$event['family']]  = true;
+        }
+        foreach (self::classifyErrorBits((string) ($reading['hr']['errors'] ?? '')) as $event) {
+            if (!isset($families[$event['family']])) {
+                $events[$event['signature']] = $event;
+            }
+        }
+        return array_values($events);
+    }
+
+    // ── Imprimantes confiées à une sonde ──────────────────────────────────────
+
+    /**
+     * Imprimantes qu'une sonde doit relever : celles qu'elle suit déjà (couverture des tâches et plages, dernier
+     * inventaire réseau), avec leur adresse et leurs identifiants SNMP — ceux que l'inventaire a retenus.
+     */
+    public static function getPrintersForProbe(int $agents_id): array {
+        global $DB;
+
+        $ids = array_keys(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []);
+        if (empty($ids)) {
+            return [];
+        }
+        $printers = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'snmpcredentials_id'],
+            'FROM'   => Printer::getTable(),
+            'WHERE'  => ['id' => $ids, 'is_deleted' => 0, 'is_template' => 0],
+        ]) as $row) {
+            $printers[(int) $row['id']] = (int) $row['snmpcredentials_id'];
+        }
+        if (empty($printers)) {
+            return [];
+        }
+        $ips = [];
+        foreach ($DB->request([
+            'SELECT' => ['mainitems_id', 'name'],
+            'FROM'   => 'glpi_ipaddresses',
+            'WHERE'  => ['mainitemtype' => Printer::class, 'mainitems_id' => array_keys($printers), 'version' => 4, 'is_deleted' => 0],
+            'ORDER'  => ['id'],
+        ]) as $row) {
+            $ip = trim((string) $row['name']);
+            if (!isset($ips[(int) $row['mainitems_id']]) && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $ip !== '127.0.0.1') {
+                $ips[(int) $row['mainitems_id']] = $ip;
+            }
+        }
+        $credentials = self::loadCredentials(array_values(array_unique(array_filter($printers))));
+        $out = [];
+        foreach ($printers as $id => $credential_id) {
+            if (!isset($ips[$id])) {
+                continue;
+            }
+            $out[] = ['id' => $id, 'ip' => $ips[$id]] + ($credentials[$credential_id] ?? []);
+        }
+        return $out;
+    }
+
+    /** Identifiants SNMP natifs de GLPI, déchiffrés, dans la forme qu'attend GLPI::Agent::SNMP::Live. */
+    private static function loadCredentials(array $ids): array {
+        global $DB;
+
+        if (empty($ids)) {
+            return [];
+        }
+        $key = new GLPIKey();
+        $out = [];
+        foreach ($DB->request(['FROM' => SNMPCredential::getTable(), 'WHERE' => ['id' => $ids]]) as $row) {
+            $credential = new SNMPCredential();
+            $credential->getFromResultSet($row);
+            $version = $credential->getRealVersion();
+            if ($version === '') {
+                continue;
+            }
+            $entry = ['version' => $version];
+            if ($version === '3') {
+                $entry['username'] = (string) $row['username'];
+                $auth = $credential->getAuthProtocol();
+                $priv = $credential->getEncryption();
+                if ($auth !== '') {
+                    $entry['authprotocol'] = $auth;
+                    $entry['authpassword'] = (string) $key->decrypt((string) $row['auth_passphrase']);
+                }
+                if ($priv !== '') {
+                    $entry['privprotocol'] = $priv;
+                    $entry['privpassword'] = (string) $key->decrypt((string) $row['priv_passphrase']);
+                }
+            } else {
+                $entry['community'] = (string) $row['community'];
+            }
+            $out[(int) $row['id']] = $entry;
+        }
+        return $out;
+    }
+
+    // ── Réception d'un relevé ─────────────────────────────────────────────────
+
+    /** Seuil « imprimante bloquée », en heures. */
+    public static function getBlockHours(): int {
+        $hours = (int) (PluginPrintgestionConfig::getInstance()->fields['printer_block_hours'] ?? self::DEFAULT_BLOCK_HOURS);
+        return $hours > 0 ? min($hours, 720) : self::DEFAULT_BLOCK_HOURS;
+    }
+
+    /**
+     * Relevé d'une sonde : chaque lecture est rangée (état courant, historique, consommables manquants à l'inventaire).
+     * Une imprimante que la sonde ne suit pas, ou dont le numéro de série a changé (adresse IP réattribuée), est écartée.
+     *
+     * @return array ['printers' => int, 'read' => int, 'refused' => int]
+     */
+    public static function receive(array $probe, array $readings): array {
+        global $DB;
+
+        $agents_id = (int) $probe['agents_id'];
+        $allowed   = $agents_id > 0 ? (PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []) : [];
+        $ids       = [];
+        foreach ($readings as $reading) {
+            $id = (int) ($reading['id'] ?? 0);
+            if ($id > 0 && isset($allowed[$id])) {
+                $ids[$id] = true;
+            }
+        }
+        $printers = [];
+        if (!empty($ids)) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'entities_id', 'is_recursive', 'serial'],
+                'FROM'   => Printer::getTable(),
+                'WHERE'  => ['id' => array_keys($ids), 'is_deleted' => 0, 'is_template' => 0],
+            ]) as $row) {
+                $printers[(int) $row['id']] = $row;
+            }
+        }
+        $read    = 0;
+        $refused = 0;
+        $block   = self::getBlockHours();
+        foreach ($readings as $reading) {
+            $id = (int) ($reading['id'] ?? 0);
+            if (!isset($printers[$id]) || !is_array($reading)) {
+                $refused++;
+                continue;
+            }
+            $printer = $printers[$id];
+            $serial  = trim((string) ($reading['serial'] ?? ''));
+            if (!empty($reading['ok']) && $serial !== '' && trim((string) $printer['serial']) !== ''
+                && strcasecmp($serial, trim((string) $printer['serial'])) !== 0) {
+                $reading = ['ok' => false, 'error' => sprintf(__('numéro de série lu %1$s au lieu de %2$s : adresse IP réattribuée ?', 'printgestion'), $serial, (string) $printer['serial'])];
+            }
+            try {
+                self::storeReading($printer, $agents_id, $reading, $block);
+                if (!empty($reading['ok'])) {
+                    $read++;
+                    PluginPrintgestionCartridgefill::apply($id, (array) ($reading['supplies'] ?? []));
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('printerstatus', sprintf('Relevé d\'état de l\'imprimante %d non rangé.', $id), $e);
+            }
+        }
+        return ['printers' => count($readings), 'read' => $read, 'refused' => $refused];
+    }
+
+    private static function storeReading(array $printer, int $agents_id, array $reading, int $block_hours): void {
+        global $DB;
+
+        $id  = (int) $printer['id'];
+        $now = date('Y-m-d H:i:s');
+        $ok  = !empty($reading['ok']);
+        $console = implode(' — ', array_slice(array_map(static fn($l) => trim((string) $l), (array) ($reading['console'] ?? [])), 0, 6));
+        $state = [
+            'printers_id'  => $id,
+            'entities_id'  => (int) $printer['entities_id'],
+            'is_recursive' => (int) $printer['is_recursive'],
+            'agents_id'    => $agents_id,
+            'date_reading' => $now,
+            'answered'     => $ok ? 1 : 0,
+            'error'        => $ok ? null : mb_substr(trim((string) ($reading['error'] ?? '')), 0, 255),
+            'date_mod'     => $now,
+        ];
+        if ($ok) {
+            $state += [
+                'date_answer' => $now,
+                'hr_printer'  => isset($reading['hr']['printer']) ? (int) $reading['hr']['printer'] : null,
+                'hr_device'   => isset($reading['hr']['device']) ? (int) $reading['hr']['device'] : null,
+                'hr_errors'   => isset($reading['hr']['errors']) ? mb_substr((string) $reading['hr']['errors'], 0, 16) : null,
+                'console'     => $console !== '' ? mb_substr($console, 0, 500) : null,
+            ];
+        }
+        $DB->updateOrInsert(self::STATES, $state, ['printers_id' => $id]);
+        if (!$ok) {
+            // Imprimante muette : on ne sait rien de neuf, ses lignes ouvertes restent ouvertes.
+            return;
+        }
+
+        $current = [];
+        foreach (self::interpret($reading) as $event) {
+            $current[$event['signature']] = $event;
+        }
+        $open = [];
+        foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => $id, 'date_end' => null]]) as $row) {
+            $open[(string) $row['signature']] = $row;
+        }
+        $tracked = null;
+        foreach ($current as $signature => $event) {
+            if (isset($open[$signature])) {
+                $row    = $open[$signature];
+                $update = ['date_seen' => $now, 'agents_id' => $agents_id];
+                if (empty($row['date_alert']) && self::shouldAlert($row['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
+                    $update['date_alert'] = $now;
+                }
+                $DB->update(self::EVENTS, $update, ['id' => (int) $row['id']]);
+                unset($open[$signature]);
+                continue;
+            }
+            // Début : l'heure que donne l'imprimante (son horloge de démarrage), sinon maintenant.
+            $begin = $event['age'] !== null && $event['age'] < 400 * DAY_TIMESTAMP ? date('Y-m-d H:i:s', time() - $event['age']) : $now;
+            $DB->insert(self::EVENTS, [
+                'printers_id'  => $id,
+                'entities_id'  => (int) $printer['entities_id'],
+                'is_recursive' => (int) $printer['is_recursive'],
+                'agents_id'    => $agents_id,
+                'signature'    => $signature,
+                'source'       => $event['source'],
+                'category'     => $event['category'],
+                'code'         => (int) $event['code'],
+                'alert_group'  => $event['alert_group'],
+                'severity'     => $event['severity'],
+                'training'     => $event['training'],
+                'location'     => $event['location'],
+                'label'        => $event['label'],
+                'description'  => $event['description'],
+                'console'      => $console !== '' ? mb_substr($console, 0, 255) : null,
+                'date_begin'   => $begin,
+                'date_seen'    => $now,
+                'date_alert'   => self::shouldAlert($event['category'], $begin, $block_hours, $id, $event, $tracked) ? $now : null,
+            ]);
+        }
+        // Ce que l'imprimante ne signale plus : fermé, avec sa durée.
+        foreach ($open as $row) {
+            $DB->update(self::EVENTS, ['date_end' => $now, 'date_seen' => $now], ['id' => (int) $row['id']]);
+        }
+    }
+
+    /**
+     * Faut-il en faire une alerte ? Intervention : oui. Entretien : oui, sauf si le niveau de ce consommable est déjà
+     * suivi par les alertes toner. Blocage : au-delà du seuil. Le reste : non.
+     */
+    private static function shouldAlert(string $category, string $begin, int $block_hours, int $printers_id, array $event, ?array &$tracked): bool {
+        if ($category === self::CAT_SERVICE) {
+            return true;
+        }
+        if ($category === self::CAT_BLOCKING) {
+            return $begin !== '' && strtotime($begin) <= time() - $block_hours * HOUR_TIMESTAMP;
+        }
+        if ($category !== self::CAT_MAINTENANCE) {
+            return false;
+        }
+        // Niveau chiffré déjà suivi pour ce genre de consommable : les alertes toner s'en chargent.
+        if ($tracked === null) {
+            $tracked = [];
+            foreach (PluginPrintgestionSnmpadapter::getLevels([$printers_id])[$printers_id] ?? [] as $property => $level) {
+                if (!empty($level['usable'])) {
+                    $tracked[] = mb_strtolower((string) $property);
+                }
+            }
+        }
+        $family = (string) ($event['family'] ?? '');
+        $needle = match ($family) {
+            'waste'     => 'wastetoner',
+            'drum'      => 'drum',
+            'developer' => 'developer',
+            default     => '',
+        };
+        if ($needle === '' && ($event['description'] ?? '') !== null) {
+            $text   = mb_strtolower((string) ($event['description'] ?? '') . ' ' . (string) $event['label']);
+            $needle = match (true) {
+                str_contains($text, 'fuser') || str_contains($text, 'fusion') => 'fuserkit',
+                str_contains($text, 'transfer')                              => 'transferkit',
+                str_contains($text, 'maintenance')                           => 'maintenancekit',
+                str_contains($text, 'drum') || str_contains($text, 'tambour') => 'drum',
+                str_contains($text, 'waste') || str_contains($text, 'récup') => 'wastetoner',
+                default                                                      => '',
+            };
+        }
+        if ($needle === '') {
+            return true;
+        }
+        foreach ($tracked as $property) {
+            if (str_starts_with($property, $needle)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ── Alertes pour l'onglet Alertes du module ───────────────────────────────
+
+    /**
+     * Imprimantes en alerte : une entrée par imprimante, avec ses situations en cours. Seulement si son dernier
+     * relevé a répondu (une imprimante muette relève de l'alerte « Muette »).
+     *
+     * @return array [['printers_id', 'printer_name', 'entities_id', 'entity_name', 'events' => [...]]]
+     */
+    public static function listAlerts(?int $entities_id = null): array {
+        global $DB;
+
+        if (!$DB->tableExists(self::EVENTS)) {
+            return [];
+        }
+        $where = [
+            'e.date_end'   => null,
+            'NOT'          => ['e.date_alert' => null],
+            'p.is_deleted' => 0,
+            's.answered'   => 1,
+        ];
+        $where += getEntitiesRestrictCriteria('p', '', $entities_id ?? '', true);
+        $out = [];
+        foreach ($DB->request([
+            'SELECT'     => ['e.*', 'p.name AS printer_name', 'p.entities_id AS printer_entity'],
+            'FROM'       => self::EVENTS . ' AS e',
+            'INNER JOIN' => [
+                Printer::getTable() . ' AS p' => ['ON' => ['e' => 'printers_id', 'p' => 'id']],
+                self::STATES . ' AS s'        => ['ON' => ['s' => 'printers_id', 'p' => 'id']],
+            ],
+            'WHERE'      => $where,
+            'ORDER'      => ['e.date_begin'],
+        ]) as $row) {
+            $pid = (int) $row['printers_id'];
+            $out[$pid] ??= [
+                'kind'         => 'printer_error',
+                'printers_id'  => $pid,
+                'printer_name' => (string) $row['printer_name'],
+                'entities_id'  => (int) $row['printer_entity'],
+                'entity_name'  => '',
+                'events'       => [],
+            ];
+            $out[$pid]['events'][] = $row;
+        }
+        $names = self::getEntityNames(array_column($out, 'entities_id'));
+        foreach ($out as &$alert) {
+            $alert['entity_name'] = $names[$alert['entities_id']] ?? '';
+        }
+        unset($alert);
+        return array_values($out);
+    }
+
+    /**
+     * Noms complets d'entités (« Entité racine > Client »), en une requête : une par imprimante en alerte avant
+     * (banc de 2 500 imprimantes : 193 en alerte, 194 requêtes pour l'onglet Alertes).
+     *
+     * @return array entities_id => nom complet
+     */
+    public static function getEntityNames(array $ids): array {
+        global $DB;
+
+        $out = [];
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $ids))), 1000) as $chunk) {
+            foreach ($DB->request(['SELECT' => ['id', 'completename'], 'FROM' => Entity::getTable(), 'WHERE' => ['id' => $chunk]]) as $row) {
+                $out[(int) $row['id']] = (string) $row['completename'];
+            }
+        }
+        return $out;
+    }
+
+    /** Durée lisible : « 3 min », « 2 h 10 », « 4 j ». */
+    public static function formatDuration(int $seconds): string {
+        if ($seconds < HOUR_TIMESTAMP) {
+            return sprintf(__('%d min', 'printgestion'), max(1, intdiv($seconds, 60)));
+        }
+        if ($seconds < DAY_TIMESTAMP) {
+            $h = intdiv($seconds, HOUR_TIMESTAMP);
+            $m = intdiv($seconds % HOUR_TIMESTAMP, 60);
+            return $m > 0 ? sprintf(__('%1$d h %2$02d', 'printgestion'), $h, $m) : sprintf(__('%d h', 'printgestion'), $h);
+        }
+        return sprintf(__('%d j', 'printgestion'), intdiv($seconds, DAY_TIMESTAMP));
+    }
+
+    // ── Onglet de la fiche imprimante ─────────────────────────────────────────
+
+    public static function canViewFor(Printer $printer): bool {
+        return PluginPrintgestionConfig::isFeatureEnabled('deploiement')
+            && Session::haveRight(self::$rightname, READ)
+            && $printer->canViewItem();
+    }
+
+    function getTabNameForItem(CommonGLPI $item, $withtemplate = 0) {
+        global $DB;
+
+        if (!$item instanceof Printer || (int) $item->getID() <= 0 || !self::canViewFor($item)) {
+            return '';
+        }
+        $count = 0;
+        if (!empty($_SESSION['glpishow_count_on_tabs']) && $DB->tableExists(self::EVENTS)) {
+            $count = countElementsInTable(self::EVENTS, ['printers_id' => (int) $item->getID(), 'date_end' => null, 'NOT' => ['category' => [self::CAT_INFO]]]);
+        }
+        return self::createTabEntry(self::getTypeName(), $count);
+    }
+
+    static function displayTabContentForItem(CommonGLPI $item, $tabnum = 1, $withtemplate = 0) {
+        if (!$item instanceof Printer || !self::canViewFor($item)) {
+            return false;
+        }
+        self::showForPrinter($item);
+        return true;
+    }
+
+    /** Texte de l'état Host-Resources de l'imprimante. */
+    private static function stateText(?array $state): array {
+        if ($state === null || empty($state['date_answer'])) {
+            return ['secondary', 'ti ti-question-mark', __('État jamais relevé', 'printgestion')];
+        }
+        if (empty($state['answered'])) {
+            return ['secondary', 'ti ti-plug-off', __('Ne répond pas au dernier relevé', 'printgestion')];
+        }
+        $device = (int) ($state['hr_device'] ?? 0);
+        $printer = (int) ($state['hr_printer'] ?? 0);
+        return match (true) {
+            $device === 5 => ['danger', 'ti ti-alert-octagon', __('En panne', 'printgestion')],
+            $device === 3 => ['warning', 'ti ti-alert-triangle', __('En alerte', 'printgestion')],
+            $printer === 4 => ['success', 'ti ti-printer', __('En impression', 'printgestion')],
+            $printer === 5 => ['success', 'ti ti-flame', __('Préchauffage', 'printgestion')],
+            default => ['success', 'ti ti-circle-check', __('Prête', 'printgestion')],
+        };
+    }
+
+    /**
+     * État d'un lot d'imprimantes, en HTML court (icône, mot, nombre de situations en cours), lié à leur onglet
+     * « Erreurs et alertes » : pour la fiche d'une sonde. Deux requêtes pour tout le lot.
+     *
+     * @return array printers_id => HTML
+     */
+    public static function getStateSummaries(array $printer_ids): array {
+        global $DB;
+
+        $ids = array_values(array_filter(array_map('intval', $printer_ids)));
+        if (empty($ids) || !$DB->tableExists(self::STATES)) {
+            return [];
+        }
+        $open = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'category'],
+            'FROM'   => self::EVENTS,
+            'WHERE'  => ['printers_id' => $ids, 'date_end' => null, 'NOT' => ['category' => self::CAT_INFO]],
+        ]) as $row) {
+            $open[(int) $row['printers_id']] = ($open[(int) $row['printers_id']] ?? 0) + 1;
+        }
+        $out = [];
+        foreach ($DB->request(['FROM' => self::STATES, 'WHERE' => ['printers_id' => $ids]]) as $state) {
+            $pid = (int) $state['printers_id'];
+            [$color, $icon, $text] = self::stateText($state);
+            $url = Printer::getFormURLWithID($pid) . '&forcetab=' . urlencode(self::class . '$1');
+            $out[$pid] = "<a href='" . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . "' class='text-reset'><i class='" . htmlspecialchars($icon, ENT_QUOTES, 'UTF-8') . ' text-' . $color . " me-1'></i>"
+                . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . (isset($open[$pid]) ? ' (' . (int) $open[$pid] . ')' : '') . '</a>';
+        }
+        return $out;
+    }
+
+    /**
+     * Sous l'onglet natif « Cartouches » : ce que le relevé de la sonde y a ajouté, et ce que l'imprimante dit d'un
+     * consommable affiché « WARNING » (l'agent écrit WARNING quand l'imprimante répond « inconnu »).
+     */
+    public static function renderCartridgeNote(Printer $printer): void {
+        global $DB;
+
+        if (!self::canViewFor($printer) || !$DB->tableExists(self::EVENTS)) {
+            return;
+        }
+        $esc   = static fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+        $id    = (int) $printer->getID();
+        $lines = [];
+        // Les libellés que GLPI affiche dans le tableau juste au-dessus (« Corbeille », « Tambour Noir »…).
+        $tags  = [];
+        try {
+            $tags = (new \Glpi\Inventory\Asset\Cartridge($printer))->knownTags();
+        } catch (Throwable $e) {
+            $tags = [];
+        }
+        $label = static fn(string $property): string => (string) ($tags[mb_strtolower($property)]['name'] ?? $property);
+        $added = PluginPrintgestionCartridgefill::getForPrinter($id);
+        if (!empty($added)) {
+            $names = [];
+            foreach ($added as $property => $row) {
+                $names[] = $label((string) $property) . (!empty($row['description']) ? ' (' . $row['description'] . ')' : '');
+            }
+            $lines[] = "<i class='ti ti-plus me-1 text-muted'></i>" . $esc(sprintf(__('Ajouté par le relevé de la sonde, que l\'agent ne range pas : %s.', 'printgestion'), implode(', ', $names)));
+        }
+        $warning = [];
+        foreach ($DB->request(['FROM' => 'glpi_printers_cartridgeinfos', 'WHERE' => ['printers_id' => $id, 'value' => 'WARNING']]) as $row) {
+            $warning[] = $label((string) $row['property']);
+        }
+        if (!empty($warning)) {
+            $said = [];
+            foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => $id, 'date_end' => null, 'category' => [self::CAT_MAINTENANCE, self::CAT_SUPPLY]]]) as $event) {
+                $said[] = $event['label'] . ' ' . sprintf(__('depuis %s', 'printgestion'), self::formatDuration(time() - (int) strtotime((string) $event['date_begin'])));
+            }
+            $lines[] = "<i class='ti ti-help-circle me-1 text-muted'></i>" . $esc(sprintf(__('« WARNING » (%s) : l\'imprimante ne donne pas de niveau chiffré.', 'printgestion'), implode(', ', $warning))) . ' '
+                . (empty($said)
+                    ? $esc(__('Elle ne signale rien d\'autre pour l\'instant.', 'printgestion'))
+                    : $esc(sprintf(__('Ce qu\'elle signale : %s.', 'printgestion'), implode(' ; ', $said))));
+        }
+        if (!empty($lines)) {
+            echo "<div class='alert alert-info mt-3 mb-0 small'>" . implode('<br>', $lines) . "</div>";
+        }
+    }
+
+    public static function showForPrinter(Printer $printer): void {
+        global $DB;
+
+        $esc = static fn($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
+        $id  = (int) $printer->getID();
+        $state = $DB->tableExists(self::STATES)
+            ? ($DB->request(['FROM' => self::STATES, 'WHERE' => ['printers_id' => $id], 'LIMIT' => 1])->current() ?: null)
+            : null;
+        [$color, $icon, $text] = self::stateText($state);
+
+        $events = [];
+        if ($DB->tableExists(self::EVENTS)) {
+            foreach ($DB->request([
+                'FROM'  => self::EVENTS,
+                'WHERE' => ['printers_id' => $id, 'date_begin' => ['>=', date('Y-m-d H:i:s', time() - self::RETENTION_DAYS * DAY_TIMESTAMP)]],
+                'ORDER' => ['date_begin DESC', 'id DESC'],
+                'LIMIT' => 500,
+            ]) as $row) {
+                $events[] = $row;
+            }
+        }
+        $open  = array_values(array_filter($events, static fn($e) => $e['date_end'] === null));
+        $order = [self::CAT_SERVICE => 0, self::CAT_MAINTENANCE => 1, self::CAT_BLOCKING => 2, self::CAT_SUPPLY => 3, self::CAT_INFO => 4];
+        usort($open, static fn($a, $b) => ($order[$a['category']] ?? 9) <=> ($order[$b['category']] ?? 9));
+
+        // Carte 1 : l'état, en une ligne, puis l'écran et la date du relevé.
+        echo "<div class='card mb-3'><div class='card-body'>";
+        echo "<div class='d-flex flex-wrap align-items-center gap-2'><i class='" . $esc($icon) . " text-" . $esc($color) . " fs-2'></i>"
+            . "<span class='fs-3 fw-bold'>" . $esc($text) . "</span>";
+        foreach ($open as $event) {
+            if ($event['category'] === self::CAT_INFO) {
+                continue;
+            }
+            [$label, $cicon, $ccolor] = self::getCategories()[$event['category']] ?? self::getCategories()[self::CAT_INFO];
+            echo "<span class='badge bg-" . $esc($ccolor) . "-lt'><i class='" . $esc($cicon) . " me-1'></i>" . $esc($event['label'])
+                . " · " . $esc(self::formatDuration(time() - (int) strtotime((string) $event['date_begin']))) . "</span>";
+        }
+        echo PluginPrintgestionUi::hint(sprintf(
+            __('Relevé par la sonde de l\'entité au rythme des relevés (bloc 4 de l\'onglet « Déploiement Agent »). Une alerte n\'apparaît dans l\'onglet Alertes que pour une intervention, un entretien dû, ou un blocage de plus de %d h ; le reste n\'est gardé qu\'ici.', 'printgestion'),
+            self::getBlockHours()
+        ));
+        echo "</div>";
+        if ($state !== null) {
+            $line = [];
+            if (!empty($state['console'])) {
+                $line[] = "<span><i class='ti ti-device-desktop me-1 text-muted'></i><span class='font-monospace'>" . $esc($state['console']) . "</span></span>";
+            }
+            $when = !empty($state['date_reading']) ? Html::convDateTime((string) $state['date_reading']) : '—';
+            $line[] = "<span class='text-muted'><i class='ti ti-clock me-1'></i>" . $esc(sprintf(__('Dernier relevé : %s', 'printgestion'), $when)) . "</span>";
+            if (empty($state['answered']) && !empty($state['error'])) {
+                $line[] = "<span class='text-muted small'>" . $esc($state['error']) . "</span>";
+            }
+            if ((int) $state['agents_id'] > 0) {
+                $line[] = "<span class='text-muted'><i class='ti ti-plug-connected me-1'></i>" . $esc(Dropdown::getDropdownName(Agent::getTable(), (int) $state['agents_id'])) . "</span>";
+            }
+            echo "<div class='d-flex flex-wrap gap-3 mt-2'>" . implode('', $line) . "</div>";
+        } else {
+            echo "<p class='text-muted mb-0 mt-2'>" . $esc(__('Aucun relevé d\'état pour cette imprimante : sa sonde n\'a pas encore le script de sonde de la 1.0.3, ou elle n\'est suivie par aucune sonde.', 'printgestion')) . "</p>";
+        }
+        echo "</div></div>";
+
+        // Carte 2 : l'historique, filtres en tête (en cours / tout, nature).
+        echo "<div class='card mb-3' id='pg-printer-events'><div class='card-header d-flex flex-wrap align-items-center gap-2'>"
+            . "<h3 class='card-title mb-0'>" . $esc(sprintf(__('Historique (%d mois)', 'printgestion'), intdiv(self::RETENTION_DAYS, 30))) . "</h3>";
+        echo "<div class='ms-auto d-flex flex-wrap gap-2'>";
+        echo "<select class='form-select form-select-sm w-auto' data-pg-ev-filter='state'>"
+            . "<option value=''>" . $esc(__('Tout', 'printgestion')) . "</option>"
+            . "<option value='open'>" . $esc(__('En cours', 'printgestion')) . "</option>"
+            . "<option value='alert'>" . $esc(__('Alertes seulement', 'printgestion')) . "</option></select>";
+        echo "<select class='form-select form-select-sm w-auto' data-pg-ev-filter='category'><option value=''>" . $esc(__('Toutes natures', 'printgestion')) . "</option>";
+        foreach (self::getCategories() as $key => [$label]) {
+            echo "<option value='" . $esc($key) . "'>" . $esc($label) . "</option>";
+        }
+        echo "</select></div></div><div class='card-body p-0'>";
+        if (empty($events)) {
+            echo "<p class='text-muted m-3'>" . $esc(__('Rien de signalé par l\'imprimante sur les douze derniers mois.', 'printgestion')) . "</p></div></div>";
+            return;
+        }
+        echo "<div class='table-responsive'><table class='table table-sm table-hover align-middle mb-0'><thead><tr>"
+            . "<th>" . $esc(__('Début', 'printgestion')) . "</th><th>" . $esc(__('Fin', 'printgestion')) . "</th><th>" . $esc(__('Durée', 'printgestion')) . "</th>"
+            . "<th>" . $esc(__('Nature', 'printgestion')) . "</th><th>" . $esc(__('Situation', 'printgestion')) . "</th>"
+            . "<th>" . $esc(__('Code', 'printgestion')) . "</th><th>" . $esc(__('Écran', 'printgestion')) . "</th></tr></thead><tbody>";
+        foreach ($events as $event) {
+            [$label, $cicon, $ccolor] = self::getCategories()[$event['category']] ?? self::getCategories()[self::CAT_INFO];
+            $begin = (int) strtotime((string) $event['date_begin']);
+            $end   = $event['date_end'] !== null ? (int) strtotime((string) $event['date_end']) : time();
+            $code  = (int) $event['code'] > 0 ? (string) (int) $event['code'] : '';
+            if ((int) ($event['location'] ?? 0) > 0) {
+                $code .= ($code !== '' ? ' · ' : '') . (int) $event['location'];
+            }
+            echo "<tr data-pg-ev-open='" . ($event['date_end'] === null ? '1' : '0') . "' data-pg-ev-alert='" . (empty($event['date_alert']) ? '0' : '1') . "' data-pg-ev-category='" . $esc($event['category']) . "'>"
+                . "<td class='text-nowrap'>" . $esc(Html::convDateTime((string) $event['date_begin'])) . "</td>"
+                . "<td class='text-nowrap'>" . ($event['date_end'] !== null ? $esc(Html::convDateTime((string) $event['date_end'])) : "<span class='badge bg-" . $esc($ccolor) . "-lt'>" . $esc(__('en cours', 'printgestion')) . "</span>") . "</td>"
+                . "<td class='text-nowrap'>" . $esc(self::formatDuration(max(60, $end - $begin))) . "</td>"
+                . "<td class='text-nowrap'><i class='" . $esc($cicon) . " text-" . $esc($ccolor) . " me-1'></i>" . $esc($label)
+                . (!empty($event['date_alert']) ? " <i class='ti ti-bell-ringing text-" . $esc($ccolor) . "' title='" . $esc(__('Alerte', 'printgestion')) . "'></i>" : '') . "</td>"
+                . "<td>" . $esc($event['label']) . (!empty($event['description']) && $event['description'] !== $event['label'] ? "<div class='text-muted small'>" . $esc($event['description']) . "</div>" : '') . "</td>"
+                . "<td class='font-monospace small'>" . $esc($code) . "</td>"
+                . "<td class='small text-muted'>" . $esc((string) ($event['console'] ?? '')) . "</td></tr>";
+        }
+        echo "</tbody></table></div></div></div>";
+        echo <<<'JS'
+<script>
+(function () {
+  var box = document.getElementById('pg-printer-events');
+  if (!box) { return; }
+  var apply = function () {
+    var state = box.querySelector('[data-pg-ev-filter="state"]').value;
+    var cat = box.querySelector('[data-pg-ev-filter="category"]').value;
+    box.querySelectorAll('tbody tr').forEach(function (tr) {
+      var show = (state === '' || (state === 'open' && tr.getAttribute('data-pg-ev-open') === '1') || (state === 'alert' && tr.getAttribute('data-pg-ev-alert') === '1'))
+        && (cat === '' || tr.getAttribute('data-pg-ev-category') === cat);
+      tr.style.display = show ? '' : 'none';
+    });
+  };
+  box.querySelectorAll('[data-pg-ev-filter]').forEach(function (s) { s.addEventListener('change', apply); });
+})();
+</script>
+JS;
+    }
+
+    // ── Entretien ─────────────────────────────────────────────────────────────
+
+    /**
+     * Tâche quotidienne (PluginPrintgestionReminder) : historique de plus de douze mois effacé ; ligne ouverte que
+     * l'imprimante ne confirme plus depuis une semaine (muette) fermée à sa dernière confirmation.
+     */
+    public static function purge(): int {
+        global $DB;
+
+        if (!$DB->tableExists(self::EVENTS)) {
+            return 0;
+        }
+        $DB->update(self::EVENTS, ['date_end' => new \Glpi\DBAL\QueryExpression($DB::quoteName('date_seen'))], [
+            'date_end'  => null,
+            'date_seen' => ['<', date('Y-m-d H:i:s', time() - self::STALE_OPEN_DAYS * DAY_TIMESTAMP)],
+        ]);
+        $closed = (int) $DB->getAffectedRows();
+        $DB->delete(self::EVENTS, ['date_end' => ['<', date('Y-m-d H:i:s', time() - self::RETENTION_DAYS * DAY_TIMESTAMP)]]);
+        return $closed + (int) $DB->getAffectedRows();
+    }
+}

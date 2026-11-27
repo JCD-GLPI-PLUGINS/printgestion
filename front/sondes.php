@@ -33,7 +33,30 @@ if ($is_post) {
     if (isset($_POST['recompute_views'])) {
         PluginPrintgestionCollectview::processRecompute(PluginPrintgestionSonde::getSearchURL());
     }
-    // Une seule action de sonde reste ici : marquer le PC. Le reste est devenu un fichier à lancer sur le PC.
+    // 1.0.3 : la mise à jour se commande d'ici, le script de sonde l'applique à son prochain passage.
+    if ($agent !== null && (isset($_POST['probe_update_now']) || isset($_POST['probe_auto']))) {
+        $agents_id = (int) $agent->getID();
+        if (isset($_POST['probe_update_now'])) {
+            $ok      = PluginPrintgestionProbekey::askUpdateNow($agents_id);
+            $message = $ok
+                ? __('Mise à jour demandée : la sonde la fera à son prochain passage (30 minutes au plus), dès que l\'agent est au repos.', 'printgestion')
+                : __('Cette sonde n\'a pas encore le script de sonde : posez-le d\'abord (bouton « Poser le script de sonde »).', 'printgestion');
+        } else {
+            $auto    = (string) $_POST['probe_auto'] === '1';
+            $ok      = PluginPrintgestionProbekey::setAutoUpdate($agents_id, $auto);
+            $message = !$ok
+                ? __('Cette sonde n\'a pas encore le script de sonde : posez-le d\'abord (bouton « Poser le script de sonde »).', 'printgestion')
+                : ($auto
+                    ? __('Mise à jour automatique posée : chaque nuit à 3 h, rien à lancer sur le PC.', 'printgestion')
+                    : __('Mise à jour automatique coupée : l\'agent ne se met plus à jour que sur demande (« Mettre à jour maintenant »).', 'printgestion'));
+        }
+        if ($ok) {
+            PluginPrintgestionLogger::info('probe', sprintf('Sonde %1$s (agent %2$d) : %3$s (par %4$s).', (string) $agent->fields['name'], $agents_id, $message, getUserName((int) Session::getLoginUserID())));
+        }
+        Session::addMessageAfterRedirect(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'), false, $ok ? INFO : ERROR);
+        Html::back();
+    }
+    // Marquer le PC comme sonde.
     if ($agent === null || !isset($_POST['mark_probe_host'])) {
         throw new NotFoundHttpException();
     }

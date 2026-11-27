@@ -33,8 +33,13 @@ Html::header(
 );
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('dp_collect');
-// Vues fraîches (quinze minutes au plus), puis l'onglet : tuiles, prérequis, liste native, analyses.
-PluginPrintgestionCollectview::rebuildIfStale();
-PluginPrintgestionCollectview::showPage('imprimantes');
+if ((string) ($_GET['report'] ?? '') === 'models') {
+    // 1.0.3 : ce que remonte chaque modèle d'imprimante (onglet natif « Cartouches »).
+    PluginPrintgestionCartridgefill::showModelReport();
+} else {
+    // Vues fraîches (quinze minutes au plus), puis l'onglet : tuiles, prérequis, liste native, analyses.
+    PluginPrintgestionCollectview::rebuildIfStale();
+    PluginPrintgestionCollectview::showPage('imprimantes');
+}
 echo "</div>";
 Html::footer();

@@ -233,6 +233,16 @@ class PluginPrintgestionPrinteragent {
         if (empty($probes)) {
             echo "<div class='mb-3 col-12 col-sm-4'><label class='form-label'>" . $esc(__('Dernier inventaire réseau réussi', 'printgestion')) . "</label><span>{$inventory}</span></div>";
         }
+        // 1.0.3 : « Ne plus remonter » — la supprimer ne suffit pas, la sonde la retrouverait.
+        $button = PluginPrintgestionPrinterexclusion::renderButton($printer);
+        $row    = PluginPrintgestionPrinterexclusion::findForPrinter($printers_id);
+        if ($row !== null) {
+            echo "<div class='mb-3 col-12'><span class='text-muted'><i class='ti ti-eye-off me-1'></i>"
+                . $esc(sprintf(__('Ne remonte plus par l\'inventaire depuis le %s (règle d\'import de Print Gestion).', 'printgestion'), Html::convDateTime((string) $row['date_creation'])))
+                . "</span> <a class='ms-2' href='" . $esc(PluginPrintgestionPrinterexclusion::getPageURL()) . "'>" . $esc(__('Imprimantes exclues', 'printgestion')) . "</a></div>";
+        } elseif ($button !== '') {
+            echo "<div class='mb-3 col-12'>" . $button . PluginPrintgestionUi::hint(__('La supprimer ne suffit pas : la sonde la retrouverait au passage suivant. « Ne plus remonter » pose une règle d\'import de GLPI qui la refuse, puis la met à la corbeille.', 'printgestion')) . "</div>";
+        }
         echo $in_card ? "</div>" : "</div></div>";
     }
 }

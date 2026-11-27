@@ -77,7 +77,7 @@ class PluginPrintgestionMenu extends CommonGLPI {
                     !$with_demandes ? null : ['key' => 'tn_dem',    'label' => __('Demandes d\'envoi', 'printgestion'), 'icon' => 'ti ti-clipboard-check', 'path' => '/front/demande.php', 'right' => [['plugin_printgestion_validation', READ], ['plugin_printgestion_dashboard', READ]]],
                     ['key' => 'tn_exp',    'label' => __('Expéditions', 'printgestion'),   'icon' => 'ti ti-truck',                'path' => '/front/dashboard_expeditions.php', 'right' => ['plugin_printgestion_expedition', READ]],
                     // Ce qui demande une action (non transmises, mauvaise imprimante, retards), pastille rouge du nombre.
-                    !$with_alerts ? null : ['key' => 'tn_prio',   'label' => __('Alertes', 'printgestion'),       'icon' => 'ti ti-bell-ringing',         'path' => '/front/alerts.php', 'right' => [['plugin_printgestion_expedition', READ], ['plugin_printgestion_validation', READ]],
+                    !$with_alerts ? null : ['key' => 'tn_prio',   'label' => __('Alertes', 'printgestion'),       'icon' => 'ti ti-bell-ringing',         'path' => '/front/alerts.php', 'right' => [['plugin_printgestion_expedition', READ], ['plugin_printgestion_validation', READ], ['plugin_printgestion_dashboard', READ], ['plugin_printgestion_deploiement', READ]],
                      'badge' => [PluginPrintgestionPriorityalert::class, 'count']],
                 ])),
             ],

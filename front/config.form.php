@@ -187,6 +187,8 @@ if (isset($_POST['activate_contract_alerts'])) {
         'guard_bypass_level'     => max(0, min(100, (int)($_POST['guard_bypass_level'] ?? 10))),
         'guard_ticket_days'      => max(0, min(365, (int)($_POST['guard_ticket_days'] ?? 10))),
         'silent_days'            => max(1, min(365, (int)($_POST['silent_days'] ?? PluginPrintgestionCollect::DEFAULT_SILENT_DAYS))),
+        // 1.0.3 : seuil « imprimante bloquée » des alertes d'erreurs (heures).
+        'printer_block_hours'    => max(1, min(720, (int)($_POST['printer_block_hours'] ?? PluginPrintgestionPrinterstatus::DEFAULT_BLOCK_HOURS))),
         'demande_reminder_days'  => max(0, min(90, (int)($_POST['demande_reminder_days'] ?? 2))),
         // Types de contrat « consommables inclus » (IDs ContractType, CSV). Liste vide
         // si aucun type n'est sélectionné (le sélecteur multiple ne poste alors rien).

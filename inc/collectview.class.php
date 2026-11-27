@@ -295,11 +295,27 @@ class PluginPrintgestionCollectview extends CommonDBTM {
                     'url'   => self::getStateURL($state),
                 ];
             }
-            PluginPrintgestionUi::statsBar($tiles, 'printgestionCollectStatsBar');
+            // 1.0.3 : ce que remonte chaque modèle (toner, tambour, bac, kits) — une page à part, calculée à la demande ;
+            // et les imprimantes que les sondes ne remontent plus (« Ne plus remonter »).
+            $excluded = PluginPrintgestionPrinterexclusion::countForSession();
+            PluginPrintgestionUi::statsBar($tiles, 'printgestionCollectStatsBar', "<a class='btn btn-sm btn-ghost-secondary' href='"
+                . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/collect.php?report=models') . "'><i class='ti ti-table me-1'></i>"
+                . $esc(__('Ce que remonte chaque modèle', 'printgestion')) . "</a>"
+                . "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(PluginPrintgestionPrinterexclusion::getPageURL()) . "'><i class='ti ti-eye-off me-1'></i>"
+                . $esc(sprintf(__('Imprimantes exclues (%d)', 'printgestion'), $excluded)) . "</a>");
             PluginPrintgestionCollect::showPrerequisitesLine(self::getPrerequisites());
         } else {
             $agents = PluginPrintgestionAgentview::getCounts();
             $tiles  = [
+                // 1.0.3 : sondes en erreur (installation, script, agent, mise à jour, relevé), en premier.
+                [
+                    'count'   => $agents['errors'],
+                    'label'   => __('Erreur rencontrée', 'printgestion'),
+                    'tooltip' => __('Sondes dont l\'installation, le script, GLPI Agent, la mise à jour ou le relevé d\'état a rencontré une erreur', 'printgestion'),
+                    'icon'    => 'ti ti-alert-octagon',
+                    'color'   => $agents['errors'] > 0 ? 'red' : 'green',
+                    'url'     => PluginPrintgestionAgentview::getListURL([PluginPrintgestionAgentview::OPTION_ERRORS => 1]),
+                ],
                 [
                     'count'   => $agents['silent'],
                     'label'   => __('Sondes sans contact', 'printgestion'),
@@ -377,9 +393,12 @@ class PluginPrintgestionCollectview extends CommonDBTM {
         $params['showmassiveactions'] = false;
         // Nom, entité, dernier contact, sans contact, imprimantes collectées, dernier inventaire réseau ; les
         // versions et la mise à jour déclarée pour l'administrateur (absentes, pas cachées).
-        $forced = [1, 2, 4, PluginPrintgestionAgentview::OPTION_SILENT, PluginPrintgestionAgentview::OPTION_PRINTERS, PluginPrintgestionAgentview::OPTION_INVENTORY];
+        // 1.0.3 : « Dernière vérification » (le compte rendu du script de sonde) remplace « Mise à jour automatique
+        // déclarée », qui disait seulement ce que l'installation avait posé ce jour-là.
+        // 1.0.3 : « Erreurs de la sonde » à côté, distincte de la conformité de version.
+        $forced = [1, 2, 4, PluginPrintgestionAgentview::OPTION_SILENT, PluginPrintgestionAgentview::OPTION_PRINTERS, PluginPrintgestionAgentview::OPTION_INVENTORY, PluginPrintgestionAgentview::OPTION_CHECK, PluginPrintgestionAgentview::OPTION_ERRORS];
         if ($admin) {
-            $forced = array_merge($forced, [8, PluginPrintgestionAgentview::OPTION_COMPLIANCE, PluginPrintgestionAgentview::OPTION_UPDATE]);
+            $forced = array_merge($forced, [8, PluginPrintgestionAgentview::OPTION_COMPLIANCE]);
         }
         echo "<div class='search_page row'><div class='col search-container' data-glpi-search-container>";
         // forcetoview (et non forcedisplay) : GLPI le garde quand le tableau se recharge (tri, filtre, page).

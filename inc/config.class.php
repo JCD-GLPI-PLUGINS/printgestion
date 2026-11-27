@@ -808,6 +808,15 @@ HTML;
             ), ENT_QUOTES, 'UTF-8') . "</div>";
         }
         echo "</div>";
+        // 1.0.3 : seuil des alertes « imprimante bloquée » (bourrage, capot, papier, bac de sortie plein), relevées par
+        // le script de sonde. En deçà, la situation reste dans l'historique de l'imprimante, sans alerte.
+        echo "<div class='col-md-3'>"
+            . $label_with_tip(
+                __('Imprimante bloquée : alerte après (heures)', 'printgestion'),
+                __('Bourrage, capot ouvert, plus de papier, bac de sortie plein : l\'alerte n\'arrive dans l\'onglet Alertes que si la situation dure plus longtemps. L\'imprimante donne l\'heure de début. Une intervention demandée ou un entretien dû, eux, alertent tout de suite.', 'printgestion')
+            );
+        echo "<input type='number' min='1' max='720' class='form-control' name='printer_block_hours' value='"
+            . PluginPrintgestionPrinterstatus::getBlockHours() . "'></div>";
 
         echo "</div>";
         // beta5 : raccordement sans saisie. Le témoin caché distingue « décochée » de « non envoyée ».

@@ -13,16 +13,17 @@
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.2`, le même sur GLPI 11
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.3`, le même sur GLPI 11
   et GLPI 12 ;
-- la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta, en 1.0.1 et en 1.0.2 (la 1.0.2 ajoute un réglage et une règle
-  d'import de GLPI, posés par « Mettre à jour », sans table ni colonne).
+- la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et depuis
+  (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 quatre tables — `probekeys`, `printerstates`,
+  `printerevents`, `cartridgefills` — et un réglage, `printer_block_hours` : tout est posé par « Mettre à jour »).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
 **« Notifications du plugin »** (Rôles & notifications).
 
-**Base en schéma 1.0.0** (toute version bêta, la 1.0.1 ou la 1.0.2) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+**Base en schéma 1.0.0** (toute version bêta, la 1.0.1, la 1.0.2 ou la 1.0.3) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
 `ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits (§3). Aucune donnée n'est perdue.
 
@@ -451,9 +452,9 @@ Pour chaque client :
      téléchargement a été interrompu.
    - Recours si l'antivirus du client refuse les scripts : archives complètes (sans clé), dans le panneau replié
      « Comment lancer le fichier téléchargé ». Windows : extraire, clic droit sur `INSTALLER-GLPI-AGENT.bat` (seul fichier à lancer) → Exécuter en tant qu'administrateur,
-     assistant, attendre le message final. Il demande ensuite s'il faut poser la mise à jour automatique (20 s, non par défaut)
-     en administrateur pose la mise à jour automatique. Sautée ou bloquée par l'antivirus : l'agent fonctionne mais ne
-     se met plus à jour seul ; décocher « Mise à jour automatique » sur la sonde (page « Sondes »).
+     assistant, attendre le message final. Les archives n'installent que l'agent : le script de sonde (mise à jour
+     pilotée par GLPI, relevé d'état des imprimantes) se pose ensuite depuis la fiche de la sonde, bouton « Poser le
+     script de sonde » (un fichier à lancer une fois sur le PC).
    - Linux : `tar -xzf GLPI-Agent-…-linux-<TAG>.tar.gz`, `cd` dans le dossier, `sudo sh installer-glpi-agent.sh`.
    - macOS : double-clic sur le ZIP, installer le paquet de ce Mac (puce Apple : `_arm64`, Intel : `_x86_64`), puis
      coller dans Terminal les trois commandes affichées dans l'onglet (dépôt de `local.cfg`, arrêt et redémarrage de
@@ -507,32 +508,80 @@ Raccordement :
   l'assistant. Le bloc de la sonde est dans la carte « Informations d'inventaire » pour les profils qui ont le droit
   Inventaire, sinon sous le formulaire ; le lien vers la fiche de l'agent demande le droit Agent.
 
-### Sondes : mise à jour automatique et alertes
+### Sondes : script de sonde, mise à jour et relevé d'état (1.0.3)
 
-- **Où regarder** : Print Gestion → Collecte SNMP / Déploiement Agent → « Sondes » (compteurs, sondes sans contact par
-  entité, conformité) ; le détail d'une sonde donne ses réglages, son paquet de consigne et ses imprimantes. Même
-  contenu dans l'onglet « Sonde Print Gestion » de la fiche Agent (droit Agent).
-- **Changer la mise à jour d'une sonde** (désactiver, épingler une version, revenir en arrière) : régler la sonde,
-  télécharger son **paquet de consigne** et le lancer sur le PC, en administrateur. Sans ce geste rien ne change sur
-  le PC : la tâche planifiée déjà posée continue.
-- **La mise à jour ne se fait pas** : tâche « GLPI Agent - mise a jour (Print Gestion) » absente du Planificateur de
-  tâches : l'étape 2 facultative du paquet n'a pas été lancée, ou l'antivirus l'a bloquée ; lancer le paquet de
-  consigne de la sonde, en administrateur. Tâche présente : sur le PC, `C:\ProgramData\PrintGestion\glpi-agent-update.log`. « Agent occupé
-  ou injoignable » : l'agent exécutait une tâche le 1er du mois à 3 h, mise à jour reportée au mois suivant ;
-  « winget introuvable » : App Installer absent (Windows Server, Windows 10 ancien) ; code d'erreur de winget : winget
-  sous le compte SYSTEM n'est pas pris en charge officiellement par Microsoft. Tâche : Planificateur de tâches →
-  « GLPI Agent - mise a jour (Print Gestion) ». Pour ne pas attendre le mois suivant : lancer
-  `C:\ProgramData\PrintGestion\glpi-agent-update.cmd` en administrateur.
-- **Retour à une version plus ancienne refusé** (journal) : désinstaller GLPI Agent sur le PC, réinstaller avec le
-  paquet de l'entité (même TAG), puis relancer la consigne si la version reste épinglée.
-- **Linux** : tâche `/etc/cron.monthly/glpi-agent-printgestion`, journal `/var/log/glpi-agent-printgestion-update.log`
-  (« Agent occupé », « GitHub injoignable », « Empreinte différente », « Déjà en version »). Le PC sonde doit joindre
-  api.github.com et github.com, et avoir curl. Pour ne pas attendre le mois suivant :
-  `sudo /etc/cron.monthly/glpi-agent-printgestion`.
-- **macOS** : service launchd `com.printgestion.glpi-agent-update` (le 1er du mois à 3 h), script
-  `/usr/local/sbin/glpi-agent-printgestion-update`, journal `/var/log/glpi-agent-printgestion-update.log`. Pour ne
-  pas attendre le mois suivant : `sudo sh /usr/local/sbin/glpi-agent-printgestion-update`. Poser ou retirer le
-  service : relancer le fichier d'installation de l'entité (case « Mettre à jour l'agent automatiquement »).
+- **Ce qui est posé** (fichier unique d'installation, ou « Poser le script de sonde » sur la fiche d'une sonde) :
+  Windows, dossier `%ProgramData%\PrintGestion` (`printgestion-sonde.pl`, lancé par le perl de l'agent,
+  `printgestion-sonde.cmd`, `sonde.cfg`, `sonde.key` lisible par SYSTEM et les administrateurs, `sonde.log`) et tâche
+  planifiée **Print Gestion - sonde** (SYSTEM, toutes les 30 minutes, 5 minutes après le démarrage, passage manqué
+  rattrapé) ; Linux, `/var/lib/printgestion/` (clé en 600), lanceur `/usr/local/sbin/printgestion-sonde`,
+  `/etc/cron.d/printgestion-sonde`, journal `/var/log/printgestion-sonde.log` ; macOS, mêmes fichiers, service launchd
+  `com.printgestion.sonde`. L'ancienne tâche mensuelle (winget, `cron.monthly`, launchd mensuel) est retirée au passage.
+- **Chaque nuit à 3 h** (ou au premier passage suivant), la sonde demande la version du parc (page *Installeur GLPI
+  Agent*). Agent en retard et mise à jour automatique posée : l'installeur est téléchargé depuis **le serveur GLPI**
+  (`front/probe.php`, clé de la sonde), son empreinte SHA-256 contrôlée, puis installé quand l'agent est au repos
+  (`http://127.0.0.1:62354/status` = « waiting »), par le lanceur, une fois le script terminé. Le compte rendu (version
+  constatée, code de l'installeur, cause tirée de son journal) arrive au passage qui suit. Sous Windows le journal de
+  msiexec est `%ProgramData%\PrintGestion\maj\installeur.log` ; l'installeur d'un échec y reste
+  pour une reprise à la main, il est effacé au téléchargement suivant.
+- **Où regarder** : page « Sondes » (colonnes **Dernière vérification** et **Erreurs de la sonde**), page de la sonde
+  (cartes **Version et mise à jour** et **Erreurs de la sonde**), santé de la configuration (sondes en erreur, sans
+  nouvelles, encore sur l'ancien mécanisme), onglet Alertes du module (carte « Sonde en difficulté » ; aucun mail). Sur le PC : `sonde.log`, une ligne par événement (« Vérification
+  de version : … rien a faire », « Mise a jour … en echec : … », « GLPI refuse cette sonde »).
+- **Mettre à jour maintenant** : la demande part au passage suivant (30 minutes au plus) ; agent occupé, elle reste
+  posée et repart au passage d'après. **Couper / Poser la mise à jour automatique** : vaut tout de suite, rien à
+  lancer sur le PC.
+- **« Ancien mécanisme »** : sonde installée avant la 1.0.3. Sur sa fiche, « Poser le script de sonde et mettre à
+  jour » (ou « Poser le script de sonde ») fabrique un fichier à lancer une fois sur le PC, en administrateur ; il
+  retire la tâche mensuelle, pose le script et enregistre la sonde. Le fichier porte une clé valable une fois et 24 h.
+- **Échecs courants** : « Error 1618 » (une autre installation Windows en cours : elle repassera), « Error 1603 »
+  (erreur fatale : lire `installeur.log`), « téléchargement refusé » (clé de la sonde retirée, ou serveur GLPI
+  injoignable depuis le PC), « empreinte différente » (fichier abîmé en route : rien n'est installé). « GLPI refuse
+  cette sonde » dans `sonde.log` : la sonde a été retirée ou son agent supprimé dans GLPI ; reposer le script.
+- **Sans nouvelles depuis trois jours** : PC éteint, script retiré, ou le PC ne joint plus GLPI ; sur le PC, tâche
+  « Print Gestion - sonde » (Planificateur de tâches) et `sonde.log`.
+- **Linux sans cron** : l'installation l'annonce (« cron absent : installez cron (paquet cron ou cronie), puis
+  relancez ce fichier ») ; la sonde est enregistrée mais ne repasse pas tant que cron manque.
+- **Voir ce que la sonde lit d'une imprimante** (sur le PC, en administrateur) : Windows, `cd "C:\Program Files\GLPI-Agent"`
+  puis `perl\bin\glpi-agent.exe C:\ProgramData\PrintGestion\printgestion-sonde.pl test 192.168.1.20 public` ; Linux,
+  `sudo perl /var/lib/printgestion/printgestion-sonde.pl test 192.168.1.20 public` ; macOS,
+  `sudo /Applications/GLPI-Agent/bin/perl /var/lib/printgestion/printgestion-sonde.pl test 192.168.1.20 public`. En
+  SNMP v3, sans communauté, avec les variables `PG_SNMP_USER`, `PG_SNMP_AUTHPROTO` (`sha`, `md5`…), `PG_SNMP_AUTHPASS`,
+  `PG_SNMP_PRIVPROTO` (`aes`, `des`…), `PG_SNMP_PRIVPASS` : aucun mot de passe sur la ligne de commande. `capture` à la
+  place de `test` (puis un nom de fichier) écrit un relevé brut `.snmprec`, en lecture seule, qu'on rejoue dans un
+  simulateur SNMP pour reproduire l'imprimante : il contient son nom, son lieu et son numéro de série, à ne pas publier.
+- **SNMP v3 sur une sonde Linux** : « Crypt::Rijndael perl module needs to be installed » — GLPI Agent n'installe pas le
+  chiffrement AES ; `sudo apt install libcrypt-rijndael-perl` (Debian, Ubuntu) ou `sudo dnf install perl-Crypt-Rijndael`.
+- **Erreurs de la sonde** (carte de la page de la sonde : où, pourquoi, depuis quand ; le détail technique en bulle).
+  *Lanceur* : « GLPI Agent introuvable » (agent désinstallé ou déplacé : réinstaller avec le fichier de l'entité),
+  « Script de sonde absent » (**Reposer le script de sonde**), « arrêté net (code N) » — N est le dernier code
+  d'erreur du système, la cause est dans le détail (premières lignes d'erreur de perl) ; souvent un script abîmé :
+  le reposer. *GLPI Agent* : « ne répond pas » = service arrêté (Windows : services, « GLPI Agent » ; Linux :
+  `systemctl status glpi-agent`). *Connexion à GLPI* : arrive au retour de la liaison, avec le nombre de passages
+  manqués (pare-feu, proxy, DNS, serveur arrêté). *Relevé d'état* : « module Perl absent » (SNMP v3 sous Linux : voir
+  plus haut), « demandé, jamais reçu » (le relevé s'arrête sur le PC : `sonde.log`), « pas reçu par GLPI ».
+  *Surveillance par GLPI* : sans nouvelles depuis trois jours. Une erreur se referme seule, au passage qui suit la
+  réparation (30 minutes au plus). Sur le PC, la file en attente est `erreurs.json` (même dossier que `sonde.log`) ;
+  `sonde.err`, les dernières lignes d'erreur de perl. Lanceur : codes 0 (normal), 250 (erreur déjà en file), 10
+  (mise à jour prête) ; tout autre code est signalé par le lanceur lui-même (PowerShell, curl).
+- **Ne plus remonter une imprimante** : supprimer ne suffit pas (la sonde la retrouve). Carte « Sonde responsable »
+  de sa fiche, clic droit d'« Imprimantes collectées » ou résultats d'un raccordement → **Ne plus remonter** : règle
+  d'import « Print Gestion — ne plus remonter : … » en tête (Administration → Règles → Règles d'import et de liaison
+  des équipements), imprimante à la corbeille. Revenir en arrière : Imprimantes collectées → **Imprimantes exclues**
+  → **Remonter à nouveau**, ou restaurer l'imprimante depuis la corbeille. Les refus restent dans Administration →
+  Inventaire → Équipements refusés. Impossible sans numéro de série ni adresse MAC : retirer alors l'adresse de la
+  plage de la sonde. GLPI écrit lui-même « Undefined array key "id" at Printer.php line 214 » dans `php-errors.log`
+  quand il refuse un inventaire réseau qui porte des compteurs, quelle que soit la règle qui refuse : avec GLPI
+  Inventory, une imprimante exclue n'est plus inventoriée (elle est à la corbeille) ; en mode local (ToolBox de
+  l'agent), la ligne peut revenir à chaque relevé : elle ne vient pas du plugin.
+- **Retour à une version plus ancienne** : l'installeur Windows peut refuser de rétrograder ; désinstaller GLPI Agent
+  sur le PC, réinstaller avec le paquet de l'entité (même TAG).
+- **Relevé d'état des imprimantes** : au rythme des relevés de l'entité, pour les imprimantes que la sonde suit déjà
+  (adresse et identifiants SNMP retenus par l'inventaire). Rien de relevé : la fiche de la sonde dit « pas encore
+  reçu » (la sonde ne suit aucune imprimante, ou le rythme n'est pas encore passé) ; une imprimante qui ne répond pas
+  reste « Ne répond pas au dernier relevé ». Seuil des blocages : Configuration → Print Gestion → Collecte SNMP,
+  « Imprimante bloquée : alerte après (heures) » (4 par défaut). Historique : 12 mois, purgé par la tâche quotidienne
+  `PrintgestionSilentProbes`.
 
 ### Fréquence des relevés d'imprimantes
 
@@ -757,3 +806,13 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 - [ ] Nouveau point d'entrée `front/` ou `ajax/` : garde « plugin actif ET module activé » en tête (même 404).
 - [ ] Écran du module Déploiement : le technicien (droit Déploiement seul) voit l'état et l'action ; commandes, propriétés, chemins de menu, noms de règles et versions seulement pour l'administrateur (`PluginPrintgestionUi::statusLine()`, `adminDetails()`, `infoButton()`, `data-pg-admin`).
 - [ ] Toute nouvelle table de données client porte `entities_id` / `is_recursive`, posés à l'écriture par `PluginPrintgestionEntityscope`.
+- [ ] Sonde macOS (pas de Mac au banc), environ 10 minutes : fiche de la sonde → « Poser le script de sonde et mettre à
+      jour » (macOS), `sudo sh <fichier>` sur le Mac → « OK » ; `sudo launchctl print system/com.printgestion.sonde` (état,
+      dernier code), `ls -l /var/lib/printgestion` (`sonde.key` en `-rw-------`), `tail /var/log/printgestion-sonde.log` ;
+      dans GLPI, colonne « Dernière vérification » à « À jour » ou « Mise à jour réussie » sous 5 minutes ; fichier de
+      retrait macOS : service et dossier partis, clé refusée. Erreurs de la sonde : `sudo launchctl bootout system
+      /Library/LaunchDaemons/com.printgestion.sonde.plist` puis `sudo mv /Applications/GLPI-Agent/bin/perl{,.cache}`,
+      `sudo /bin/sh /usr/local/sbin/printgestion-sonde` → carte « Erreurs de la sonde » : « GLPI Agent introuvable »
+      (curl) ; remettre perl, relancer le lanceur → l'erreur se referme ; recharger le service (`launchctl bootstrap`).
+- [ ] Script de sonde modifié (`resources/sonde/`) : `SONDE_VERSION` augmentée (sinon les sondes posées ne le reprennent pas), fichier
+      en ASCII, essai réel sur un PC Windows (tâche planifiée, compte SYSTEM) et un Linux (cron, root), journal `sonde.log` relu.

@@ -447,15 +447,24 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             return 0;
         }
         $stats = self::refresh();
+        // 1.0.3 : historique des erreurs des imprimantes au-delà de douze mois, lignes que l'imprimante ne confirme
+        // plus depuis une semaine.
+        $events = 0;
+        try {
+            $events = PluginPrintgestionPrinterstatus::purge();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('printerstatus', 'Entretien de l\'historique des erreurs des imprimantes non fait.', $e);
+        }
         if ($task instanceof CronTask) {
             $task->addVolume($stats['agents'] + $stats['printers'] + $stats['closed']);
             $task->log(sprintf(
-                'Alertes ouvertes : sondes %d, imprimantes %d — fermées : %d — notifiées : %d — erreurs : %d',
+                'Alertes ouvertes : sondes %d, imprimantes %d — fermées : %d — notifiées : %d — erreurs : %d — historique des erreurs d\'imprimantes : %d ligne(s) fermée(s) ou effacée(s)',
                 $stats['agents'],
                 $stats['printers'],
                 $stats['closed'],
                 $stats['notified'],
-                $stats['errors']
+                $stats['errors'],
+                $events
             ));
         }
         return $stats['errors'] > 0 ? -1 : ($stats['agents'] + $stats['printers'] + $stats['closed'] > 0 ? 1 : 0);
