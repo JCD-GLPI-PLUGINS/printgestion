@@ -49,6 +49,7 @@ printgestion/
 | Envois | `Demande` / `Demandeline` (demandes d'envoi), `Guard` (verrous anti-double-envoi), `Expedition` (cycle et mails), `Delivery` (seul endroit où un envoi passe « livré »), `Gesconso` (fichier de commande), `Deliverylocation`, `Tracking`, `Glsclient` / `Glstracking` / `Glsnumber`, `Mbeclient` / `Mbetracking`, `Publicclient` / `Publictracking`, `Reminder` (tâches) |
 | Sage | `Sageimport`, `Sage` |
 | Déploiement | `Agentdeploy`, `Raccordement` / `Raccordementdetail` / `Collectsetup`, `Collect`, `Collectview` / `Agentview`, `Printeragent`, `Agentsetting` / `Agentcompat` / `Agentversion` / `Agentalert`, `Collectfrequency`, `Manualreading` |
+| Sondes et état des imprimantes (1.0.3) | `Probekey` (clé, vérification de nuit, mise à jour, compte rendu de chaque sonde ; point d'entrée `front/probe.php`, sans session), `Probeinstall` (pose et retrait du script de sonde sur les trois systèmes ; script `resources/sonde/`), `Printerstatus` (relevé d'état, historique, onglet *Erreurs et alertes*), `Cartridgefill` (consommables ajoutés à l'onglet Cartouches), `Priorityalert` / `Prioritymute` (onglet Alertes, cartes d'imprimante et de sonde comprises) |
 | Notifications | `NotificationTargetDemande`, `NotificationTargetAgentalert`, `Contractalert` |
 
 ## Du relevé SNMP à l'alerte
@@ -94,10 +95,12 @@ partagent un `group_id`.
 | Élément | Rôle |
 |---|---|
 | `menu_toadd` | Entrée de menu et accueil du plugin (cartes par catégorie, ordre propre à chaque utilisateur) |
-| Onglets (`registerClass`, `addtabon`) | Configuration générale, contrats (tarifs), imprimantes (coût à la page, seuils d'alerte), modèles de cartouches (liaisons SNMP), entités (déploiement), agents (conformité, mise à jour), profils |
+| Onglets (`registerClass`, `addtabon`) | Configuration générale, contrats (tarifs), imprimantes (coût à la page, seuils d'alerte, erreurs et alertes), modèles de cartouches (liaisons SNMP), entités (déploiement), agents (conformité, mise à jour), profils |
 | `plugin_printgestion_addDefaultWhere()` | Périmètre natif des listes : contrats avec imprimante, coût à la page de l'utilisateur, entité figée des envois |
 | Correspondance table ↔ type d'objet | Déclarée dans `setup.php` pour les tables dont le nom ne se redéduit pas (`billing_view`) |
 | Notifications natives | Demandes d'envoi, alertes de sondes, alertes de contrat ; gabarits définis dans `hook.php` |
+| `pre_item_purge` / `pre_item_update` de `Printer_CartridgeInfo` | 1.0.3 : l'inventaire n'efface pas les consommables ajoutés par le plugin ; une ligne que l'agent se met à remonter lui revient |
+| Chemin sans session (`SessionManager::registerPluginStatelessPath`) | 1.0.3 : `front/probe.php`, seul point d'entrée du script de sonde, qui s'authentifie par la clé de sa sonde |
 
 ## Les tâches automatiques
 
@@ -108,7 +111,7 @@ partagent un `group_id`.
 | `PrintgestionTrackingUpdate` | toutes les 12 h | BL signés, suivi des transporteurs (GLS, MBE, pages publiques UPS et GLS) |
 | `PrintgestionProposeDemandes` | horaire, **désactivée** à l'installation | Demandes d'envoi proposées à partir des alertes |
 | `PrintgestionCheckAgentVersion` | hebdomadaire | Dernière version publiée de GLPI Agent |
-| `PrintgestionSilentProbes` | quotidienne | Alertes « sonde sans contact » et « imprimante qui ne remonte plus » |
+| `PrintgestionSilentProbes` | quotidienne | Alertes « sonde sans contact » et « imprimante qui ne remonte plus » ; purge de l'historique des erreurs d'imprimante (12 mois) |
 | `PrintgestionCollectSchedule` | 15 minutes | Fréquence des relevés appliquée aux tâches GLPI Inventory |
 | `PrintgestionEntityScope` | quotidienne | Entité des données techniques recalée sur l'imprimante ou le contrat |
 

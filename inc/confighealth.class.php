@@ -501,6 +501,16 @@ class PluginPrintgestionConfighealth {
                 : __('Fichier pas encore créé : aucune erreur ni avertissement journalisé depuis l\'installation, ou journal non inscriptible.', 'printgestion')),
         ];
 
+        // 1.0.3 : sondes qui rendent compte (script de sonde) — échecs de mise à jour, sondes sans nouvelles, et
+        // sondes encore sur l'ancien mécanisme (version figée au jour de l'installation).
+        if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
+            try {
+                $checks[] = PluginPrintgestionProbekey::getHealthCheck();
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('probe', 'Ligne « Sondes : mise à jour et relevé d\'état » de la carte de santé non calculée.', $e);
+            }
+        }
+
         // 1.0.2 : sondes limitées aux imprimantes — la règle d'import du plugin, en tête et allumée.
         if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
             $probe = PluginPrintgestionProbefilter::getStatus();

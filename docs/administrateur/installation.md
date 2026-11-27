@@ -30,7 +30,12 @@ L'installation crée les tables, les gabarits de mail, les notifications (inacti
 ## Mettre à jour
 
 Remplacer le dossier `plugins/printgestion/` par la nouvelle version, puis **Configuration → Plugins →
-Mettre à jour**. Les données sont conservées ; les colonnes et index nouveaux sont ajoutés.
+Mettre à jour**, puis **Activer**. Les données sont conservées ; les tables, colonnes et index nouveaux sont ajoutés.
+Le plugin reste désactivé entre la copie des fichiers et « Mettre à jour ».
+
+Après le passage en **1.0.3**, les sondes déjà installées gardent leur ancienne mise à jour mensuelle : leur ligne dit
+« Ancien mécanisme ». Le script de sonde se pose depuis la fiche de chacune, une fois : voir
+[Les sondes installées avant la 1.0.3](sondes.md#les-sondes-installées-avant-la-103).
 
 ### Réappliquer une version sans changer de numéro
 

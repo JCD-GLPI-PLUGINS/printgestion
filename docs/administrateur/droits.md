@@ -22,17 +22,18 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 |---|---|---|---|
 | **Contrats** | Tableau de bord et liste des contrats | Onglet *Tarifs Print Gestion* du contrat | — |
 | **Mise en service** | — | — | Créer : mettre une imprimante sous contrat (droits GLPI de création sur contrats et imprimantes contrôlés en plus) |
-| **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* | Ne plus alerter, réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
-| **Expéditions** | Écran Expéditions et onglet Alertes | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |
+| **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et cartes « Erreur d'imprimante » de l'onglet Alertes | Ne plus alerter (toners et erreurs d'imprimante), réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
+| **Expéditions** | Écran Expéditions et onglet Alertes (envois) | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |
 | **Demandes d'envoi** | Lire les demandes | Modifier, valider, annuler, **envoyer aux Achats**, **Commander** depuis les alertes | — |
-| **Collecte SNMP / Déploiement Agent** | Sondes, installeurs | Raccorder des imprimantes | Supprimer définitivement : retirer une sonde |
+| **Collecte SNMP / Déploiement Agent** | Sondes, installeurs ; cartes « Sonde en difficulté » de l'onglet Alertes | Raccorder des imprimantes ; **Mettre à jour maintenant**, couper ou poser la mise à jour automatique d'une sonde, poser le script de sonde, ne plus alerter sur une sonde | Supprimer définitivement : retirer une sonde |
 | **Référentiel Sage** | Voir le référentiel | Importer les fichiers Sage et les consommables compatibles d'un fournisseur | — |
 | **Coût à la page** | Écran Facturation, onglet *Coût à la page* de l'imprimante | — | Créer : export Excel (tout, ou les lignes cochées) |
 | **Configuration** | Voir la configuration | La modifier | — |
 
 > **À savoir**
-> Voir les demandes d'envoi est aussi permis avec **Alertes toner → Lecture** : on peut suivre la file sans pouvoir
-> la valider. Seul **Demandes d'envoi → Mettre à jour** permet de valider et de commander. Les rappels « référentiel
+> L'onglet Alertes s'ouvre avec **Expéditions**, **Alertes toner** ou **Collecte SNMP / Déploiement Agent** en
+> lecture : chacun n'y voit que les cartes de ses droits. Voir les demandes d'envoi est aussi permis avec **Alertes
+> toner → Lecture** : on peut suivre la file sans pouvoir la valider. Seul **Demandes d'envoi → Mettre à jour** permet de valider et de commander. Les rappels « référentiel
 > Sage non importé » ne s'affichent qu'à qui peut l'importer (**Référentiel Sage → Mettre à jour**).
 
 ## Droits GLPI à ne pas oublier

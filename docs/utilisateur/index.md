@@ -34,7 +34,8 @@ c'est qu'il ne vous a pas été ouvert : demandez-le à votre administrateur.
 | Modifier, valider, annuler une demande ; commander | [Demandes d'envoi](demandes.md) | Demandes d'envoi → Modifier, valider, annuler |
 | Suivre les colis | [Expéditions](expeditions.md) | Expéditions → Voir |
 | Changer le statut d'un colis (livré, posé, annulé…) | [Expéditions](expeditions.md) | Expéditions → Éditer |
-| Voir ce qui demande une action | [Alertes](alertes.md) | Expéditions → Voir, ou Demandes d'envoi → Voir |
+| Voir ce qui demande une action | [Alertes](alertes.md) | Expéditions → Voir, ou Demandes d'envoi → Voir ; Alertes toner → Voir pour les imprimantes, Collecte SNMP / Déploiement Agent → Voir pour les sondes |
+| Voir les erreurs d'une imprimante (bourrage, panne, entretien) | [Les erreurs d'une imprimante](erreurs-imprimante.md) | Alertes toner → Voir |
 | Voir le coût à la page, l'exporter en Excel | [Coût à la page](cout-page.md) | Coût à la page → Voir, Exporter |
 | Voir les contrats, régler les tarifs | [Contrats](contrats.md) | Contrats → Voir, Éditer les tarifs |
 | Mettre une imprimante sous contrat | [Contrats](contrats.md#mettre-une-imprimante-sous-contrat) | Mise en service |
@@ -47,10 +48,11 @@ c'est qu'il ne vous a pas été ouvert : demandez-le à votre administrateur.
 4. [Demander l'envoi d'une cartouche](demandes.md)
 5. [Suivre un colis jusqu'à la pose](expeditions.md)
 6. [Traiter ce qui demande une action](alertes.md)
-7. [Faire partir le mail de courtoisie au bon contact](mail-courtoisie.md)
-8. [Le coût à la page et l'export Excel](cout-page.md)
-9. [Les contrats](contrats.md)
-10. [Questions fréquentes et petit lexique](questions.md)
+7. [Les erreurs d'une imprimante](erreurs-imprimante.md) : bourrage, panne, entretien, et les bacs dans l'onglet Cartouches
+8. [Faire partir le mail de courtoisie au bon contact](mail-courtoisie.md)
+9. [Le coût à la page et l'export Excel](cout-page.md)
+10. [Les contrats](contrats.md)
+11. [Questions fréquentes et petit lexique](questions.md)
 
 ## Une astuce qui sert partout : le clic droit
 

@@ -1,7 +1,7 @@
 ---
 title: Tâches automatiques
 parent: Guide administrateur
-nav_order: 5
+nav_order: 6
 ---
 
 # Tâches automatiques
@@ -27,7 +27,7 @@ en mode « GLPI », elles ne passent que lorsque quelqu'un navigue, et sans rég
 | `PrintgestionBillingReports` | 1 fois par jour | Envoie les compteurs programmés dont la date est arrivée (Coût à la page → Envois programmés). |
 | `PrintgestionClientReadings` | 1 fois par jour, entre 8 h et 18 h | Demande leur relevé aux clients des imprimantes sans sonde, et prévient quand il ne vient pas. Ne fait rien tant que le réglage est coupé. |
 | `PrintgestionCheckAgentVersion` | 1 fois par semaine | Vérifie la dernière version de GLPI Agent. |
-| `PrintgestionSilentProbes` | 1 fois par jour | Signale les sondes muettes. |
+| `PrintgestionSilentProbes` | 1 fois par jour | Signale les sondes muettes. Efface l'historique des erreurs d'imprimante de plus de 12 mois. |
 | `PrintgestionEntityScope` | 1 fois par jour | Contrôle que les données du plugin suivent l'entité de leur imprimante. |
 | `PrintgestionTemoinCron` | Toutes les minutes | Témoin : prouve que le cron système passe (la carte Santé s'en sert). |
 

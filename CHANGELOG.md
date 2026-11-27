@@ -1,5 +1,147 @@
 # Journal des changements
 
+## 1.0.3 — 2026-11-28
+
+La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.3_glpi11` et `printgestion-1.0.3_glpi12`. Six
+tables nouvelles (clés et erreurs des sondes, état et historique des imprimantes, consommables complétés, imprimantes
+exclues) et un réglage (`printer_block_hours`) : remplacer le dossier du plugin, puis « Mettre à jour » dans
+Configuration → Plugins, puis « Activer ». Les tables des erreurs des sondes et des imprimantes exclues se créent
+aussi d'elles-mêmes à leur première utilisation. Aucun mail nouveau : ce qui demande une action arrive dans l'onglet Alertes, le reste dans l'historique
+de chaque imprimante.
+
+### Sondes : la mise à jour de GLPI Agent pilotée par GLPI
+
+- Un script de sonde, posé par le fichier unique d'installation (ou, sur une sonde déjà en place, par « Poser le
+  script de sonde » depuis sa fiche), passe toutes les 30 minutes et au démarrage du PC : tâche planifiée « Print
+  Gestion - sonde » sous Windows (compte SYSTEM, passage manqué rattrapé), `/etc/cron.d/printgestion-sonde` sous
+  Linux, service launchd `com.printgestion.sonde` sous macOS. Il remplace la tâche mensuelle (winget, `cron.monthly`,
+  launchd mensuel), retirée au passage : une seule mise à jour, celle que pilote GLPI.
+- Chaque nuit à 3 h (ou au premier passage suivant si le PC était éteint), il demande à GLPI la version du parc.
+  Agent en retard et mise à jour automatique posée : l'installeur officiel est téléchargé **depuis le serveur GLPI**,
+  jamais depuis Internet, son empreinte SHA-256 contrôlée, l'installation lancée quand l'agent est au repos (sinon
+  reportée au passage suivant), puis le résultat rendu à GLPI : version constatée, code de l'installeur et cause lue
+  dans son journal (« Error 1618. Une autre installation est déjà en cours. »). La configuration de l'agent est
+  gardée.
+- Chaque sonde a sa propre clé, remise à l'enregistrement contre la clé à usage unique du fichier, lisible seulement
+  par SYSTEM et les administrateurs (Windows) ou root (Linux, macOS). Elle ne vaut plus rien une fois la sonde retirée
+  (fichier de retrait, suppression de l'agent dans GLPI). La sonde est rattachée à son agent par l'identifiant de
+  celui-ci, même quand Windows tronque le nom du PC.
+- Fiche de la sonde, carte « Version et mise à jour » : versions, dernier résultat, **Mettre à jour maintenant** (au
+  prochain passage, 30 minutes au plus), **Couper** ou **Poser la mise à jour automatique** (rien à lancer sur le
+  PC), **Reposer le script de sonde**. Page « Sondes » : colonne **Dernière vérification** (À jour, Mise à jour
+  réussie, Échec de la mise à jour, Ancien mécanisme…). Santé de la configuration : sondes en échec, sans nouvelles
+  depuis trois jours, ou encore sur l'ancien mécanisme.
+- Une sonde déjà posée garde l'ancienne tâche mensuelle tant qu'on ne lui a pas posé le script : sa ligne dit
+  « Ancien mécanisme », sa fiche propose **Poser le script de sonde et mettre à jour** (un fichier à lancer une fois
+  sur le PC) et **Poser le script de sonde**.
+- Une sonde dont l'agent est déjà dans la version du parc est dite « À jour » dès son premier passage, sans attendre
+  la nuit ; un agent en retard attend la nuit (ou « Mettre à jour maintenant »).
+- Paquets ZIP (recours quand l'antivirus refuse les scripts) : plus de tâche mensuelle ; le script de sonde se pose
+  ensuite depuis la fiche de la sonde.
+- Linux sans démon cron : l'installation le dit (« cron absent : installez cron (paquet cron ou cronie), puis
+  relancez ce fichier ») au lieu de poser une tâche qui ne passerait jamais.
+- « Poser le script de sonde » ne met pas l'agent à jour dans la journée : ce sera la nuit, ou tout de suite avec
+  « Poser le script de sonde et mettre à jour » ou « Mettre à jour maintenant ». Après une réussite, l'installeur et
+  son journal sont effacés du PC ; après un échec, ils restent pour le diagnostic.
+- Compte rendu des fichiers d'installation et de retrait : un PC dont le nom dépasse 15 caractères (Windows le
+  tronque) est retrouvé par son nom court, s'il est le seul de l'entité à commencer ainsi.
+- Deux commandes de dépannage sur le PC de la sonde : `test` (ce que la sonde lit d'une imprimante, en SNMP v1, v2c
+  ou v3) et `capture` (relevé brut, en lecture seule, au format d'un simulateur SNMP, pour reproduire une imprimante).
+- Sonde Linux et imprimantes en SNMP v3 chiffré (AES) : GLPI Agent n'installe pas le module de chiffrement ; installer
+  `libcrypt-rijndael-perl` (Debian, Ubuntu) ou `perl-Crypt-Rijndael` (Red Hat et dérivés). Sans lui, la sonde dit
+  « Crypt::Rijndael perl module needs to be installed ».
+
+### Sondes : erreurs rencontrées
+
+- Ce qui empêche une sonde de faire son travail devient une **erreur rencontrée**, distincte des erreurs
+  d'imprimantes : où (installation, lanceur du script, script de sonde, GLPI Agent, mise à jour de l'agent, relevé
+  d'état, connexion à GLPI), pourquoi, depuis quand, combien de fois.
+- Rien ne se perd : le script garde chaque erreur sur le PC (`erreurs.json`) et l'envoie au passage suivant, jusqu'à
+  ce que GLPI l'ait reçue — coupure réseau comprise (« GLPI injoignable depuis ce PC : 4 passages manqués »). Ce que le
+  script ne peut pas dire (GLPI Agent ou script introuvable, script arrêté net), le lanceur le signale lui-même —
+  PowerShell sous Windows, curl sous Linux et macOS —, avec les premières lignes d'erreur de perl. Signaler ne fait
+  jamais échouer le passage, et GLPI répond toujours, même s'il n'a rien pu écrire (le PC renvoie alors sa file).
+- GLPI constate ce que le PC ne peut pas dire : sans nouvelles depuis trois jours, installeur envoyé et toujours sans
+  compte rendu deux heures après, relevé demandé et jamais reçu. Une mise à jour en échec, un installeur absent du
+  serveur, un module Perl absent du PC (SNMP v3 sous Linux) ou un script de sonde que le fichier d'installation n'a
+  pas pu poser en sont aussi.
+- Chaque erreur se referme d'elle-même quand sa cause disparaît : passage suivant terminé, agent qui répond, relevé
+  reçu, mise à jour réussie, script enregistré. La même erreur qui revient compte ses occurrences ; historique gardé
+  douze mois.
+- Page « Sondes » : vignette et colonne **Erreurs de la sonde** (« Erreur rencontrée », où et pourquoi en bulle), à
+  côté de la conformité de version. Page de la sonde : carte **Erreurs de la sonde** (ce qui ne va pas, puis
+  l'historique replié). Fiche du client, onglet Déploiement Agent : « Erreur rencontrée » sur la ligne de la sonde ;
+  assistant de raccordement : l'erreur dans les conditions de la sonde. Onglet Alertes : carte « Erreur rencontrée sur
+  la sonde ». Santé de la configuration : sondes en erreur.
+- Script de sonde révision 2 (les PC qui ont la révision 1 se mettent à jour seuls) ; le nouveau lanceur arrive avec
+  le fichier d'installation ou « Reposer le script de sonde ».
+
+### Imprimantes : erreurs et alertes
+
+- Au rythme des relevés de son entité, la sonde lit l'état de chaque imprimante qu'elle suit : alertes de
+  l'imprimante (table d'alertes Printer-MIB), état d'erreur, écran, consommables — en SNMP v1, v2c ou v3, avec les
+  identifiants retenus par l'inventaire. Le relevé d'une imprimante dont le numéro de série a changé (adresse IP réattribuée)
+  est écarté.
+- Onglet **Erreurs et alertes** de la fiche imprimante : état actuel (en panne, bloquée, entretien dû…), situations
+  en cours avec leur durée, écran de l'imprimante, dernier relevé, sonde ; historique de 12 mois (début, fin, durée,
+  nature, code, écran), filtré par période et par nature.
+- Onglet **Alertes** du module, carte « Erreur d'imprimante » : **intervention** demandée par l'imprimante, tout de
+  suite ; **entretien** dû (bac de récupération, tambour, kit), sauf si son niveau est déjà suivi par les alertes
+  toner ; **blocage** (bourrage, papier, capot ouvert, bac de sortie plein) au-delà de 4 heures, réglable
+  (Configuration → Print Gestion → Collecte SNMP, « Imprimante bloquée : alerte après (heures) »). Une imprimante qui
+  ne répond plus relève de l'alerte « Muette », pas d'un doublon. Carte « Sonde en difficulté » : erreur rencontrée sur
+  la sonde (installation, script, agent, mise à jour, relevé), sonde sans nouvelles. **Ne plus alerter** et **Ouvrir** comme sur les autres cartes.
+- Droits : erreurs d'imprimante avec **Alertes toner → Lecture**, sondes avec **Collecte SNMP / Déploiement Agent →
+  Lecture** ; l'onglet Alertes s'ouvre avec l'un des deux, ou avec Expéditions → Lecture comme avant.
+
+### Imprimantes : « Ne plus remonter »
+
+- Supprimer une imprimante ne suffisait pas : la sonde la retrouvait. À la corbeille, GLPI la reconnaissait et la
+  mettait encore à jour ; purgée, elle revenait comme neuve. **Ne plus remonter** (carte « Sonde responsable » de la
+  fiche imprimante, clic droit d'« Imprimantes collectées », résultats d'un raccordement) pose une règle d'import
+  native de GLPI, en tête : imprimante de ce numéro de série (ou, sans numéro, de cette adresse MAC) → import refusé,
+  quelle que soit la sonde. L'imprimante passe à la corbeille : historique gardé, plus de relevé, plus d'alerte.
+- **Imprimantes exclues** (page Imprimantes collectées) : la liste, qui et quand, **Remonter à nouveau** (règle
+  retirée, imprimante sortie de la corbeille). La restaurer depuis la corbeille de GLPI fait de même ; la purger garde
+  la règle. Une règle supprimée ou modifiée à la main est reposée ; les refus répétés sont élagués (Équipements
+  refusés).
+- Droits : Collecte SNMP / Déploiement Agent en modification, et le droit natif de mettre cette imprimante à la
+  corbeille. Sans numéro de série ni adresse MAC, le geste est impossible (GLPI n'a rien pour la reconnaître) : le
+  bouton le dit.
+
+### Consommables : bacs et kits dans l'onglet Cartouches
+
+- Ce que l'agent ne range pas (bac de récupération ou tambour que l'imprimante déclare « autre », développeur, kit
+  de fusion…) est ajouté aux lignes natives de l'onglet Cartouches, avec la valeur que l'agent aurait écrite ; le
+  prochain inventaire ne l'efface plus. Si l'agent se met à le remonter, sa valeur reprend la main.
+- Sous le tableau : ce que le plugin a ajouté, et ce que veut dire « WARNING » (l'imprimante ne donne pas de niveau
+  chiffré), avec ce qu'elle signale en même temps.
+- Imprimantes collectées : rapport **Ce que remonte chaque modèle** (toner, tambour, bac de récupération, kits).
+
+### Onglet Alertes
+
+- Les natures sans alerte ne s'affichent plus dans le bandeau : il reste sur une ligne.
+- Texte des cartes aligné, quelle que soit leur icône.
+
+### Tenue sur un gros parc
+
+Vérifiée sur un banc de 2 500 imprimantes, 300 clients, 300 sondes, 2 000 postes, 600 tâches de collecte et 50 000
+situations historisées :
+
+- passage d'une sonde : 4 à 5 requêtes, plus une pour ses erreurs en cours ; relevé d'état d'une sonde (8 à 9 imprimantes) : 54 à 93 requêtes, quelques
+  centièmes de seconde ;
+- onglet Alertes, tout le parc : 7 requêtes — les noms des entités sont lus en une fois (194 requêtes avant, pour
+  193 imprimantes en alerte) ;
+- onglet « Erreurs et alertes » d'une imprimante (13 mois d'historique) : 3 requêtes ; purge quotidienne : 2 ;
+- réinventaire d'une imprimante : 302 requêtes avec le plugin, 295 sans ; les lignes ajoutées par le plugin restent.
+
+Essais réels : vraie montée de GLPI Agent 1.20 → 1.21 par la sonde, sous Windows (Windows Sandbox, compte SYSTEM) et
+sous Linux (Ubuntu 24.04), configuration de l'agent gardée ; fichiers d'installation et de retrait pilotés par leur
+fenêtre ; relevé d'état en SNMP v2c, v3 (SHA, AES), en mode local et sur une imprimante éteinte ; GLPI 11 et 12.
+Pannes provoquées sur ces deux PC — service GLPI Agent arrêté, agent introuvable, script de sonde cassé, GLPI coupé —
+chacune signalée à GLPI, puis refermée une fois réparée ; « Ne plus remonter » éprouvé par de vrais inventaires réseau
+refusés (numéro de série, adresse MAC, imprimante purgée), sur GLPI 11 et 12.
+
 ## 1.0.2 — 2026-11-23
 
 La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.2_glpi11` et `printgestion-1.0.2_glpi12`. Aucune table

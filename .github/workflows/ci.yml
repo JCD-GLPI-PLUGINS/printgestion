@@ -104,6 +104,10 @@ jobs:
       # délai du relevé demandé au client ; réseau retenu pour le raccordement sans saisie (privé, carte réelle d'abord).
       - name: Envois programmés, relevé client, raccordement sans saisie (tests sans base)
         run: php .github/ci/test_schedule.php inc
+      # 1.0.3 : ce que Print Gestion comprend du relevé d'état d'une sonde (alertes de l'imprimante, état d'erreur,
+      # consommables que l'agent ne range pas).
+      - name: Erreurs et alertes des imprimantes, consommables ajoutés (tests sans base)
+        run: php .github/ci/test_printerstatus.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

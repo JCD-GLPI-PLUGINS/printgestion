@@ -910,10 +910,12 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * @param bool  $impose vrai : le serveur a déjà tranché, la fenêtre l'annonce et ne demande rien ; faux : la
      *                      case apparaît, décochée, et le technicien peut l'ajouter sur place
      */
-    private static function buildWindowsDialogLines(string $version, array $infos, array $notes, string $target, bool $impose, bool $reseau = false): array {
+    private static function buildWindowsDialogLines(string $version, array $infos, array $notes, string $target, bool $impose, bool $reseau = false, string $pose_note = ''): array {
+        // Paquet ZIP (1.0.3) : il ne pose plus rien qui mette à jour ; la fenêtre dit où le faire, sans case.
+        $impose = $impose || $pose_note !== '';
         // « Version visée : la dernière publiée » n'est pas une version : la ligne n'a de sens qu'épinglée.
         $aide = $impose ? [] : array_merge(
-            [__('Décochée, l\'agent fonctionne normalement mais restera dans cette version jusqu\'à une intervention sur ce PC.', 'printgestion')],
+            [__('Décochée, l\'agent fonctionne normalement ; sa mise à jour se lance ensuite d\'un clic depuis la fiche de la sonde dans GLPI.', 'printgestion')],
             $target !== '' ? [sprintf(__('Version visée : %s.', 'printgestion'), $target)] : []
         );
         $large     = self::WIN_WIDTH;
@@ -959,11 +961,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '$maj = $null',
             '$maj_imposee = $true',
             '$note = New-Object System.Windows.Forms.Label',
-            '$note.Text = ' . self::psQuote(sprintf(
+            '$note.Text = ' . self::psQuote($pose_note !== '' ? $pose_note : sprintf(
                 __('Mise à jour automatique : posée sur ce PC (%s), réglage du serveur GLPI.', 'printgestion'),
                 $target !== ''
-                    ? sprintf(__('1er du mois à 3 h, version visée %s', 'printgestion'), $target)
-                    : __('1er du mois à 3 h', 'printgestion')
+                    ? sprintf(__('chaque nuit à 3 h, version du parc %s', 'printgestion'), $target)
+                    : __('chaque nuit à 3 h', 'printgestion')
             )),
             '$note.ForeColor = ' . $couleur(90, 98, 110),
         ], $bloc('$note', 26, $large - 52), [
@@ -973,7 +975,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ]) : array_merge([
             '$maj_imposee = $false',
             '$maj = New-Object System.Windows.Forms.CheckBox',
-            '$maj.Text = ' . self::psQuote(__('Mettre à jour l\'agent automatiquement (1er du mois à 3 h)', 'printgestion')),
+            '$maj.Text = ' . self::psQuote(__('Mettre à jour l\'agent automatiquement (chaque nuit à 3 h)', 'printgestion')),
             '$maj.Checked = $false',
         ], $bloc('$maj', 24, $large - 48), [
             $pageA . '.Controls.Add($maj)',
@@ -1233,14 +1235,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * Fenêtre du paquet ZIP : elle ne décide de rien elle-même, elle écrit un mot sur sa sortie standard (AVEC,
      * SANS, ANNULE) et c'est le .bat qui agit. Le fichier unique, lui, ouvre la même fenêtre et enchaîne.
      */
-    public static function buildWindowsDialogScript(string $version, string $client, string $tag, string $server, string $target, bool $impose = true): string {
+    public static function buildWindowsDialogScript(string $version, string $client, string $tag, string $server, string $target, bool $impose = true, string $pose_note = ''): string {
         return implode("\r\n", array_merge(
             [
                 '# Fenetre d installation de GLPI Agent, posee par Print Gestion. Aucun identifiant ni secret.',
                 '# Elle ne fait que poser une question : c est le .bat qui installe.',
             ],
             self::psFormsHeader(),
-            self::buildWindowsDialogLines($version, self::dialogInfoLines($client, $tag, $server), [], $target, $impose),
+            self::buildWindowsDialogLines($version, self::dialogInfoLines($client, $tag, $server), [], $target, $impose, false, $pose_note),
             [
                 '$r = $f.ShowDialog()',
                 'if ($r -ne [System.Windows.Forms.DialogResult]::OK) { Write-Output "ANNULE"; exit 0 }',
@@ -1324,30 +1326,13 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'echo.',
                 'echo GLPI Agent installe.',
             ],
-            // Le bloc qui pose la tâche est toujours écrit : avec la règle du OU, le technicien peut la vouloir
-            // alors que le serveur ne l'impose pas. C'est la réponse qui décide, pas la présence du bloc.
-            array_merge(
-                ['echo.'],
-                $update
-                    ? [
-                        'rem Le serveur impose la mise a jour automatique : fenetre indisponible ou pas, c est oui.',
-                        'if not defined PGMAJ set "PGMAJ=AVEC"',
-                    ]
-                    : [
-                        'rem Fenetre indisponible ou fermee sans reponse : la question en console, non par defaut.',
-                        'if not defined PGMAJ (',
-                        '  echo Mise a jour automatique mensuelle : le 1er du mois a 3 h, seulement si l agent est en attente.',
-                        '  choice /C ON /T 20 /D N /M "La poser maintenant (O = oui, N = non)"',
-                        '  if errorlevel 2 (set "PGMAJ=SANS") else (set "PGMAJ=AVEC")',
-                        ')',
-                    ],
-                ['if not "%PGMAJ%"=="AVEC" goto :fin'],
-                PluginPrintgestionAgentsetting::buildScheduleLines(true, $data),
-                [
-                    'echo Mise a jour automatique mensuelle posee : ' . ($target !== '' ? 'version cible ' . $target . '.' : 'derniere version publiee.'),
-                    ':fin',
-                ]
-            ),
+            // 1.0.3 : plus de tâche mensuelle (sa version visée restait figée au jour de l'installation). Le script de
+            // sonde demande une clé, que ce paquet sans secret n'a pas : il se pose depuis la fiche de la sonde.
+            [
+                'echo.',
+                'echo Mise a jour automatique et releve d etat des imprimantes : dans GLPI, fiche de la sonde,',
+                'echo bouton "Poser le script de sonde", fichier a lancer ensuite sur ce PC.',
+            ],
             ['echo.', 'pause', '']
         ));
         $command      = self::buildWindowsCommand($msi, $tag) . "\r\n";
@@ -1369,21 +1354,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 __('En cas d\'échec de l\'installation : journal %TEMP%\\GLPI-Agent-install.log sur le PC.', 'printgestion'),
                 '',
             ],
-            $update
-                ? [
-                    __('MISE À JOUR AUTOMATIQUE (facultative, case à cocher de la fenêtre)', 'printgestion'),
-                    sprintf(
-                        __('La fenêtre d\'installation propose « Mettre à jour l\'agent automatiquement » : décochée par défaut, à cocher avant de cliquer sur « Installer ». Cochée, elle pose la tâche planifiée « %1$s » (le 1er du mois à 3 h, compte SYSTEM, winget, %2$s, seulement si l\'agent est en attente ; journal C:\\ProgramData\\PrintGestion\\glpi-agent-update.log). Si la fenêtre ne s\'ouvre pas (PowerShell absent), la question est posée en console : O pour oui, N pour non, « non » tout seul au bout de vingt secondes.', 'printgestion'),
-                        PluginPrintgestionAgentsetting::TASK_NAME,
-                        $target_label
-                    ),
-                    sprintf(__('Ce que l\'on perd en laissant la case décochée : la mise à jour automatique de cette sonde, rien d\'autre. L\'agent fonctionne normalement (inventaire du PC, découverte et relevés des imprimantes) mais reste en version %s jusqu\'à une intervention sur ce PC. La page « Sondes » de Print Gestion montre sa conformité de version : elle le signalera « À mettre à jour » dès qu\'une version plus récente sera visée.', 'printgestion'), $version),
-                    __('Case décochée, ou tâche bloquée par l\'antivirus : l\'agent installé reste valable. Dans GLPI, décocher « Mise à jour automatique » sur la sonde (page « Sondes ») pour que son réglage corresponde au PC ; pour poser la tâche plus tard : paquet de consigne de la sonde, lancé sur ce PC.', 'printgestion'),
-                    __('Pour changer ou retirer la tâche : régler la sonde dans GLPI, puis lancer son paquet de consigne sur ce PC ; le réglage de GLPI seul ne change rien sur le PC.', 'printgestion'),
-                ]
-                : [
-                    sprintf(__('Mise à jour automatique : non posée par ce paquet (réglage de la page « Installeur GLPI Agent »). L\'agent reste en version %s jusqu\'à une intervention sur ce PC ; la page « Sondes » de Print Gestion le signalera « À mettre à jour » dès qu\'une version plus récente sera visée. Pour la poser plus tard : paquet de consigne de la sonde dans GLPI.', 'printgestion'), $version),
-                ],
+            [
+                __('MISE À JOUR ET RELEVÉ D\'ÉTAT DES IMPRIMANTES', 'printgestion'),
+                __('Ce paquet installe l\'agent, rien d\'autre. La mise à jour automatique (chaque nuit à 3 h, pilotée par GLPI) et le relevé d\'état des imprimantes se posent ensuite d\'un geste : dans GLPI, fiche de la sonde (page « Sondes »), bouton « Poser le script de sonde », puis le fichier obtenu lancé sur ce PC. Le fichier unique d\'installation, lui, les pose d\'office.', 'printgestion'),
+            ],
             [
                 '',
                 PluginPrintgestionCollectfrequency::getPackageLine((int) $entity->getID()),
@@ -1405,15 +1379,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $zip->addFile($installer['path'], self::WINDOWS_DATA_DIR . $msi);
         $zip->setCompressionName(self::WINDOWS_DATA_DIR . $msi, ZipArchive::CM_STORE); // MSI déjà compressé
         $zip->addFromString(self::WINDOWS_INSTALL_BAT, $install_bat);
-        // Toujours présent : le technicien peut poser la tâche même quand le serveur ne l'impose pas.
-        $zip->addFromString(
-            self::WINDOWS_DATA_DIR . PluginPrintgestionAgentsetting::UPDATE_SCRIPT,
-            PluginPrintgestionAgentsetting::buildUpdateScript($target)
-        );
         // La fenêtre est une donnée du .bat, pas un second exécutable : personne n'a à la lancer.
         $zip->addFromString(
             self::WINDOWS_DATA_DIR . self::WINDOWS_DIALOG_PS1,
-            "\xEF\xBB\xBF" . self::buildWindowsDialogScript($version, (string) $entity->fields['completename'], $tag, self::getServerUrl()['url'], $target, $update)
+            "\xEF\xBB\xBF" . self::buildWindowsDialogScript($version, (string) $entity->fields['completename'], $tag, self::getServerUrl()['url'], $target, $update, __('Mise à jour automatique et relevé d\'état des imprimantes : à poser ensuite depuis GLPI, fiche de la sonde (page « Sondes »), bouton « Poser le script de sonde ».', 'printgestion'))
         );
         $zip->addFromString(self::WINDOWS_DATA_DIR . 'commande-cmd.txt', $command);
         $zip->addFromString('LISEZMOI.txt', "\xEF\xBB\xBF" . $readme);
@@ -2034,7 +2003,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '# Espaces et retours a la ligne en virgules : la valeur voyage dans une URL.',
             'pg_ips_url=$(printf "%s" "${pg_ips:-}" | tr "\\n " ",,")',
             'pg_journal "        poste declare a GLPI : $(pg_poste)"',
-            'pg_rendu=' . self::shQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . '"&maj=$pg_fait&pc=$(pg_url "$(pg_poste)")&ips=$(pg_url "$pg_ips_url")&snmp=$(pg_url "${pg_snmp:-}")&freq=${pg_freq:-}&mode=${pg_mode:-glpi}"',
+            '# 1.0.3 : le script de sonde pose ou non (pg_sonde), et la reponse de l enregistrement en cas d echec : une',
+            '# erreur de la sonde dans GLPI.',
+            'pg_cause_sonde=""',
+            'if [ "${pg_sonde:-}" != ok ]; then pg_cause_sonde=$(printf "%s" "${pg_sortie:-}" | tr "\\n" " " | cut -c1-200); fi',
+            'pg_rendu=' . self::shQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . '"&maj=$pg_fait&pc=$(pg_url "$(pg_poste)")&ips=$(pg_url "$pg_ips_url")&snmp=$(pg_url "${pg_snmp:-}")&freq=${pg_freq:-}&mode=${pg_mode:-glpi}&sonde=${pg_sonde:-}&sondecause=$(pg_url "$pg_cause_sonde")"',
             '# Deux minutes : GLPI cree ici le raccordement (plage, identifiants, taches), ce qui prend parfois plus de',
             '# vingt secondes. Un delai trop court disait « GLPI n a pas recu le compte rendu » alors qu il l avait recu.',
             'pg_reponse=$(pg_http "$pg_rendu" 120)',
@@ -2831,7 +2804,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return [
             'ok'       => true,
             'errors'   => [],
-            'content'  => self::buildWindowsSingleFileScript($entity, $installer, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'windows')),
+            'content'  => self::buildWindowsSingleFileScript($entity, $installer, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'windows'), (string) PluginPrintgestionAgenttoken::createEnroll((int) $entity->getID(), 'windows')),
             'filename' => self::getSingleFileName($tag, $version, 'windows'),
             'version'  => $version,
             'tag'      => $tag,
@@ -2848,7 +2821,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * « exit /b », si bien que tout ce qui suit le marqueur n'est jamais lu par cmd. Rien n'est encodé ni caché :
      * le technicien et l'antivirus peuvent lire l'intégralité de ce qui va se passer.
      */
-    private static function buildWindowsSingleFileScript(Entity $entity, array $installer, string $tag, string $token, string $report): string {
+    private static function buildWindowsSingleFileScript(Entity $entity, array $installer, string $tag, string $token, string $report, string $enroll = ''): string {
         $version = (string) $installer['version'];
         $config  = PluginPrintgestionConfig::getInstance()->fields;
         $update  = (int) ($config['agent_update_default'] ?? 1) === 1;
@@ -3038,35 +3011,12 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'Start-Process -FilePath "schtasks.exe" -ArgumentList ("/Delete /TN " + [char]34 + ' . self::psQuote(PluginPrintgestionAgentsetting::SCAN_TASK_NAME) . ' + [char]34 + " /F") -Wait -WindowStyle Hidden | Out-Null',
                 'Remove-Item -LiteralPath (Join-Path $env:ProgramData "PrintGestion\glpi-scan-imprimantes.cmd") -Force -ErrorAction SilentlyContinue',
                 '',
-                '# ── Mise a jour automatique ──',
-                'if ($avec_maj) {',
-                '  Etape "maj" "encours" ""',
-                '  Avancement ' . self::psQuote(__('Mise à jour automatique : pose de la tâche planifiée...', 'printgestion')) . ' (-1) ""',
-                '  $dossier = Join-Path $env:ProgramData "PrintGestion"',
-                '  if (-not (Test-Path -LiteralPath $dossier)) { New-Item -ItemType Directory -Path $dossier | Out-Null }',
-                '  $cible = Join-Path $dossier ' . self::psQuote(PluginPrintgestionAgentsetting::UPDATE_SCRIPT),
-                '  # Le script de la tache, mot pour mot celui du paquet ZIP. Le terminateur du bloc ci-dessous',
-                '  # doit rester colle a la marge : PowerShell ne le reconnait qu en debut de ligne.',
-                '  $script = @' . "'",
+                '# ── Script de sonde : il remplace la tache mensuelle de mise a jour (1.0.3) ──',
             ],
-            explode("\r\n", PluginPrintgestionAgentsetting::buildUpdateScript($target)),
+            PluginPrintgestionProbeinstall::buildWindowsPoseLines($enroll, '$avec_maj'),
             [
-                "'" . '@',
-                '  [IO.File]::WriteAllText($cible, $script, [Text.Encoding]::ASCII)',
-                '  $sched = ' . self::psQuote(PluginPrintgestionAgentsetting::buildScheduleArguments()),
-                '  $tache = Start-Process -FilePath "schtasks.exe" -ArgumentList $sched.Replace("@SCRIPT@", $cible) -Wait -PassThru -WindowStyle Hidden',
-                '  Journal ("        schtasks : code " + $tache.ExitCode)',
-                '  if ($tache.ExitCode -eq 0) {',
-                '    Etape "maj" "ok" ' . self::psQuote(__('le 1er du mois à 3 h', 'printgestion')),
-                '  } else {',
-                '    # Pas un echec de l installation : l agent est la et fonctionne, seule la mise a jour manque.',
-                '    $avec_maj = $false',
-                '    $maj_ratee = $true',
-                '    Etape "maj" "echec" ' . self::psQuote(__('tâche refusée par Windows', 'printgestion')),
-                '  }',
-                '} else {',
-                '  Etape "maj" "saute" ' . self::psQuote(__('non demandée', 'printgestion')),
-                '}',
+                '# Pas un echec de l installation : l agent est la et fonctionne, seuls sa mise a jour et le releve manquent.',
+                'if (-not $script:sonde_ok) { $maj_ratee = $true; $avec_maj = $false }',
                 '',
                 '# ── Premier contact : GLPI doit connaitre la sonde avant qu on lui confie les imprimantes ──',
                 '# Le compte rendu partait des la fin du MSI, souvent avant le premier inventaire de l agent : GLPI ne',
@@ -3111,7 +3061,12 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'try {',
                 '  $fait = "0"',
                 '  if ($avec_maj) { $fait = "1" }',
-                '  $rendu = ' . self::psQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . ' + "&maj=" + $fait + "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME) + "&ips=" + [Uri]::EscapeDataString($adresses) + "&snmp=" + [Uri]::EscapeDataString($communaute) + "&freq=" + [Uri]::EscapeDataString($frequence) + "&mode=" + $script:pilotage',
+                '  # 1.0.3 : script de sonde pose ou non, et pourquoi : une erreur de la sonde dans GLPI en cas d echec.',
+                '  $pose_sonde = "echec"',
+                '  if ($script:sonde_ok) { $pose_sonde = "ok" }',
+                '  $cause_sonde = [string]$script:sonde_note',
+                '  if ($cause_sonde.Length -gt 200) { $cause_sonde = $cause_sonde.Substring(0, 200) }',
+                '  $rendu = ' . self::psQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . ' + "&maj=" + $fait + "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME) + "&ips=" + [Uri]::EscapeDataString($adresses) + "&snmp=" + [Uri]::EscapeDataString($communaute) + "&freq=" + [Uri]::EscapeDataString($frequence) + "&mode=" + $script:pilotage + "&sonde=" + $pose_sonde + "&sondecause=" + [Uri]::EscapeDataString($cause_sonde)',
                 '  $wc2 = New-Object System.Net.WebClient',
                 '  $wc2.Headers.Add("User-Agent", "PrintGestion")',
                 '  $reponse = $wc2.DownloadString($rendu)',
@@ -3283,8 +3238,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# ── Resultat : ce qui s est reellement passe, jamais une promesse ──',
                 'Journal ("MSI conserve pour une reinstallation : " + $Msi)',
                 '$final = ' . self::psQuote(sprintf(__('GLPI Agent %s est installé sur ce PC.', 'printgestion'), $version)),
-                'if ($avec_maj) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Mise à jour automatique : posée (le 1er du mois à 3 h).', 'printgestion')) . ' }',
-                'if ($maj_ratee) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Mise à jour automatique : non posée (antivirus ou stratégie de groupe). L\'agent fonctionne, seule la mise à jour manque.', 'printgestion')) . ' }',
+                'if ($avec_maj) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Mise à jour automatique : chaque nuit à 3 h, pilotée par GLPI.', 'printgestion')) . ' }',
+                'if ($script:sonde_ok -and -not $avec_maj) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Mise à jour : laissée au technicien (bouton « Mettre à jour maintenant » de la fiche de la sonde dans GLPI).', 'printgestion')) . ' }',
+                'if ($maj_ratee) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. Relancer ce fichier.', 'printgestion')) . ' }',
                 '$final = $final + [Environment]::NewLine + [Environment]::NewLine',
                 'if ($decouverte) {',
                 '  $final = $final + ' . self::psQuote(__('Les imprimantes sont déclarées dans GLPI et la découverte vient de partir : rien d\'autre à faire sur ce PC. Le résultat s\'affiche dans GLPI, fiche de l\'entité, onglet « Déploiement Agent ».', 'printgestion')),
@@ -3687,6 +3643,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             'declaration'     => __('Compte rendu à GLPI', 'printgestion'),
         ];
         $taches  = [
+            // 1.0.3 : le script de sonde (sa ligne de cron.d et son lanceur).
+            PluginPrintgestionProbeinstall::LINUX_CRON,
+            PluginPrintgestionProbeinstall::UNIX_LAUNCHER,
             PluginPrintgestionAgentsetting::LINUX_CRON,
             PluginPrintgestionAgentsetting::LINUX_SCAN_CRON,
             PluginPrintgestionAgentsetting::LINUX_SCAN_SCRIPT,
@@ -3702,6 +3661,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             // Les journaux des deux tâches : ce sont des fichiers du plugin, pas de l'agent.
             PluginPrintgestionAgentsetting::LINUX_LOG,
             PluginPrintgestionAgentsetting::LINUX_SCAN_LOG,
+            PluginPrintgestionProbeinstall::UNIX_LOG,
+            PluginPrintgestionProbeinstall::UNIX_LOG . '.old',
         ];
 
         return implode("\n", array_merge(
@@ -3811,7 +3772,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  # Ce que le paquet laisse derriere lui (« remove » garde la configuration) et ce que l agent a ecrit :',
                 '  # sa configuration, son etat (deviceid, dernier inventaire), et l installeur telecharge dans /tmp.',
                 '  # Comme Windows (dossiers ProgramData et Program Files) et macOS (dossier de l agent).',
-                '  for pg_d in /etc/glpi-agent /var/lib/glpi-agent; do',
+                '  for pg_d in /etc/glpi-agent /var/lib/glpi-agent ' . PluginPrintgestionProbeinstall::UNIX_DIR . '; do',
                 '    if [ -d "$pg_d" ]; then',
                 '      rm -rf "$pg_d"',
                 '      pg_journal "        retire : $pg_d"',
@@ -3994,10 +3955,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  # paquet pour un agent absent.',
                 '  pg_etape taches encours ""',
                 '  pg_avait_maj=0',
-                '  if [ -f ' . PluginPrintgestionAgentsetting::MACOS_PLIST . ' ] || [ -f ' . PluginPrintgestionAgentsetting::MACOS_SCRIPT . ' ]; then pg_avait_maj=1; fi',
+                '  if [ -f ' . PluginPrintgestionAgentsetting::MACOS_PLIST . ' ] || [ -f ' . PluginPrintgestionAgentsetting::MACOS_SCRIPT . ' ] || [ -f ' . PluginPrintgestionProbeinstall::MACOS_PLIST . ' ]; then pg_avait_maj=1; fi',
                 '  {',
             ],
             PluginPrintgestionAgentsetting::buildMacosScheduleLines(false, ''),
+            PluginPrintgestionProbeinstall::buildShellRemovalLines(true),
             [
                 '  } >> "$PG_JOURNAL" 2>&1',
                 '  rm -f ' . PluginPrintgestionAgentsetting::MACOS_LOG,
@@ -4147,7 +4109,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'Etape "taches" "encours" ""',
                 'Avancement ' . self::psQuote(__('Retrait des tâches planifiées...', 'printgestion')) . ' (-1) ""',
                 '$retirees = 0',
-                'foreach ($nom in @(' . self::psQuote(PluginPrintgestionAgentsetting::TASK_NAME) . ', ' . self::psQuote(PluginPrintgestionAgentsetting::SCAN_TASK_NAME) . ')) {',
+                'foreach ($nom in @(' . self::psQuote(PluginPrintgestionProbeinstall::WINDOWS_TASK) . ', ' . self::psQuote(PluginPrintgestionAgentsetting::TASK_NAME) . ', ' . self::psQuote(PluginPrintgestionAgentsetting::SCAN_TASK_NAME) . ')) {',
                 '  $t = Start-Process -FilePath "schtasks.exe" -ArgumentList ("/Delete /TN " + [char]34 + $nom + [char]34 + " /F") -Wait -PassThru -WindowStyle Hidden',
                 '  Journal ("        " + $nom + " : code " + $t.ExitCode)',
                 '  if ($t.ExitCode -eq 0) { $retirees++ }',
@@ -4351,7 +4313,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return [
             'ok'       => true,
             'errors'   => [],
-            'content'  => self::buildLinuxSingleFileScript($entity, $installer, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'linux')),
+            'content'  => self::buildLinuxSingleFileScript($entity, $installer, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'linux'), (string) PluginPrintgestionAgenttoken::createEnroll((int) $entity->getID(), 'linux')),
             'filename' => self::getSingleFileName($tag, $version, 'linux'),
             'version'  => $version,
             'tag'      => $tag,
@@ -4359,7 +4321,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ];
     }
 
-    private static function buildLinuxSingleFileScript(Entity $entity, array $installer, string $tag, string $token, string $report): string {
+    private static function buildLinuxSingleFileScript(Entity $entity, array $installer, string $tag, string $token, string $report, string $enroll = ''): string {
         $version = (string) $installer['version'];
         $config  = PluginPrintgestionConfig::getInstance()->fields;
         $update  = (int) ($config['agent_update_default'] ?? 1) === 1;
@@ -4394,7 +4356,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             [''],
             $update ? [sprintf(
                 __('Mise à jour automatique : posée sur ce poste (%s), réglage du serveur GLPI.', 'printgestion'),
-                $target !== '' ? sprintf(__('1er du mois à 3 h, version visée %s', 'printgestion'), $target) : __('1er du mois à 3 h', 'printgestion')
+                $target !== '' ? sprintf(__('chaque nuit à 3 h, version du parc %s', 'printgestion'), $target) : __('chaque nuit à 3 h', 'printgestion')
             )] : array_merge(
                 [__('Mise à jour automatique : « Non », l\'agent fonctionne normalement mais restera dans cette version jusqu\'à une intervention sur ce poste.', 'printgestion')],
                 $target !== '' ? [sprintf(__('Version visée : %s.', 'printgestion'), $target)] : []
@@ -4455,7 +4417,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '    --add-combo=' . self::shQuote(__('Fréquence des relevés', 'printgestion')) . ' --combo-values=' . self::shQuote(implode('|', $libelles)) . ' \\',
             ],
             $update ? [] : [
-                '    --add-combo=' . self::shQuote(__('Mise à jour auto. (1er du mois, 3 h)', 'printgestion')) . ' --combo-values=' . self::shQuote(__('Non', 'printgestion') . '|' . __('Oui', 'printgestion')) . ' \\',
+                '    --add-combo=' . self::shQuote(__('Mise à jour auto. (chaque nuit, 3 h)', 'printgestion')) . ' --combo-values=' . self::shQuote(__('Non', 'printgestion') . '|' . __('Oui', 'printgestion')) . ' \\',
             ],
             !PluginPrintgestionCollectsetup::isAvailable() ? [] : [
                 '    --add-combo=' . self::shQuote(__('Qui pilote le scan des imprimantes', 'printgestion'))
@@ -4520,7 +4482,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  esac',
             ],
             $update ? [] : [
-                '  printf "%s " ' . self::shQuote(__('Mettre à jour l\'agent automatiquement (1er du mois à 3 h) ? [o/N]', 'printgestion')),
+                '  printf "%s " ' . self::shQuote(__('Mettre à jour l\'agent automatiquement (chaque nuit à 3 h) ? [o/N]', 'printgestion')),
                 '  read -r pg_rep',
                 '  case "$pg_rep" in [oOyY]*) pg_maj=oui ;; esac',
             ],
@@ -4596,23 +4558,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 70',
                 '',
                 '  pg_maj_ratee=0',
-                '  if [ "$pg_maj" = oui ]; then',
-                '    pg_etape maj encours ""',
-                '    {',
             ],
-            PluginPrintgestionAgentsetting::buildLinuxScheduleLines(true, $target),
+            PluginPrintgestionProbeinstall::buildShellPoseLines($enroll, false),
             [
-                '    } >> "$PG_JOURNAL" 2>&1',
-                '    if [ -x ' . PluginPrintgestionAgentsetting::LINUX_CRON . ' ]; then',
-                '      pg_etape maj ok ' . self::shQuote(__('le 1er du mois à 3 h', 'printgestion')),
-                '    else',
-                '      pg_maj=non',
-                '      pg_maj_ratee=1',
-                '      pg_etape maj echec ' . self::shQuote(__('ni curl ni wget sur ce poste', 'printgestion')),
-                '    fi',
-                '  else',
-                '    pg_etape maj saute ' . self::shQuote(__('non demandée', 'printgestion')),
-                '  fi',
+                '  if [ "$pg_sonde" != ok ]; then pg_maj=non; pg_maj_ratee=1; fi',
                 '  pg_pct 78',
                 '',
             ],
@@ -4622,8 +4571,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             [
                 '  # ── Resultat : ce qui s est reellement passe, jamais une promesse ──',
                 '  pg_final=' . self::shQuote(sprintf(__('GLPI Agent %s est installé sur ce poste.', 'printgestion'), $version)),
-                '  if [ "$pg_maj" = oui ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : posée (le 1er du mois à 3 h).', 'printgestion')) . '; fi',
-                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : non posée (ni curl ni wget). L\'agent fonctionne, seule la mise à jour manque.', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj" = oui ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : chaque nuit à 3 h, pilotée par GLPI.', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj" != oui ] && [ "$pg_maj_ratee" != 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour : laissée au technicien (bouton « Mettre à jour maintenant » de la fiche de la sonde dans GLPI).', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. Relancer ce fichier.', 'printgestion')) . '; fi',
                 '  pg_final="${pg_final}¶¶"',
                 '  if [ "$pg_decouverte" = 1 ]; then',
                 '    pg_final="$pg_final"' . self::shQuote(__('Les imprimantes sont déclarées dans GLPI et la découverte vient de partir : rien d\'autre à faire sur ce poste. Le résultat s\'affiche dans GLPI, fiche de l\'entité, onglet « Déploiement Agent ».', 'printgestion')),
@@ -4700,7 +4650,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return [
             'ok'       => true,
             'errors'   => [],
-            'content'  => self::buildMacosSingleFileScript($entity, $installers, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'macos')),
+            'content'  => self::buildMacosSingleFileScript($entity, $installers, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'macos'), (string) PluginPrintgestionAgenttoken::createEnroll((int) $entity->getID(), 'macos')),
             'filename' => self::getSingleFileName($tag, $version, 'macos'),
             'version'  => $version,
             'tag'      => $tag,
@@ -4708,7 +4658,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ];
     }
 
-    private static function buildMacosSingleFileScript(Entity $entity, array $installers, string $tag, string $token, string $report): string {
+    private static function buildMacosSingleFileScript(Entity $entity, array $installers, string $tag, string $token, string $report, string $enroll = ''): string {
         $version = (string) $installers['macos-arm64']['version'];
         $config  = PluginPrintgestionConfig::getInstance()->fields;
         // « Imposée » : l'administrateur a tranché pour tout le monde, le technicien n'a pas à choisir.
@@ -4751,12 +4701,12 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             'formulaire'  => true,
             // La case quand le technicien choisit, la phrase quand l'administrateur a déjà tranché : les mêmes
             // mots que sous Windows, pour que les deux écrans se répondent.
-            'lib_maj'     => __('Mettre à jour l\'agent automatiquement (1er du mois à 3 h)', 'printgestion'),
+            'lib_maj'     => __('Mettre à jour l\'agent automatiquement (chaque nuit à 3 h)', 'printgestion'),
             'maj_impose'  => $update ? sprintf(
                 __('Mise à jour automatique : posée sur ce Mac (%s), réglage du serveur GLPI.', 'printgestion'),
                 $target !== ''
-                    ? sprintf(__('1er du mois à 3 h, version visée %s', 'printgestion'), $target)
-                    : __('1er du mois à 3 h', 'printgestion')
+                    ? sprintf(__('chaque nuit à 3 h, version du parc %s', 'printgestion'), $target)
+                    : __('chaque nuit à 3 h', 'printgestion')
             ) : '',
             // Sous la case, ce que « décochée » veut dire — les mêmes phrases que sous Windows, « Mac » remplaçant « PC ».
             'aide_maj'    => $update ? '' : implode(chr(10), array_merge(
@@ -4891,7 +4841,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             ],
             // Question posée seulement si l'administrateur laisse le choix : sinon, elle serait sans effet.
             $update ? [] : [
-                '  printf "%s " ' . self::shQuote(__('Mettre à jour l\'agent automatiquement (1er du mois à 3 h) ? [o/N]', 'printgestion')),
+                '  printf "%s " ' . self::shQuote(__('Mettre à jour l\'agent automatiquement (chaque nuit à 3 h) ? [o/N]', 'printgestion')),
                 '  read -r pg_rep',
                 '  case "$pg_rep" in [oOyY]*) pg_maj=oui ;; esac',
             ],
@@ -4948,23 +4898,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 70',
                 '',
                 '  pg_maj_ratee=0',
-                '  if [ "$pg_maj" = oui ]; then',
-                '    pg_etape maj encours ""',
-                '    {',
             ],
-            PluginPrintgestionAgentsetting::buildMacosScheduleLines(true, $target),
+            PluginPrintgestionProbeinstall::buildShellPoseLines($enroll, true),
             [
-                '    } >> "$PG_JOURNAL" 2>&1',
-                '    if [ -f ' . PluginPrintgestionAgentsetting::MACOS_PLIST . ' ] && [ -x ' . PluginPrintgestionAgentsetting::MACOS_SCRIPT . ' ]; then',
-                '      pg_etape maj ok ' . self::shQuote(__('le 1er du mois à 3 h', 'printgestion')),
-                '    else',
-                '      pg_maj=non',
-                '      pg_maj_ratee=1',
-                '      pg_etape maj echec ' . self::shQuote(__('service non posé (voir le journal)', 'printgestion')),
-                '    fi',
-                '  else',
-                '    pg_etape maj saute ' . self::shQuote(__('non demandée', 'printgestion')),
-                '  fi',
+                '  if [ "$pg_sonde" != ok ]; then pg_maj=non; pg_maj_ratee=1; fi',
                 '  pg_pct 78',
                 '',
             ],
@@ -4973,9 +4910,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             self::buildShellReportLines($report, '"$pg_maj"'),
             [
                 '  pg_final=' . self::shQuote(sprintf(__('GLPI Agent %s est installé sur ce Mac.', 'printgestion'), $version)),
-                '  if [ "$pg_maj" = oui ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : posée (le 1er du mois à 3 h).', 'printgestion')) . '; fi',
-                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : non posée (voir le journal). L\'agent fonctionne, seule la mise à jour manque.', 'printgestion')) . '; fi',
-                '  if [ "$pg_maj" != oui ] && [ "$pg_maj_ratee" != 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour : à faire à la main (relancer un fichier d\'installation plus récent ; la configuration est gardée).', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj" = oui ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : chaque nuit à 3 h, pilotée par GLPI.', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj" != oui ] && [ "$pg_maj_ratee" != 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour : laissée au technicien (bouton « Mettre à jour maintenant » de la fiche de la sonde dans GLPI).', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. Relancer ce fichier.', 'printgestion')) . '; fi',
                 '  pg_final="${pg_final}¶¶"',
                 '  if [ "$pg_decouverte" = 1 ]; then',
                 '    pg_final="$pg_final"' . self::shQuote(__('Les imprimantes sont déclarées dans GLPI et la découverte vient de partir : rien d\'autre à faire sur ce Mac. Le résultat s\'affiche dans GLPI, fiche de l\'entité, onglet « Déploiement Agent ».', 'printgestion')),
@@ -5094,7 +5031,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'fi',
             ],
             ['echo "GLPI Agent installe."'],
-            $update ? PluginPrintgestionAgentsetting::buildLinuxScheduleLines(true, $target) : ['echo "Aucune mise a jour automatique posee."'],
+            ['echo "Mise a jour automatique et releve d etat des imprimantes : dans GLPI, fiche de la sonde, bouton Poser le script de sonde."'],
             ['']
         ));
     }
@@ -5138,13 +5075,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             __('3. Dans GLPI (fiche de l\'entité, onglet « Déploiement Agent ») : vérifier que l\'agent apparaît avec un contact récent, puis raccorder les imprimantes avec l\'assistant (bloc 3), avant de partir.', 'printgestion'),
             '',
             PluginPrintgestionCollectfrequency::getPackageLine((int) $entity->getID()),
-            $update
-                ? sprintf(
-                    __('Mise à jour automatique : le script pose la tâche cron mensuelle %1$s (%2$s ; installeur officiel téléchargé sur GitHub, empreinte vérifiée ; seulement si l\'agent est en attente ; journal /var/log/glpi-agent-printgestion-update.log ; curl nécessaire). Pour la changer ou la retirer : régler la sonde dans GLPI, puis lancer son paquet de consigne sur ce PC ; le réglage de GLPI seul ne change rien sur le PC.', 'printgestion'),
-                    PluginPrintgestionAgentsetting::LINUX_CRON,
-                    $target !== '' ? sprintf(__('version cible %s', 'printgestion'), $target) : __('dernière version publiée', 'printgestion')
-                )
-                : __('Mise à jour automatique : non posée par ce paquet. Pour la poser plus tard : paquet de consigne de la sonde dans GLPI.', 'printgestion'),
+            __('Mise à jour automatique et relevé d\'état des imprimantes : ce paquet installe l\'agent seulement ; ils se posent ensuite depuis GLPI, fiche de la sonde (page « Sondes »), bouton « Poser le script de sonde ». Le fichier unique d\'installation, lui, les pose d\'office.', 'printgestion'),
             '',
             __('Commande seule (commande.txt, en root) : elle installe l\'agent sans le réglage des réessais SNMP ni la mise à jour automatique.', 'printgestion'),
             __('En cas d\'échec : relancer la commande avec --verbose pour le détail.', 'printgestion'),
@@ -5797,7 +5728,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             . "<p class='small'>" . $esc(sprintf(__('GLPI Agent %s. Le fichier porte l\'adresse du serveur GLPI, le TAG, l\'empreinte SHA-256 attendue et une clé de récupération à usage unique valable 24 h : %s. Il télécharge l\'installeur officiel de Teclib\' depuis ce serveur, refuse d\'installer quoi que ce soit si l\'empreinte diffère, puis l\'installe avec les propriétés ci-dessous. C\'est le seul livrable du plugin qui porte un secret : il se donne au technicien pour l\'intervention, il ne s\'archive pas.', 'printgestion'), $version, self::carriesAgentSecret()
                 ? sprintf(__('il porte aussi l\'authentification des agents exigée par GLPI (%s)', 'printgestion'), self::getAgentAuth()['label'])
                 : __('aucun identifiant, aucun mot de passe', 'printgestion'))) . "</p>"
-            . "<p class='small'>" . $esc(__('Windows : un .bat dont la seconde moitié est du PowerShell (fenêtre WinForms) ; la mise à jour automatique est une case à cocher, décochée. Linux : un .sh (fenêtre zenity si le poste en a une, question en console sinon) qui pose aussi les réessais SNMP en conf.d et la tâche cron mensuelle si on l\'a voulu. macOS : un .sh qui lit la puce du Mac, ne télécharge que le paquet correspondant, l\'installe, dépose local.cfg, relance le service et pose la mise à jour automatique (service launchd mensuel) si on l\'a voulu.', 'printgestion')) . "</p>";
+            . "<p class='small'>" . $esc(__('Windows : un .bat dont la seconde moitié est du PowerShell (fenêtre WinForms). Linux : un .sh (fenêtre zenity si le poste en a une, question en console sinon) qui pose aussi les réessais SNMP en conf.d. macOS : un .sh qui lit la puce du Mac, ne télécharge que le paquet correspondant, l\'installe, dépose local.cfg et relance le service. Tous trois posent ensuite le script de sonde (mise à jour de l\'agent chaque nuit à 3 h si elle est cochée, relevé d\'état des imprimantes) et l\'enregistrent auprès de GLPI.', 'printgestion')) . "</p>";
         if ($entities_id > 0) {
             // Recours quand l'antivirus d'un client refuse les scripts : les archives complètes, qui ne portent aucun
             // secret mais demandent d'extraire un dossier. Rangées ici, pas dans l'écran : ce n'est plus le chemin normal.
@@ -5856,7 +5787,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ], $entries, ['name' => 'raw_html', 'value' => 'raw_html', 'why' => 'raw_html'])
             . "<div class='fw-bold mt-3 mb-1'>" . $esc(__('Linux : commande lancée par installer-glpi-agent.sh, en root', 'printgestion')) . "</div>"
             . "<pre class='mb-1' style='white-space:pre-wrap'>" . $esc(self::buildLinuxCommand(self::getAssets($version)['linux']['file'], $tag)) . "</pre>"
-            . "<p class='small'>" . $esc(__('Avant la commande, le script pose /etc/glpi-agent/conf.d/90-printgestion.cfg (snmp-retries = 2) ; après, la tâche cron mensuelle de mise à jour si elle est activée.', 'printgestion'))
+            . "<p class='small'>" . $esc(__('Avant la commande, le script pose /etc/glpi-agent/conf.d/90-printgestion.cfg (snmp-retries = 2). Le script de sonde (mise à jour, relevé d\'état) se pose ensuite depuis la fiche de la sonde.', 'printgestion'))
                 . (!empty(self::getAgentAuth()['options']) ? ' ' . $esc(__('Ce fichier porte aussi l\'authentification des agents exigée par GLPI, lisible de root seul.', 'printgestion')) : '') . "</p>"
             . "<div class='fw-bold mt-3 mb-1'>" . $esc(__('macOS : procédure sur le Mac sonde', 'printgestion')) . "</div><ol class='small ps-3'>";
         foreach (self::getMacosSteps($version, $tag) as $step) {
@@ -5882,7 +5813,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $version   = self::getServedVersion();
         $config    = PluginPrintgestionConfig::getInstance();
 
-        $intro_html = "<p>" . $esc(__('Fichiers officiels de GLPI Agent servis aux techniciens depuis l\'onglet « Déploiement Agent » des entités, récupérés par ce serveur et vérifiés : l\'installation ne télécharge rien depuis GitHub sur les postes des clients. Seule la mise à jour automatique, si elle est posée, passe par winget (Windows) ou GitHub (Linux).', 'printgestion')) . "</p>";
+        $intro_html = "<p>" . $esc(__('Fichiers officiels de GLPI Agent servis aux techniciens depuis l\'onglet « Déploiement Agent » des entités, récupérés par ce serveur et vérifiés : l\'installation ne télécharge rien depuis GitHub sur les postes des clients, et la mise à jour automatique des sondes non plus : le script de sonde prend l\'installeur sur ce serveur.', 'printgestion')) . "</p>";
 
         // Installeurs servis : détail de l'administrateur.
         ob_start();

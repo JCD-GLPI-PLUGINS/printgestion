@@ -6,6 +6,11 @@ nav_order: 3
 
 # Module « Déploiement Agent » — résumé de ce qui a été fait
 
+> **Depuis la 1.0.3**, la mise à jour des agents ne passe plus par les tâches mensuelles décrites au §5.5 (winget,
+> cron) : un script de sonde, piloté par GLPI, met l'agent à jour la nuit et relève l'état des imprimantes. Voir
+> [DOC_TECHNIQUE.md](DOC_TECHNIQUE.md), section « 1.0.3 : script de sonde, état des imprimantes, consommables
+> complétés ». Ce résumé garde l'état du module à sa livraison.
+
 Plugin Print Gestion **1.6.4**, livré sur le serveur (`789cef2`). Rien n'est modifié dans GLPI lui-même : tout est dans le plugin.
 Phases 1 à 6, puis les corrections après relecture (points 1 à 5), terminées et testées sur l'instance de test avec une sonde
 simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du lot 1 de sécurité) est une restitution, sans correction.

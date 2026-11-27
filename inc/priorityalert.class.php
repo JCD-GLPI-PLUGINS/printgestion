@@ -6,7 +6,10 @@
  *   - commandes enregistrées mais non transmises aux Achats (PluginPrintgestionPurchaseorder::showNotSentCard()) ;
  *   - alertes prioritaires (PluginPrintgestionAlert::listPriorityAlerts()) : mauvaise imprimante, livraison en retard,
  *     cartouche expédiée ou livrée mais toujours pas posée (interrupteur de la configuration), commande sans nouvelles
- *     (toujours « En attente » après le délai de rappel : ni départ de notre stock ni livraison directe enregistrés).
+ *     (toujours « En attente » après le délai de rappel : ni départ de notre stock ni livraison directe enregistrés) ;
+ *   - 1.0.3 : erreurs d'imprimante relevées par les sondes (PluginPrintgestionPrinterstatus::listAlerts() :
+ *     intervention, entretien dû, blocage de plus de N heures), et sondes dont la mise à jour échoue ou qui ne donnent
+ *     plus de nouvelles (PluginPrintgestionProbekey::getProblems()). Aucun mail : l'onglet seulement.
  *
  * Chaque alerte est une carte encadrée de rouge, avec un clic droit (et un bouton « ⋯ ») : ne plus alerter pendant…
  * ou définitivement (PluginPrintgestionPrioritymute), marquer livrée ou posée, ouvrir l'expédition ou la fiche. Les
@@ -14,7 +17,8 @@
  * pastille rouge, visible depuis tous les écrans du module (PluginPrintgestionMenu::showTabBar()).
  *
  * Identifiant d'une carte pour le clic droit : expédition × 10 + code du type (KIND_CODES) — une même expédition peut
- * porter deux alertes de types différents.
+ * porter deux alertes de types différents. Pour une carte d'imprimante ou de sonde (1.0.3) : imprimante ou agent × 10
+ * + code ; un seul menu pour tout l'onglet, chaque entrée ne s'affiche que sur les cartes qui la permettent.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -23,19 +27,71 @@ if (!defined('GLPI_ROOT')) {
 
 class PluginPrintgestionPriorityalert {
 
-    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3, 'stale_order' => 4];
+    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3, 'stale_order' => 4, 'printer_error' => 5, 'probe_update' => 6];
+
+    /** 1.0.3 : natures qui ne portent pas sur une expédition — l'identifiant est l'imprimante ou l'agent. */
+    const MACHINE_KINDS = ['printer_error' => PluginPrintgestionPrinterstatus::class, 'probe_update' => PluginPrintgestionProbekey::class];
 
     /** Nombre d'alertes de l'onglet, pour sa pastille, calculé une fois par requête. */
     private static ?int $count = null;
+
+    /** Alertes d'imprimantes et de sondes, une fois par requête : [visibles, masquées]. */
+    private static ?array $machine = null;
 
     public static function count(): int {
         if (self::$count === null) {
             self::$count = (Session::haveRight(PluginPrintgestionPurchaseorder::$rightname, READ)
                     ? count(PluginPrintgestionPurchaseorder::getNotSentForSession()) : 0)
                 + (Session::haveRight('plugin_printgestion_expedition', READ)
-                    ? count(PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts())[0]) : 0);
+                    ? count(PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts())[0]) : 0)
+                + count(self::getMachineAlerts()[0]);
         }
         return self::$count;
+    }
+
+    /**
+     * Erreurs d'imprimante en alerte (droit Alertes toner en lecture) et sondes en difficulté (droit Déploiement en
+     * lecture), module Collecte SNMP / Déploiement allumé. Masquées à part, comme les autres.
+     *
+     * @return array{0: array, 1: array}
+     */
+    public static function getMachineAlerts(?int $entities_id = null): array {
+        if ($entities_id === null && self::$machine !== null) {
+            return self::$machine;
+        }
+        $alerts = [];
+        if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
+            try {
+                if (Session::haveRight('plugin_printgestion_dashboard', READ)) {
+                    foreach (PluginPrintgestionPrinterstatus::listAlerts($entities_id) as $alert) {
+                        $alerts[] = $alert + ['expeditions_id' => (int) $alert['printers_id']];
+                    }
+                }
+                if (Session::haveRight('plugin_printgestion_deploiement', READ)) {
+                    $entities = $entities_id !== null ? [$entities_id] : ($_SESSION['glpiactiveentities'] ?? []);
+                    $problems = array_filter(
+                        PluginPrintgestionProbekey::getProblems(array_values(array_map('intval', (array) $entities))),
+                        static fn(array $row): bool => (int) $row['agents_id'] > 0
+                    );
+                    $names = PluginPrintgestionPrinterstatus::getEntityNames(array_column($problems, 'entities_id'));
+                    foreach ($problems as $row) {
+                        $alerts[] = [
+                            'kind'           => 'probe_update',
+                            'expeditions_id' => (int) $row['agents_id'],
+                            'probe'          => $row,
+                            'entity_name'    => $names[(int) $row['entities_id']] ?? '',
+                        ];
+                    }
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('printerstatus', 'Alertes d\'imprimantes et de sondes non lues pour l\'onglet Alertes.', $e);
+            }
+        }
+        $split = PluginPrintgestionPrioritymute::split($alerts);
+        if ($entities_id === null) {
+            self::$machine = $split;
+        }
+        return $split;
     }
 
     /** Identifiant de carte (clic droit) : expédition × 10 + code du type. */
@@ -76,6 +132,48 @@ class PluginPrintgestionPriorityalert {
             ? ' — ' . ($pa['carrier'] !== '' ? strtoupper(self::esc($pa['carrier'])) . ' ' : '') . "<code>" . self::esc($pa['tracking']) . "</code>"
             : '';
 
+        if ($pa['kind'] === 'printer_error') {
+            // Une carte par imprimante : ses situations en cours, de la plus grave à la moins grave.
+            $order  = [PluginPrintgestionPrinterstatus::CAT_SERVICE => 0, PluginPrintgestionPrinterstatus::CAT_MAINTENANCE => 1, PluginPrintgestionPrinterstatus::CAT_BLOCKING => 2];
+            $events = (array) $pa['events'];
+            usort($events, static fn($a, $b) => ($order[$a['category']] ?? 9) <=> ($order[$b['category']] ?? 9));
+            $first  = (string) ($events[0]['category'] ?? PluginPrintgestionPrinterstatus::CAT_BLOCKING);
+            [$title, $icon] = match ($first) {
+                PluginPrintgestionPrinterstatus::CAT_SERVICE     => [__('Intervention demandée par l\'imprimante', 'printgestion'), 'ti ti-tool text-danger'],
+                PluginPrintgestionPrinterstatus::CAT_MAINTENANCE => [__('Entretien à prévoir', 'printgestion'), 'ti ti-settings text-warning'],
+                default                                          => [__('Imprimante bloquée', 'printgestion'), 'ti ti-hand-stop text-warning'],
+            };
+            $parts = [];
+            foreach ($events as $event) {
+                $parts[] = self::esc($event['label']) . ' ' . self::esc(sprintf(
+                    __('depuis %s', 'printgestion'),
+                    PluginPrintgestionPrinterstatus::formatDuration(time() - (int) strtotime((string) $event['date_begin']))
+                ));
+            }
+            $screen = trim((string) ($events[0]['console'] ?? ''));
+            return [$icon, $title . $entity, $printer((int) $pa['printers_id'], (string) $pa['printer_name']) . ' : ' . implode(' ; ', $parts)
+                . ($screen !== '' ? " — <span class='font-monospace'>" . self::esc($screen) . "</span>" : '')];
+        }
+        if ($pa['kind'] === 'probe_update') {
+            $row  = (array) $pa['probe'];
+            $link = "<a href='" . self::esc(PluginPrintgestionAgentsetting::getPageURL((int) $row['agents_id'])) . "'><strong>" . self::esc((string) $row['computer']) . "</strong></a>";
+            // 1.0.3 : erreurs de la sonde (où, pourquoi) — la plus récente, et combien d'autres.
+            if (!empty($row['events'])) {
+                return [
+                    'ti ti-alert-octagon text-danger',
+                    __('Erreur rencontrée sur la sonde', 'printgestion') . $entity,
+                    $link . ' : ' . self::esc(PluginPrintgestionProbekey::problemText($row))
+                        . ' — ' . self::esc(sprintf(__('depuis le %s', 'printgestion'), Html::convDateTime((string) $row['events'][0]['date_begin']))),
+                ];
+            }
+            [, $text, $detail] = PluginPrintgestionProbekey::describe($row);
+            $stale = PluginPrintgestionProbekey::isStale($row);
+            return [
+                $stale ? 'ti ti-plug-off text-danger' : 'ti ti-refresh-alert text-danger',
+                ($stale ? __('Sonde sans nouvelles', 'printgestion') : __('Mise à jour de la sonde en échec', 'printgestion')) . $entity,
+                $link . ' : ' . self::esc($text) . ($detail !== '' ? ' — ' . self::esc($detail) : ''),
+            ];
+        }
         if ($pa['kind'] === 'wrong_printer') {
             // Proposition à confirmer, jamais appliquée seule : l'envoi, les deux machines et les dates.
             $sent_label = !empty($pa['date_delivered'])
@@ -123,17 +221,27 @@ class PluginPrintgestionPriorityalert {
     }
 
     /** Natures d'alerte du bandeau de filtres, dans l'ordre des vignettes. */
-    const KINDS = ['late_delivery', 'stale_order', 'late_shipment', 'wrong_printer'];
+    const KINDS = ['late_delivery', 'stale_order', 'late_shipment', 'wrong_printer', 'printer_error', 'probe_update'];
 
     /** Nature d'une alerte : retard de livraison, commande sans nouvelles, mauvaise imprimante, sinon cartouche pas posée. */
     public static function kindOf(array $pa): string {
         $kind = (string) ($pa['kind'] ?? '');
-        return in_array($kind, ['late_delivery', 'stale_order', 'wrong_printer'], true) ? $kind : 'late_shipment';
+        return in_array($kind, ['late_delivery', 'stale_order', 'wrong_printer', 'printer_error', 'probe_update'], true) ? $kind : 'late_shipment';
+    }
+
+    /** Peut masquer ou réactiver une alerte de cette nature. */
+    private static function canMute(string $kind): bool {
+        return match ($kind) {
+            'printer_error' => Session::haveRight('plugin_printgestion_dashboard', UPDATE),
+            'probe_update'  => Session::haveRight('plugin_printgestion_deploiement', UPDATE),
+            default         => Session::haveRight('plugin_printgestion_expedition', UPDATE),
+        };
     }
 
     /**
      * Bandeau de filtres de l'onglet (PluginPrintgestionUi::statsBar(), le même que sur les Demandes d'envoi) : le
-     * nombre d'alertes de chaque nature, un clic ne garde qu'elle. « Mauvaise imprimante » n'apparaît que s'il y en a.
+     * nombre d'alertes de chaque nature, un clic ne garde qu'elle. « Mauvaise imprimante », les erreurs d'imprimante
+     * et les sondes n'apparaissent que s'il y en a.
      *
      * @return string la nature demandée, vide si elle est inconnue (toutes les alertes)
      */
@@ -149,18 +257,22 @@ class PluginPrintgestionPriorityalert {
             'stale_order'   => [__('Commande sans nouvelles', 'printgestion'), __('Commandées et toujours « En attente » : demander aux Achats où elles en sont', 'printgestion'), 'ti ti-hourglass', 'orange'],
             'late_shipment' => [__('Cartouche toujours pas posée', 'printgestion'), __('Expédiées ou livrées depuis longtemps, pas encore posées sur l\'imprimante', 'printgestion'), 'ti ti-clock', 'orange'],
             'wrong_printer' => [__('Mauvaise imprimante', 'printgestion'), __('Cartouche posée sur une autre imprimante que celle prévue : à vérifier', 'printgestion'), 'ti ti-alert-triangle', 'red'],
+            'printer_error' => [__('Erreur d\'imprimante', 'printgestion'), sprintf(__('Intervention demandée, entretien dû, ou imprimante bloquée depuis plus de %d h (relevé de la sonde)', 'printgestion'), PluginPrintgestionPrinterstatus::getBlockHours()), 'ti ti-alert-octagon', 'red'],
+            'probe_update'  => [__('Sonde en difficulté', 'printgestion'), __('Erreur rencontrée sur la sonde (installation, script, agent, mise à jour, relevé), ou sonde sans nouvelles depuis plusieurs jours', 'printgestion'), 'ti ti-robot', 'red'],
         ];
         $cards = [[
             'count' => count($alerts), 'label' => __('Toutes', 'printgestion'), 'icon' => 'ti ti-list', 'color' => 'secondary',
             'url' => $url, 'active' => $kind === '',
         ]];
         foreach ($labels as $key => [$label, $tooltip, $icon, $color]) {
-            if ($key === 'wrong_printer' && ($counts[$key] ?? 0) === 0 && $kind !== $key) {
+            if (in_array($key, ['wrong_printer', 'printer_error', 'probe_update'], true) && ($counts[$key] ?? 0) === 0 && $kind !== $key) {
                 continue;
             }
             $cards[] = [
                 'count' => (int) ($counts[$key] ?? 0), 'label' => $label, 'tooltip' => $tooltip, 'icon' => $icon, 'color' => $color,
                 'url' => $url . '?kind=' . $key, 'active' => $kind === $key,
+                // Nature sans alerte : derrière « N autres », la barre reste sur une ligne.
+                'more' => (int) ($counts[$key] ?? 0) === 0 && $kind !== $key,
             ];
         }
         PluginPrintgestionUi::statsBar($cards, 'printgestionPriorityStatsBar');
@@ -173,15 +285,16 @@ class PluginPrintgestionPriorityalert {
         [$alerts, $muted] = $can_read
             ? PluginPrintgestionPrioritymute::split(PluginPrintgestionAlert::listPriorityAlerts($entities_id))
             : [[], []];
+        // 1.0.3 : imprimantes et sondes, chacune avec son droit.
+        [$machine, $machine_muted] = self::getMachineAlerts($entities_id);
+        $alerts = array_merge($alerts, $machine);
+        $muted  = array_merge($muted, $machine_muted);
         // Bandeau de filtres tout en haut, comme sur les Demandes d'envoi : toutes, puis une vignette par nature.
         $kind = self::showFilters($alerts, $kind);
 
         PluginPrintgestionPurchaseorder::showNotSentCard();
         $shown = !empty(PluginPrintgestionPurchaseorder::getNotSentForSession())
             && Session::haveRight(PluginPrintgestionPurchaseorder::$rightname, READ);
-        if (!$can_read) {
-            return $shown;
-        }
         if (empty($alerts) && empty($muted)) {
             return $shown;
         }
@@ -197,6 +310,7 @@ class PluginPrintgestionPriorityalert {
         }
         foreach ($alerts as $pa) {
             [$icon, $title, $text] = self::describe($pa);
+            $machine_card          = isset(self::MACHINE_KINDS[$pa['kind']]);
             // Carte neutre, liseré à gauche de la couleur de l'icône (rouge : retard ; orange : à surveiller). Un cadre
             // rouge épais autour de chaque carte rendait l'écran illisible dès trois alertes, et ne distinguait rien.
             // Le liseré est la bordure gauche de la carte : elle suit ses coins arrondis (un trait posé par-dessus
@@ -205,9 +319,12 @@ class PluginPrintgestionPriorityalert {
             echo "<div class='card mb-2 pg-ctx-card' style='border-left: 3px solid var(--tblr-" . $accent . ");'"
                 . " data-itemtype='PluginPrintgestionPriorityalert' data-id='" . self::cardId($pa) . "'>"
                 . "<div class='card-body py-2'><div class='d-flex align-items-start'>"
-                . "<i class='" . self::esc($icon) . " fa-lg me-3 mt-1'></i><div class='flex-grow-1'><strong>" . $title . "</strong><br>"
+                // Icône dans une colonne de largeur fixe : les icônes Font Awesome (envois) et Tabler (imprimantes,
+                // sondes) n'ont pas la même largeur, le texte des cartes commence ainsi au même endroit.
+                . "<span class='me-3 mt-1 text-center flex-shrink-0' style='width: 1.5rem;'><i class='" . self::esc($icon) . " fa-lg'></i></span>"
+                . "<div class='flex-grow-1'><strong>" . $title . "</strong><br>"
                 . "<span class='text-muted small'>" . $text . "</span>"
-                . ($pa['kind'] !== 'wrong_printer' ? PluginPrintgestionGlstracking::renderLineFor((int) ($pa['expedition_id'] ?? 0)) : '')
+                . (!$machine_card && $pa['kind'] !== 'wrong_printer' ? PluginPrintgestionGlstracking::renderLineFor((int) ($pa['expedition_id'] ?? 0)) : '')
                 . "</div>";
 
             if ($pa['kind'] === 'wrong_printer' && $can_update) {
@@ -234,7 +351,7 @@ class PluginPrintgestionPriorityalert {
                 Html::closeForm();
                 echo "</div>";
             }
-            if ($can_update) {
+            if ($machine_card || $can_update) {
                 // Bouton « Actions », centré dans la carte : le même menu que le clic droit.
                 echo "<button type='button' class='btn btn-sm btn-outline-secondary ms-3 align-self-center text-nowrap' data-pg-ctx-open='1'>"
                     . "<i class='ti ti-dots me-1'></i>" . self::esc(__('Actions', 'printgestion')) . "</button>";
@@ -246,12 +363,13 @@ class PluginPrintgestionPriorityalert {
             echo "<details class='mt-3'><summary class='text-muted'>" . self::esc(sprintf(__('Alertes masquées (%d)', 'printgestion'), count($muted))) . "</summary><div class='mt-2'>";
             foreach ($muted as $pa) {
                 [$icon, $title, $text] = self::describe($pa);
+                $machine_card          = isset(self::MACHINE_KINDS[$pa['kind']]);
                 echo "<div class='card mb-2'><div class='card-body py-2 d-flex align-items-start'>"
                     . "<i class='" . self::esc($icon) . " me-3 mt-1 opacity-50'></i><div class='flex-grow-1'><strong>" . $title . "</strong><br>"
                     . "<span class='text-muted small'>" . $text . "</span><br><span class='small'><i class='ti ti-bell-off me-1'></i>"
                     . self::esc(sprintf(__('Masquée %s', 'printgestion'), PluginPrintgestionPrioritymute::describe($pa['mute']))) . "</span></div>";
-                if ($can_update) {
-                    echo "<button type='button' class='btn btn-sm btn-outline-primary ms-3' data-pa-unmute='" . self::esc($pa['kind']) . "' data-expedition='"
+                if (self::canMute((string) $pa['kind'])) {
+                    echo "<button type='button' class='btn btn-sm btn-outline-primary ms-3' " . ($machine_card ? 'data-ps-unmute' : 'data-pa-unmute') . "='" . self::esc($pa['kind']) . "' data-expedition='"
                         . (int) ($pa['expedition_id'] ?? $pa['expeditions_id'] ?? 0) . "'><i class='ti ti-bell me-1'></i>" . self::esc(__('Réactiver', 'printgestion')) . "</button>";
                 }
                 echo "</div></div>";
@@ -263,7 +381,8 @@ class PluginPrintgestionPriorityalert {
         PluginPrintgestionDashboardactions::renderSharedAssets('alerts');
         PluginPrintgestionContextmenu::render(self::class);
         echo PluginPrintgestionUi::jsonData('pa-config', [
-            'url' => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/priority_action.php',
+            'url'     => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/priority_action.php',
+            'machine' => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/printer_status_action.php',
             'msg' => [
                 'days'      => __('Ne plus alerter pendant combien de jours ? (1 à 3650)', 'printgestion'),
                 'bad_days'  => __('Nombre de jours invalide : de 1 à 3650.', 'printgestion'),
@@ -281,10 +400,10 @@ class PluginPrintgestionPriorityalert {
   var cfg = window.PA_CONFIG;
   if (!cfg || window.PA_BOUND) { return; }
   window.PA_BOUND = true;
-  function post(data) {
+  function post(data, url) {
     var fd = new FormData();
     Object.keys(data).forEach(function (k) { fd.append(k, data[k]); });
-    return fetch(cfg.url, {
+    return fetch(url || cfg.url, {
       method: 'POST', body: fd, credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Glpi-Csrf-Token': window.PC_CONFIG ? window.PC_CONFIG.csrf : '' }
     })
@@ -292,19 +411,27 @@ class PluginPrintgestionPriorityalert {
       .then(function (res) { if (res && res.ok) { window.location.reload(); } else { window.alert((res && res.error) || cfg.msg.error); } })
       .catch(function () { window.alert(cfg.msg.error); });
   }
+  function days(which) {
+    var d = which === 'forever' ? 0 : (which === 'custom' ? window.prompt(cfg.msg.days, '60') : which);
+    if (d === null) { return null; }
+    d = parseInt(d, 10);
+    if (isNaN(d) || d < 0 || d > 3650 || (which === 'custom' && d === 0)) { window.alert(cfg.msg.bad_days); return null; }
+    return d;
+  }
   // Entrées « plugin » du clic droit des cartes (PluginPrintgestionContextmenu).
   document.addEventListener('pg:contextmenu', function (e) {
     var d = e.detail || {};
     if (d.itemtype !== 'PluginPrintgestionPriorityalert') { return; }
     var c = d.context || {};
     var base = { kind: c.kind, expedition_id: c.expedition_id };
+    // Cartes d'imprimante et de sonde (1.0.3) : leur masquage passe par leur propre page.
+    var machine = c.kind === 'printer_error' || c.kind === 'probe_update';
     var m = /^pa-mute-(\d+|forever|custom)$/.exec(d.action || '');
     if (m) {
-      var days = m[1] === 'forever' ? 0 : (m[1] === 'custom' ? window.prompt(cfg.msg.days, '60') : m[1]);
-      if (days === null) { return; }
-      days = parseInt(days, 10);
-      if (isNaN(days) || days < 0 || days > 3650 || (m[1] === 'custom' && days === 0)) { window.alert(cfg.msg.bad_days); return; }
-      post(Object.assign(base, { action: 'mute', days: days }));
+      var k = days(m[1]);
+      if (k === null) { return; }
+      if (machine) { post({ action: 'mute', kind: c.kind, id: c.expedition_id, days: k }, cfg.machine); return; }
+      post(Object.assign(base, { action: 'mute', days: k }));
     } else if (d.action === 'pa-delivered') {
       post(Object.assign(base, { action: 'delivered' }));
     } else if (d.action === 'pa-installed') {
@@ -325,7 +452,9 @@ class PluginPrintgestionPriorityalert {
   });
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-pa-unmute]');
-    if (b) { post({ action: 'unmute', kind: b.getAttribute('data-pa-unmute'), expedition_id: b.getAttribute('data-expedition') }); }
+    if (b) { post({ action: 'unmute', kind: b.getAttribute('data-pa-unmute'), expedition_id: b.getAttribute('data-expedition') }); return; }
+    var p = e.target.closest('[data-ps-unmute]');
+    if (p) { post({ action: 'unmute', kind: p.getAttribute('data-ps-unmute'), id: p.getAttribute('data-expedition') }, cfg.machine); }
   });
   // Confirmation des formulaires data-pg-confirm : message lu par getAttribute(), jamais interprété.
   document.addEventListener('submit', function (e) {

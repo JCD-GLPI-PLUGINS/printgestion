@@ -1389,7 +1389,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
 
     /** Rappel de ce que le plugin fait et ne fait pas des mises à jour, sous les paramètres des paquets. */
     public static function getUpdateNotice(): string {
-        return __('Le plugin ne pousse aucune mise à jour : rien ne part d\'ici vers un PC. Selon ces réglages, le fichier d\'installation pose sur le PC une tâche planifiée mensuelle (Windows : winget, compte SYSTEM ; Linux : cron ; macOS : service launchd — installeur officiel vérifié), qui ne fait rien tant que l\'agent travaille. Ensuite, seule une consigne lancée sur le PC change cette tâche (sur un Mac : relancer le fichier d\'installation de l\'entité). Microsoft ne prend pas officiellement en charge winget sous le compte SYSTEM : à vérifier au pilote.', 'printgestion');
+        return __('Le fichier d\'installation pose sur le PC le script de sonde : toutes les 30 minutes il demande à GLPI ce qu\'il doit faire. Chaque nuit à 3 h (ou au premier passage après une nuit manquée), si la mise à jour automatique est posée, il prend l\'installeur de la version des agents sur ce serveur, vérifie son empreinte et l\'installe quand l\'agent est au repos, puis rend compte (page « Sondes », colonne « Dernière vérification »). Changer la version des agents ici suffit : les sondes suivent la nuit suivante, rien à lancer sur les PC.', 'printgestion');
     }
 
     /**
@@ -1469,11 +1469,17 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         $installed  = self::getAgentVersion($agent->fields);
         $compliance = self::getCompliance($installed, $settings, $latest);
 
-        $admin = PluginPrintgestionUi::isAdmin();
-        // Une seule carte pour la version et sa mise à jour : c'est la même question, « est-elle à jour, et sinon
-        // que faire ? ». Les explications sont derrière le « i », les précisions dans une bulle.
+        $admin    = PluginPrintgestionUi::isAdmin();
+        $probe    = PluginPrintgestionProbekey::getForAgent($agents_id);
+        $platform = self::getHostPlatform($agent->fields) ?? (($probe['platform'] ?? '') !== '' ? (string) $probe['platform'] : null);
+        $page     = self::getPageURL($agents_id);
+        // 1.0.3 : une carte, trois lignes — la version, ce que le script de sonde a rendu compte, et les gestes. Le
+        // détail est derrière le « i ».
         echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Version et mise à jour', 'printgestion')) . "</h3>"
-            . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Mise à jour automatique', 'printgestion'), $admin ? '<p>' . $esc(__('GLPI ne pousse aucune mise à jour : rien ne part d\'ici vers ce PC. La tâche de mise à jour y est posée par le fichier d\'installation (imposée si la page « Installeur GLPI Agent » le demande, sinon proposée au technicien) ; ensuite, seuls ces deux fichiers la posent ou la retirent, une fois lancés sur le PC. La ligne ci-dessus est la seule chose que GLPI sache de ce PC : ce que l\'installation lui a déclaré ce jour-là. La tâche elle-même ne met pas à jour sur commande — elle s\'exécute le 1er du mois à 3 h, et seulement si l\'agent est en attente. Retour à une version plus ancienne : renseignez la version cible, posez la consigne, et sachez que l\'installeur peut refuser de rétrograder (signalé dans le journal de la tâche) ; il faut alors désinstaller puis réinstaller avec le fichier de l\'entité.', 'printgestion')) . '</p>' : '')
+            . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Mise à jour et relevé d\'état', 'printgestion'),
+                '<p>' . $esc(__('Le script de sonde, posé sur le PC par le fichier d\'installation (ou par « Poser le script de sonde »), appelle GLPI toutes les 30 minutes et au démarrage du PC. Chaque nuit à 3 h, ou au premier passage après une nuit manquée, il compare la version de l\'agent à celle du parc. Mise à jour automatique posée : il télécharge l\'installeur officiel depuis ce serveur GLPI (ni winget ni GitHub), vérifie son empreinte, l\'installe quand l\'agent est au repos (sinon il réessaie la nuit suivante), puis rend compte ici. Laissée au technicien : rien ne se fait sans le bouton « Mettre à jour maintenant ».', 'printgestion')) . '</p>'
+                . '<p>' . $esc(__('Il relève aussi l\'état des imprimantes de la sonde (erreurs, alertes, écran, consommables), au rythme des relevés de l\'entité : onglet « Erreurs et alertes » de chaque imprimante.', 'printgestion')) . '</p>'
+                . '<p>' . $esc(__('Journal sur le PC : C:\ProgramData\PrintGestion\sonde.log (Windows), /var/log/printgestion-sonde.log (Linux, macOS).', 'printgestion')) . '</p>', true)
             . "</div></div><div class='card-body'>";
         echo "<div class='d-flex flex-wrap align-items-center gap-3 mb-2'>";
         if ($admin) {
@@ -1484,39 +1490,63 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         echo "<span class='badge " . $compliance['class'] . "'>" . $esc($compliance['label']) . "</span>";
         if ($admin) {
             echo "<span class='text-muted small' data-pg-admin='1'>" . $esc(sprintf(__('Dernière version connue : %s', 'printgestion'), $latest['version']))
-                . PluginPrintgestionUi::hint(self::getLatestSourceLabel($latest) . ($settings['target_version'] !== ''
-                    ? ' — ' . sprintf(__('Version visée : %s, épinglée pour tout le parc (page « Installeur GLPI Agent »).', 'printgestion'), $settings['target_version'])
-                    : '')) . "</span>";
+                . PluginPrintgestionUi::hint(self::getLatestSourceLabel($latest)) . "</span>";
         }
         echo "</div>";
-        // La seule chose que GLPI sache de ce PC : ce que l'installation lui a déclaré. Plus de case cochée qui
-        // affirmerait un état que personne n'a vérifié.
-        echo self::showRealState($agent);
-        $platform = self::getHostPlatform($agent->fields);
-        if ($platform === 'macos') {
-            echo "<p class='mb-0'>" . $esc(__('Mac : la mise à jour automatique (service launchd, le 1er du mois à 3 h) se pose ou se retire en relançant le fichier d\'installation de l\'entité ; pas de consigne à part sous macOS.', 'printgestion')) . "</p>";
-        } else {
+
+        // Ce que le script de sonde a rendu compte : la seule chose que GLPI sache du PC.
+        [$level, $text, $detail] = PluginPrintgestionProbekey::describe($probe);
+        echo "<div class='d-flex flex-wrap align-items-center gap-2 py-1 mb-2'><i class='" . PluginPrintgestionProbekey::levelIcon($level) . " fs-2'></i>"
+            . "<span class='fw-bold'>" . $esc($text) . "</span>" . ($detail !== '' ? PluginPrintgestionUi::hint($detail) : '') . "</div>";
+
+        $can_act  = Session::haveRight(self::$rightname, UPDATE);
+        $systems  = $platform !== null ? [$platform] : ['windows', 'linux', 'macos'];
+        $labels   = ['windows' => __('Windows', 'printgestion'), 'linux' => __('Linux', 'printgestion'), 'macos' => __('macOS', 'printgestion')];
+        $suffix   = static fn(string $os): string => $platform === null ? ' (' . $labels[$os] . ')' : '';
+        if ($probe !== null) {
+            $auto = (int) $probe['auto_update'] === 1;
             echo "<div class='d-flex flex-wrap align-items-center gap-2'>";
-            // Un bouton par action, et l'action dans le libellé : personne n'a à deviner ce que le fichier fera.
-            foreach (['windows' => 'ti-brand-windows', 'linux' => 'ti-brand-ubuntu'] as $os => $icon) {
-                if ($platform !== null && $platform !== $os) {
-                    continue;
+            echo "<span class='me-2'><i class='ti " . ($auto ? 'ti-moon text-success' : 'ti-hand-click text-muted') . " me-1'></i>"
+                . $esc($auto ? __('Mise à jour automatique : chaque nuit à 3 h', 'printgestion') : __('Mise à jour : laissée au technicien', 'printgestion')) . "</span>";
+            if ($can_act) {
+                if ((int) $probe['update_now'] === 1) {
+                    echo "<span class='text-muted small'><i class='ti ti-clock me-1'></i>" . $esc(__('Mise à jour demandée : au prochain passage du script (30 minutes au plus).', 'printgestion')) . "</span>";
+                } else {
+                    $primary = $compliance['state'] === 'update' || (string) ($probe['update_state'] ?? '') === PluginPrintgestionProbekey::STATE_FAILED;
+                    echo "<form method='post' action='" . $esc($page) . "' class='d-inline'>" . Html::hidden('id', ['value' => $agents_id])
+                        . "<button type='submit' data-pg-submit-once='1' name='probe_update_now' value='1' class='btn " . ($primary ? 'btn-primary' : 'btn-outline-primary') . "'><i class='ti ti-refresh me-1'></i>"
+                        . $esc(__('Mettre à jour maintenant', 'printgestion')) . "</button>" . Html::closeForm(false);
                 }
-                $suffixe = $platform === null ? sprintf(' (%s)', $os === 'windows' ? __('Windows', 'printgestion') : __('Linux', 'printgestion')) : '';
-                echo "<a class='btn btn-primary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_MAINTENANT)) . "'><i class='ti ti-refresh me-1'></i>"
-                    . $esc(__('Mettre à jour maintenant', 'printgestion') . $suffixe) . "</a>";
-                echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_POSER)) . "'><i class='ti {$icon} me-1'></i>"
-                    . $esc(__('Poser la mise à jour automatique', 'printgestion') . $suffixe) . "</a>";
-                echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_RETIRER)) . "'><i class='ti {$icon} me-1'></i>"
-                    . $esc(__('Retirer la mise à jour automatique', 'printgestion') . $suffixe) . "</a>";
+                echo "<form method='post' action='" . $esc($page) . "' class='d-inline'>" . Html::hidden('id', ['value' => $agents_id])
+                    . "<button type='submit' data-pg-submit-once='1' name='probe_auto' value='" . ($auto ? '0' : '1') . "' class='btn btn-outline-secondary'><i class='ti " . ($auto ? 'ti-player-pause' : 'ti-moon') . " me-1'></i>"
+                    . $esc($auto ? __('Couper la mise à jour automatique', 'printgestion') : __('Poser la mise à jour automatique', 'printgestion')) . "</button>" . Html::closeForm(false);
+                foreach ($systems as $os) {
+                    echo "<a class='btn btn-ghost-secondary btn-sm' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_POSER)) . "'><i class='ti ti-download me-1'></i>"
+                        . $esc(__('Reposer le script de sonde', 'printgestion') . $suffix($os)) . "</a>";
+                }
+                echo PluginPrintgestionUi::hint(__('Les deux premiers boutons agissent depuis GLPI : le PC les applique à son prochain passage, rien à lancer sur place. « Reposer le script de sonde » fabrique un fichier à lancer sur le PC, si le script en a disparu.', 'printgestion'));
             }
-            echo PluginPrintgestionUi::hint(__('Chaque bouton fabrique un fichier à lancer sur le PC sonde : GLPI ne pousse rien. « Mettre à jour maintenant » met à jour une fois, sur le champ, sans rien changer à l\'automatisation.', 'printgestion'));
             echo "</div>";
-            if ($platform === null) {
-                echo "<p class='text-muted small mt-2 mb-0'>" . $esc(__('Système du PC pas encore connu : prendre la consigne de son système.', 'printgestion')) . "</p>";
+            // Le relevé d'état : quand, et combien d'imprimantes ont répondu.
+            echo "<p class='text-muted small mt-2 mb-0'><i class='ti ti-activity me-1'></i>" . $esc(empty($probe['status_date'])
+                ? __('Relevé d\'état des imprimantes : pas encore reçu (au rythme des relevés de l\'entité, dès que la sonde suit des imprimantes).', 'printgestion')
+                : sprintf(__('Relevé d\'état des imprimantes : %1$s — %2$d imprimante(s) lue(s) sur %3$d.', 'printgestion'), Html::convDateTime((string) $probe['status_date']), (int) $probe['status_read'], (int) $probe['status_printers'])) . "</p>";
+        } elseif ($can_act) {
+            // Ancien mécanisme : un fichier à lancer une fois sur le PC pose le script de sonde ; ensuite tout se fait d'ici.
+            echo "<div class='d-flex flex-wrap align-items-center gap-2'>";
+            foreach ($systems as $os) {
+                echo "<a class='btn btn-primary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_MAINTENANT)) . "'><i class='ti ti-refresh me-1'></i>"
+                    . $esc(__('Poser le script de sonde et mettre à jour', 'printgestion') . $suffix($os)) . "</a>";
+                echo "<a class='btn btn-outline-secondary' href='" . $esc(self::getConsigneURL($agents_id, $os, self::ACTION_POSER)) . "'><i class='ti ti-download me-1'></i>"
+                    . $esc(__('Poser le script de sonde', 'printgestion') . $suffix($os)) . "</a>";
             }
+            echo PluginPrintgestionUi::hint(__('Chaque bouton fabrique un fichier à lancer une fois sur le PC de la sonde (double-clic sous Windows, sudo sh sous Linux et macOS). Il pose le script de sonde, retire l\'ancienne tâche mensuelle et enregistre la sonde auprès de GLPI ; le premier bouton met aussi l\'agent à jour tout de suite. Ensuite, plus rien à lancer sur place.', 'printgestion'));
+            echo "</div>";
         }
         echo "</div></div>";
+
+        // 1.0.3 : erreurs de la sonde (où, pourquoi, depuis quand) et leur historique — jamais celles des imprimantes.
+        PluginPrintgestionProbeevent::showForAgent($agents_id);
 
         // Couverture en cache : le calcul est global (toutes les sondes), un affichage n'a pas à le payer. Les
         // imprimantes mises à la corbeille depuis le calcul sont écartées, comme le calcul l'aurait fait.
@@ -1554,7 +1584,10 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             'entity'    => Entity::getTypeName(1),
             'ip'        => __('Adresse IP', 'printgestion'),
             'inventory' => __('Dernier inventaire réseau réussi', 'printgestion'),
+            // 1.0.3 : le dernier relevé d'état (script de sonde), lien vers l'onglet « Erreurs et alertes ».
+            'state'     => __('État', 'printgestion'),
         ];
+        $states = PluginPrintgestionPrinterstatus::getStateSummaries($coverage);
         $entries = [];
         foreach ($DB->request([
             'SELECT' => ['id', 'name', 'entities_id'],
@@ -1570,12 +1603,13 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
                 'printer'   => "<a href='" . $esc(Printer::getFormURLWithID($printers_id)) . "'>" . $esc($printer['name']) . "</a>",
                 'entity'    => Dropdown::getDropdownName(Entity::getTable(), (int) $printer['entities_id']),
                 'ip'        => "<span class='font-monospace small'>" . $esc(implode(', ', $ips[$printers_id] ?? []) ?: '—') . "</span>",
+                'state'     => $states[$printers_id] ?? "<span class='text-muted'>—</span>",
                 'inventory' => $esc($snmp !== null ? Html::convDateTime((string) $snmp) : __('aucun connu', 'printgestion'))
                     . ($snmp === null || (string) $snmp < $cutoff((int) $printer['entities_id']) ? " <span class='badge bg-red text-red-fg'>" . $esc(__('Muette', 'printgestion')) . "</span>" : ''),
             ];
         }
         // Gabarit natif de GLPI (components/datatable.html.twig) : le même rendu que les autres listes du plugin.
-        echo PluginPrintgestionUi::datatable($columns, $entries, ['printer' => 'raw_html', 'ip' => 'raw_html', 'inventory' => 'raw_html']);
+        echo PluginPrintgestionUi::datatable($columns, $entries, ['printer' => 'raw_html', 'ip' => 'raw_html', 'inventory' => 'raw_html', 'state' => 'raw_html']);
         echo "</div></div>";
     }
 

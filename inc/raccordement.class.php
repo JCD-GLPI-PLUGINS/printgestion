@@ -529,6 +529,29 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         ]) as $row) {
             return (int) $row['id'];
         }
+        // Windows donne aux fichiers d'installation le nom court du PC (COMPUTERNAME, 15 caractères au plus), l'agent
+        // déclare son nom complet quand il est plus long. Nom de 15 caractères sans correspondance exacte : le seul
+        // ordinateur de l'entité dont le nom commence ainsi, jamais un choix entre deux.
+        if (mb_strlen($nom) === 15) {
+            $agents = [];
+            foreach ($DB->request([
+                'SELECT'     => ['a.id', 'c.id AS computers_id'],
+                'FROM'       => Agent::getTable() . ' AS a',
+                'INNER JOIN' => [Computer::getTable() . ' AS c' => ['ON' => ['a' => 'items_id', 'c' => 'id']]],
+                'WHERE'      => [
+                    'a.entities_id' => $entities_id,
+                    'a.itemtype'    => Computer::class,
+                    'c.name'        => ['LIKE', addcslashes($nom, '\\%_') . '%'],
+                    'c.is_deleted'  => 0,
+                ],
+                'ORDER'      => ['a.last_contact DESC'],
+            ]) as $row) {
+                $agents[(int) $row['computers_id']] ??= (int) $row['id'];
+            }
+            if (count($agents) === 1) {
+                return (int) reset($agents);
+            }
+        }
         return 0;
     }
 
@@ -904,6 +927,25 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 }
             } catch (Throwable $e) {
                 PluginPrintgestionLogger::error('sonde', 'Règle d\'import des sondes : entretien interrompu, repris au prochain passage.', $e);
+            }
+            // 1.0.3 : ce que le PC d'une sonde ne peut pas dire (sans nouvelles, installeur sans compte rendu, relevé
+            // jamais reçu), constaté ici ; historique ancien des erreurs retiré.
+            try {
+                $veille = PluginPrintgestionProbeevent::watch();
+                if ($task instanceof CronTask && $veille['opened'] > 0) {
+                    $task->log(sprintf('Erreurs de sondes constatées par GLPI : %d.', $veille['opened']));
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('probeevent', 'Surveillance des sondes interrompue, reprise au prochain passage.', $e);
+            }
+            // 1.0.3 : règles des imprimantes exclues (« Ne plus remonter ») reposées si elles manquent, refus élagués.
+            try {
+                $exclusions = PluginPrintgestionPrinterexclusion::maintain();
+                if ($task instanceof CronTask && ($exclusions['repaired'] > 0 || $exclusions['cleaned'] > 0)) {
+                    $task->log(sprintf('Imprimantes exclues : %1$d règle(s) reposée(s), %2$d refus répété(s) retiré(s).', $exclusions['repaired'], $exclusions['cleaned']));
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('exclusion', 'Règles des imprimantes exclues : entretien interrompu, repris au prochain passage.', $e);
             }
         }
         if (!PluginPrintgestionConfig::isFeatureEnabled('deploiement') || !PluginPrintgestionCollectsetup::isAvailable()) {
@@ -1466,13 +1508,19 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         $columns += ['conditions' => __('Conditions', 'printgestion'), 'actions' => ''];
         $entries = [];
+        // 1.0.3 : erreurs de sonde ouvertes, lues en une fois : à connaître avant de lui confier des imprimantes.
+        $errors  = PluginPrintgestionProbeevent::getOpenByAgents(array_map(static fn(array $agent): int => (int) $agent['id'], $agents));
         foreach ($agents as $agent) {
             $check           = self::checkAgent($entity, $agent);
             [$class, $label] = $contact[$check['contact']];
             $agent_tag       = trim((string) ($agent['tag'] ?? ''));
             $conditions      = '';
-            if (empty($check['blocking']) && empty($check['warnings'])) {
+            $agent_errors    = $errors[(int) $agent['id']] ?? [];
+            if (empty($check['blocking']) && empty($check['warnings']) && $agent_errors === []) {
                 $conditions .= "<span class='text-success'><i class='ti ti-circle-check me-1'></i>" . $esc(__('Prête', 'printgestion')) . "</span>";
+            }
+            if ($agent_errors !== []) {
+                $conditions .= "<div class='text-danger'><i class='ti ti-alert-octagon me-1'></i>" . $esc(__('Erreur rencontrée', 'printgestion') . ' — ' . PluginPrintgestionProbekey::problemText(['events' => $agent_errors])) . "</div>";
             }
             foreach ($check['blocking'] as $message) {
                 $conditions .= "<div class='text-danger'><i class='ti ti-alert-octagon me-1'></i>" . $esc($message) . "</div>";
@@ -1853,6 +1901,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $silent  = array_filter($ips, static fn(array $row): bool => $row['result'] === 'no_snmp' && empty($row['itemtype']));
         $group   = count($silent) > self::GROUP_NO_RESPONSE;
         $entries = [];
+        // 1.0.3 : imprimantes trouvées que les sondes ne remontent plus, lues en une fois.
+        $excluded = PluginPrintgestionPrinterexclusion::getExcludedIds(array_map(
+            static fn(array $row): int => (int) $row['items_id'],
+            array_filter($ips, static fn(array $row): bool => (string) ($row['itemtype'] ?? '') === Printer::class)
+        ));
         foreach ($ips as $row) {
             if ($group && $row['result'] === 'no_snmp' && empty($row['itemtype'])) {
                 continue;
@@ -1867,6 +1920,12 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     . " <span class='text-muted small'>" . $esc($itemtype::getTypeName(1)) . "</span>";
                 if ($itemtype === Printer::class) {
                     $levels = (string) countElementsInTable('glpi_printers_cartridgeinfos', ['printers_id' => $items_id]);
+                    // 1.0.3 : une imprimante trouvée que la sonde ne doit plus remonter.
+                    if ($can_edit && Printer::canDelete()) {
+                        $item .= isset($excluded[$items_id])
+                            ? " <span class='text-muted small'><i class='ti ti-eye-off'></i> " . $esc(__('ne remonte plus', 'printgestion')) . "</span>"
+                            : " <a class='btn btn-sm btn-ghost-secondary ms-1' href='" . $esc(PluginPrintgestionPrinterexclusion::getPageURL($items_id)) . "' title='" . $esc(__('Ne plus remonter', 'printgestion')) . "'><i class='ti ti-eye-off'></i></a>";
+                    }
                 }
             }
             $entity = $row['items_entities_id'] === null ? '—' : $esc(Dropdown::getDropdownName('glpi_entities', (int) $row['items_entities_id']));
@@ -2098,6 +2157,8 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         // le nom de la sonde ; le TAG ne se montre que s'il diffère de celui du client — le seul cas où il parle.
         $mark    = static fn(string $color, string $icon, string $text): string => "<span class='text-{$color}'><i class='ti {$icon} me-1'></i>" . $esc($text) . "</span>";
         $results = self::getResultLabels();
+        // 1.0.3 : erreurs de sonde ouvertes (installation, script, agent, mise à jour, relevé), lues en une fois.
+        $errors  = PluginPrintgestionProbeevent::getOpenByAgents(array_map(static fn(array $agent): int => (int) $agent['id'], $agents));
         $columns = ['probe' => __('Sonde', 'printgestion'), 'state' => __('État', 'printgestion')];
         if ($admin) {
             $columns += ['version' => __('Version', 'printgestion')];
@@ -2114,6 +2175,12 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     ? $mark('success', 'ti-circle-check', __('Active', 'printgestion'))
                     : $mark('danger', 'ti-alert-octagon', __('À réinstaller', 'printgestion'))
                         . PluginPrintgestionUi::hint(__('À réinstaller avec l\'installeur de l\'entité (bloc 2).', 'printgestion')));
+            if (!empty($errors[$agents_id])) {
+                // Où et pourquoi dans la bulle ; le détail et l'historique sont sur la page de la sonde.
+                $state .= "<div class='small'><a class='text-danger' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "#pg-probe-errors'><i class='ti ti-alert-octagon me-1'></i>"
+                    . $esc(__('Erreur rencontrée', 'printgestion')) . "</a>"
+                    . PluginPrintgestionUi::hint(PluginPrintgestionProbekey::problemText(['events' => $errors[$agents_id]])) . "</div>";
+            }
             $racc = $last[$agents_id] ?? null;
             if ($racc !== null) {
                 [$status_label] = $statuses[$racc['status']] ?? [$racc['status']];

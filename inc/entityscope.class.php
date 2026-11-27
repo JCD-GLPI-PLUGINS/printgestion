@@ -35,6 +35,9 @@ class PluginPrintgestionEntityscope {
         'glpi_plugin_printgestion_toner_readings',
         'glpi_plugin_printgestion_historical_yields',
         'glpi_plugin_printgestion_printer_thresholds',
+        // 1.0.3 : erreurs et alertes des imprimantes, état courant.
+        'glpi_plugin_printgestion_printerevents',
+        'glpi_plugin_printgestion_printerstates',
     ];
 
     /** Données rattachées à un contrat : suivent le contrat. table => [table parente, colonne de liaison]. */

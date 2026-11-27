@@ -22,6 +22,7 @@ dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'e
 | Sage | `sagedeliveries`, `sagearticles`, `sageimports` (type `compat` : import des consommables compatibles ; beta4) |
 | Contrats et coût | `contractrates`, `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
+| Sondes et état des imprimantes (1.0.3) | `probekeys` (une par sonde : empreinte de sa clé, jamais la clé, version de l'agent, dernière vérification et son résultat, demande « maintenant », dernier relevé d'état), `printerstates` (une ligne par imprimante : dernier relevé, état, écran), `printerevents` (situations signalées par l'imprimante : nature, code, début, fin, alerte ; une seule ouverte par imprimante et par situation, 12 mois), `cartridgefills` (lignes de l'onglet Cartouches ajoutées par le plugin, que l'inventaire ne doit pas effacer), `probeevents` (erreurs des sondes : où, code, message, détail, occurrences, début, fin ; 12 mois), `printerexclusions` (imprimantes que les sondes ne remontent plus : numéro de série ou MAC, règle d'import) |
 | Automatismes (beta5) | `alerttransfers` (alertes transférées par mail : rôles, message, auteur), `billingschedules` (envois programmés des compteurs : client, cadence, imprimantes décochées, destinataires, prochain envoi, dernier résultat), `readingrequests` (relevés demandés aux clients : empreinte de la clé du lien, envoi, expiration, réponse, alerte) |
 
 Deux tables sont **matérialisées** pour le moteur de recherche natif : `alertview` (calcul coûteux, reconstruite par la
@@ -36,7 +37,7 @@ GLPI restreint alors de lui-même droits, listes et actions de masse, et les con
 
 | Nature | Tables | Quand l'imprimante change d'entité |
 |---|---|---|
-| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes` ; `contractrates` (suit le contrat) | Suit l'imprimante (ou le contrat) aussitôt |
+| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes`, `printerstates`, `printerevents` ; `contractrates` (suit le contrat) | Suit l'imprimante (ou le contrat) aussitôt |
 | Commerciale | `expeditions`, `alerts`, `expedition_bls`, `demandes`, `demandelines` | Ne suit jamais : entité figée à la création |
 
 Après un transfert d'une entité A vers B, un compte de B ne voit rien de l'historique commercial de A. La tâche

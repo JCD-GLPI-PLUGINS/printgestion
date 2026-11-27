@@ -35,12 +35,17 @@ flowchart LR
 Chaque étape se voit dans un onglet du plugin. Le plugin fait le gros du travail tout seul : relevés, calcul des
 jours restants, suivi des colis, détection de la pose. Vous intervenez pour **valider** et **traiter les imprévus**.
 
+Les sondes relèvent aussi les **erreurs des imprimantes** (bourrage, panne, entretien dû) : ce qui demande une
+intervention arrive dans l'onglet [Alertes](utilisateur/alertes.md), le reste dans
+[l'historique de chaque imprimante](utilisateur/erreurs-imprimante.md). Leur propre mise à jour se pilote depuis GLPI
+([Les sondes](administrateur/sondes.md)).
+
 ## Versions
 
 | GLPI | Version du plugin | Branche |
 |---|---|---|
-| GLPI 11.0.x | 1.0.2 | `GLPI_11` |
-| GLPI 12.0.x | 1.0.2 | `GLPI_12` |
+| GLPI 11.0.x | 1.0.3 | `GLPI_11` |
+| GLPI 12.0.x | 1.0.3 | `GLPI_12` |
 
 Les écrans sont les mêmes dans les deux versions. Les captures de cette documentation viennent d'une instance de
 test : **toutes les données sont fictives** (clients, adresses, mails).

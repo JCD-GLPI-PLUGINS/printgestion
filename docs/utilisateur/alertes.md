@@ -6,8 +6,9 @@ nav_order: 6
 
 # Traiter ce qui demande une action
 
-> **Filtrer** : le bandeau du haut compte les alertes par nature (*Toutes*, *Livraison en retard*, *Commande sans
-> nouvelles*, *Cartouche toujours pas posée*). Un clic sur une vignette ne garde que cette nature ; *Toutes* les réaffiche.
+> **Filtrer** : le bandeau du haut compte les alertes par nature (*Livraison en retard*, *Commande sans nouvelles*,
+> *Cartouche toujours pas posée*, *Erreur d'imprimante*, *Sonde en difficulté*…) ; une nature sans alerte n'y figure
+> pas. Un clic sur une vignette ne garde que cette nature ; *Toutes* les réaffiche.
 
 **Où :** Print Gestion → Gestion toner & expéditions → **Alertes**. La pastille rouge sur l'onglet donne le nombre
 d'alertes en cours.
@@ -15,7 +16,11 @@ d'alertes en cours.
 Cet onglet ne montre que ce qui **attend quelqu'un** : le reste avance tout seul. Vous ne le voyez pas ? Il se
 rallume dans [Mes préférences](index.md#choisir-ce-que-vous-affichez), sauf si l'administrateur l'a coupé.
 
-![L'onglet Alertes, menu « Ne plus alerter »](../images/alertes_onglet.png)
+Chacun n'y voit que ce que ses droits lui ouvrent : les envois avec *Expéditions → Voir* (ou *Demandes d'envoi →
+Voir*), les erreurs d'imprimante avec *Alertes toner → Voir*, les sondes avec *Collecte SNMP / Déploiement Agent →
+Voir*.
+
+![L'onglet Alertes : envois, imprimantes et sonde](../images/alertes_onglet.png)
 
 ## Les alertes possibles
 
@@ -26,6 +31,15 @@ rallume dans [Mes préférences](index.md#choisir-ce-que-vous-affichez), sauf si
 | **Commande sans nouvelles** | La commande est passée depuis plus de 7 jours (délai de rappel) et toujours « En attente » : personne n'a dit à GLPI si elle est partie de notre stock ou si le grossiste l'a livrée. | Demander aux Achats, puis **Expédiée depuis notre stock…** ou **Livrée en direct par le grossiste…** ; sinon la remettre en demande ou l'annuler. |
 | **Commande non transmise aux Achats** | La commande est enregistrée, les cartouches sont réservées, mais le mail aux Achats n'est pas parti. | **Ne recommandez pas** : renvoyez le fichier d'origine avec le bouton de l'alerte. |
 | **Cartouche posée sur une autre imprimante** | Le niveau est remonté sur une imprimante voisine du même client, pas sur celle prévue. | **Réattribuer à…** (l'envoi est alors marqué posé sur la bonne imprimante), ou ignorer. |
+| **Intervention demandée par l'imprimante** | L'imprimante demande un technicien : panne, erreur moteur. Son écran est recopié en fin de ligne. | Prévoir l'intervention. Le détail et l'historique sont dans l'onglet [Erreurs et alertes](erreurs-imprimante.md) de l'imprimante. |
+| **Entretien à prévoir** | Bac de récupération plein, tambour ou kit de maintenance à changer — quand ce niveau n'est pas déjà suivi dans [Alertes toner](alertes-toner.md). | Prévoir la pièce ou le passage du technicien. |
+| **Imprimante bloquée** | Bourrage, capot ouvert, plus de papier ou bac de sortie plein **depuis plus de 4 heures** (délai réglé par l'administrateur). Plus court, la situation reste dans l'historique de l'imprimante, sans alerte. | Appeler le client. |
+| **Mise à jour de la sonde en échec** | La mise à jour de GLPI Agent sur le PC sonde n'a pas abouti ; la cause donnée par l'installeur est en fin de ligne. | Ouvrir la sonde, **Mettre à jour maintenant** une fois la cause levée (voir [la page des sondes](../administrateur/sondes.md)). |
+| **Erreur rencontrée sur la sonde** | Quelque chose empêche la sonde de travailler : installation, script de sonde, GLPI Agent arrêté, relevé d'état, connexion à GLPI. La ligne dit où et pourquoi. | Ouvrir la sonde : sa carte *Erreurs de la sonde* donne le détail ; l'alerte part d'elle-même une fois la cause réglée ([les sondes](../administrateur/sondes.md#les-erreurs-dune-sonde)). |
+| **Sonde sans nouvelles** | Le script de sonde n'a pas donné de nouvelles depuis trois jours : PC éteint, débranché, ou script retiré. | Voir avec le client si le PC est allumé. |
+
+Les cartes d'imprimante et de sonde partent d'elles-mêmes : quand l'imprimante ne signale plus rien au relevé
+suivant, quand la sonde est à jour, n'a plus d'erreur ou se manifeste de nouveau.
 
 ## Le menu « ⋯ Actions »
 
@@ -38,7 +52,13 @@ Chaque carte a un bouton **⋯ Actions** (ou clic droit sur la carte) :
 - **Marquer livrée**, **Marquer posée…**, **Modifier l'expédition…** : la même chose que dans l'écran Expéditions.
 - **Changer le statut ›** : **Remettre en demande d'envoi…** (colis perdu, commande à refaire) ou **Annuler
   l'expédition…**, avec un motif gardé dans les notes. Les Achats ne sont pas prévenus d'une annulation.
-- **Ouvrir ›** : l'expédition, l'imprimante, la page du transporteur.
+- **Ouvrir ›** : l'expédition, l'imprimante, la page du transporteur ; pour une erreur d'imprimante, **La fiche
+  imprimante** et **Ses erreurs et alertes** ; pour une sonde, **La sonde**.
+
+Sur une carte d'imprimante ou de sonde, le menu n'a que **Ne plus alerter** et **Ouvrir** : la situation se règle sur
+place, pas dans GLPI.
+
+![Le menu d'une carte, sous-menu « Ne plus alerter »](../images/alertes_menu.png)
 
 ![Une commande sans nouvelles et son menu](../images/alerte_sans_nouvelles.png)
 
@@ -46,4 +66,5 @@ Une alerte mise en sourdine apparaît dans une liste à part, en bas de l'onglet
 
 > **Ce qui se passe en coulisses**
 > Les alertes de cet onglet se recalculent à chaque affichage. Dès que la situation change (colis livré, cartouche
-> posée), l'alerte disparaît d'elle-même.
+> posée), l'alerte disparaît d'elle-même. Les erreurs d'imprimante viennent du dernier relevé de la sonde : elles
+> changent au relevé suivant. Les alertes d'imprimante et de sonde n'envoient aucun mail.

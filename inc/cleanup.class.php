@@ -35,6 +35,9 @@ class PluginPrintgestionCleanup
             foreach ($racc->find(['agents_id' => $id]) as $row) {
                 $racc->delete(['id' => (int) $row['id']], true);
             }
+            // 1.0.3 : la clé de son script de sonde ne vaut plus rien ; ses erreurs de sonde partent avec lui.
+            PluginPrintgestionProbekey::revoke(0, '', $id);
+            PluginPrintgestionProbeevent::forgetAgent($id);
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('cleanup', sprintf('Sonde %d supprimée : ses éléments Print Gestion n\'ont pas tous été effacés.', $id), $e);
         }
@@ -70,6 +73,10 @@ class PluginPrintgestionCleanup
             // beta5 : transferts d'alertes et relevés demandés au client pour cette imprimante.
             'glpi_plugin_printgestion_alerttransfers',
             'glpi_plugin_printgestion_readingrequests',
+            // 1.0.3 : erreurs et alertes, état courant, consommables ajoutés par le relevé de la sonde.
+            PluginPrintgestionPrinterstatus::EVENTS,
+            PluginPrintgestionPrinterstatus::STATES,
+            PluginPrintgestionCartridgefill::TABLE,
         ] as $table) {
             try {
                 if (!$DB->tableExists($table)) {

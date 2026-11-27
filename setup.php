@@ -12,7 +12,7 @@
 // À incrémenter à chaque nouvelle étape de schéma (inc/schema.class.php) ou nouvelle
 // tâche automatique : GLPI ne rejoue l'installation (schéma, enregistrement des
 // tâches) que si cette version change. La 1.0.0 s'installe sur une base vierge du plugin.
-define('PLUGIN_PRINTGESTION_VERSION', '1.0.2');
+define('PLUGIN_PRINTGESTION_VERSION', '1.0.3');
 $_SESSION['PLUGIN_PRINTGESTION_VERSION'] = PLUGIN_PRINTGESTION_VERSION;
 
 define('PLUGIN_PRINTGESTION_MIN_GLPI', '11.0.0');
@@ -59,6 +59,11 @@ function plugin_init_printgestion() {
             'User'          => [PluginPrintgestionCleanup::class, 'forUser'],
             'CartridgeItem' => [PluginPrintgestionCleanup::class, 'forCartridgeItem'],
             'PrinterModel'  => [PluginPrintgestionCleanup::class, 'forPrinterModel'],
+        ];
+        // 1.0.3 : une imprimante exclue (« Ne plus remonter ») restaurée depuis la corbeille remonte de nouveau : sa
+        // règle d'import est retirée. La purger, elle, garde la règle.
+        $PLUGIN_HOOKS['item_restore']['printgestion'] = [
+            'Printer' => [PluginPrintgestionPrinterexclusion::class, 'onPrinterRestore'],
         ];
         // Imprimante saisie à la main reprise par l'inventaire (même numéro de série) : ce qui a été saisi (nom,
         // lieu de livraison, modèle, fabricant, n° d'inventaire, contact) est gardé par des verrous natifs, au lieu
@@ -130,6 +135,14 @@ function plugin_init_printgestion() {
             if (PluginPrintgestionProbefilter::isSettingOn()) {
                 $PLUGIN_HOOKS['use_rules']['printgestion'] = ['RuleImportAsset'];
             }
+            // 1.0.3 : consommables que l'agent ne range pas, ajoutés par le relevé de la sonde dans l'onglet natif
+            // « Cartouches » (PluginPrintgestionCartridgefill). L'inventaire efface ce que l'agent n'envoie pas : ces
+            // lignes-là en sont protégées ; et si l'agent se met à les remonter, sa valeur l'emporte. Hors session :
+            // c'est l'inventaire de l'agent qui appelle.
+            $PLUGIN_HOOKS['pre_item_purge']['printgestion'] = [
+                'Printer_CartridgeInfo' => [PluginPrintgestionCartridgefill::class, 'protectFromInventory'],
+            ];
+            $PLUGIN_HOOKS['pre_item_update']['printgestion']['Printer_CartridgeInfo'] = [PluginPrintgestionCartridgefill::class, 'releaseOnUpdate'];
         }
 
         if (Session::getLoginUserID()) {
@@ -167,6 +180,8 @@ function plugin_init_printgestion() {
             if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
                 Plugin::registerClass('PluginPrintgestionAgentdeploy', ['addtabon' => 'Entity']); // Déploiement Agent
                 Plugin::registerClass('PluginPrintgestionAgentsetting', ['addtabon' => 'Agent']); // conformité, mise à jour
+                // 1.0.3 : erreurs et alertes relevées par la sonde (droit Alertes toner en lecture, revérifié).
+                Plugin::registerClass('PluginPrintgestionPrinterstatus', ['addtabon' => 'Printer']);
             }
             // Dans la carte native « Informations d'inventaire » d'une imprimante : la sonde responsable (module
             // Déploiement) et le repère de la carte du relevé manuel (module toner) ; droits revérifiés à l'affichage.
@@ -262,6 +277,9 @@ function plugin_printgestion_boot() {
         \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/agentreport\.php$#');
         // Suivi de la découverte pendant l'installation : combien d'imprimantes, et leurs noms. Dix minutes.
         \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/agentprogress\.php$#');
+        // 1.0.3 : le script de sonde — sa consigne de mise à jour, ses relevés d'état, ses comptes rendus. Sa clé propre
+        // (PluginPrintgestionProbekey) est le seul contrôle d'accès.
+        \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/probe\.php$#');
         // Relevé saisi par le client d'une imprimante sans sonde, depuis le lien de son mail : sa clé personnelle est
         // le seul contrôle d'accès (PluginPrintgestionReadingrequest), elle n'ouvre que la saisie de cette imprimante.
         \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/clientreading\.php$#');

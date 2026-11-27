@@ -36,6 +36,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_billing.php` | Coût à la page et prix du contrat : saisie, prix × mois, imprimante gardée par son forfait, total du client |
 | `test_libelles.php` | Libellés et formats |
 | `test_schedule.php` | beta5 : période et date suivante d'un envoi programmé, adresses saisies, nom du fichier ; clé et délai du relevé demandé au client ; réseau retenu pour le raccordement sans saisie |
+| `test_printerstatus.php` | 1.0.3 : ce que le plugin comprend d'un relevé de la sonde — nature de chaque alerte de l'imprimante (intervention, entretien, blocage, consommable, information), bruit écarté, état d'erreur sans doublon avec une alerte, nom et valeur d'un consommable que l'agent ne range pas |
 | `test_compat.php` | Consommables compatibles : familles de modèles (E77822 = E778), emplacement déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs gardés quand la sonde reprend une fiche manuelle |
 
 Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif (voir le

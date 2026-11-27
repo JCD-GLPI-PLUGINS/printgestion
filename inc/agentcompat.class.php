@@ -11,7 +11,8 @@
  *
  * Ce qu'il vérifie :
  *   - les quatre fichiers officiels servis par le plugin, publiés sous le nom attendu, avec leur empreinte SHA-256 ;
- *   - la présence de la version dans winget (mise à jour automatique des sondes Windows) — jamais bloquant ;
+ *   - (jusqu'à la 1.0.2 : la présence de la version dans winget ; la mise à jour passe désormais par le script de
+ *     sonde, qui télécharge l'installeur depuis le serveur GLPI) ;
  *   - les fichiers sources de chaque point (comparaison GitHub entre la version validée et la version visée).
  *
  * Verdict par point : inchangé (vert) ; dépendances seules (vert : versions d'OpenSSL ou de zlib dans un script de
@@ -48,9 +49,6 @@ class PluginPrintgestionAgentcompat {
     /** GitHub ne liste pas plus de 300 fichiers dans une comparaison : au-delà, le contrôle fichier par fichier ment. */
     const COMPARE_MAX_FILES = 300;
 
-    /** Manifestes winget de GLPI Agent (dépôt officiel de winget). */
-    const WINGET_REPOSITORY = 'microsoft/winget-pkgs';
-    const WINGET_PATH       = 'manifests/g/GLPI-Project/GLPI-Agent';
 
     /** Version dont on vient de demander le contrôle depuis l'écran : la carte la montre en premier. */
     const SESSION_CANDIDATE = 'plugin_printgestion_compat_candidate';
@@ -81,7 +79,7 @@ class PluginPrintgestionAgentcompat {
         return [
             'msi' => [
                 'label' => __('Installation Windows : propriétés du MSI', 'printgestion'),
-                'sert'  => __('SERVER, TAG, ADDLOCAL (feat_AGENT, feat_NETINV), HTTPD_TRUST, SNMP_RETRIES, NO_CATEGORY, RUNNOW, EXECMODE et QUICKINSTALL, passés à msiexec par l\'installeur Windows ; ADDLOCAL aussi par la mise à jour winget.', 'printgestion'),
+                'sert'  => __('SERVER, TAG, ADDLOCAL (feat_AGENT, feat_NETINV), HTTPD_TRUST, SNMP_RETRIES, NO_CATEGORY, RUNNOW, EXECMODE et QUICKINSTALL, passés à msiexec par l\'installeur Windows ; ADDLOCAL aussi par la mise à jour du script de sonde.', 'printgestion'),
                 'files' => [
                     'contrib/windows/packaging/MSI_main-v2.wxs.tt',
                     'contrib/windows/packaging/Variables-v2.wxi.tt',
@@ -135,6 +133,21 @@ class PluginPrintgestionAgentcompat {
                 ],
                 'files'    => ['lib/GLPI/Agent.pm', 'lib/GLPI/Agent/HTTP/Session.pm'],
                 'watch'    => true,
+            ],
+            // 1.0.3 : ce dont se sert le script de sonde posé sur le PC (perl de l'agent, ses modules).
+            'sonde' => [
+                'label' => __('Script de sonde : mise à jour et relevé d\'état', 'printgestion'),
+                'sert'  => __('Modules de l\'agent repris par le script de sonde : GLPI::Agent::SNMP::Live (new, testSession, get, walk) pour lire l\'état des imprimantes, GLPI::Agent::HTTP::Client et GLPI::Agent::Config pour joindre GLPI avec les certificats et le proxy de l\'agent, GLPI::Agent::Logger pour son journal, GLPI::Agent::Storage pour lire l\'identifiant de l\'agent (deviceid), qui rattache la sonde à son agent dans GLPI, setup.pm pour trouver les modules. Un changement ici se juge sur le terrain : relevé d\'état et compte rendu d\'une sonde mise à jour.', 'printgestion'),
+                'files' => [
+                    'lib/GLPI/Agent/SNMP/Live.pm',
+                    'lib/GLPI/Agent/HTTP/Client.pm',
+                    'lib/GLPI/Agent/Config.pm',
+                    'lib/GLPI/Agent/Logger.pm',
+                    'lib/GLPI/Agent/Logger/File.pm',
+                    'lib/GLPI/Agent/Storage.pm',
+                    'lib/setup.pm',
+                ],
+                'watch' => true,
             ],
             'snmp' => [
                 'label'    => __('Relevé SNMP des imprimantes', 'printgestion'),
@@ -259,7 +272,6 @@ class PluginPrintgestionAgentcompat {
         }
 
         $report['points']['assets'] = self::checkAssets($version);
-        $report['points']['winget'] = self::checkWinget($version);
         foreach (self::checkCode($version, $reference, $report['compare_url']) as $key => $point) {
             $report['points'][$key] = $point;
         }
@@ -322,26 +334,6 @@ class PluginPrintgestionAgentcompat {
         return ['state' => self::STATE_OK, 'files' => [], 'note' => __('Les quatre fichiers sont publiés sous le nom attendu, avec leur empreinte SHA-256.', 'printgestion')];
     }
 
-    /** La version dans winget : sans elle, la mise à jour automatique Windows vers cette version attend (jamais bloquant). */
-    private static function checkWinget(string $version): array {
-        $url = sprintf('https://api.github.com/repos/%s/contents/%s/%s', self::WINGET_REPOSITORY, self::WINGET_PATH, rawurlencode($version));
-        try {
-            $response = self::get($url);
-        } catch (Throwable $e) {
-            return ['state' => self::STATE_WATCH, 'files' => [], 'note' => __('Non vérifié (GitHub injoignable). Seule la mise à jour automatique des sondes Windows en dépend, pas l\'installation.', 'printgestion')];
-        }
-        if ($response['status'] === 200) {
-            return ['state' => self::STATE_OK, 'files' => [], 'note' => __('Disponible dans winget.', 'printgestion')];
-        }
-        return ['state' => self::STATE_WATCH, 'files' => [], 'note' => __('Pas encore dans winget : la mise à jour automatique des sondes Windows vers cette version attendra son arrivée. L\'installation, elle, n\'en dépend pas.', 'printgestion')];
-    }
-
-    /**
-     * Fichiers sources de chaque point, comparés entre la version validée et la version visée.
-     *
-     * @param string $compare_url rempli avec l'adresse de la comparaison sur GitHub
-     * @return array clé => ['state', 'files', 'note']
-     */
     private static function checkCode(string $version, string $reference, string &$compare_url): array {
         $points = self::points();
         $out    = [];

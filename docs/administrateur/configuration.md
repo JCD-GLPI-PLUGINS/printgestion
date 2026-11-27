@@ -20,7 +20,9 @@ point mène à l'écran où le corriger. **C'est la carte à ouvrir en premier**
 Certains points se corrigent **d'un clic**, sans quitter la carte : enregistrer les tâches manquantes, créer la règle
 d'affectation par TAG, **activer l'inventaire** de GLPI, **autoriser les fichiers xlsx**. Deux lignes suivent les
 envois automatiques : les **envois programmés des compteurs** qui ne sont pas partis, et le **relevé demandé au
-client** (demandes en attente, imprimantes sans contact).
+client** (demandes en attente, imprimantes sans contact). Une autre suit les **sondes** : mises à jour en échec,
+sondes sans nouvelles depuis trois jours, sondes encore sur l'ancien mécanisme de mise à jour (voir
+[Les sondes](sondes.md)).
 
 ## Modules
 
@@ -165,9 +167,16 @@ place.
 ![Collecte SNMP](../images/admin_collecte.png)
 
 **Imprimante muette après (jours)** : au-delà, une imprimante sans nouvelle relève est comptée « sans relevé ». Une
-imprimante suivie à la main (relevés saisis) a son propre délai : 35 jours, pour qu'un relevé par mois suffise. Les
-réglages des sondes elles-mêmes (version, mise à jour automatique) sont sur la page **Installeur GLPI Agent** du
-module. Le déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
+imprimante suivie à la main (relevés saisis) a son propre délai : 35 jours, pour qu'un relevé par mois suffise.
+
+**Imprimante bloquée : alerte après (heures)** : un bourrage, un capot ouvert, plus de papier ou un bac de sortie plein
+n'arrivent dans l'onglet Alertes que s'ils durent plus longtemps — 4 heures par défaut, 720 au plus. En deçà, la
+situation reste dans l'historique de l'imprimante (onglet *Erreurs et alertes*). Une intervention demandée par
+l'imprimante, ou un entretien dû, alertent tout de suite.
+
+Les réglages des sondes elles-mêmes (version servie, mise à jour automatique des nouvelles sondes) sont sur la page
+**Installeur GLPI Agent** du module ; le suivi de chacune, sur la page [Les sondes](sondes.md). Le déploiement des
+sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
 
 ### Raccordement sans saisie
 

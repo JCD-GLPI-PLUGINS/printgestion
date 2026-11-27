@@ -51,6 +51,11 @@ class PluginPrintgestionAgenttoken {
     /** Suivi de la découverte, le temps d'une installation : plusieurs lectures, et rien d'autre. */
     const USAGE_PROGRESS = 'progress';
     /**
+     * Enregistrement du script de sonde (1.0.3) : échangée une fois contre la clé propre à la sonde
+     * (PluginPrintgestionProbekey). Elle ne télécharge rien et ne déclare rien d'autre.
+     */
+    const USAGE_ENROLL = 'enroll';
+    /**
      * Durée de vie de la clé de suivi : le temps d'une découverte, pas celui d'une journée. Un quart d'heure, soit
      * plus que la surveillance elle-même (dix minutes) : une clé qui expire avant la fin de la surveillance fait
      * échouer les derniers appels, ceux-là mêmes qui rapportent enfin quelque chose.
@@ -131,6 +136,15 @@ class PluginPrintgestionAgenttoken {
         // « purge » : celui qui génère un fichier de retrait a le droit de supprimer une sonde. C'est lui qui décide,
         // ici, pendant que sa session est ouverte ; le PC ne fait que cocher une case que ce droit a rendue possible.
         return self::add($entities_id, self::USAGE_REPORT, ['tag' => $tag, 'platform' => $platform, 'purge' => $purge]);
+    }
+
+    /**
+     * Clé d'enregistrement du script de sonde, écrite dans le fichier d'installation ou dans la consigne d'une sonde
+     * déjà posée ($agents_id). Vingt-quatre heures, une fois.
+     */
+    public static function createEnroll(int $entities_id, string $platform, int $agents_id = 0, bool $now = false): ?string {
+        // « now » : la consigne « Poser le script de sonde et mettre à jour » — la mise à jour part au premier passage.
+        return self::add($entities_id, self::USAGE_ENROLL, ['platform' => $platform, 'agents_id' => $agents_id, 'now' => $now]);
     }
 
     /**
