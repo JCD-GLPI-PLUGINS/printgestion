@@ -6,7 +6,9 @@
  * Événements :
  *   - agent_silent   : sonde GLPI Agent sans contact depuis silent_days jours ;
  *   - printer_silent : imprimantes d'une entité qui ne remontent plus alors que leur sonde contacte GLPI (une
- *                      notification par entité et par passage de la tâche, avec la liste des imprimantes).
+ *                      notification par entité et par passage de la tâche, avec la liste des imprimantes) ;
+ *   - probe_error    : sonde en « Erreur rencontrée » depuis plus du délai réglé (1.0.3), une notification par sonde,
+ *                      avec ses erreurs ouvertes (où, pourquoi, depuis quand).
  * Émises seulement si le réglage correspondant est activé dans Configuration > Inventaire > Agent cleanup.
  * Destinataires : ceux de GLPI, choisis dans Configuration > Notifications. Notifications créées INACTIVES à
  * l'installation, destinataire par défaut l'administrateur GLPI — pas l'administrateur de l'entité, qui peut
@@ -23,6 +25,7 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
         return [
             PluginPrintgestionAgentalert::TYPE_AGENT   => __('Sonde GLPI Agent sans contact', 'printgestion'),
             PluginPrintgestionAgentalert::TYPE_PRINTER => __('Imprimantes qui ne remontent plus (sonde active)', 'printgestion'),
+            PluginPrintgestionAgentalert::TYPE_PROBE   => __('Erreur rencontrée sur une sonde', 'printgestion'),
         ];
     }
 
@@ -92,6 +95,34 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
         }
         $this->data['##printers.count##'] = (string) count($this->data['printers']);
 
+        // 1.0.3 : les erreurs ouvertes de la sonde (son agent, ou sa clé si GLPI ne l'a pas encore rattachée).
+        $this->data['errors'] = [];
+        if ($event === PluginPrintgestionAgentalert::TYPE_PROBE) {
+            $owner = (int) $f['agents_id'] > 0
+                ? ['agents_id' => (int) $f['agents_id']]
+                : ['agents_id' => 0, 'probekeys_id' => (int) $f['printers_id']];
+            $sources = PluginPrintgestionProbeevent::getSourceLabels();
+            $computer = '';
+            foreach ($DB->request([
+                'FROM'  => PluginPrintgestionProbeevent::TABLE,
+                'WHERE' => $owner + ['date_end' => null],
+                'ORDER' => ['date_begin'],
+                'LIMIT' => 20,
+            ]) as $row) {
+                $computer = $computer !== '' ? $computer : (string) $row['computer'];
+                $this->data['errors'][] = [
+                    '##error.where##' => $sources[(string) $row['source']] ?? (string) $row['source'],
+                    '##error.why##'   => (string) $row['message'],
+                    '##error.since##' => Html::convDateTime((string) $row['date_begin']),
+                ];
+            }
+            if (!$known && $computer !== '') {
+                $this->data['##agent.name##'] = $computer;
+            }
+            $this->data['##agent.url##'] = $known ? $base . '/sondes.php?id=' . (int) $agent->getID() : $base . '/alerts.php?kind=probe_update';
+        }
+        $this->data['##errors.count##'] = (string) count($this->data['errors']);
+
         $this->getTags();
         foreach ($this->tag_descriptions[NotificationTarget::TAG_LANGUAGE] as $tag => $values) {
             if (!isset($this->data[$tag])) {
@@ -119,6 +150,10 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
             'printer.lastinventory' => __('Dernier inventaire réseau', 'printgestion'),
             'printer.probe'         => __('Sonde de l\'imprimante', 'printgestion'),
             'printer.url'           => __('URL de l\'imprimante', 'printgestion'),
+            'errors.count'          => __('Nombre d\'erreurs de la sonde', 'printgestion'),
+            'error.where'           => __('Où', 'printgestion'),
+            'error.why'             => __('Pourquoi', 'printgestion'),
+            'error.since'           => __('Depuis le', 'printgestion'),
         ];
         foreach ($tags as $tag => $label) {
             $this->addTagToList(['tag' => $tag, 'label' => $label, 'value' => true]);
@@ -126,6 +161,11 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
         $this->addTagToList([
             'tag'     => 'printers',
             'label'   => _n('Imprimante', 'Imprimantes', Session::getPluralNumber(), 'printgestion'),
+            'foreach' => true,
+        ]);
+        $this->addTagToList([
+            'tag'     => 'errors',
+            'label'   => __('Erreurs de la sonde', 'printgestion'),
             'foreach' => true,
         ]);
 
@@ -153,6 +193,14 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
                 . '<ul>##FOREACHprinters##<li><a href="##printer.url##">##printer.name##</a> (##printer.ip##) — ##printer.reason## — dernier inventaire réseau : ##printer.lastinventory## — sonde ##printer.probe##</li>##ENDFOREACHprinters##</ul>'
                 . '<p>Causes habituelles : imprimante éteinte ou remplacée, adresse IP changée, SNMP désactivé ou communauté modifiée. Une imprimante qui ne remonte plus ne déclenche aucune alerte toner.</p>'
                 . '<p><a href="##collect.url##">Contrôle de la remontée</a></p>',
+            ],
+            PluginPrintgestionAgentalert::TYPE_PROBE => [
+                'Print Gestion - Erreur rencontrée sur une sonde',
+                '[Print Gestion] Erreur sur la sonde ##agent.name## (##alert.entity##)',
+                '<p>La sonde <strong>##agent.name##</strong> de ##alert.entity## est en « Erreur rencontrée » depuis le ##alert.datebegin## :</p>'
+                . '<ul>##FOREACHerrors##<li><strong>##error.where##</strong> : ##error.why## (depuis le ##error.since##)</li>##ENDFOREACHerrors##</ul>'
+                . '<p>Une erreur se referme d\'elle-même quand sa cause disparaît ; la page de la sonde dit où, pourquoi et depuis quand, avec le détail technique.</p>'
+                . '<p><a href="##agent.url##">Ouvrir la sonde dans GLPI</a></p>',
             ],
         ];
     }

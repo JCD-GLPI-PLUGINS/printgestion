@@ -17,6 +17,10 @@
  *
  * Délai : silent_days de la configuration du plugin, pas le délai natif « Agent cleanup », partagé avec les
  * actions natives destructrices (l'action par défaut supprime l'agent, et donc l'acteur de ses tâches).
+ * 1.0.3 : probe_error — une sonde en « Erreur rencontrée » (PluginPrintgestionProbeevent) depuis plus de N heures
+ * (réglage, deux par défaut), une alerte par sonde : son agent, ou sa clé quand GLPI ne l'a pas encore rattachée à un
+ * agent (printers_id porte alors l'identifiant de la clé). Ouverte et fermée par la tâche des raccordements (toutes les
+ * dix minutes), pas par la tâche quotidienne : une sonde en panne se dit le jour même.
  * Une alerte ouverte par épisode (index unique sur les alertes ouvertes), notifiée une fois, fermée au retour ;
  * jamais supprimée. Tâche automatique quotidienne PrintgestionSilentProbes. Notifications natives
  * (NotificationTarget, file d'attente) : réglages dans Configuration > Inventaire > Agent cleanup (hook
@@ -33,12 +37,21 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
 
     const TYPE_AGENT   = 'agent_silent';
     const TYPE_PRINTER = 'printer_silent';
+    const TYPE_PROBE   = 'probe_error';
 
     const REASON_NO_CONTACT = 'no_contact';
 
     /** Réglages ajoutés à Configuration > Inventaire > Agent cleanup (préfixe « _ » : enregistrés par le cœur). */
     const CONF_NOTIFY_AGENTS   = '_printgestion_notify_silent_agents';
     const CONF_NOTIFY_PRINTERS = '_printgestion_notify_silent_printers';
+    const CONF_NOTIFY_PROBES   = '_printgestion_notify_probe_errors';
+    const CONF_PROBE_HOURS     = '_printgestion_probe_error_hours';
+
+    /** Délai par défaut avant de prévenir d'une sonde en erreur (heures) : une coupure passagère se referme seule. */
+    const DEFAULT_PROBE_HOURS = 2;
+
+    /** Délais proposés (heures). */
+    const PROBE_HOURS_CHOICES = [0, 1, 2, 4, 8, 24];
 
     /** Couverture des sondes gardée en cache pour les écrans et les cartes du tableau de bord (secondes). */
     const COVERAGE_CACHE_KEY = 'printgestion_probe_coverage';
@@ -64,6 +77,7 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     public static function getReasonLabels(): array {
         return [
             self::REASON_NO_CONTACT                       => __('Sonde sans contact', 'printgestion'),
+            self::TYPE_PROBE                              => __('Erreur rencontrée sur la sonde', 'printgestion'),
             PluginPrintgestionCollect::STATE_STALE        => __('Aucun inventaire réseau récent', 'printgestion'),
             PluginPrintgestionCollect::STATE_NO_INVENTORY => __('Jamais inventoriée en SNMP', 'printgestion'),
             PluginPrintgestionCollect::STATE_NO_LEVEL     => __('Aucun niveau de consommable lisible', 'printgestion'),
@@ -235,10 +249,15 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     private static function getOpenAlerts(): array {
         global $DB;
 
-        $out = [self::TYPE_AGENT => [], self::TYPE_PRINTER => []];
+        $out = [self::TYPE_AGENT => [], self::TYPE_PRINTER => [], self::TYPE_PROBE => []];
         foreach ($DB->request(['FROM' => self::getTable(), 'WHERE' => ['date_end' => null]]) as $row) {
             $type = (string) $row['type'];
-            $out[$type][$type === self::TYPE_AGENT ? (int) $row['agents_id'] : (int) $row['printers_id']] = $row;
+            $key  = match ($type) {
+                self::TYPE_AGENT => (int) $row['agents_id'],
+                self::TYPE_PROBE => (int) $row['agents_id'] . '|' . (int) $row['printers_id'],
+                default          => (int) $row['printers_id'],
+            };
+            $out[$type][$key] = $row;
         }
         return $out;
     }
@@ -389,20 +408,80 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         return $stats;
     }
 
+    /** Délai avant de prévenir d'une sonde en erreur, en heures (réglage de l'écran « Agent cleanup »). */
+    public static function getProbeErrorHours(): int {
+        $value = Config::getConfigurationValue('inventory', self::CONF_PROBE_HOURS);
+        return $value === null || $value === '' || !in_array((int) $value, self::PROBE_HOURS_CHOICES, true) ? self::DEFAULT_PROBE_HOURS : (int) $value;
+    }
+
     /**
-     * Notifications natives des alertes ouvertes pas encore notifiées : une par sonde muette, une par entité pour
-     * les imprimantes. Rien si le réglage correspondant est désactivé ; l'alerte reste à notifier.
+     * Sondes en « Erreur rencontrée » depuis plus du délai réglé : une alerte par sonde, ouverte, puis fermée quand
+     * toutes ses erreurs sont refermées ; notifiée si le réglage est allumé. Appelée par la tâche des raccordements.
+     *
+     * @return array ['opened', 'closed', 'notified', 'errors']
+     */
+    public static function refreshProbeErrors(): array {
+        global $DB;
+
+        $stats = ['agents' => 0, 'printers' => 0, 'opened' => 0, 'closed' => 0, 'notified' => 0, 'errors' => 0];
+        if (!PluginPrintgestionSchema::ensureLate() || !$DB->tableExists(PluginPrintgestionProbeevent::TABLE)) {
+            return $stats;
+        }
+        $cutoff   = date('Y-m-d H:i:s', time() - self::getProbeErrorHours() * HOUR_TIMESTAMP);
+        $problems = [];
+        foreach ($DB->request([
+            'SELECT'  => ['agents_id', 'probekeys_id', 'entities_id', 'MIN' => 'date_begin AS since'],
+            'FROM'    => PluginPrintgestionProbeevent::TABLE,
+            'WHERE'   => ['date_end' => null],
+            'GROUPBY' => ['agents_id', 'probekeys_id', 'entities_id'],
+        ]) as $row) {
+            $agents_id = (int) $row['agents_id'];
+            $key_id    = $agents_id > 0 ? 0 : (int) $row['probekeys_id'];
+            if (($agents_id <= 0 && $key_id <= 0) || (string) $row['since'] > $cutoff) {
+                continue;
+            }
+            $id = $agents_id . '|' . $key_id;
+            if (!isset($problems[$id]) || (string) $row['since'] < $problems[$id]['since']) {
+                $problems[$id] = ['agents_id' => $agents_id, 'key_id' => $key_id, 'entities_id' => (int) $row['entities_id'], 'since' => (string) $row['since']];
+            }
+        }
+        $open = self::getOpenAlerts()[self::TYPE_PROBE];
+        foreach ($problems as $id => $problem) {
+            if (!isset($open[$id])) {
+                $stats['opened'] += self::open(self::TYPE_PROBE, $problem['entities_id'], $problem['agents_id'], $problem['key_id'], self::TYPE_PROBE, $problem['since'], $stats);
+            }
+        }
+        foreach ($open as $id => $row) {
+            if (!isset($problems[$id])) {
+                // Une sonde dont les erreurs datent de moins que le délai (refermées puis rouvertes) reste close.
+                $stats['closed'] += self::close($row, $stats);
+            }
+        }
+        if ($stats['opened'] > 0) {
+            // Notification et gabarit posés au premier besoin (base déjà en 1.0.3 : ni « Mettre à jour » ni réinstallation).
+            PluginPrintgestionNotificationTargetAgentalert::install();
+        }
+        self::notifyPending($stats);
+        return $stats;
+    }
+
+    /**
+     * Notifications natives des alertes ouvertes pas encore notifiées : une par sonde muette ou en erreur, une par
+     * entité pour les imprimantes. Rien si le réglage correspondant est désactivé ; l'alerte reste à notifier.
      */
     private static function notifyPending(array &$stats): void {
         global $DB;
 
-        $config = Config::getConfigurationValues('inventory', [self::CONF_NOTIFY_AGENTS, self::CONF_NOTIFY_PRINTERS]);
+        $config = Config::getConfigurationValues('inventory', [self::CONF_NOTIFY_AGENTS, self::CONF_NOTIFY_PRINTERS, self::CONF_NOTIFY_PROBES]);
         $types  = [];
         if (!empty($config[self::CONF_NOTIFY_AGENTS])) {
             $types[] = self::TYPE_AGENT;
         }
         if (!empty($config[self::CONF_NOTIFY_PRINTERS])) {
             $types[] = self::TYPE_PRINTER;
+        }
+        if (!empty($config[self::CONF_NOTIFY_PROBES])) {
+            $types[] = self::TYPE_PROBE;
         }
         if (empty($types)) {
             return;
@@ -415,7 +494,7 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             'WHERE'  => ['type' => $types, 'date_end' => null, 'date_notified' => null],
             'ORDER'  => ['entities_id', 'id'],
         ]) as $row) {
-            $key            = $row['type'] === self::TYPE_AGENT ? 'agent-' . $row['id'] : 'printers-' . $row['entities_id'];
+            $key            = $row['type'] === self::TYPE_PRINTER ? 'printers-' . $row['entities_id'] : $row['type'] . '-' . $row['id'];
             $groups[$key][] = (int) $row['id'];
         }
         foreach ($groups as $ids) {
@@ -567,13 +646,28 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 . "</div></div>";
         };
 
+        // Délai avant de prévenir d'une sonde en erreur : une coupure de quelques minutes se referme seule.
+        $hours_rand  = mt_rand();
+        $hours_value = self::getProbeErrorHours();
+        $hours_opts  = '';
+        foreach (self::PROBE_HOURS_CHOICES as $hours) {
+            $hours_opts .= "<option value='{$hours}'" . ($hours === $hours_value ? ' selected' : '') . ">" . $esc($hours === 0
+                ? __('tout de suite', 'printgestion')
+                : sprintf(_n('après %d heure', 'après %d heures', $hours, 'printgestion'), $hours)) . "</option>";
+        }
+        $hours_field = "<div class='form-field row align-items-center col-12 col-sm-6 mb-2'>"
+            . "<label class='col-form-label col-xxl-6 d-flex justify-content-start text-xxl-start' for='pg-probe-hours-{$hours_rand}'>" . $esc(__('Prévenir d\'une sonde en erreur', 'printgestion')) . "</label>"
+            . "<div class='col-xxl-6 d-flex justify-content-end field-container'><select class='form-select' id='pg-probe-hours-{$hours_rand}' name='" . self::CONF_PROBE_HOURS . "'>" . $hours_opts . "</select></div></div>";
+
         return "<div class='w-100'>"
             . "<div id='pg-stale-agents-settings' data-pg-title='" . $esc(__('Print Gestion : notifications des sondes', 'printgestion')) . "'>"
             . "<div class='row'>"
             . $field(self::CONF_NOTIFY_AGENTS, sprintf(__('Sondes sans contact depuis %d jours', 'printgestion'), PluginPrintgestionCollect::getSilentDays()))
             . $field(self::CONF_NOTIFY_PRINTERS, __('Imprimantes qui ne remontent plus alors que leur sonde contacte GLPI', 'printgestion'))
+            . $field(self::CONF_NOTIFY_PROBES, __('Sondes en « Erreur rencontrée » (script, agent, mise à jour, relevé…)', 'printgestion'))
+            . $hours_field
             . "</div>"
-            . "<div class='text-muted small'>" . $esc(__('Contrôle quotidien du plugin ; délai « Imprimante muette après (jours) » de Configuration > Print Gestion, indépendant du délai et des actions de la carte « Nettoyage de l\'agent ». Modèles et destinataires : Configuration > Notifications.', 'printgestion')) . "</div>"
+            . "<div class='text-muted small'>" . $esc(__('Sondes et imprimantes muettes : contrôle quotidien du plugin ; délai « Imprimante muette après (jours) » de Configuration > Print Gestion, indépendant du délai et des actions de la carte « Nettoyage de l\'agent ». Sondes en erreur : contrôle toutes les dix minutes, un mail par sonde. Modèles et destinataires : Configuration > Notifications.', 'printgestion')) . "</div>"
             . "</div>"
             . $warning
             . "</div>"
