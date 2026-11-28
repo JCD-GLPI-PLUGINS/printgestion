@@ -41,6 +41,7 @@ class PluginPrintgestionCleanup
             // pendant trente jours est retirée par le veilleur (PluginPrintgestionProbeevent::watch()).
             PluginPrintgestionProbekey::detachAgent($id);
             PluginPrintgestionProbeevent::detachAgent($id);
+            PluginPrintgestionAutoticket::forgetItem(Agent::class, $id);
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('cleanup', sprintf('Sonde %d supprimée : ses éléments Print Gestion n\'ont pas tous été effacés.', $id), $e);
         }
@@ -63,6 +64,8 @@ class PluginPrintgestionCleanup
         if ($id <= 0) {
             return 0;
         }
+        // Ticket automatique en cours sur elle : l'épisode se termine, le ticket reste tel quel.
+        PluginPrintgestionAutoticket::forgetItem(Printer::class, $id);
         $efface = 0;
         foreach ([
             PluginPrintgestionAlert::getTable(),
