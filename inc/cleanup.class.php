@@ -35,9 +35,12 @@ class PluginPrintgestionCleanup
             foreach ($racc->find(['agents_id' => $id]) as $row) {
                 $racc->delete(['id' => (int) $row['id']], true);
             }
-            // 1.0.3 : la clé de son script de sonde ne vaut plus rien ; ses erreurs de sonde partent avec lui.
-            PluginPrintgestionProbekey::revoke(0, '', $id);
-            PluginPrintgestionProbeevent::forgetAgent($id);
+            // 1.0.3 : la clé de son script de sonde et ses erreurs restent, détachées de l'agent. Le nettoyage natif des
+            // agents anciens purge justement un agent arrêté depuis longtemps : si le PC revient, son script retrouve le
+            // nouvel agent au passage suivant, sans réinstallation. Une clé sans agent qui ne donne plus de nouvelles
+            // pendant trente jours est retirée par le veilleur (PluginPrintgestionProbeevent::watch()).
+            PluginPrintgestionProbekey::detachAgent($id);
+            PluginPrintgestionProbeevent::detachAgent($id);
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('cleanup', sprintf('Sonde %d supprimée : ses éléments Print Gestion n\'ont pas tous été effacés.', $id), $e);
         }

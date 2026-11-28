@@ -69,15 +69,14 @@ class PluginPrintgestionPriorityalert {
                 }
                 if (Session::haveRight('plugin_printgestion_deploiement', READ)) {
                     $entities = $entities_id !== null ? [$entities_id] : ($_SESSION['glpiactiveentities'] ?? []);
-                    $problems = array_filter(
-                        PluginPrintgestionProbekey::getProblems(array_values(array_map('intval', (array) $entities))),
-                        static fn(array $row): bool => (int) $row['agents_id'] > 0
-                    );
+                    // Les sondes que GLPI n'a pas encore rattachées à un agent aussi : souvent celles qui ont le plus besoin
+                    // d'aide. Leur carte n'a pas de menu (ni page de sonde ni masquage : identifiant 0).
+                    $problems = PluginPrintgestionProbekey::getProblems(array_values(array_map('intval', (array) $entities)));
                     $names = PluginPrintgestionPrinterstatus::getEntityNames(array_column($problems, 'entities_id'));
                     foreach ($problems as $row) {
                         $alerts[] = [
                             'kind'           => 'probe_update',
-                            'expeditions_id' => (int) $row['agents_id'],
+                            'expeditions_id' => max(0, (int) $row['agents_id']),
                             'probe'          => $row,
                             'entity_name'    => $names[(int) $row['entities_id']] ?? '',
                         ];
@@ -156,7 +155,9 @@ class PluginPrintgestionPriorityalert {
         }
         if ($pa['kind'] === 'probe_update') {
             $row  = (array) $pa['probe'];
-            $link = "<a href='" . self::esc(PluginPrintgestionAgentsetting::getPageURL((int) $row['agents_id'])) . "'><strong>" . self::esc((string) $row['computer']) . "</strong></a>";
+            $link = (int) $row['agents_id'] > 0
+                ? "<a href='" . self::esc(PluginPrintgestionAgentsetting::getPageURL((int) $row['agents_id'])) . "'><strong>" . self::esc((string) $row['computer']) . "</strong></a>"
+                : "<strong>" . self::esc((string) $row['computer']) . "</strong>" . PluginPrintgestionUi::hint(__('Sonde que GLPI n\'a pas encore rattachée à son agent : GLPI Agent n\'a jamais fait d\'inventaire de ce PC, ou son nom ne correspond pas. Tant qu\'elle n\'est pas rattachée, elle n\'a pas de page de sonde : ses erreurs sont ici.', 'printgestion'));
             // 1.0.3 : erreurs de la sonde (où, pourquoi) — la plus récente, et combien d'autres.
             if (!empty($row['events'])) {
                 return [

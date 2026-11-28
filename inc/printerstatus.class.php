@@ -324,46 +324,106 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     /**
      * Imprimantes qu'une sonde doit relever : celles qu'elle suit déjà (couverture des tâches et plages, dernier
      * inventaire réseau), avec leur adresse et leurs identifiants SNMP — ceux que l'inventaire a retenus.
+     *
+     * Avec $max_age : seulement celles dont le dernier relevé (réussi ou non) date de plus de $max_age secondes, les
+     * jamais lues puis les moins récemment lues d'abord, $limit au plus. Un passage lit ce qu'il peut, le suivant
+     * reprend où il s'est arrêté : une sonde qui suit tout un site ne dépasse jamais son temps, et aucune imprimante
+     * n'attend plus que les autres.
+     *
+     * @param ?bool $none vrai en sortie si la sonde ne suit aucune imprimante (rien à relever, jamais)
      */
-    public static function getPrintersForProbe(int $agents_id): array {
+    public static function getPrintersForProbe(int $agents_id, ?int $max_age = null, int $limit = 0, ?bool &$none = null): array {
         global $DB;
 
-        $ids = array_keys(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []);
+        $none = false;
+        $ids  = array_keys(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []);
         if (empty($ids)) {
+            $none = true;
             return [];
         }
         $printers = [];
-        foreach ($DB->request([
-            'SELECT' => ['id', 'snmpcredentials_id'],
-            'FROM'   => Printer::getTable(),
-            'WHERE'  => ['id' => $ids, 'is_deleted' => 0, 'is_template' => 0],
-        ]) as $row) {
-            $printers[(int) $row['id']] = (int) $row['snmpcredentials_id'];
+        foreach (array_chunk($ids, 1000) as $chunk) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'snmpcredentials_id'],
+                'FROM'   => Printer::getTable(),
+                'WHERE'  => ['id' => $chunk, 'is_deleted' => 0, 'is_template' => 0],
+            ]) as $row) {
+                $printers[(int) $row['id']] = (int) $row['snmpcredentials_id'];
+            }
         }
         if (empty($printers)) {
+            $none = true;
             return [];
         }
-        $ips = [];
-        foreach ($DB->request([
-            'SELECT' => ['mainitems_id', 'name'],
-            'FROM'   => 'glpi_ipaddresses',
-            'WHERE'  => ['mainitemtype' => Printer::class, 'mainitems_id' => array_keys($printers), 'version' => 4, 'is_deleted' => 0],
-            'ORDER'  => ['id'],
-        ]) as $row) {
-            $ip = trim((string) $row['name']);
-            if (!isset($ips[(int) $row['mainitems_id']]) && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $ip !== '127.0.0.1') {
-                $ips[(int) $row['mainitems_id']] = $ip;
+        $ips = self::loadIps(array_keys($printers));
+        $printers = array_intersect_key($printers, $ips);
+        if ($max_age !== null) {
+            $read = [];
+            foreach (array_chunk(array_keys($printers), 1000) as $chunk) {
+                foreach ($DB->request(['SELECT' => ['printers_id', 'date_reading'], 'FROM' => self::STATES, 'WHERE' => ['printers_id' => $chunk]]) as $row) {
+                    $read[(int) $row['printers_id']] = empty($row['date_reading']) ? 0 : (int) strtotime((string) $row['date_reading']);
+                }
             }
+            $cutoff = time() - max(0, $max_age);
+            $due    = [];
+            foreach (array_keys($printers) as $id) {
+                $last = $read[$id] ?? 0;
+                if ($last < $cutoff) {
+                    $due[$id] = $last;
+                }
+            }
+            asort($due);
+            if ($limit > 0) {
+                $due = array_slice($due, 0, $limit, true);
+            }
+            $printers = array_intersect_key($printers, $due);
+            // Ordre du relevé : celui du roulement.
+            $printers = array_replace(array_intersect_key($due, $printers), $printers);
         }
         $credentials = self::loadCredentials(array_values(array_unique(array_filter($printers))));
         $out = [];
         foreach ($printers as $id => $credential_id) {
-            if (!isset($ips[$id])) {
-                continue;
-            }
             $out[] = ['id' => $id, 'ip' => $ips[$id]] + ($credentials[$credential_id] ?? []);
         }
         return $out;
+    }
+
+    /** Une imprimante suivie par la sonde, prête à lire (commandes à distance : test, capture), ou null. */
+    public static function getProbePrinter(int $agents_id, int $printers_id): ?array {
+        global $DB;
+
+        if ($printers_id <= 0 || !isset(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id][$printers_id])) {
+            return null;
+        }
+        $row = $DB->request(['SELECT' => ['id', 'snmpcredentials_id'], 'FROM' => Printer::getTable(),
+            'WHERE' => ['id' => $printers_id, 'is_deleted' => 0, 'is_template' => 0], 'LIMIT' => 1])->current();
+        $ips = is_array($row) ? self::loadIps([$printers_id]) : [];
+        if (!isset($ips[$printers_id])) {
+            return null;
+        }
+        $credentials = self::loadCredentials(array_filter([(int) $row['snmpcredentials_id']]));
+        return ['id' => $printers_id, 'ip' => $ips[$printers_id]] + ($credentials[(int) $row['snmpcredentials_id']] ?? []);
+    }
+
+    /** Première adresse IPv4 utilisable de chaque imprimante : printers_id => adresse. */
+    private static function loadIps(array $printer_ids): array {
+        global $DB;
+
+        $ips = [];
+        foreach (array_chunk(array_values($printer_ids), 1000) as $chunk) {
+            foreach ($DB->request([
+                'SELECT' => ['mainitems_id', 'name'],
+                'FROM'   => 'glpi_ipaddresses',
+                'WHERE'  => ['mainitemtype' => Printer::class, 'mainitems_id' => $chunk, 'version' => 4, 'is_deleted' => 0],
+                'ORDER'  => ['id'],
+            ]) as $row) {
+                $ip = trim((string) $row['name']);
+                if (!isset($ips[(int) $row['mainitems_id']]) && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && $ip !== '127.0.0.1') {
+                    $ips[(int) $row['mainitems_id']] = $ip;
+                }
+            }
+        }
+        return $ips;
     }
 
     /** Identifiants SNMP natifs de GLPI, déchiffrés, dans la forme qu'attend GLPI::Agent::SNMP::Live. */
@@ -439,6 +499,20 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 $printers[(int) $row['id']] = $row;
             }
         }
+        // Préchargés pour tout le morceau (une requête chacun, au lieu de deux par imprimante) : l'état de chaque
+        // imprimante et ses lignes ouvertes. Gros parc relevé toutes les heures : chaque requête compte.
+        $hashes = PluginPrintgestionSchema::ensureLate();
+        $states = [];
+        $open   = [];
+        if (!empty($printers)) {
+            foreach ($DB->request(['SELECT' => $hashes ? ['id', 'printers_id', 'supplies_hash'] : ['id', 'printers_id'], 'FROM' => self::STATES, 'WHERE' => ['printers_id' => array_keys($printers)]]) as $row) {
+                $states[(int) $row['printers_id']] = $row;
+            }
+            foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => array_keys($printers), 'date_end' => null]]) as $row) {
+                $open[(int) $row['printers_id']][(string) $row['signature']] = $row;
+            }
+        }
+        $seen    = [];
         $read    = 0;
         $refused = 0;
         $block   = self::getBlockHours();
@@ -455,19 +529,33 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 $reading = ['ok' => false, 'error' => sprintf(__('numéro de série lu %1$s au lieu de %2$s : adresse IP réattribuée ?', 'printgestion'), $serial, (string) $printer['serial'])];
             }
             try {
-                self::storeReading($printer, $agents_id, $reading, $block);
+                // Consommables que l'agent ne range pas : rangés seulement quand la table de l'imprimante a changé.
+                $supplies = (array) ($reading['supplies'] ?? []);
+                $hash     = $hashes && !empty($reading['ok']) ? sha1((string) json_encode($supplies)) : null;
+                self::storeReading($printer, $agents_id, $reading, $block, $states[$id] ?? null, $open[$id] ?? [], $seen, $hash);
                 if (!empty($reading['ok'])) {
                     $read++;
-                    PluginPrintgestionCartridgefill::apply($id, (array) ($reading['supplies'] ?? []));
+                    if ($hash === null || $hash !== (string) ($states[$id]['supplies_hash'] ?? '')) {
+                        PluginPrintgestionCartridgefill::apply($id, $supplies);
+                    }
                 }
             } catch (Throwable $e) {
                 PluginPrintgestionLogger::error('printerstatus', sprintf('Relevé d\'état de l\'imprimante %d non rangé.', $id), $e);
             }
         }
+        // Lignes toujours signalées, sans rien de neuf : vues maintenant, en une requête par paquet.
+        $now = date('Y-m-d H:i:s');
+        foreach (array_chunk($seen, 500) as $chunk) {
+            $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id], ['id' => $chunk]);
+        }
         return ['printers' => count($readings), 'read' => $read, 'refused' => $refused];
     }
 
-    private static function storeReading(array $printer, int $agents_id, array $reading, int $block_hours): void {
+    /**
+     * Une lecture : l'état de l'imprimante (ligne mise à jour ou créée), puis ses lignes ouvertes — nouvelles, confirmées
+     * (ajoutées à $seen, mises à jour ensemble par receive()), passées en alerte, ou refermées.
+     */
+    private static function storeReading(array $printer, int $agents_id, array $reading, int $block_hours, ?array $state_row, array $open, array &$seen, ?string $supplies_hash): void {
         global $DB;
 
         $id  = (int) $printer['id'];
@@ -493,7 +581,14 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 'console'     => $console !== '' ? mb_substr($console, 0, 500) : null,
             ];
         }
-        $DB->updateOrInsert(self::STATES, $state, ['printers_id' => $id]);
+        if ($supplies_hash !== null) {
+            $state['supplies_hash'] = $supplies_hash;
+        }
+        if ($state_row !== null) {
+            $DB->update(self::STATES, $state, ['id' => (int) $state_row['id']]);
+        } else {
+            $DB->updateOrInsert(self::STATES, $state, ['printers_id' => $id]);
+        }
         if (!$ok) {
             // Imprimante muette : on ne sait rien de neuf, ses lignes ouvertes restent ouvertes.
             return;
@@ -503,19 +598,15 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         foreach (self::interpret($reading) as $event) {
             $current[$event['signature']] = $event;
         }
-        $open = [];
-        foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => $id, 'date_end' => null]]) as $row) {
-            $open[(string) $row['signature']] = $row;
-        }
         $tracked = null;
         foreach ($current as $signature => $event) {
             if (isset($open[$signature])) {
-                $row    = $open[$signature];
-                $update = ['date_seen' => $now, 'agents_id' => $agents_id];
+                $row = $open[$signature];
                 if (empty($row['date_alert']) && self::shouldAlert($row['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
-                    $update['date_alert'] = $now;
+                    $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id, 'date_alert' => $now], ['id' => (int) $row['id']]);
+                } else {
+                    $seen[] = (int) $row['id'];
                 }
-                $DB->update(self::EVENTS, $update, ['id' => (int) $row['id']]);
                 unset($open[$signature]);
                 continue;
             }

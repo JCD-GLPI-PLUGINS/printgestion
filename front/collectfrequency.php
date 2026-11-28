@@ -16,7 +16,7 @@ if (!$plugin->isInstalled('printgestion') || !$plugin->isActivated('printgestion
 // Décision commerciale (pas une question de site) : réglée par l'administrateur du plugin seulement.
 Session::checkRight('plugin_printgestion_deploiement', UPDATE);
 Session::checkRight('plugin_printgestion_config', UPDATE);
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !isset($_POST['save_frequency'])) {
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || (!isset($_POST['save_frequency']) && !isset($_POST['save_error_frequency']))) {
     throw new NotFoundHttpException();
 }
 
@@ -27,6 +27,9 @@ if ($entities_id < 0 || !Session::haveAccessToEntity($entities_id) || !$entity->
     throw new NotFoundHttpException();
 }
 
-$result = PluginPrintgestionCollectfrequency::saveForEntity($entity, $_POST);
+// Deux réglages côte à côte, chacun son bouton : fréquence des relevés, rythme du relevé des erreurs.
+$result = isset($_POST['save_error_frequency'])
+    ? PluginPrintgestionCollectfrequency::saveErrorForEntity($entity, $_POST)
+    : PluginPrintgestionCollectfrequency::saveForEntity($entity, $_POST);
 Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
 Html::redirect(Entity::getFormURLWithID($entities_id) . '&forcetab=' . urlencode('PluginPrintgestionAgentdeploy$1'));

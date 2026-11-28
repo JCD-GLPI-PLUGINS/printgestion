@@ -8,8 +8,9 @@
  *
  *   a=enroll     enregistrement : clé à usage unique → clé de la sonde, rendue une fois
  *   a=hello      « que dois-je faire ? » : mise à jour à faire, imprimantes à relever, script plus récent
- *   a=status     relevé d'état des imprimantes (PluginPrintgestionPrinterstatus)
+ *   a=status     relevé d'état des imprimantes (PluginPrintgestionPrinterstatus), en morceaux depuis le script 3
  *   a=result     compte rendu d'une mise à jour de l'agent
+ *   a=cmdresult  résultat d'une commande demandée depuis GLPI (PluginPrintgestionProbecommand)
  *   a=report     erreurs de la sonde : la file du script, ou le signalement de secours du lanceur (PluginPrintgestionProbeevent)
  *   a=installer  l'installeur officiel de GLPI Agent pour le système de la sonde, déjà vérifié par ce serveur
  *   a=sonde      le script de sonde lui-même, quand une version plus récente existe
@@ -33,16 +34,26 @@ if (!$plugin->isInstalled('printgestion') || !$plugin->isActivated('printgestion
 /** Adresse du demandeur, pour le journal et la fiche de la sonde : jamais un critère d'autorisation. */
 $from   = (string) ($_SERVER['REMOTE_ADDR'] ?? '?');
 $action = (string) ($_GET['a'] ?? '');
+// Ce que le journal écrit de l'action demandée : jamais un texte arbitraire (retours à la ligne, ligne inventée).
+$action_log = mb_substr((string) preg_replace('/[^a-z_]/', '?', strtolower($action)), 0, 20);
 $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 
-/** Corps JSON de la demande, borné : ce qui vient d'un poste client n'entre pas sans mesure. */
-$body = static function (int $max = 4194304): array {
+/**
+ * Corps JSON de la demande, borné : ce qui vient d'un poste client n'entre pas sans mesure. $readable : faux si le
+ * corps était vide, trop gros ou mal formé (la réponse le dit au PC, qui garde ce qu'il voulait envoyer).
+ */
+$body = static function (int $max = 4194304, ?bool &$readable = null): array {
+    $readable = false;
     $raw = (string) file_get_contents('php://input', false, null, 0, $max + 1);
     if ($raw === '' || strlen($raw) > $max) {
         return [];
     }
     $data = json_decode($raw, true);
-    return is_array($data) ? $data : [];
+    if (!is_array($data)) {
+        return [];
+    }
+    $readable = true;
+    return $data;
 };
 $refuse = static function (int $code, string $log) use ($from): JsonResponse {
     PluginPrintgestionLogger::warning('probe', $log . sprintf(' (depuis %s)', $from));
@@ -75,7 +86,7 @@ if ($action === 'enroll') {
 
 $probe = PluginPrintgestionProbekey::authenticate(trim((string) ($_SERVER['HTTP_X_PRINTGESTION_KEY'] ?? '')));
 if ($probe === null) {
-    return $refuse(403, sprintf('Appel de sonde « %s » refusé : clé inconnue (sonde retirée, ou clé d\'une autre installation).', $action));
+    return $refuse(403, sprintf('Appel de sonde « %s » refusé : clé inconnue (sonde retirée, ou clé d\'une autre installation).', $action_log));
 }
 
 switch ($action) {
@@ -89,19 +100,35 @@ switch ($action) {
         if ($method !== 'POST') {
             return $refuse(404, 'Relevé de sonde refusé : méthode ' . $method . '.');
         }
-        $payload  = $body();
+        $payload = $body(4194304, $readable);
+        if (!$readable) {
+            // Corps vide, coupé ou mal formé : rien n'est rangé ni daté, et le PC l'apprend (il le signale, et refait
+            // le relevé au passage suivant). Avant, la page répondait « reçu » pour un relevé vide.
+            PluginPrintgestionLogger::warning('probe', sprintf('Sonde %1$s : relevé d\'état illisible (vide, trop gros ou mal formé), non enregistré (depuis %2$s).', (string) $probe['computer'], $from));
+            return new JsonResponse(['ok' => false, 'error' => 'releve illisible']);
+        }
         $readings = array_values(array_filter((array) ($payload['readings'] ?? []), 'is_array'));
         $summary  = PluginPrintgestionPrinterstatus::receive($probe, array_slice($readings, 0, 2000));
-        PluginPrintgestionProbekey::recordStatus($probe, $summary['printers'], $summary['read']);
+        // Script 3 : le relevé part en morceaux (part / parts) ; le dernier porte les totaux et les modules Perl absents.
+        $parts = max(1, min(100, (int) ($payload['parts'] ?? 1)));
+        $part  = max(1, min($parts, (int) ($payload['part'] ?? 1)));
+        if ($part < $parts) {
+            PluginPrintgestionProbekey::touch($probe);
+            return new JsonResponse(['ok' => true] + $summary);
+        }
+        $total = isset($payload['total']) ? max(0, (int) $payload['total']) : $summary['printers'];
+        $read  = isset($payload['read_total']) ? max(0, (int) $payload['read_total']) : $summary['read'];
+        PluginPrintgestionProbekey::recordStatus($probe, $total, $read);
         // Relevé reçu : ses erreurs se referment ; un module Perl absent du PC est une erreur de la sonde.
-        PluginPrintgestionProbeevent::onStatus($probe, $readings);
+        PluginPrintgestionProbeevent::onStatus($probe, $readings, isset($payload['modules']) && is_array($payload['modules']) ? $payload['modules'] : null);
         PluginPrintgestionLogger::info('probe', sprintf(
-            'Sonde %1$s : relevé d\'état reçu, %2$d imprimante(s) lue(s) sur %3$d%4$s, %5$d s sur le PC.',
+            'Sonde %1$s : relevé d\'état reçu, %2$d imprimante(s) lue(s) sur %3$d%4$s, %5$d s sur le PC%6$s.',
             (string) $probe['computer'],
-            $summary['read'],
-            $summary['printers'],
+            $read,
+            $total,
             $summary['refused'] > 0 ? sprintf(', %d écartée(s)', $summary['refused']) : '',
-            (int) ($payload['seconds'] ?? 0)
+            (int) ($payload['seconds'] ?? 0),
+            $parts > 1 ? sprintf(', en %d morceaux', $parts) : ''
         ));
         return new JsonResponse(['ok' => true] + $summary);
 
@@ -111,6 +138,16 @@ switch ($action) {
         }
         PluginPrintgestionProbekey::recordResult($probe, $body(65536));
         return new JsonResponse(['ok' => true]);
+
+    case 'cmdresult':
+        if ($method !== 'POST') {
+            return $refuse(404, 'Résultat de commande refusé : méthode ' . $method . '.');
+        }
+        $payload = $body(PluginPrintgestionProbecommand::MAX_OUTPUT + 65536, $readable);
+        if (!$readable) {
+            return new JsonResponse(['ok' => false, 'error' => 'resultat illisible']);
+        }
+        return new JsonResponse(['ok' => PluginPrintgestionProbecommand::recordResult($probe, $payload)]);
 
     case 'report':
         if ($method !== 'POST') {
@@ -168,4 +205,4 @@ switch ($action) {
         return new Response($script, 200, ['Content-Type' => 'text/plain; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
 }
 
-return $refuse(404, sprintf('Appel de sonde refusé : action « %s » inconnue.', $action));
+return $refuse(404, sprintf('Appel de sonde refusé : action « %s » inconnue.', $action_log));
