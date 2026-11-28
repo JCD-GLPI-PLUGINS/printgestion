@@ -52,9 +52,6 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
     /** Ce que le PC peut signaler lui-même ; le reste n'est constaté que par GLPI. */
     const PC_SOURCES = ['lanceur', 'script', 'agent', 'maj', 'releve', 'connexion'];
 
-    const CACHE_SCHEMA = 'printgestion_probeevents_schema';
-
-    private static ?bool $schema_ok = null;
 
     static function getTypeName($nb = 0) {
         return _n('Erreur de sonde', 'Erreurs de sonde', $nb, 'printgestion');
@@ -80,37 +77,9 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
      * marche.
      */
     public static function ensureSchema(): bool {
-        global $GLPI_CACHE;
-
-        if (self::$schema_ok !== null) {
-            return self::$schema_ok;
-        }
-        try {
-            if (isset($GLPI_CACHE) && $GLPI_CACHE->get(self::CACHE_SCHEMA) === 1) {
-                return self::$schema_ok = true;
-            }
-        } catch (Throwable $e) {
-            // Cache indisponible : on vérifie la base.
-        }
-        try {
-            PluginPrintgestionSchema::createIfMissing(self::TABLE);
-            PluginPrintgestionSchema::createIfMissing(PluginPrintgestionPrinterexclusion::TABLE);
-            PluginPrintgestionSchema::ensureColumn(PluginPrintgestionProbekey::getTable(), 'status_asked', 'timestamp NULL DEFAULT NULL');
-            PluginPrintgestionSchema::ensureColumn(PluginPrintgestionAgentview::getTable(), 'probe_error', 'tinyint NOT NULL DEFAULT 0');
-            PluginPrintgestionSchema::ensureColumn(PluginPrintgestionAgentview::getTable(), 'probe_error_label', 'varchar(255) NULL DEFAULT NULL');
-            self::$schema_ok = true;
-            try {
-                if (isset($GLPI_CACHE)) {
-                    $GLPI_CACHE->set(self::CACHE_SCHEMA, 1, DAY_TIMESTAMP);
-                }
-            } catch (Throwable $e) {
-                // Sans cache : revérifié à la requête suivante.
-            }
-        } catch (Throwable $e) {
-            self::$schema_ok = false;
-            PluginPrintgestionLogger::error('probeevent', 'Tables des erreurs de sondes et des imprimantes exclues non préparées.', $e);
-        }
-        return self::$schema_ok;
+        // Tables et colonnes de la 1.0.3 posées en un seul endroit (PluginPrintgestionSchema::ensureLate()), avec un
+        // cache propre à la base.
+        return PluginPrintgestionSchema::ensureLate();
     }
 
     // ── La sonde d'une erreur ──────────────────────────────────────────────────

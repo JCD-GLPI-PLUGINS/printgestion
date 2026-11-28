@@ -1121,6 +1121,97 @@ class PluginPrintgestionSchema {
     }
 
     /**
+     * 1.0.3 (suite) : tables arrivées après la première publication de ce numéro. Chacune est aussi dans TABLES
+     * (installation neuve) ; sur une base déjà en 1.0.3, ensureLate() la crée à la première requête : ni « Mettre à
+     * jour » ni réinstallation forcée.
+     */
+    const LATE_TABLES = [
+        // Sondes : erreurs, imprimantes exclues.
+        'glpi_plugin_printgestion_probeevents',
+        'glpi_plugin_printgestion_printerexclusions',
+
+        // — sondes, commandes à distance, tickets automatiques —
+
+        // — toner → livraison —
+
+        // — facturation —
+
+    ];
+
+    /**
+     * Colonnes arrivées après la première publication de ce numéro : [table, colonne, définition]. Chacune est aussi
+     * dans le CREATE TABLE de TABLES ; ensureLate() l'ajoute sur une base déjà en 1.0.3.
+     */
+    const LATE_COLUMNS = [
+        ['glpi_plugin_printgestion_probekeys', 'status_asked', 'timestamp NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_agentviews', 'probe_error', 'tinyint NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_agentviews', 'probe_error_label', 'varchar(255) NULL DEFAULT NULL'],
+
+        // — sondes, commandes à distance, tickets automatiques —
+
+        // — toner → livraison —
+
+        // — facturation —
+
+    ];
+
+    /** Clé du cache de ensureLate() : propre à la base et au contenu des deux listes (une liste qui change revérifie). */
+    public static function getLateCacheKey(): string {
+        global $DB;
+        return 'printgestion_schema_late_' . md5(((string) ($DB->dbdefault ?? '')) . '|' . json_encode([self::LATE_TABLES, self::LATE_COLUMNS]));
+    }
+
+    /** Résultat de ensureLate() pour la requête en cours. */
+    private static ?bool $late_ok = null;
+
+    /**
+     * Pose ce qui manque de LATE_TABLES et LATE_COLUMNS. Appelée à l'initialisation du plugin (une lecture du cache
+     * par requête une fois tout posé) et à l'installation. La clé du cache dépend de la base : une base restaurée ou
+     * changée est revérifiée. Faux si quelque chose manque encore (droits de la base) : journalisé, le reste marche.
+     *
+     * @param bool $force revérifier la base, sans lire le cache (installation)
+     */
+    public static function ensureLate(bool $force = false): bool {
+        global $GLPI_CACHE, $DB;
+
+        if (!$force && self::$late_ok !== null) {
+            return self::$late_ok;
+        }
+        $key = self::getLateCacheKey();
+        if (!$force) {
+            try {
+                if (isset($GLPI_CACHE) && $GLPI_CACHE->get($key) === 1) {
+                    return self::$late_ok = true;
+                }
+            } catch (Throwable $e) {
+                // Cache indisponible : on vérifie la base.
+            }
+        }
+        try {
+            foreach (self::LATE_TABLES as $table) {
+                self::createIfMissing($table);
+            }
+            foreach (self::LATE_COLUMNS as [$table, $column, $definition]) {
+                self::ensureColumn($table, $column, $definition);
+            }
+            self::$late_ok = true;
+            try {
+                if (isset($GLPI_CACHE)) {
+                    $GLPI_CACHE->set($key, 1, DAY_TIMESTAMP);
+                }
+            } catch (Throwable $e) {
+                // Sans cache : revérifié à la requête suivante.
+            }
+        } catch (Throwable $e) {
+            self::$late_ok = false;
+            if (class_exists('PluginPrintgestionLogger')) {
+                PluginPrintgestionLogger::error('schema', 'Tables ou colonnes de la 1.0.3 non posées : vérifier les droits de la base.', $e);
+            }
+        }
+        return self::$late_ok;
+    }
+
+    /**
      * Index à ajouter sur une base déjà installée : nom => [table, colonnes]. Ils figurent aussi dans les CREATE TABLE
      * (installation neuve) ; ensureIndexes() les pose ailleurs, à « Mettre à jour » (ou plugin:install --force).
      * Chacun sert une requête fréquente sur un gros parc (2 500 imprimantes) : voir DOC_TECHNIQUE, « Performances ».
