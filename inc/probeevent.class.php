@@ -335,6 +335,11 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             }
             $first = self::cleanTime($event['first'] ?? null);
             $last  = self::cleanTime($event['last'] ?? null);
+            // « Relevé non reçu » alors que GLPI l'a bien rangé après (réponse perdue en route) : rien à signaler.
+            if ($source === 'releve' && strtolower($code) === 'envoi' && $last !== null && !empty($probe['status_date'])
+                && (int) strtotime((string) $probe['status_date']) >= $last) {
+                continue;
+            }
             $count = max(1, min(100000, (int) ($event['count'] ?? 1)));
             $raw   = self::cleanText((string) ($event['message'] ?? ''), 250, true);
             self::raise($owner, $source, $code, self::composeMessage($source, $code, $raw, $count),

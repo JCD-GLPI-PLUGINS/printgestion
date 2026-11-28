@@ -229,6 +229,12 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     public static function hello(array $row, array $payload, string $ip): array {
         global $DB;
 
+        // Le PC vérifie une nouvelle adresse de GLPI avant de l'écrire : rien d'autre ne se fait ici (aucune commande
+        // remise, aucun relevé demandé, rien d'enregistré). Le passage, lui, a lieu par l'adresse en cours.
+        if (!empty($payload['probe_only'])) {
+            return ['ok' => true, 'endpoint' => self::getEndpointUrl()];
+        }
+
         $id       = (int) $row['id'];
         $platform = self::cleanPlatform((string) ($payload['platform'] ?? '')) ?: (string) $row['platform'];
         $asset    = self::cleanAsset((string) ($payload['asset'] ?? ''), $platform);

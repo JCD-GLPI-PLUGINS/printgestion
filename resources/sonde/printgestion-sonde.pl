@@ -1,5 +1,5 @@
 #!/usr/bin/perl
-# Print Gestion - script de sonde : mise a jour de GLPI Agent et releve d'etat des imprimantes.
+# Print Gestion - script de sonde : mise a jour de GLPI Agent, releve d'etat des imprimantes, commandes de GLPI.
 #
 # Pose sur le PC d'une sonde par le fichier d'installation de Print Gestion (ou par la consigne de la sonde), lance
 # par une tache planifiee (Windows), une ligne de cron.d (Linux) ou un service launchd (macOS), toutes les 30 minutes
@@ -8,20 +8,27 @@
 # Ce qu'il fait, et rien d'autre :
 #  - il demande a GLPI ce qu'il attend de lui (front/probe.php, cle propre a cette sonde) ;
 #  - la nuit (3 h, ou au premier passage apres une nuit manquee), il compare la version de l'agent a celle du parc ;
-#    si GLPI le demande, il telecharge l'installeur officiel DEPUIS LE SERVEUR GLPI, controle son empreinte SHA-256,
-#    verifie que l'agent est au repos, puis rend la main au lanceur (code 10) qui installe et rend compte ;
-#  - au rythme des releves de l'entite (bloc 4 de l'onglet Deploiement Agent), il lit l'etat des imprimantes que
-#    GLPI lui confie (erreurs, alertes, texte de l'ecran, consommables) et l'envoie tel quel : c'est GLPI qui
-#    interprete. Une imprimante qui ne repond pas ne bloque pas les autres.
+#    si GLPI le demande, il telecharge l'installeur officiel DEPUIS LE SERVEUR GLPI, controle sa taille et son
+#    empreinte SHA-256, verifie que l'agent est au repos, puis rend la main au lanceur (code 10) qui installe et rend
+#    compte ;
+#  - au rythme choisi dans GLPI (toutes les heures par defaut), il lit l'etat des imprimantes que GLPI lui confie
+#    (erreurs, alertes, texte de l'ecran, consommables) et l'envoie tel quel, en morceaux : c'est GLPI qui interprete.
+#    Une imprimante qui ne repond pas ne bloque pas les autres ;
+#  - il joue les commandes demandees depuis GLPI (tester ou capturer une imprimante, rapatrier son journal, relancer
+#    GLPI Agent ou lui faire faire son inventaire), dans une liste fermee, et rend leur resultat.
 #
 # Ses propres erreurs (GLPI injoignable, releve interrompu ou non recu, GLPI Agent arrete, nouvelle version refusee,
 # erreur inattendue) vont dans une file, erreurs.json, envoyee a GLPI au debut du passage suivant et videe seulement
-# quand GLPI l'a toute recue : rien ne se perd pendant une coupure. Ce que le script ne peut pas dire (perl
+# quand GLPI l'a toute enregistree : rien ne se perd pendant une coupure. Ce que le script ne peut pas dire (perl
 # introuvable, script arrete net), le lanceur le signale lui-meme. Signaler une erreur ne fait jamais echouer le
 # passage : chaque ecriture de la file est protegee.
 #
-# Aucun mot de passe dans ce fichier. La cle de la sonde est dans sonde.key, lisible par le seul compte systeme.
+# Aucun mot de passe dans ce fichier. La cle de la sonde est dans sonde.key, lisible par le seul compte systeme ; le
+# dossier de la sonde n'est modifiable que par le systeme et les administrateurs.
 # Les messages du journal sont en ASCII : il se lit dans n'importe quelle console.
+#
+# Codes de sortie (lus par le lanceur) : 0 passage normal, 250 erreur deja confiee a la file, 251 GLPI injoignable
+# depuis plusieurs passages (le lanceur essaie de le dire par ses propres moyens), 10 installeur verifie et pret.
 
 use strict;
 use warnings;
@@ -35,12 +42,13 @@ BEGIN {
 
 use Encode ();
 use Fcntl qw(:flock);
+use File::Path ();
 use File::Spec;
 use JSON::PP;
 use Digest::SHA;
 use POSIX ();
 
-use constant SONDE_VERSION => 2;
+use constant SONDE_VERSION => 3;
 
 # Chemins de l'agent poses par setup.pm (Windows, macOS) : son dossier d'etat (vardir).
 our %setup;
@@ -54,15 +62,24 @@ my $KEY  = File::Spec->catfile($DIR, 'sonde.key');
 my $STATE = File::Spec->catfile($DIR, 'etat.json');
 my $QUEUE = File::Spec->catfile($DIR, 'erreurs.json');
 my $WORK = File::Spec->catdir($DIR, 'maj');
+my $SCRIPT = File::Spec->catfile($DIR, 'printgestion-sonde.pl');
+my $NEW    = "$SCRIPT.new";
+# Marque posee par le lanceur quand il a remis l'ancien script en place apres l'arret net d'une nouvelle version.
+my $ROLLBACK = File::Spec->catfile($DIR, 'sonde.retour');
 
 # File d'erreurs bornee : la meme erreur se compte, elle ne s'ajoute pas.
 my $QUEUE_MAX = 50;
 
 # Bornes : un poste qui suit beaucoup d'imprimantes ne doit pas tourner indefiniment.
-my $STATUS_BUDGET = 20 * 60;
-my $NIGHT_HOUR    = 3;
-my $CATCH_UP      = 26 * 3600;
-my $AGENT_PORT    = 62354;
+my $STATUS_BUDGET  = 20 * 60;
+my $COMMAND_BUDGET = 5 * 60;
+my $NIGHT_HOUR     = 3;
+my $CATCH_UP       = 26 * 3600;
+my $AGENT_PORT     = 62354;
+# Passages de suite sans joindre GLPI avant que le lanceur essaie de le dire lui-meme (code 251).
+my $FAILURES_SIGNAL = 3;
+# Morceaux du releve : GLPI en donne la taille ; sinon celle-ci.
+my $CHUNK_DEFAULT  = 100;
 
 my $JSON = JSON::PP->new->utf8->canonical;
 
@@ -125,6 +142,56 @@ sub write_json {
     return write_file($path, $JSON->encode($data));
 }
 
+sub sha_file {
+    my ($path) = @_;
+    return '' unless -f $path;
+    return eval { Digest::SHA->new(256)->addfile($path, 'b')->hexdigest } // '';
+}
+
+# Les dernieres lignes d'un fichier texte (journal) : $max au plus.
+sub tail_lines {
+    my ($path, $max) = @_;
+    my $raw = read_file($path);
+    return () unless defined $raw && $raw ne '';
+    my @lines = split /\r?\n/, $raw;
+    return @lines > $max ? @lines[-$max .. -1] : @lines;
+}
+
+# ---------------------------------------------------------------- dossier de la sonde
+
+# Le dossier de la sonde n'est modifiable que par le systeme et les administrateurs. Sous Windows, ProgramData laisse
+# tout utilisateur y creer des fichiers et des dossiers : un nouveau script ou une commande d'installation deposes
+# la seraient lances avec les droits du systeme. Les droits sont donc reposes a chaque passage (SID, pas les noms
+# traduits) ; la cle garde les siens (systeme et administrateurs seulement).
+sub secure_dir {
+    my ($full) = @_;
+    if ($WIN) {
+        my $q = '"' . $DIR . '"';
+        `icacls.exe $q /setowner *S-1-5-32-544 /C /Q 2>&1`;
+        `icacls.exe $q /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q 2>&1`;
+        # Chaque fichier repris une fois par jour (et au premier passage) : apres le premier passage, plus personne
+        # d'autre ne peut rien y creer.
+        if ($full && opendir my $dh, $DIR) {
+            foreach my $name (grep { $_ ne '.' && $_ ne '..' } readdir $dh) {
+                my $path = File::Spec->catfile($DIR, $name);
+                my $p = '"' . $path . '"';
+                if ($name eq 'sonde.key') {
+                    `icacls.exe $p /setowner *S-1-5-32-544 /C /Q 2>&1`;
+                    protect($path);
+                } else {
+                    # Droits propres retires, proprietaire repris : seuls ceux du dossier comptent.
+                    `icacls.exe $p /setowner *S-1-5-32-544 /T /C /Q 2>&1`;
+                    `icacls.exe $p /reset /T /C /Q 2>&1`;
+                }
+            }
+            closedir $dh;
+        }
+    } else {
+        chmod 0700, $DIR;
+    }
+    return;
+}
+
 # ---------------------------------------------------------------- erreurs de la sonde
 
 sub read_queue {
@@ -170,7 +237,7 @@ sub queue_error {
     return;
 }
 
-# La file envoyee a GLPI, videe seulement quand il a tout recu. Faux si elle attend encore.
+# La file envoyee a GLPI, videe seulement quand il a tout enregistre. Faux si elle attend encore.
 sub flush_queue {
     my ($cfg, $key) = @_;
     my $queue = eval { read_queue() } // [];
@@ -226,6 +293,25 @@ sub agent_deviceid {
     return '';
 }
 
+# Le nom du PC maintenant, comme le fichier d'installation l'avait lu : un PC renomme se fait reconnaitre sous son
+# nouveau nom. Windows : nom court (COMPUTERNAME) ; macOS : nom de l'ordinateur ; ailleurs : nom court du poste.
+sub live_computer {
+    my ($cfg) = @_;
+    my $name = '';
+    if ($WIN) {
+        $name = $ENV{COMPUTERNAME} // '';
+    } elsif ($MAC) {
+        $name = `scutil --get ComputerName 2>/dev/null` // '';
+    }
+    if ($name eq '' && !$WIN) {
+        $name = `hostname 2>/dev/null` // '';
+        $name =~ s/\..*$//s;
+    }
+    $name =~ s/[\r\n"\\]+//g;
+    $name =~ s/^\s+|\s+$//g;
+    return $name ne '' ? $name : ($cfg->{computer} // '');
+}
+
 sub platform {
     return 'windows' if $WIN;
     return 'macos' if $MAC;
@@ -251,6 +337,7 @@ sub agent_config {
 # ---------------------------------------------------------------- HTTP
 
 my ($client, $client_kind);
+my $non_json_logged = 0;
 
 # Le client HTTP de l'agent : memes certificats, meme proxy, meme verification que l'agent lui-meme. A defaut
 # (module absent ou change), LWP seul, avec la verification par defaut d'IO::Socket::SSL.
@@ -278,20 +365,36 @@ sub request {
     my ($method, $action, $payload, %opt) = @_;
     require HTTP::Request;
     my $cfg = $opt{cfg};
-    my $url = $cfg->{endpoint} . '?a=' . $action . ($opt{query} // '');
-    my $req = HTTP::Request->new($method => $url);
-    $req->header('X-PrintGestion-Key' => $opt{key}) if defined $opt{key};
-    $req->header('X-PrintGestion-Enroll' => $opt{enroll}) if defined $opt{enroll};
-    $req->header('User-Agent' => 'PrintGestion-sonde/' . SONDE_VERSION);
-    if (defined $payload) {
-        $req->header('Content-Type' => 'application/json');
-        $req->content($JSON->encode($payload));
+    my $url = ($opt{endpoint} // $cfg->{endpoint}) . '?a=' . $action . ($opt{query} // '');
+    my $body = defined $payload ? $JSON->encode($payload) : undef;
+    my $res;
+    # Une redirection (http -> https, serveur deplace) est suivie une fois, avec la meme methode et le meme corps :
+    # LWP changerait un POST en GET, que la page refuse.
+    foreach my $try (1 .. 2) {
+        my $req = HTTP::Request->new($method => $url);
+        $req->header('X-PrintGestion-Key' => $opt{key}) if defined $opt{key};
+        $req->header('X-PrintGestion-Enroll' => $opt{enroll}) if defined $opt{enroll};
+        $req->header('User-Agent' => 'PrintGestion-sonde/' . SONDE_VERSION);
+        if (defined $body) {
+            $req->header('Content-Type' => 'application/json');
+            $req->content($body);
+        }
+        my $ua = http();
+        $res = $client_kind eq 'agent'
+            ? $ua->request($req, $opt{file}, undef, $opt{timeout})
+            : $ua->request($req, $opt{file});
+        my $location = $res->header('Location') // '';
+        last unless $try == 1 && $res->code =~ /^30[12378]$/ && $location =~ m{^https?://}i;
+        my ($from_host) = $url =~ m{^https?://([^/:?]+)}i;
+        my ($to_host)   = $location =~ m{^https?://([^/:?]+)}i;
+        last unless defined $from_host && defined $to_host && lc $from_host eq lc $to_host;
+        logline("GLPI redirige la sonde vers $location : suivi.");
+        $url = $location;
     }
-    my $ua = http();
-    my $res = $client_kind eq 'agent'
-        ? $ua->request($req, $opt{file}, undef, $opt{timeout})
-        : $ua->request($req, $opt{file});
-    return ($res->code, $opt{file} ? '' : ($res->decoded_content(charset => 'none') // ''), $res->status_line);
+    my $content = $opt{file} ? '' : ($res->decoded_content(charset => 'none') // '');
+    # Telechargement coupe en route : LWP garde le code 200 mais le note dans ces en-tetes.
+    my $aborted = ($res->header('X-Died') // '') ne '' || ($res->header('Client-Aborted') // '') ne '';
+    return ($res->code, $content, $res->status_line, $aborted);
 }
 
 # Appel de la page de GLPI : la reponse est du JSON, refus compris (" cle refusee ").
@@ -299,20 +402,36 @@ sub api {
     my ($action, $payload, %opt) = @_;
     my ($code, $body, $status) = request('POST', $action, $payload, %opt);
     my $data = $body =~ /^\s*\{/ ? eval { $JSON->decode($body) } : undef;
+    if (ref $data ne 'HASH' && $body ne '' && !$non_json_logged) {
+        # Une page de maintenance, une redirection vers la connexion, un avertissement PHP avant le JSON : le debut de
+        # la reponse dit lequel.
+        my $start = substr($body, 0, 200);
+        $start =~ s/[^\x20-\x7E]+/ /g;
+        logline("Reponse de GLPI illisible pour $action (code $code) : $start");
+        $non_json_logged = 1;
+    }
     return ($code, ref $data eq 'HASH' ? $data : undef, $status);
 }
 
 # ---------------------------------------------------------------- agent au repos
 
-sub agent_idle {
-    my $port = $AGENT_PORT;
+# Adresse de l'interface locale de l'agent : celle de sa configuration (httpd-ip), sinon 127.0.0.1.
+sub agent_address {
     my $config = agent_config();
+    my $port = $AGENT_PORT;
     $port = $config->{'httpd-port'} if $config && $config->{'httpd-port'} && $config->{'httpd-port'} =~ /^\d+$/;
+    my $ip = $config && $config->{'httpd-ip'} && $config->{'httpd-ip'} =~ /^\d{1,3}(?:\.\d{1,3}){3}$/ && $config->{'httpd-ip'} ne '0.0.0.0'
+        ? $config->{'httpd-ip'} : '127.0.0.1';
+    return ($ip, $port);
+}
+
+sub agent_idle {
+    my ($ip, $port) = agent_address();
     require LWP::UserAgent;
     my $ua = LWP::UserAgent->new(timeout => 10);
-    $ua->no_proxy('127.0.0.1');
-    my $res = $ua->get("http://127.0.0.1:$port/status");
-    return (0, 'agent injoignable sur 127.0.0.1:' . $port) unless $res->is_success;
+    $ua->no_proxy($ip);
+    my $res = $ua->get("http://$ip:$port/status");
+    return (0, "agent injoignable sur $ip:$port") unless $res->is_success;
     my $text = $res->decoded_content // '';
     return $text =~ /waiting/ ? (1, '') : (0, 'agent occupe (' . substr($text, 0, 60) . ')');
 }
@@ -537,12 +656,13 @@ sub load_identity {
 sub hello_payload {
     my ($cfg, %extra) = @_;
     return {
-        computer => $cfg->{computer} // '',
-        platform => platform(),
-        asset    => asset(),
-        agent    => agent_version(),
-        deviceid => agent_deviceid(),
-        sonde    => SONDE_VERSION,
+        computer  => live_computer($cfg),
+        platform  => platform(),
+        asset     => asset(),
+        agent     => agent_version(),
+        deviceid  => agent_deviceid(),
+        sonde     => SONDE_VERSION,
+        sonde_sha => sha_file($SCRIPT),
         %extra,
     };
 }
@@ -556,6 +676,7 @@ sub cmd_enroll {
         print "ERREUR configuration absente\n";
         return 1;
     }
+    secure_dir(1);
     my ($code, $data, $status) = api('enroll', hello_payload($cfg, auto => ($ENV{PG_AUTO} // '1') eq '1' ? 1 : 0), cfg => $cfg, enroll => $token);
     if (!$data || !$data->{ok} || ($data->{key} // '') !~ /^[0-9a-f]{64}$/) {
         my $why = $data && $data->{error} ? $data->{error} : $status;
@@ -585,12 +706,26 @@ sub cmd_run {
         logline('Sonde non enregistree (sonde.cfg ou sonde.key absent) : rien a faire.');
         return 0;
     }
-    # Le passage precedent s'est-il termine normalement ? GLPI referme alors les erreurs de script et de lanceur.
     my $state = read_json($STATE);
+    # Droits du dossier : reposes a chaque passage, chaque fichier repris une fois par jour.
+    my $full = !$state->{secured_at} || abs(time - $state->{secured_at}) > 86400 ? 1 : 0;
+    eval { secure_dir($full); 1 } or logline('Droits du dossier de la sonde non reposes : ' . ($@ // ''));
+    $state->{secured_at} = time if $full;
+    # Un nouveau script ne s'installe que par le lanceur, au debut du passage : un fichier .new encore la maintenant
+    # vient d'un telechargement interrompu, ou d'ailleurs. Il s'en va.
+    unlink $NEW if -e $NEW;
+    # Le lanceur a remis l'ancien script apres l'arret net d'une nouvelle version : celle-ci n'est plus redemandee
+    # tant que le script du serveur ne change pas.
+    if (-e $ROLLBACK) {
+        $state->{sonde_refusee} = $state->{sonde_new_sha} if $state->{sonde_new_sha};
+        unlink $ROLLBACK;
+    }
+    # Le passage precedent s'est-il termine normalement ? GLPI referme alors les erreurs de script et de lanceur.
     my $previous_ok = !$state->{run_start} || ($state->{run_end} // 0) >= $state->{run_start} ? 1 : 0;
     $state->{run_start} = time;
-    queue_error('script', 'fichiers', "etat.json non ecrit dans $DIR", "$!") unless write_json($STATE, $state);
-    my $rc = run_pass($cfg, $key, $state, $previous_ok);
+    my $files_ok = write_json($STATE, $state) ? 1 : 0;
+    queue_error('script', 'fichiers', "etat.json non ecrit dans $DIR", "$!") unless $files_ok;
+    my $rc = run_pass($cfg, $key, $state, $previous_ok, $files_ok);
     # Fin normale du passage (mise a jour confiee au lanceur comprise) : notee pour le passage suivant.
     my $end = read_json($STATE);
     $end->{run_end} = time;
@@ -598,11 +733,36 @@ sub cmd_run {
     return $rc;
 }
 
+# Nouvelle adresse de GLPI donnee par le serveur : verifiee par un appel reussi, puis ecrite dans sonde.cfg. Un essai
+# par jour au plus : une adresse fausse ne double pas chaque passage.
+sub follow_endpoint {
+    my ($cfg, $key, $state, $endpoint) = @_;
+    return unless defined $endpoint && $endpoint =~ m{^https?://[^\s"\\]+$}i && $endpoint ne ($cfg->{endpoint} // '');
+    return if $state->{endpoint_try} && abs(time - $state->{endpoint_try}) < 86400 && ($state->{endpoint_tried} // '') eq $endpoint;
+    $state->{endpoint_try}   = time;
+    $state->{endpoint_tried} = $endpoint;
+    my ($code, $data) = api('hello', hello_payload($cfg, probe_only => 1), cfg => $cfg, key => $key, endpoint => $endpoint);
+    if ($data && $data->{ok}) {
+        my $old = $cfg->{endpoint};
+        $cfg->{endpoint} = $endpoint;
+        if (write_json($CFG, $cfg)) {
+            logline("Adresse de GLPI changee : $old -> $endpoint (verifiee).");
+        } else {
+            $cfg->{endpoint} = $old;
+            queue_error('script', 'fichiers', "sonde.cfg non ecrit dans $DIR (nouvelle adresse de GLPI)", "$!");
+        }
+    } else {
+        logline("Nouvelle adresse de GLPI $endpoint injoignable (code $code) : l'ancienne est gardee.");
+    }
+    return;
+}
+
 sub run_pass {
-    my ($cfg, $key, $state, $previous_ok) = @_;
+    my ($cfg, $key, $state, $previous_ok, $files_ok) = @_;
     my $now   = time;
     my $hour  = (localtime $now)[2];
-    my $night = $hour == $NIGHT_HOUR || !$state->{last_check} || $now - $state->{last_check} > $CATCH_UP ? 1 : 0;
+    # Horloge du PC reculee : un ecart dans un sens ou dans l'autre compte comme une nuit manquee.
+    my $night = $hour == $NIGHT_HOUR || !$state->{last_check} || abs($now - $state->{last_check}) > $CATCH_UP ? 1 : 0;
 
     # Une installation interrompue (PC eteint pendant la mise a jour) : son compte rendu d'abord.
     if (-f File::Spec->catfile($WORK, 'maj.json')) {
@@ -613,26 +773,38 @@ sub run_pass {
     # GLPI Agent repond-il ? Sinon, plus d'inventaire ni de decouverte sur ce PC : a dire a GLPI.
     my $agent_up = agent_reachable();
     if (defined $agent_up && !$agent_up) {
-        logline('GLPI Agent ne repond pas sur son interface locale (service arrete ?) : signale a GLPI.');
-        queue_error('agent', 'injoignable', 'GLPI Agent ne repond pas sur 127.0.0.1', '');
+        my ($ip, $port) = agent_address();
+        logline("GLPI Agent ne repond pas sur son interface locale ($ip:$port, service arrete ?) : signale a GLPI.");
+        queue_error('agent', 'injoignable', "GLPI Agent ne repond pas sur $ip:$port", '');
     }
 
     # Les erreurs en attente d'abord : GLPI les recoit avant d'apprendre que ce passage-ci se passe bien.
     flush_queue($cfg, $key);
 
-    my %extra = (night => $night, previous_ok => $previous_ok);
+    my %extra = (night => $night, previous_ok => $previous_ok, files_ok => $files_ok);
     $extra{agent_up} = $agent_up if defined $agent_up;
     my ($code, $hello, $status) = api('hello', hello_payload($cfg, %extra), cfg => $cfg, key => $key);
     if (!$hello) {
-        logline("GLPI n'a pas repondu correctement ($status) : rien n'est fait, nouvel essai au prochain passage.");
-        # Signale a GLPI quand la liaison revient : depuis quand, combien de passages manques.
-        queue_error('connexion', 'injoignable', $status, "code $code");
-        return 0;
+        # Refus net (page absente, module coupe) ou GLPI injoignable : a dire a GLPI quand la liaison revient.
+        if ($code =~ /^4\d\d$/ && $code != 403) {
+            logline("GLPI refuse l'appel de la sonde ($status).");
+            queue_error('connexion', 'refus', $status, "code $code");
+        } else {
+            logline("GLPI n'a pas repondu correctement ($status) : rien n'est fait, nouvel essai au prochain passage.");
+            queue_error('connexion', 'injoignable', $status, "code $code");
+        }
+        # Plusieurs passages de suite : le lanceur essaie de le dire par ses propres moyens (PowerShell, curl), qui
+        # passent parfois la ou le perl de l'agent bute (proxy, certificat).
+        $state->{hello_failures} = ($state->{hello_failures} // 0) + 1;
+        $state->{hello_status}   = "$status (code $code)";
+        write_json($STATE, $state);
+        return $state->{hello_failures} >= $FAILURES_SIGNAL ? 251 : 0;
     }
     if (!$hello->{ok}) {
         logline('GLPI refuse cette sonde (' . ($hello->{error} // 'sans motif') . ") : cle retiree dans GLPI, ou sonde a reinstaller.");
         return 0;
     }
+    $state->{hello_failures} = 0;
     $state->{last_hello} = $now;
     # Ce que la verification de nuit a conclu, meme quand il n'y a rien a faire : le journal le dit.
     my %check = (
@@ -642,46 +814,31 @@ sub run_pass {
     );
     logline('Verification de version : ' . $check{$hello->{check}}) if $hello->{check} && $check{$hello->{check}};
     $state->{last_check} = $now if $night && !$hello->{update};
+    # Nom du PC change depuis l'installation : sonde.cfg suit.
+    my $computer = live_computer($cfg);
+    if ($computer ne '' && $computer ne ($cfg->{computer} // '')) {
+        logline('Nom du PC change : ' . ($cfg->{computer} // '?') . " -> $computer.");
+        $cfg->{computer} = $computer;
+        write_json($CFG, $cfg);
+    }
+    follow_endpoint($cfg, $key, $state, $hello->{endpoint});
     write_json($STATE, $state);
 
-    # Nouvelle version de ce script : deposee a cote, le lanceur la met en place au passage suivant.
-    if ($hello->{sonde} && ($hello->{sonde}{version} // 0) > SONDE_VERSION && ($hello->{sonde}{sha256} // '') =~ /^[0-9a-f]{64}$/) {
-        my $new = File::Spec->catfile($DIR, 'printgestion-sonde.pl.new');
-        my ($c) = request('GET', 'sonde', undef, cfg => $cfg, key => $key, file => $new);
-        my $sha = -f $new ? Digest::SHA->new(256)->addfile($new, 'b')->hexdigest : '';
-        if ($c == 200 && $sha eq $hello->{sonde}{sha256}) {
-            logline('Nouvelle version du script de sonde recue (' . $hello->{sonde}{version} . ') : en place au prochain passage.');
+    # Nouvelle version de ce script : deposee a cote, le lanceur la met en place au passage suivant (et remet
+    # l'ancienne si la nouvelle s'arrete net).
+    my $offer = $hello->{sonde};
+    if ($offer && ref $offer eq 'HASH' && ($offer->{sha256} // '') =~ /^[0-9a-f]{64}$/ && $offer->{sha256} ne sha_file($SCRIPT)) {
+        if (($state->{sonde_refusee} // '') eq $offer->{sha256}) {
+            logline('Nouvelle version du script deja remise en arriere sur ce PC : pas redemandee.') if $night;
         } else {
-            unlink $new;
-            logline("Nouvelle version du script de sonde refusee (code $c, empreinte differente ou telechargement interrompu).");
-            queue_error('script', 'nouvelle_version', "Nouvelle version refusee (code $c)", '');
+            fetch_new_script($cfg, $key, $state, $offer);
         }
     }
 
-    # Releve d'etat des imprimantes, au rythme de l'entite. Une erreur ici n'arrete pas le passage : elle est
-    # signalee, et la mise a jour de l'agent suit.
+    # Releve d'etat des imprimantes, au rythme choisi dans GLPI. Une erreur ici n'arrete pas le passage : elle est
+    # signalee, et la suite (commandes, mise a jour de l'agent) se fait.
     if ($hello->{status} && $hello->{status}{due} && ref $hello->{status}{printers} eq 'ARRAY') {
-        my $done = eval {
-            my @printers = @{$hello->{status}{printers}};
-            my @readings;
-            my $begin = time;
-            foreach my $printer (@printers) {
-                if (time - $begin > $STATUS_BUDGET) {
-                    push @readings, { id => $printer->{id}, ip => $printer->{ip}, ok => JSON::PP::false, error => 'temps du releve depasse, imprimante non lue' };
-                    next;
-                }
-                my $reading = eval { read_printer($printer) };
-                $reading //= { id => $printer->{id}, ip => $printer->{ip}, ok => JSON::PP::false, error => 'lecture interrompue : ' . ($@ // '') };
-                push @readings, $reading;
-            }
-            my $read = scalar grep { $_->{ok} } @readings;
-            my ($c, $answer, $st) = api('status', { readings => \@readings, seconds => time - $begin }, cfg => $cfg, key => $key);
-            my $received = $answer && $answer->{ok};
-            logline(sprintf('Releve d etat : %d imprimante(s) lue(s) sur %d en %d s, %s.', $read, scalar @printers, time - $begin,
-                $received ? 'recu par GLPI' : "NON recu par GLPI ($st)"));
-            queue_error('releve', 'envoi', "Releve non recu par GLPI ($st)", "code $c") unless $received;
-            1;
-        };
+        my $done = eval { send_status($cfg, $key, $hello->{status}); 1 };
         if (!$done) {
             my $error = $@ // 'sans detail';
             logline("Releve d etat interrompu : $error");
@@ -689,38 +846,161 @@ sub run_pass {
         }
     }
 
+    # Commandes demandees depuis GLPI.
+    if (ref $hello->{commands} eq 'ARRAY' && @{$hello->{commands}}) {
+        run_commands($cfg, $key, $hello->{commands});
+    }
+
     # Mise a jour de l'agent, si GLPI la demande.
     my $update = $hello->{update};
     return 0 unless $update && ref $update eq 'HASH';
+    return prepare_update($cfg, $key, $update);
+}
+
+# Nouvelle version du script : telechargee, taille et empreinte controlees, puis essayee (compilation) avant d'etre
+# laissee au lanceur.
+sub fetch_new_script {
+    my ($cfg, $key, $state, $offer) = @_;
+    my ($c, undef, $st, $aborted) = request('GET', 'sonde', undef, cfg => $cfg, key => $key, file => $NEW);
+    my $size = -f $NEW ? -s $NEW : 0;
+    my $sha  = sha_file($NEW);
+    my ($code, $message);
+    if ($c != 200) {
+        ($code, $message) = ('nouvelle_version', "telechargement refuse (code $c, $st)");
+    } elsif ($aborted || (defined $offer->{size} && $offer->{size} =~ /^\d+$/ && $size != $offer->{size})) {
+        ($code, $message) = ('telechargement', "telechargement incomplet ($size octets sur " . ($offer->{size} // '?') . ')');
+    } elsif ($sha ne $offer->{sha256}) {
+        ($code, $message) = ('empreinte', 'empreinte differente de celle annoncee par GLPI');
+    } else {
+        # Le nouveau script se compile-t-il avec le perl et les modules de CE PC ? Sinon il reste a cote. Appel sans
+        # shell (liste d'arguments) : cmd.exe coupe une commande qui commence par deux chemins entre guillemets.
+        my $check = "$NEW.verif";
+        my $rc = -1;
+        if (open my $saved, '>&', \*STDERR) {
+            if (open STDERR, '>', $check) {
+                $rc = system { $^X } $^X, '-c', $NEW;
+                open STDERR, '>&', $saved;
+            }
+            close $saved;
+        }
+        my $out = read_file($check) // '';
+        unlink $check;
+        if ($rc != -1 && ($rc >> 8) != 0) {
+            $out =~ s/\s+/ /g;
+            ($code, $message) = ('compilation', 'ne demarre pas sur ce PC : ' . substr($out, 0, 300));
+        }
+    }
+    if ($code) {
+        unlink $NEW;
+        logline("Nouvelle version du script de sonde refusee : $message.");
+        queue_error('script', $code, "Nouvelle version refusee : $message", '');
+        return 0;
+    }
+    $state->{sonde_new_sha} = $sha;
+    write_json($STATE, $state);
+    logline('Nouvelle version du script de sonde recue (' . ($offer->{version} // '?') . ') : en place au prochain passage.');
+    return 1;
+}
+
+# Releve d'etat, en morceaux : chaque morceau reste petit, le dernier porte les totaux et les modules Perl absents.
+sub send_status {
+    my ($cfg, $key, $status) = @_;
+    my @printers = @{$status->{printers}};
+    my $chunk_size = ($status->{chunk} // '') =~ /^\d+$/ && $status->{chunk} > 0 ? $status->{chunk} : $CHUNK_DEFAULT;
+    my @readings;
+    my %modules;
+    my $begin = time;
+    foreach my $printer (@printers) {
+        if (time - $begin > $STATUS_BUDGET) {
+            push @readings, { id => $printer->{id}, ip => $printer->{ip}, ok => JSON::PP::false, error => 'temps du releve depasse, imprimante non lue' };
+            next;
+        }
+        my $reading = eval { read_printer($printer) };
+        $reading //= { id => $printer->{id}, ip => $printer->{ip}, ok => JSON::PP::false, error => 'lecture interrompue : ' . ($@ // '') };
+        if (!$reading->{ok} && (my $module = missing_module($reading->{error} // '')) ne '') {
+            push @{$modules{$module}}, $printer->{ip} if @{$modules{$module} // []} < 20;
+        }
+        push @readings, $reading;
+    }
+    my $read  = scalar grep { $_->{ok} } @readings;
+    my $parts = @readings ? int((@readings + $chunk_size - 1) / $chunk_size) : 1;
+    my ($sent_ok, $sent_all, $last_status) = (0, 1, '');
+    foreach my $part (1 .. $parts) {
+        my @chunk = @readings[($part - 1) * $chunk_size .. ($part * $chunk_size > @readings ? $#readings : $part * $chunk_size - 1)];
+        @chunk = () unless @readings;
+        my %payload = (readings => \@chunk, part => $part, parts => $parts, seconds => time - $begin);
+        if ($part == $parts) {
+            %payload = (%payload, total => scalar @readings, read_total => $read, modules => \%modules);
+        }
+        my ($c, $answer, $st) = api('status', \%payload, cfg => $cfg, key => $key);
+        if ($answer && $answer->{ok} && ($answer->{printers} // -1) == scalar @chunk) {
+            $sent_ok++;
+        } else {
+            $sent_all = 0;
+            $last_status = $answer && $answer->{ok} ? 'recu incomplet' : ($answer && $answer->{error} ? $answer->{error} : "$st, code $c");
+            queue_error('releve', $answer && $answer->{ok} ? 'tronque' : 'envoi', "Releve non recu par GLPI ($last_status)",
+                "morceau $part sur $parts");
+        }
+    }
+    logline(sprintf('Releve d etat : %d imprimante(s) lue(s) sur %d en %d s, %s.', $read, scalar @printers, time - $begin,
+        $sent_all ? ($parts > 1 ? "recu par GLPI en $parts morceaux" : 'recu par GLPI') : "NON recu en entier par GLPI ($sent_ok morceau(x) sur $parts, $last_status)"));
+    return 1;
+}
+
+# Module Perl absent d'apres le texte d'une lecture : son nom, ou ''.
+sub missing_module {
+    my ($error) = @_;
+    return $1 if $error =~ /([A-Za-z][\w:]*) perl module needs to be installed/i;
+    if ($error =~ /Can't locate ([\w\/]+)\.pm/i) {
+        (my $name = $1) =~ s{/}{::}g;
+        return $name;
+    }
+    return '';
+}
+
+# Mise a jour de l'agent : installeur telecharge depuis GLPI, controle, commande ecrite pour le lanceur (code 10).
+sub prepare_update {
+    my ($cfg, $key, $update) = @_;
     my $target = $update->{version} // '';
     my $from   = agent_version();
     if ($target eq '' || ($update->{sha256} // '') !~ /^[0-9a-f]{64}$/ || ($update->{file} // '') !~ /^[A-Za-z0-9._-]+$/) {
         logline('Consigne de mise a jour incomplete : ignoree.');
         return 0;
     }
-    my ($idle, $why) = agent_idle();
-    if (!$idle) {
-        logline("Mise a jour vers $target reportee : $why.");
-        api('result', { from => $from, to => $target, outcome => 'busy', reason => ($why =~ /injoignable/ ? 'unreachable' : 'busy'), message => $why }, cfg => $cfg, key => $key);
-        return 0;
+    # Interface locale de l'agent coupee par sa configuration : on ne peut pas savoir s'il est au repos. La nuit, il
+    # l'est presque toujours ; on ne repousse pas indefiniment.
+    my $config = agent_config();
+    if (!($config && $config->{'no-httpd'})) {
+        my ($idle, $why) = agent_idle();
+        if (!$idle) {
+            logline("Mise a jour vers $target reportee : $why.");
+            api('result', { from => $from, to => $target, outcome => 'busy', reason => ($why =~ /injoignable/ ? 'unreachable' : 'busy'), message => $why }, cfg => $cfg, key => $key);
+            return 0;
+        }
+    } else {
+        logline('Interface locale de GLPI Agent coupee (no-httpd) : etat de l agent inconnu, mise a jour faite quand meme.');
     }
-    mkdir $WORK unless -d $WORK;
-    # Le dossier de travail repart vide : l'installeur garde apres un echec precedent n'y reste pas. Lu par readdir
-    # plutot que glob, qui coupe aux espaces et lit autrement les barres obliques inverses de Windows.
-    if (opendir my $dh, $WORK) {
-        unlink grep { -f $_ } map { File::Spec->catfile($WORK, $_) } grep { $_ ne '.' && $_ ne '..' } readdir $dh;
-        closedir $dh;
-    }
+    # Le dossier de travail repart de zero, cree par ce script : rien de ce qui s'y trouvait (installeur garde apres un
+    # echec precedent, ou fichier venu d'ailleurs) n'y reste.
+    File::Path::remove_tree($WORK) if -d $WORK;
+    mkdir $WORK;
     my $file = File::Spec->catfile($WORK, $update->{file});
     logline("Mise a jour de GLPI Agent $from vers $target : telechargement depuis le serveur GLPI.");
-    my ($c, undef, $st) = request('GET', 'installer', undef, cfg => $cfg, key => $key, file => $file, timeout => 1800);
-    my $sha = -f $file ? Digest::SHA->new(256)->addfile($file, 'b')->hexdigest : '';
-    if ($c != 200 || $sha ne $update->{sha256}) {
+    my ($c, undef, $st, $aborted) = request('GET', 'installer', undef, cfg => $cfg, key => $key, file => $file, timeout => 1800);
+    my $size = -f $file ? -s $file : 0;
+    my $sha  = sha_file($file);
+    my ($reason, $msg) = ('', '');
+    if ($c != 200) {
+        ($reason, $msg) = ('download', "telechargement refuse ou interrompu ($st)");
+    } elsif ($aborted || (($update->{size} // '') =~ /^\d+$/ && $size != $update->{size})) {
+        ($reason, $msg) = ('incomplete', "$size octets sur " . ($update->{size} // '?'));
+    } elsif ($sha ne $update->{sha256}) {
+        ($reason, $msg) = ('checksum', 'empreinte differente de celle verifiee par GLPI : fichier refuse');
+    }
+    if ($reason ne '') {
         unlink $file;
-        my $reason = $c != 200 ? 'download' : 'checksum';
-        my $msg = $c != 200 ? "telechargement refuse ou interrompu ($st)" : 'empreinte differente de celle verifiee par GLPI : fichier refuse';
         logline("Mise a jour vers $target abandonnee : $msg.");
-        my (undef, $answer) = api('result', { from => $from, to => $target, outcome => 'failed', reason => $reason, status => $st, message => $msg }, cfg => $cfg, key => $key);
+        my (undef, $answer) = api('result', { from => $from, to => $target, outcome => 'failed', reason => $reason, status => ($reason eq 'download' ? $st : $msg), message => $msg }, cfg => $cfg, key => $key);
         queue_error('maj', 'compte_rendu', "mise a jour vers $target abandonnee : $msg", '') unless $answer && $answer->{ok};
         return 0;
     }
@@ -728,29 +1008,38 @@ sub run_pass {
     # n'utilise les fichiers de l'agent. Memes reglages qu'avant : l'installeur relit ceux du poste.
     my $code_file = File::Spec->catfile($WORK, 'code.txt');
     my $log_file  = File::Spec->catfile($WORK, 'installeur.log');
-    my $script;
+    my $written;
     if ($WIN) {
-        $script = join("\r\n",
+        my $script = join("\r\n",
             '@echo off',
             'start "" /wait msiexec.exe /i "' . $file . '" /qn /norestart ADDLOCAL=' . ($update->{addlocal} // 'feat_AGENT,feat_NETINV') . ' /l*v "' . $log_file . '"',
             # Redirection en tete : "echo 0>fichier" serait lu comme une redirection du flux 0, et le code perdu.
             '>"' . $code_file . '" echo %ERRORLEVEL%',
             '');
-        write_file(File::Spec->catfile($WORK, 'commande.cmd'), $script);
+        $written = write_file(File::Spec->catfile($WORK, 'commande.cmd'), $script);
     } else {
         my $q = sub { my $s = shift; $s =~ s/'/'\\''/g; "'$s'" };
-        $script = join("\n",
+        my $script = join("\n",
             '#!/bin/sh',
             $MAC
                 ? 'installer -pkg ' . $q->($file) . ' -target / >' . $q->($log_file) . ' 2>&1'
                 : 'perl ' . $q->($file) . ' --install --type=network --silent >' . $q->($log_file) . ' 2>&1',
             'echo $? >' . $q->($code_file),
             '');
-        write_file(File::Spec->catfile($WORK, 'commande.sh'), $script);
-        chmod 0700, File::Spec->catfile($WORK, 'commande.sh');
+        $written = write_file(File::Spec->catfile($WORK, 'commande.sh'), $script);
+        chmod 0700, File::Spec->catfile($WORK, 'commande.sh') if $written;
     }
-    write_json(File::Spec->catfile($WORK, 'maj.json'), { from => $from, to => $target, file => $file, at => time });
-    logline("Installeur $update->{file} verifie (SHA-256) : installation lancee par le lanceur.");
+    $written &&= write_json(File::Spec->catfile($WORK, 'maj.json'), { from => $from, to => $target, file => $file, at => time });
+    if (!$written) {
+        # Disque plein, droits du dossier : rien ne sera installe, et GLPI le sait.
+        my $error = "$!";
+        File::Path::remove_tree($WORK);
+        logline("Mise a jour vers $target abandonnee : commande d installation non ecrite ($error).");
+        my (undef, $answer) = api('result', { from => $from, to => $target, outcome => 'failed', reason => 'files', message => $error }, cfg => $cfg, key => $key);
+        queue_error('maj', 'compte_rendu', "mise a jour vers $target abandonnee : commande d installation non ecrite", $error) unless $answer && $answer->{ok};
+        return 0;
+    }
+    logline("Installeur $update->{file} verifie (taille et SHA-256) : installation lancee par le lanceur.");
     return 10;
 }
 
@@ -766,7 +1055,10 @@ sub cmd_result {
     my $ok = $now_version ne '' && version_number($now_version) eq version_number($plan->{to});
     my $message = $ok ? '' : "code de l'installeur $rc, version constatee " . ($now_version || 'inconnue');
     my $details = '';
-    if (!$ok) {
+    # Windows Installer occupe par une autre installation (1618), ou redemarrage demande pour finir (3010, 1641) : ce
+    # n'est pas un echec, l'essai suivant (ou le redemarrage) finira le travail.
+    my $busy = !$ok && $WIN ? ($rc == 1618 ? 'msi_busy' : ($rc == 3010 || $rc == 1641 ? 'reboot' : '')) : '';
+    if (!$ok && $busy eq '') {
         # La cause d'apres le journal de l'installeur (celui de msiexec est en UTF-16) : sa derniere erreur numerotee
         # ("Error 1316. ...", mot anglais quelle que soit la langue de Windows), sinon la premiere action en echec
         # ("Return value 3"), sinon - installeurs Linux et macOS - ses dernieres lignes d'erreur.
@@ -787,16 +1079,20 @@ sub cmd_result {
         $details = substr(join(' | ', @last), 0, 180) if @last;
         $message .= ' : ' . $details if $details ne '';
     }
-    logline($ok ? "GLPI Agent mis a jour : $plan->{from} -> $plan->{to}." : "Mise a jour vers $plan->{to} en echec : $message" . ($message =~ /\.\z/ ? '' : '.'));
+    logline($ok ? "GLPI Agent mis a jour : $plan->{from} -> $plan->{to}."
+        : $busy ne '' ? "Mise a jour vers $plan->{to} pas finie (code $rc) : nouvel essai ou redemarrage attendu."
+        : "Mise a jour vers $plan->{to} en echec : $message" . ($message =~ /\.\z/ ? '' : '.'));
     if ($cfg->{endpoint} && $key =~ /^[0-9a-f]{64}$/) {
-        my (undef, $answer) = eval { api('result', { from => $plan->{from}, to => $plan->{to}, outcome => $ok ? 'done' : 'failed', reason => $ok ? '' : 'install',
-            code => $rc, found => $now_version, details => $details, message => $message },
-            cfg => $cfg, key => $key) };
+        my $payload = $busy ne ''
+            ? { from => $plan->{from}, to => $plan->{to}, outcome => 'busy', reason => $busy, code => $rc, found => $now_version, message => "code $rc" }
+            : { from => $plan->{from}, to => $plan->{to}, outcome => $ok ? 'done' : 'failed', reason => $ok ? '' : 'install',
+                code => $rc, found => $now_version, details => $details, message => $message };
+        my (undef, $answer) = eval { api('result', $payload, cfg => $cfg, key => $key) };
         # GLPI injoignable a cet instant : le compte rendu part dans la file, il arrivera au passage suivant.
         if (!($answer && $answer->{ok})) {
             if ($ok) {
                 queue_error('maj', 'compte_rendu_ok', "$plan->{from} -> $plan->{to}", '');
-            } else {
+            } elsif ($busy eq '') {
                 queue_error('maj', 'compte_rendu', "mise a jour vers $plan->{to} en echec : $message", $details);
             }
         }
@@ -807,8 +1103,13 @@ sub cmd_result {
         write_json($STATE, $state);
     }
     # L'installeur et son journal sont gardes apres un echec (reinstallation a la main, diagnostic) ; effaces sinon.
+    # Jamais un fichier hors du dossier de travail, quoi que dise maj.json.
     if ($ok) {
-        unlink $plan->{file} if $plan->{file};
+        my $file = $plan->{file} // '';
+        my ($vol, $dirs) = File::Spec->splitpath($file);
+        my $parent = File::Spec->catpath($vol, $dirs, '');
+        $parent =~ s{[\\/]+$}{};
+        unlink $file if $file ne '' && lc $parent eq lc $WORK;
         unlink File::Spec->catfile($WORK, 'installeur.log');
     }
     unlink map { File::Spec->catfile($WORK, $_) } qw(maj.json code.txt commande.cmd commande.sh);
@@ -867,36 +1168,115 @@ sub snmprec_lines {
 }
 
 # Capture en lecture seule de ce que Print Gestion lit d'une imprimante (systeme, Host-Resources, Printer-MIB), au
-# format .snmprec : on la rejoue ensuite dans un simulateur pour reproduire une imprimante reelle. Le fichier contient
+# format .snmprec : on la rejoue ensuite dans un simulateur pour reproduire une imprimante reelle. Le texte contient
 # le nom, le lieu et le numero de serie de l'imprimante : a transmettre, jamais a publier.
+# Rend (texte, nombre de valeurs) ou (undef, cause).
+sub capture_text {
+    my ($printer) = @_;
+    my ($snmp, $error) = open_snmp($printer);
+    return (undef, $error) unless $snmp;
+    # Valeurs brutes : octets en hexadecimal, TimeTicks en centiemes, comme les envoie l'imprimante.
+    $snmp->{session}->translate(0) if $snmp->{session} && $snmp->{session}->can('translate');
+    my @lines;
+    push @lines, snmprec_lines($snmp, $_) foreach ('.1.3.6.1.2.1.1', '.1.3.6.1.2.1.25.3', '.1.3.6.1.2.1.43');
+    return (undef, 'rien a capturer (imprimante sans Printer-MIB, ou acces refuse)') unless @lines;
+    my $by_oid = sub { my @x = split /\./, $a->[0]; my @y = split /\./, $b->[0];
+        for my $i (0 .. ($#x < $#y ? $#x : $#y)) { return $x[$i] <=> $y[$i] if $x[$i] != $y[$i]; } return @x <=> @y; };
+    return (join('', map { "$_->[1]\n" } sort $by_oid @lines), scalar @lines);
+}
+
 sub cmd_capture {
     my ($ip, $community, $file) = @_;
     if (!defined $ip || $ip eq '') {
         print "Usage : capture <adresse IP> [communaute] [fichier]   (SNMP v3 : variables PG_SNMP_USER...)\n";
         return 2;
     }
-    my ($snmp, $error) = open_snmp(manual_printer($ip, $community));
-    if (!$snmp) {
-        print "ERREUR $error\n";
+    my ($text, $count) = capture_text(manual_printer($ip, $community));
+    if (!defined $text) {
+        print "ERREUR $count\n";
         return 1;
     }
-    # Valeurs brutes : octets en hexadecimal, TimeTicks en centiemes, comme les envoie l'imprimante.
-    $snmp->{session}->translate(0) if $snmp->{session} && $snmp->{session}->can('translate');
-    my @lines;
-    push @lines, snmprec_lines($snmp, $_) foreach ('.1.3.6.1.2.1.1', '.1.3.6.1.2.1.25.3', '.1.3.6.1.2.1.43');
-    if (!@lines) {
-        print "ERREUR rien a capturer (imprimante sans Printer-MIB, ou acces refuse)\n";
-        return 1;
-    }
-    my $by_oid = sub { my @x = split /\./, $a->[0]; my @y = split /\./, $b->[0];
-        for my $i (0 .. ($#x < $#y ? $#x : $#y)) { return $x[$i] <=> $y[$i] if $x[$i] != $y[$i]; } return @x <=> @y; };
     $file = "capture-$ip.snmprec" unless defined $file && $file ne '';
-    if (!write_file($file, join('', map { "$_->[1]\n" } sort $by_oid @lines))) {
+    if (!write_file($file, $text)) {
         print "ERREUR fichier $file non ecrit\n";
         return 1;
     }
-    print 'OK ' . scalar(@lines) . " valeurs : $file\n";
+    print "OK $count valeurs : $file\n";
     return 0;
+}
+
+# ---------------------------------------------------------------- commandes demandees depuis GLPI
+
+# Une commande de la liste fermee, jouee ici. Rend (ok, texte du resultat, erreur).
+sub run_command {
+    my ($command) = @_;
+    my $cmd = $command->{cmd} // '';
+    if ($cmd eq 'test' || $cmd eq 'capture') {
+        my $printer = $command->{printer};
+        return (0, '', 'imprimante absente de la commande') unless ref $printer eq 'HASH' && ($printer->{ip} // '') =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+        if ($cmd eq 'test') {
+            my $reading = read_printer($printer);
+            return ($reading->{ok} ? 1 : 0, JSON::PP->new->utf8(0)->canonical->pretty->encode($reading), $reading->{ok} ? '' : ($reading->{error} // 'pas de reponse'));
+        }
+        my ($text, $count) = capture_text($printer);
+        return defined $text ? (1, $text, '') : (0, '', $count);
+    }
+    if ($cmd eq 'journal') {
+        my @lines = tail_lines($LOG, 300);
+        my $err = File::Spec->catfile($DIR, 'sonde.err');
+        my @errs = -s $err ? tail_lines($err, 40) : ();
+        my $text = join("\n", "== $LOG (300 dernieres lignes)", @lines,
+            @errs ? ('', "== $err", @errs) : ());
+        return (1, error_text($text), '');
+    }
+    if ($cmd eq 'agent_now') {
+        my ($ip, $port) = agent_address();
+        require LWP::UserAgent;
+        my $ua = LWP::UserAgent->new(timeout => 20);
+        $ua->no_proxy($ip);
+        my $res = $ua->get("http://$ip:$port/now");
+        my $text = $res->decoded_content // '';
+        $text =~ s/<[^>]+>/ /g;
+        $text =~ s/\s+/ /g;
+        return $res->is_success ? (1, "GLPI Agent : " . substr($text, 0, 300), '') : (0, '', 'GLPI Agent a refuse ou ne repond pas (' . $res->status_line . ') ; "httpd-trust" doit autoriser ' . $ip);
+    }
+    if ($cmd eq 'agent_restart') {
+        my $out;
+        if ($WIN) {
+            $out = `powershell.exe -NoProfile -NonInteractive -Command "Get-Service | Where-Object { \$_.Name -like 'glpi-agent*' -or \$_.DisplayName -like 'GLPI Agent*' } | Select-Object -First 1 | Restart-Service -Force -PassThru | Select-Object -ExpandProperty Status" 2>&1`;
+        } elsif ($MAC) {
+            $out = `launchctl kickstart -k system/com.teclib.glpi-agent 2>&1`;
+        } else {
+            $out = `(systemctl restart glpi-agent || service glpi-agent restart) 2>&1`;
+        }
+        my $rc = $? >> 8;
+        $out = error_text($out // '');
+        $out =~ s/\s+/ /g;
+        my ($idle) = eval { sleep 5; agent_idle() };
+        return $rc == 0 ? (1, 'GLPI Agent relance' . ($idle ? ', il repond.' : ', il ne repond pas encore.') . ($out ne '' ? " ($out)" : ''), '')
+            : (0, '', "relance refusee (code $rc) : " . substr($out, 0, 200));
+    }
+    return (0, '', "commande inconnue de ce script : $cmd");
+}
+
+sub run_commands {
+    my ($cfg, $key, $commands) = @_;
+    my $begin = time;
+    foreach my $command (@$commands) {
+        next unless ref $command eq 'HASH' && ($command->{id} // '') =~ /^\d+$/;
+        my ($ok, $output, $error);
+        if (time - $begin > $COMMAND_BUDGET) {
+            ($ok, $output, $error) = (0, '', 'temps des commandes depasse sur ce passage');
+        } else {
+            ($ok, $output, $error) = eval { run_command($command) };
+            ($ok, $output, $error) = (0, '', 'commande interrompue : ' . ($@ // '')) unless defined $ok;
+        }
+        my (undef, $answer) = api('cmdresult', { id => $command->{id}, ok => $ok ? JSON::PP::true : JSON::PP::false,
+            output => substr($output // '', 0, 2_000_000), error => substr($error // '', 0, 250) }, cfg => $cfg, key => $key);
+        logline(sprintf('Commande %s (#%d) demandee par GLPI : %s%s.', $command->{cmd} // '?', $command->{id}, $ok ? 'faite' : 'en echec',
+            $answer && $answer->{ok} ? '' : ', resultat non recu par GLPI'));
+    }
+    return;
 }
 
 mkdir $DIR unless -d $DIR;
