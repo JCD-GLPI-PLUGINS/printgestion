@@ -63,8 +63,30 @@ class PluginPrintgestionSonde extends Agent implements Glpi\Search\DefaultSearch
      */
     public function rawSearchOptions() {
         $tab = parent::rawSearchOptions();
+        foreach ($tab as &$option) {
+            // Version de GLPI Agent : le champ natif garde les modules en JSON ({"INVENTORY":"v1.21"}) ; la liste des
+            // sondes montre « 1.21 » (getSpecificValueToDisplay()), la recherche reste « contient ».
+            if (($option['id'] ?? null) === '8' && ($option['field'] ?? '') === 'version') {
+                $option['datatype']   = 'specific';
+                $option['searchtype'] = ['contains'];
+                // Classe de la liste : c'est elle qui donne la valeur affichée (même table que l'Agent).
+                $option['itemtype']   = self::class;
+            }
+        }
+        unset($option);
         array_splice($tab, 1, 0, PluginPrintgestionAgentview::getOptionsForAgents(false));
         return $tab;
+    }
+
+    public static function getSpecificValueToDisplay($field, $values, array $options = []) {
+        if (!is_array($values)) {
+            $values = [$field => $values];
+        }
+        if ($field === 'version') {
+            $version = PluginPrintgestionAgentsetting::normalizeVersion((string) ($values['version'] ?? ''));
+            return htmlspecialchars($version !== '' ? $version : '—', ENT_QUOTES, 'UTF-8');
+        }
+        return parent::getSpecificValueToDisplay($field, $values, $options);
     }
 
     /** Première ouverture et « réinitialiser » : les sondes seulement, les plus anciennes au contact en premier. */
