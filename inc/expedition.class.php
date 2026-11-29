@@ -1491,8 +1491,18 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         }
         if ((string) $active['statut'] === self::STATUS_PENDING
             && PluginPrintgestionConfig::getTonerSetting('early_install_alert') === 1) {
-            self::logEarlyInstall($active, $level, $detected_at);
-            return 'early';
+            // L'alerte ne s'écrit pas (type absent de l'énumération, SQL strict) : la pose reste enregistrée, et la
+            // commande est close comme avant plutôt que de faire échouer toute la détection.
+            try {
+                self::logEarlyInstall($active, $level, $detected_at);
+                return 'early';
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('expedition', sprintf(
+                    'Expédition #%d en attente, pose détectée le %s : alerte « posée avant l\'envoi » non enregistrée, commande close comme posée.',
+                    (int) $active['id'],
+                    $detected_at
+                ), $e);
+            }
         }
 
         $DB->update(self::getTable(), [
@@ -2191,8 +2201,10 @@ class PluginPrintgestionExpedition extends CommonDBTM {
     /**
      * Envois en cours sur un emplacement que l'imprimante ne remonte plus (renommé par une mise à jour de l'agent ou de
      * l'imprimante : « Toner Noir » devenu « tonerblack ») : jamais posés faute de relevé, ils restaient en cours pour
-     * toujours pendant que le nouvel emplacement, libre, se recommandait. Après orphan_slot_days jours sans valeur ni
-     * relevé sous l'ancien nom : rattachés à l'emplacement de même nature et de même couleur que l'imprimante remonte
+     * toujours pendant que le nouvel emplacement, libre, se recommandait. Après orphan_slot_days jours d'absence
+     * CONTINUE de l'ancien nom (slot_missing_since, noté au premier passage qui ne le voit plus, effacé dès qu'il
+     * revient : un inventaire incomplet ne ferme rien) : rattachés à l'emplacement de même nature et de même couleur
+     * que l'imprimante remonte
      * (s'il n'a pas déjà son envoi), sinon clos comme posés s'ils étaient partis (la cartouche est chez le client) ;
      * une commande encore en attente reste telle quelle (« Commande sans nouvelles » la montre). Une ligne de journal
      * par envoi. Une imprimante qui ne remonte plus rien n'est pas jugée (les alertes de collecte s'en chargent), ni
@@ -2208,27 +2220,21 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         if ($days <= 0) {
             return $stats;
         }
+        // Sans la colonne de l'absence (base pas encore complétée) : rien n'est jugé, faute de savoir depuis quand.
+        if (!$DB->fieldExists(self::getTable(), 'slot_missing_since')) {
+            return $stats;
+        }
         $now  ??= date('Y-m-d H:i:s');
         $cutoff = date('Y-m-d H:i:s', strtotime($now) - $days * DAY_TIMESTAMP);
         $rows   = iterator_to_array($DB->request([
             'FROM'  => self::getTable(),
-            'WHERE' => ['statut' => self::ACTIVE_STATUSES, 'date_alert' => ['<=', $cutoff], 'NOT' => ['level_at_alert' => null]],
+            'WHERE' => ['statut' => self::ACTIVE_STATUSES, 'NOT' => ['level_at_alert' => null]],
         ]), false);
         if (empty($rows)) {
             return $stats;
         }
         $printer_ids = array_values(array_unique(array_map(static fn(array $e): int => (int) $e['printers_id'], $rows)));
         $current     = PluginPrintgestionSnmpadapter::getLevels($printer_ids);
-        // Relevés récents sous l'ancien nom : il vit encore (inventaire en retard), on attend.
-        $recent = [];
-        foreach ($DB->request([
-            'SELECT'  => ['printers_id', 'property_name'],
-            'FROM'    => PluginPrintgestionTonerreading::getTable(),
-            'WHERE'   => ['printers_id' => $printer_ids, 'reading_date' => ['>', $cutoff]],
-            'GROUPBY' => ['printers_id', 'property_name'],
-        ]) as $reading) {
-            $recent[(int) $reading['printers_id'] . '|' . mb_strtolower((string) $reading['property_name'])] = true;
-        }
         // Emplacements qui ont déjà un envoi en cours : un seul par emplacement (clé uniq_active_slot).
         $busy = [];
         foreach ($DB->request([
@@ -2239,21 +2245,47 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             $busy[(int) $slot['printers_id'] . '|' . mb_strtolower((string) $slot['toner_property'])] = true;
         }
 
+        $started = []; // absents à ce passage, pas encore notés
+        $back    = []; // revenus : l'absence s'efface
+        $due     = [];
         foreach ($rows as $e) {
             $id         = (int) $e['id'];
             $pid        = (int) $e['printers_id'];
             $property   = (string) $e['toner_property'];
             $properties = array_map('strval', array_keys($current[$pid] ?? []));
-            if (empty($properties)
-                || in_array(mb_strtolower($property), array_map('mb_strtolower', $properties), true)
-                || isset($recent[$pid . '|' . mb_strtolower($property)])) {
+            $since      = (string) ($e['slot_missing_since'] ?? '');
+            if (empty($properties)) {
+                continue; // l'imprimante ne remonte plus rien : rien à conclure sur un emplacement
+            }
+            if (in_array(mb_strtolower($property), array_map('mb_strtolower', $properties), true)) {
+                if ($since !== '') {
+                    $back[] = $id;
+                }
                 continue;
             }
+            if ($since === '') {
+                $started[] = $id;
+            } elseif ($since <= $cutoff) {
+                $due[] = $e + ['_properties' => $properties];
+            }
+        }
+        if (!empty($started)) {
+            $DB->update(self::getTable(), ['slot_missing_since' => $now], ['id' => $started]);
+        }
+        if (!empty($back)) {
+            $DB->update(self::getTable(), ['slot_missing_since' => null], ['id' => $back]);
+        }
+
+        foreach ($due as $e) {
+            $id          = (int) $e['id'];
+            $pid         = (int) $e['printers_id'];
+            $property    = (string) $e['toner_property'];
+            $properties  = $e['_properties'];
             $replacement = self::findReplacementSlot($property, $properties);
             if ($replacement !== null && !isset($busy[$pid . '|' . mb_strtolower($replacement)])) {
                 $line = sprintf(__('Emplacement « %1$s » plus remonté par l\'imprimante depuis %2$d jours : envoi rattaché à « %3$s », qui l\'a remplacé.', 'printgestion'), $property, $days, $replacement);
                 try {
-                    $DB->update(self::getTable(), ['toner_property' => $replacement, 'notes' => self::appendNote($e['notes'] ?? null, $line)], ['id' => $id]);
+                    $DB->update(self::getTable(), ['toner_property' => $replacement, 'slot_missing_since' => null, 'notes' => self::appendNote($e['notes'] ?? null, $line)], ['id' => $id]);
                     $DB->update(PluginPrintgestionDemandeline::getTable(), ['toner_property' => $replacement], ['expeditions_id' => $id]);
                 } catch (Throwable $exception) {
                     PluginPrintgestionLogger::error('expedition', sprintf('Expédition #%d : rattachement à « %s » impossible.', $id, $replacement), $exception);
