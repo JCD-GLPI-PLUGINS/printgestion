@@ -151,7 +151,7 @@ $check('« Autre » transporteur ou sans numéro : pas de lien', [$E::getCarrier
 $id = $PA::cardId(['kind' => 'late_delivery', 'expedition_id' => 42]);
 $check('identifiant de carte : expédition × 10 + type, et retour', [$id, $PA::decodeCardId($id), $PA::decodeCardId($PA::cardId(['kind' => 'wrong_printer', 'expeditions_id' => 42]))],
     [423, ['late_delivery', 42], ['wrong_printer', 42]]);
-$check('identifiant inconnu : aucun type', $PA::decodeCardId(427)[0], '');
+$check('identifiant inconnu : aucun type', $PA::decodeCardId(429)[0], '');
 $check('texte : expédiée (et non « partie »), en transit, livrée',
     [$PA::statusPhrase('shipped', '2026-10-16 09:00:00'), $PA::statusPhrase('transit', '2026-10-16 09:00:00'), $PA::statusPhrase('delivered', '2026-10-16 09:00:00', '2026-10-20 15:00:00')],
     ['expédiée le 16/10/2026', 'en transit (expédiée le 16/10/2026)', 'livrée le 20/10/2026 (expédiée le 16/10/2026)']);
