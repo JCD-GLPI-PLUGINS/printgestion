@@ -9,10 +9,16 @@
  *    printgestion-sonde.cmd (le lanceur), sonde.cfg (adresse de GLPI, nom du PC), sonde.key (clé de la sonde, SYSTEM
  *    et Administrateurs seulement), sonde.log, et au fil des passages etat.json, erreurs.json (erreurs en attente
  *    d'envoi à GLPI) et sonde.err (dernières lignes d'erreur de perl) ; tâche planifiée « Print Gestion - sonde »
- *    (SYSTEM, toutes les 30 minutes, au démarrage, rattrapage si le PC était éteint) ;
- *  - Linux : /var/lib/printgestion/ (mêmes fichiers, clé en 600), /usr/local/sbin/printgestion-sonde (lanceur),
- *    /etc/cron.d/printgestion-sonde (toutes les 30 minutes et au démarrage), /var/log/printgestion-sonde.log ;
- *  - macOS : mêmes fichiers que Linux, service launchd com.printgestion.sonde (toutes les 30 minutes, au démarrage).
+ *    (SYSTEM, toutes les 30 minutes, au démarrage, rattrapage si le PC était éteint). Le dossier n'est modifiable que
+ *    par le système et les administrateurs (ProgramData laisserait tout utilisateur y déposer un fichier que la sonde
+ *    lancerait avec les droits du système) : droits posés ici, et repris à chaque passage par le lanceur ;
+ *  - Linux : /var/lib/printgestion/ (mêmes fichiers, dossier et clé lisibles par root seul, lanceur
+ *    printgestion-sonde dans ce même dossier), /etc/cron.d/printgestion-sonde (toutes les 30 minutes et au
+ *    démarrage), /var/log/printgestion-sonde.log ;
+ *  - macOS : mêmes fichiers que Linux, service launchd com.printgestion.sonde (toutes les 30 minutes, premier
+ *    passage lancé à la pose).
+ * Jusqu'à la première publication de la 1.0.3, le lanceur Linux et macOS était dans /usr/local/sbin, qu'Homebrew
+ * laisse à l'utilisateur sur un Mac Intel : il en est retiré.
  * L'ancienne tâche mensuelle de mise à jour (winget, cron.monthly, launchd mensuel) est retirée au passage : une seule
  * mise à jour, celle que pilote GLPI.
  */
@@ -26,7 +32,8 @@ class PluginPrintgestionProbeinstall {
     const WINDOWS_TASK   = 'Print Gestion - sonde';
     const WINDOWS_DIR    = '%ProgramData%\\PrintGestion';
     const UNIX_DIR       = '/var/lib/printgestion';
-    const UNIX_LAUNCHER  = '/usr/local/sbin/printgestion-sonde';
+    const UNIX_LAUNCHER  = '/var/lib/printgestion/printgestion-sonde';
+    const UNIX_LAUNCHER_OLD = '/usr/local/sbin/printgestion-sonde';
     const LINUX_CRON     = '/etc/cron.d/printgestion-sonde';
     const MACOS_LABEL    = 'com.printgestion.sonde';
     const MACOS_PLIST    = '/Library/LaunchDaemons/com.printgestion.sonde.plist';
@@ -110,6 +117,18 @@ class PluginPrintgestionProbeinstall {
                 'try {',
                 '  $pgDir = Join-Path $env:ProgramData "PrintGestion"',
                 '  if (-not (Test-Path -LiteralPath $pgDir)) { New-Item -ItemType Directory -Path $pgDir | Out-Null }',
+                '  # Droits du dossier : systeme et administrateurs en ecriture, utilisateurs en lecture (SID, pas les noms traduits).',
+                '  # ProgramData laisserait tout utilisateur y deposer un fichier que la sonde lancerait avec les droits du systeme.',
+                '  Start-Process -FilePath "icacls.exe" -ArgumentList ([char]34 + $pgDir + [char]34 + " /setowner *S-1-5-32-544 /T /C /Q") -Wait -WindowStyle Hidden | Out-Null',
+                '  Start-Process -FilePath "icacls.exe" -ArgumentList ([char]34 + $pgDir + [char]34 + " /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q") -Wait -WindowStyle Hidden | Out-Null',
+                '  foreach ($pgF in @(Get-ChildItem -LiteralPath $pgDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "sonde.key" })) {',
+                '    Start-Process -FilePath "icacls.exe" -ArgumentList ([char]34 + $pgF.FullName + [char]34 + " /reset /T /C /Q") -Wait -WindowStyle Hidden | Out-Null',
+                '  }',
+                '  # Rien de ce qui trainait la ne sert : nouveau script en attente, ancien script, dossier de mise a jour, file d erreurs.',
+                '  foreach ($pgF in @("printgestion-sonde.pl.new", "printgestion-sonde.pl.old", "sonde.retour", "erreurs.json", "sonde.err")) {',
+                '    Remove-Item -LiteralPath (Join-Path $pgDir $pgF) -Force -ErrorAction SilentlyContinue',
+                '  }',
+                '  Remove-Item -LiteralPath (Join-Path $pgDir "maj") -Recurse -Force -ErrorAction SilentlyContinue',
                 '  $pgSansBom = New-Object System.Text.UTF8Encoding($false)',
                 '  # Le script et son lanceur, mot pour mot ceux du plugin. Les terminateurs des blocs doivent rester',
                 '  # colles a la marge : PowerShell ne les reconnait qu en debut de ligne.',
@@ -174,7 +193,7 @@ class PluginPrintgestionProbeinstall {
         return [
             '# Script de sonde (1.0.3) : la tache et ses fichiers, cle comprise.',
             'Start-Process -FilePath "schtasks.exe" -ArgumentList ("/Delete /TN " + [char]34 + ' . self::psq(self::WINDOWS_TASK) . ' + [char]34 + " /F") -Wait -WindowStyle Hidden | Out-Null',
-            'foreach ($pgF in @("printgestion-sonde.pl", "printgestion-sonde.pl.new", "printgestion-sonde.cmd", "sonde.cfg", "sonde.key", "etat.json", "sonde.lock", "erreurs.json", "sonde.err")) {',
+            'foreach ($pgF in @("printgestion-sonde.pl", "printgestion-sonde.pl.new", "printgestion-sonde.pl.old", "printgestion-sonde.pl.new.verif", "printgestion-sonde.cmd", "sonde.cfg", "sonde.key", "etat.json", "sonde.lock", "erreurs.json", "sonde.err", "sonde.retour")) {',
             '  Remove-Item -LiteralPath (Join-Path (Join-Path $env:ProgramData "PrintGestion") $pgF) -Force -ErrorAction SilentlyContinue',
             '}',
             'Remove-Item -LiteralPath (Join-Path (Join-Path $env:ProgramData "PrintGestion") "maj") -Recurse -Force -ErrorAction SilentlyContinue',
@@ -195,9 +214,11 @@ class PluginPrintgestionProbeinstall {
             '<dict>',
             '  <key>Label</key><string>' . self::MACOS_LABEL . '</string>',
             '  <key>ProgramArguments</key>',
-            '  <array><string>/bin/sh</string><string>' . self::UNIX_LAUNCHER . '</string></array>',
+            // Le lanceur lui-même (et non /bin/sh) : c'est son nom que macOS montre dans Réglages > Ouverture.
+            '  <array><string>' . self::UNIX_LAUNCHER . '</string></array>',
             '  <key>StartInterval</key><integer>1800</integer>',
-            '  <key>RunAtLoad</key><true/>',
+            // Pas de passage au démarrage du Mac (réseau et agent pas encore prêts : fausses erreurs) ; le premier
+            // passage d'une pose est lancé à la main (kickstart), les suivants toutes les trente minutes.
             '</dict>',
             '</plist>',
         ];
@@ -213,8 +234,13 @@ class PluginPrintgestionProbeinstall {
                 '  # ── Script de sonde : mise a jour pilotee par GLPI, releve d etat des imprimantes ──',
                 '  pg_etape maj encours ""',
                 '  pg_sonde=echec',
-                '  mkdir -p ' . $dir . ' ' . dirname(self::UNIX_LAUNCHER),
+                '  mkdir -p ' . $dir,
+                '  chown root ' . $dir . ' 2>/dev/null',
                 '  chmod 700 ' . $dir,
+                '  # Rien de ce qui trainait la ne sert : nouveau script en attente, ancien script, dossier de mise a jour, file d erreurs.',
+                '  rm -rf ' . $dir . '/maj ' . $dir . '/printgestion-sonde.pl.new ' . $dir . '/printgestion-sonde.pl.old ' . $dir . '/sonde.retour ' . $dir . '/erreurs.json ' . $dir . '/sonde.err',
+                '  # Ancien emplacement du lanceur (/usr/local/sbin appartient a l utilisateur sur un Mac Intel avec Homebrew).',
+                '  rm -f ' . self::UNIX_LAUNCHER_OLD,
                 "  cat > " . $dir . "/printgestion-sonde.pl <<'PRINTGESTION_SONDE'",
             ],
             self::lines(self::resource(PluginPrintgestionProbekey::SCRIPT)),
@@ -225,7 +251,7 @@ class PluginPrintgestionProbeinstall {
             self::lines(self::resource(self::UNIX_SH)),
             [
                 'PRINTGESTION_LANCEUR',
-                '  chmod 755 ' . self::UNIX_LAUNCHER,
+                '  chmod 700 ' . self::UNIX_LAUNCHER,
                 '  pg_nom_cfg=$(pg_poste | tr -d ' . self::shq('"\\\\') . ')',
                 '  printf "%s\\n" ' . self::shq(self::configTemplate()) . ' | sed "s/@PC@/$pg_nom_cfg/" > ' . $dir . '/sonde.cfg',
                 '  # L ancienne mise a jour mensuelle laisse la place : une seule mise a jour, celle que pilote GLPI.',
@@ -249,7 +275,11 @@ class PluginPrintgestionProbeinstall {
                         'PRINTGESTION_PLIST',
                         '      chmod 644 ' . self::MACOS_PLIST,
                         '      launchctl bootout system ' . self::MACOS_PLIST . ' 2>/dev/null',
-                        '      if launchctl bootstrap system ' . self::MACOS_PLIST . ' 2>/dev/null || launchctl load ' . self::MACOS_PLIST . ' 2>/dev/null; then pg_sonde=ok; fi',
+                        '      # bootout rend la main avant la fin : un bootstrap trop tot echoue (Bootstrap failed: 5).',
+                        '      pg_i=0; while [ $pg_i -lt 20 ] && launchctl print system/' . self::MACOS_LABEL . ' >/dev/null 2>&1; do sleep 0.5; pg_i=$((pg_i+1)); done',
+                        '      if launchctl bootstrap system ' . self::MACOS_PLIST . ' 2>/dev/null || { sleep 2; launchctl bootstrap system ' . self::MACOS_PLIST . ' 2>/dev/null; } || launchctl load ' . self::MACOS_PLIST . ' 2>/dev/null; then pg_sonde=ok; fi',
+                        '      # Premier passage tout de suite : GLPI voit la sonde, la fiche dit « derniere verification ».',
+                        '      if [ "$pg_sonde" = ok ]; then launchctl kickstart system/' . self::MACOS_LABEL . ' 2>/dev/null || launchctl start ' . self::MACOS_LABEL . ' 2>/dev/null; fi',
                     ]
                 )
                 : array_merge(
@@ -428,7 +458,7 @@ class PluginPrintgestionProbeinstall {
                     'rm -f ' . self::MACOS_PLIST,
                 ]
                 : ['rm -f ' . self::LINUX_CRON],
-            ['rm -rf ' . self::UNIX_DIR . ' ' . self::UNIX_LAUNCHER . ' ' . self::UNIX_LOG . ' ' . self::UNIX_LOG . '.old']
+            ['rm -rf ' . self::UNIX_DIR . ' ' . self::UNIX_LAUNCHER_OLD . ' ' . self::UNIX_LOG . ' ' . self::UNIX_LOG . '.old']
         );
     }
 }

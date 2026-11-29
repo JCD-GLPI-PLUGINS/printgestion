@@ -100,6 +100,20 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
      */
     private static ?array $settings = null;
 
+    // ── Relevé des erreurs des imprimantes (1.0.3) ────────────────────────────
+
+    /**
+     * Rythme du relevé d'état (erreurs, alertes, écran, consommables) que fait le script de sonde, par entité, à côté
+     * de la fréquence des relevés d'inventaire : réglé sur l'entité, sinon sur l'entité parente la plus proche, sinon
+     * toutes les heures. Le script passe toutes les trente minutes : une heure au plus souvent.
+     */
+    const ERROR_TABLE         = 'glpi_plugin_printgestion_errorfrequencies';
+    const ERROR_CHOICES       = [1, 2, 3, 4, 6, 12, 24];
+    const DEFAULT_ERROR_HOURS = 1;
+
+    /** Réglages « erreurs » de toutes les entités, lus une fois par requête : entities_id => ['hours', 'level']. */
+    private static ?array $error_settings = null;
+
     static function getTypeName($nb = 0) {
         return __('Fréquence des relevés', 'printgestion');
     }
@@ -164,12 +178,102 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         ];
     }
 
-    private static function getSourceLabel(array $current): string {
+    public static function getSourceLabel(array $current): string {
         return match ($current['source']) {
             'entity' => __('réglée sur cette entité', 'printgestion'),
             'parent' => sprintf(__('héritée de %s', 'printgestion'), Dropdown::getDropdownName(Entity::getTable(), $current['source_entities_id'])),
             default  => __('valeur par défaut', 'printgestion'),
         };
+    }
+
+    /**
+     * Rythme du relevé des erreurs d'une entité, en heures, et d'où il vient.
+     *
+     * @return array ['hours' => int, 'source' => entity|parent|default, 'source_entities_id' => int]
+     */
+    public static function getErrorSetting(int $entities_id): array {
+        global $DB;
+
+        if (self::$error_settings === null) {
+            self::$error_settings = [];
+            if (PluginPrintgestionSchema::ensureLate() && $DB->tableExists(self::ERROR_TABLE)) {
+                foreach ($DB->request([
+                    'SELECT'     => ['f.entities_id', 'f.hours', 'e.level'],
+                    'FROM'       => self::ERROR_TABLE . ' AS f',
+                    'INNER JOIN' => ['glpi_entities AS e' => ['ON' => ['f' => 'entities_id', 'e' => 'id']]],
+                ]) as $setting) {
+                    self::$error_settings[(int) $setting['entities_id']] = $setting;
+                }
+            }
+        }
+        $row = null;
+        foreach (array_merge([$entities_id], array_map('intval', array_values(getAncestorsOf(Entity::getTable(), $entities_id)))) as $id) {
+            $candidate = self::$error_settings[$id] ?? null;
+            if ($candidate !== null && ($row === null || (int) $candidate['level'] > (int) $row['level'])) {
+                $row = $candidate;
+            }
+        }
+        $hours = is_array($row) && in_array((int) $row['hours'], self::ERROR_CHOICES, true) ? (int) $row['hours'] : self::DEFAULT_ERROR_HOURS;
+        return [
+            'hours'              => $hours,
+            'source'             => !is_array($row) ? 'default' : ((int) $row['entities_id'] === $entities_id ? 'entity' : 'parent'),
+            'source_entities_id' => is_array($row) ? (int) $row['entities_id'] : 0,
+        ];
+    }
+
+    public static function getErrorHoursForEntity(int $entities_id): int {
+        return self::getErrorSetting($entities_id)['hours'];
+    }
+
+    public static function getErrorLabel(int $hours): string {
+        return $hours === 1 ? __('toutes les heures', 'printgestion') : sprintf(__('toutes les %d heures', 'printgestion'), $hours);
+    }
+
+    /**
+     * Enregistre le rythme du relevé des erreurs d'une entité (error_hours : un des ERROR_CHOICES, ou inherit), le
+     * trace dans l'historique de l'entité. Pris en compte au passage suivant de chaque sonde, sans rien relancer.
+     *
+     * @return array ['ok' => bool, 'message' => string]
+     */
+    public static function saveErrorForEntity(Entity $entity, array $input): array {
+        global $DB;
+
+        $entities_id = (int) $entity->getID();
+        $value       = (string) ($input['error_hours'] ?? '');
+        if (!PluginPrintgestionSchema::ensureLate() || !$DB->tableExists(self::ERROR_TABLE)) {
+            return ['ok' => false, 'message' => __('Réglage non enregistré : table absente (droits de la base).', 'printgestion')];
+        }
+        if ($value === 'inherit' && $entities_id === 0) {
+            return ['ok' => false, 'message' => __('L\'entité racine n\'a pas d\'entité parente.', 'printgestion')];
+        }
+        if ($value !== 'inherit' && !in_array((int) $value, self::ERROR_CHOICES, true)) {
+            return ['ok' => false, 'message' => __('Rythme inconnu : rien n\'est enregistré.', 'printgestion')];
+        }
+        $before = self::getErrorSetting($entities_id);
+        if ($value === 'inherit') {
+            $DB->delete(self::ERROR_TABLE, ['entities_id' => $entities_id]);
+        } else {
+            $DB->updateOrInsert(self::ERROR_TABLE, [
+                'entities_id' => $entities_id,
+                'hours'       => (int) $value,
+                'users_id'    => (int) Session::getLoginUserID(),
+                'date_mod'    => date('Y-m-d H:i:s'),
+            ], ['entities_id' => $entities_id]);
+        }
+        self::$error_settings = null;
+        $after = self::getErrorSetting($entities_id);
+        Log::history($entities_id, Entity::class, [0, '', sprintf(
+            __('Relevé des erreurs des imprimantes : %1$s → %2$s (%3$s).', 'printgestion'),
+            self::getErrorLabel($before['hours']),
+            self::getErrorLabel($after['hours']),
+            self::getSourceLabel($after)
+        )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+        return ['ok' => true, 'message' => sprintf(
+            __('Relevé des erreurs des imprimantes de « %1$s » : %2$s (%3$s). Pris en compte au passage suivant de chaque sonde.', 'printgestion'),
+            $entity->fields['completename'] ?? $entity->fields['name'],
+            self::getErrorLabel($after['hours']),
+            self::getSourceLabel($after)
+        )];
     }
 
     /** Seuil « muette » d'une imprimante de l'entité : délai global, porté à la fréquence de l'entité plus un jour. */
@@ -681,6 +785,27 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
             echo "</select>";
             echo "<input type='number' class='form-control form-control-sm' style='width:6rem' name='modifier' min='1' max='365' value='" . (int) $current['modifier'] . "' aria-label='" . $esc(__('N', 'printgestion')) . "'>";
             echo "<button type='submit' name='save_frequency' value='1' class='btn btn-sm btn-outline-primary'><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>";
+            echo Html::closeForm(false);
+        }
+        echo "</div>";
+
+        // Juste dessous, le rythme du relevé des erreurs (script de sonde) : les deux réglages côte à côte.
+        $errors = self::getErrorSetting($entities_id);
+        echo "<div class='d-flex flex-wrap align-items-end gap-2 mt-2'><div class='me-2'><i class='ti ti-alert-octagon me-1'></i>"
+            . $esc(sprintf(__('Erreurs des imprimantes : %1$s (%2$s)', 'printgestion'), self::getErrorLabel($errors['hours']), self::getSourceLabel($errors)))
+            . PluginPrintgestionUi::hint(__('Bourrage, intervention demandée, entretien dû, texte de l\'écran : lus par le script de sonde, indépendamment de l\'inventaire. Le script passe toutes les trente minutes ; une sonde qui suit beaucoup d\'imprimantes les lit par roulement, les moins récemment lues d\'abord.', 'printgestion'))
+            . "</div>";
+        if (Session::haveRight('plugin_printgestion_config', UPDATE)) {
+            echo "<form method='post' action='" . $esc(self::getFormURL()) . "' class='d-flex flex-wrap gap-2 align-items-end'>" . Html::hidden('entities_id', ['value' => $entities_id]);
+            echo "<select class='form-select form-select-sm w-auto' name='error_hours' aria-label='" . $esc(__('Erreurs des imprimantes', 'printgestion')) . "'>";
+            foreach (self::ERROR_CHOICES as $hours) {
+                echo "<option value='{$hours}'" . ($errors['source'] === 'entity' && $errors['hours'] === $hours ? ' selected' : '') . ">" . $esc(self::getErrorLabel($hours)) . "</option>";
+            }
+            if ($entities_id > 0) {
+                echo "<option value='inherit'" . ($errors['source'] !== 'entity' ? ' selected' : '') . ">" . $esc(__('Comme l\'entité parente', 'printgestion')) . "</option>";
+            }
+            echo "</select>";
+            echo "<button type='submit' name='save_error_frequency' value='1' class='btn btn-sm btn-outline-primary'><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . "</button>";
             echo Html::closeForm(false);
         }
         echo "</div>";

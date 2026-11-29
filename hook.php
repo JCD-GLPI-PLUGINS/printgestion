@@ -76,13 +76,12 @@ function plugin_printgestion_install() {
     // 1.0.3 : seuil « imprimante bloquée » des alertes d'erreurs ; les quatre tables nouvelles (clés des sondes,
     // erreurs des imprimantes, état courant, consommables ajoutés) sont créées par Schema::install() ci-dessus.
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_configs', 'printer_block_hours', 'int NOT NULL DEFAULT 4');
-    // 1.0.3 (suite) : erreurs des sondes et imprimantes exclues — tables créées par Schema::install() ci-dessus ;
-    // colonnes ajoutées à la clé des sondes (relevé demandé) et à la vue des sondes (erreur rencontrée). Posées aussi
-    // à la première utilisation (PluginPrintgestionProbeevent::ensureSchema()) : une base déjà en 1.0.3 n'a pas
-    // besoin de réinstallation.
-    PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_probekeys', 'status_asked', 'timestamp NULL DEFAULT NULL');
-    PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_agentviews', 'probe_error', 'tinyint NOT NULL DEFAULT 0');
-    PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_agentviews', 'probe_error_label', 'varchar(255) NULL DEFAULT NULL');
+    // 1.0.3 (suite) : erreurs des sondes, imprimantes exclues et ce qui a suivi — tables créées par Schema::install()
+    // ci-dessus ; colonnes posées ici et, sur une base déjà en 1.0.3, à la première requête (Schema::ensureLate()
+    // appelée par plugin_init_printgestion()) : pas besoin de réinstallation.
+    // Toutes les tables et colonnes arrivées après la première publication de la 1.0.3 (Schema::LATE_TABLES et
+    // LATE_COLUMNS), revérifiées sans lire le cache.
+    PluginPrintgestionSchema::ensureLate(true);
     // Index des requêtes fréquentes sur un gros parc, posés s'ils manquent (base installée avant leur ajout).
     PluginPrintgestionSchema::ensureIndexes();
     // Colonnes par défaut des tableaux du plugin (préférences d'affichage natives, vue globale).
@@ -205,7 +204,8 @@ function plugin_printgestion_uninstall() {
     if (isset($GLPI_CACHE)) {
         foreach (['printgestion_gls_token', 'printgestion_probe_coverage', 'printgestion_probe_coverage_generation',
                   'plugin_printgestion_alertview_stale', 'plugin_printgestion_alertview_request', 'plugin_printgestion_alertview_running',
-                  'plugin_printgestion_billing_ver', 'plugin_printgestion_dependencies_pending', 'printgestion_probeevents_schema'] as $key) {
+                  'plugin_printgestion_billing_ver', 'plugin_printgestion_dependencies_pending', 'printgestion_probeevents_schema',
+                  PluginPrintgestionSchema::getLateCacheKey()] as $key) {
             $GLPI_CACHE->delete($key);
         }
     }

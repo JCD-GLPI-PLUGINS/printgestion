@@ -64,8 +64,21 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
     }
 
     /**
-     * Numéro de série de l'imprimante, sinon sa première adresse MAC : ce que l'inventaire envoie, et ce que la règle
-     * compare (sans tenir compte des majuscules).
+     * Numéro de série tenu pour générique : trop court, un seul caractère répété, ou une valeur de remplissage. Une
+     * règle sur lui refuserait aussi d'autres imprimantes, chez d'autres clients.
+     */
+    public static function isGenericSerial(string $serial): bool {
+        $value = strtolower(trim($serial));
+        if (mb_strlen($value) < 5 || preg_match('/^(.)\1*$/u', $value) === 1) {
+            return true;
+        }
+        return in_array(preg_replace('/[^a-z0-9]/', '', $value), ['unknown', 'inconnu', 'none', 'null', 'na', 'serial', 'serialnumber', 'default',
+            'notavailable', 'notset', 'tobefilled', 'tobefilledbyoem', '123456789', '0123456789', '1234567890', 'abcdefgh'], true);
+    }
+
+    /**
+     * Numéro de série de l'imprimante (s'il n'est pas générique), sinon sa première adresse MAC : ce que l'inventaire
+     * envoie, et ce que la règle compare (sans tenir compte des majuscules).
      *
      * @return array ['field' => serial|mac|'', 'value' => string]
      */
@@ -73,7 +86,7 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         global $DB;
 
         $serial = trim((string) ($printer->fields['serial'] ?? ''));
-        if ($serial !== '') {
+        if ($serial !== '' && !self::isGenericSerial($serial)) {
             return ['field' => 'serial', 'value' => $serial];
         }
         foreach ($DB->request([
@@ -131,10 +144,46 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         if (self::findForPrinter((int) $printer->getID()) !== null) {
             return $no(__('Cette imprimante ne remonte déjà plus.', 'printgestion'));
         }
-        if (self::getIdentity($printer)['field'] === '') {
-            return $no(__('Ni numéro de série ni adresse MAC : GLPI n\'a rien pour la reconnaître à l\'import, elle ne peut pas être exclue. Retirez son adresse de la plage de la sonde.', 'printgestion'));
+        $identity = self::getIdentity($printer);
+        if ($identity['field'] === '') {
+            return $no(__('Ni numéro de série utilisable ni adresse MAC : GLPI n\'a rien pour la reconnaître à l\'import, elle ne peut pas être exclue. Retirez son adresse de la plage de la sonde.', 'printgestion'));
+        }
+        // La règle vaut pour tout GLPI : une autre imprimante qui porte le même identifiant (même série, même MAC), quelle
+        // que soit son entité, serait refusée aussi, sans que personne le voie.
+        $twin = self::findTwin($printer, $identity);
+        if ($twin !== null) {
+            return $no(sprintf(
+                __('« %1$s » (%2$s) porte le même %3$s : l\'exclure bloquerait aussi celle-ci. Retirez plutôt l\'adresse de cette imprimante de la plage de la sonde.', 'printgestion'),
+                (string) $twin['name'],
+                Dropdown::getDropdownName('glpi_entities', (int) $twin['entities_id']),
+                $identity['field'] === 'serial' ? __('numéro de série', 'printgestion') : __('adresse MAC', 'printgestion')
+            ));
         }
         return ['ok' => true, 'reason' => ''];
+    }
+
+    /** Une autre imprimante (hors corbeille) qui porte le même identifiant, toutes entités : ['name', 'entities_id'] ou null. */
+    private static function findTwin(Printer $printer, array $identity): ?array {
+        global $DB;
+
+        $id = (int) $printer->getID();
+        if ($identity['field'] === 'serial') {
+            $row = $DB->request([
+                'SELECT' => ['name', 'entities_id'],
+                'FROM'   => Printer::getTable(),
+                'WHERE'  => ['serial' => $identity['value'], 'is_deleted' => 0, 'is_template' => 0, 'NOT' => ['id' => $id]],
+                'LIMIT'  => 1,
+            ])->current();
+        } else {
+            $row = $DB->request([
+                'SELECT'     => ['p.name', 'p.entities_id'],
+                'FROM'       => NetworkPort::getTable() . ' AS np',
+                'INNER JOIN' => [Printer::getTable() . ' AS p' => ['ON' => ['np' => 'items_id', 'p' => 'id']]],
+                'WHERE'      => ['np.itemtype' => Printer::class, 'np.mac' => $identity['value'], 'np.is_deleted' => 0, 'p.is_deleted' => 0, 'p.is_template' => 0, 'NOT' => ['p.id' => $id]],
+                'LIMIT'      => 1,
+            ])->current();
+        }
+        return is_array($row) ? $row : null;
     }
 
     // ── La règle ───────────────────────────────────────────────────────────────
@@ -262,6 +311,13 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
             return ['ok' => false, 'message' => __('L\'exclusion n\'a pas pu être enregistrée : rien n\'est changé.', 'printgestion')];
         }
         $trashed = (int) $printer->fields['is_deleted'] === 1 || $printer->delete(['id' => $printers_id]);
+        if (!$trashed) {
+            // Exclue mais hors de la corbeille, elle resterait dans la couverture des sondes et dans les alertes :
+            // rien n'est changé. Une exclusion veut toujours dire « à la corbeille » (l'entretien s'y fie).
+            self::deleteRule($rules_id);
+            $DB->delete(self::TABLE, ['printers_id' => $printers_id]);
+            return ['ok' => false, 'message' => __('La mise à la corbeille de l\'imprimante a été refusée par GLPI : rien n\'est changé.', 'printgestion')];
+        }
         PluginPrintgestionAgentalert::invalidateCoverageCache();
         PluginPrintgestionLogger::info('exclusion', sprintf(
             'Imprimante %1$d « %2$s » : ne remonte plus (règle d\'import %3$d, %4$s %5$s), %6$s, par %7$s.',
@@ -347,6 +403,20 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         }
     }
 
+    /** Exclusion retirée sans geste de l'utilisateur (imprimante restaurée ailleurs) : règle et ligne. */
+    private static function forget(array $row): void {
+        global $DB;
+
+        $full = $DB->request(['FROM' => self::TABLE, 'WHERE' => ['id' => (int) $row['id']], 'LIMIT' => 1])->current();
+        if (!is_array($full)) {
+            return;
+        }
+        self::deleteRule((int) $full['rules_id']);
+        $DB->delete(self::TABLE, ['id' => (int) $full['id']]);
+        PluginPrintgestionAgentalert::invalidateCoverageCache();
+        self::history((int) $full['printers_id'], __('Print Gestion : remonte de nouveau par l\'inventaire (imprimante sortie de la corbeille, règle d\'import retirée).', 'printgestion'));
+    }
+
     private static function history(int $printers_id, string $message): void {
         try {
             Log::history($printers_id, Printer::class, [0, '', $message], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
@@ -369,6 +439,18 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         $done = ['repaired' => 0, 'cleaned' => 0];
         if (!PluginPrintgestionProbeevent::ensureSchema()) {
             return $done;
+        }
+        // Imprimante sortie de la corbeille sans passer par Print Gestion (plugin désactivé à ce moment-là, restauration
+        // par lot) : elle remonte de nouveau, comme « Remonter à nouveau ». Une imprimante purgée, elle, garde sa règle.
+        foreach ($DB->request([
+            'SELECT'     => ['x.id', 'x.printers_id', 'x.name'],
+            'FROM'       => self::TABLE . ' AS x',
+            'INNER JOIN' => [Printer::getTable() . ' AS p' => ['ON' => ['x' => 'printers_id', 'p' => 'id']]],
+            'WHERE'      => ['p.is_deleted' => 0],
+        ]) as $row) {
+            self::forget($row);
+            PluginPrintgestionLogger::warning('exclusion', sprintf('Imprimante %1$d « %2$s » sortie de la corbeille hors de Print Gestion : elle remonte de nouveau (règle retirée).', (int) $row['printers_id'], (string) $row['name']));
+            $done['repaired']++;
         }
         $rules = self::getRules();
         $kept  = [];

@@ -1547,6 +1547,8 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
 
         // 1.0.3 : erreurs de la sonde (où, pourquoi, depuis quand) et leur historique — jamais celles des imprimantes.
         PluginPrintgestionProbeevent::showForAgent($agents_id);
+        // Commandes lancées depuis GLPI sur le PC (test d'une imprimante, capture, journal, agent).
+        PluginPrintgestionProbecommand::showForAgent($agents_id);
 
         // Couverture en cache : le calcul est global (toutes les sondes), un affichage n'a pas à le payer. Les
         // imprimantes mises à la corbeille depuis le calcul sont écartées, comme le calcul l'aurait fait.

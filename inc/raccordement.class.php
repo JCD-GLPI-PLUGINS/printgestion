@@ -938,6 +938,23 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             } catch (Throwable $e) {
                 PluginPrintgestionLogger::error('probeevent', 'Surveillance des sondes interrompue, reprise au prochain passage.', $e);
             }
+            // Sondes en erreur depuis plus du délai réglé : alerte et mail (si allumé), le jour même.
+            try {
+                $prevenues = PluginPrintgestionAgentalert::refreshProbeErrors();
+                if ($task instanceof CronTask && ($prevenues['opened'] + $prevenues['closed'] + $prevenues['notified']) > 0) {
+                    $task->log(sprintf('Sondes en erreur : %1$d alerte(s) ouverte(s), %2$d fermée(s), %3$d notifiée(s).', $prevenues['opened'], $prevenues['closed'], $prevenues['notified']));
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('agentalert', 'Alertes des sondes en erreur non mises à jour, reprises au prochain passage.', $e);
+            }
+            // Commandes à distance jamais reçues par le PC ou restées sans résultat : refermées ; anciennes effacées.
+            try {
+                if (PluginPrintgestionSchema::ensureLate()) {
+                    PluginPrintgestionProbecommand::expire();
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('probecommand', 'Commandes à distance : entretien interrompu, repris au prochain passage.', $e);
+            }
             // 1.0.3 : règles des imprimantes exclues (« Ne plus remonter ») reposées si elles manquent, refus élagués.
             try {
                 $exclusions = PluginPrintgestionPrinterexclusion::maintain();

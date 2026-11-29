@@ -41,6 +41,15 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     /** Marge sur le rythme des relevés : le script passe toutes les 30 minutes, à quelques minutes près. */
     const STATUS_MARGIN = 900;
 
+    /**
+     * Imprimantes confiées à un passage, au plus : le script lit chacune en une à trois secondes et s'arrête à vingt
+     * minutes ; les autres attendent le passage suivant (roulement, les moins récemment lues d'abord).
+     */
+    const STATUS_MAX_PRINTERS = 300;
+
+    /** Le relevé part en morceaux de cette taille : un envoi reste petit, même pour une sonde qui suit tout un site. */
+    const STATUS_CHUNK = 100;
+
     const STATE_UPTODATE    = 'uptodate';
     const STATE_SENT        = 'sent';
     const STATE_DONE        = 'done';
@@ -71,6 +80,11 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         $path = PLUGIN_PRINTGESTION_DIR . '/' . self::SCRIPT;
         $text = is_file($path) ? (string) file_get_contents($path) : '';
         return str_replace("\r\n", "\n", $text);
+    }
+
+    /** Empreinte SHA-256 du script tel qu'il part sur les PC : un PC dont le script diffère reçoit celui-ci. */
+    public static function getScriptSha(): string {
+        return hash('sha256', self::getScript());
     }
 
     /** Révision du script (constante SONDE_VERSION) : un PC qui en porte une plus ancienne reçoit la nouvelle. */
@@ -136,9 +150,25 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             $agents_id = self::findAgent($entities_id, $computer, (string) ($payload['deviceid'] ?? ''));
         }
 
-        $DB->delete(self::getTable(), ['entities_id' => $entities_id, 'computer' => $computer]);
+        // Une réinstallation sur ce PC remplace sa clé : même agent, ou même nom dans l'entité quand l'ancienne clé n'a
+        // pas d'agent ou ne donne plus de nouvelles. Un autre PC vivant qui porte le même nom (deux sites d'un même
+        // client) garde la sienne ; si c'était bien ce PC, sa clé fantôme tombe dès que la nouvelle retrouve l'agent.
+        $old_ids = [];
+        $stale   = time() - self::STALE_DAYS * DAY_TIMESTAMP;
+        foreach ($DB->request(['SELECT' => ['id', 'agents_id', 'last_contact'], 'FROM' => self::getTable(), 'WHERE' => ['entities_id' => $entities_id, 'computer' => $computer]]) as $old) {
+            $silent = empty($old['last_contact']) || (int) strtotime((string) $old['last_contact']) < $stale;
+            if ((int) $old['agents_id'] === 0 || (int) $old['agents_id'] === $agents_id || $silent) {
+                $old_ids[] = (int) $old['id'];
+            }
+        }
         if ($agents_id > 0) {
-            $DB->delete(self::getTable(), ['agents_id' => $agents_id]);
+            foreach ($DB->request(['SELECT' => ['id'], 'FROM' => self::getTable(), 'WHERE' => ['agents_id' => $agents_id]]) as $old) {
+                $old_ids[] = (int) $old['id'];
+            }
+        }
+        $old_ids = array_values(array_unique($old_ids));
+        if ($old_ids !== []) {
+            $DB->delete(self::getTable(), ['id' => $old_ids]);
         }
         $now = self::now();
         $ok  = $DB->insert(self::getTable(), [
@@ -159,8 +189,10 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             'date_mod'      => $now,
         ]);
         if ($ok) {
-            // L'installation a abouti : ses erreurs se referment.
-            PluginPrintgestionProbeevent::onEnroll(['id' => (int) $DB->insertId(), 'agents_id' => $agents_id, 'entities_id' => $entities_id, 'computer' => $computer]);
+            // L'installation a abouti : ses erreurs se referment, celles des clés remplacées passent à la nouvelle.
+            $new_id = (int) $DB->insertId();
+            PluginPrintgestionProbeevent::moveToKey($old_ids, $new_id);
+            PluginPrintgestionProbeevent::onEnroll(['id' => $new_id, 'agents_id' => $agents_id, 'entities_id' => $entities_id, 'computer' => $computer]);
         }
         return $ok ? $key : null;
     }
@@ -195,6 +227,14 @@ class PluginPrintgestionProbekey extends CommonDBTM {
      * à relever, et le script plus récent s'il y en a un. Met à jour ce que GLPI sait du PC.
      */
     public static function hello(array $row, array $payload, string $ip): array {
+        global $DB;
+
+        // Le PC vérifie une nouvelle adresse de GLPI avant de l'écrire : rien d'autre ne se fait ici (aucune commande
+        // remise, aucun relevé demandé, rien d'enregistré). Le passage, lui, a lieu par l'adresse en cours.
+        if (!empty($payload['probe_only'])) {
+            return ['ok' => true, 'endpoint' => self::getEndpointUrl()];
+        }
+
         $id       = (int) $row['id'];
         $platform = self::cleanPlatform((string) ($payload['platform'] ?? '')) ?: (string) $row['platform'];
         $asset    = self::cleanAsset((string) ($payload['asset'] ?? ''), $platform);
@@ -209,6 +249,17 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             $agents_id   = self::findAgent((int) $row['entities_id'], $computer, (string) ($payload['deviceid'] ?? ''));
             $agent_found = $agents_id > 0;
         }
+        if ($agent_found) {
+            // Une clé par agent : celle d'une pose précédente sur ce PC (nom changé entre deux fichiers d'installation)
+            // ne donnera plus de nouvelles ; ses erreurs passent à celle-ci, et elle s'en va.
+            $ghosts = array_map(static fn(array $r): int => (int) $r['id'], iterator_to_array($DB->request([
+                'SELECT' => ['id'], 'FROM' => self::getTable(), 'WHERE' => ['agents_id' => $agents_id, 'NOT' => ['id' => $id]],
+            ]), false));
+            if ($ghosts !== []) {
+                $DB->delete(self::getTable(), ['id' => $ghosts]);
+                PluginPrintgestionProbeevent::moveToKey($ghosts, $id);
+            }
+        }
         $fields = [
             'agents_id'     => $agents_id,
             'computer'      => $computer,
@@ -220,7 +271,10 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             'last_ip'       => mb_substr($ip, 0, 45),
         ];
 
-        $response = ['ok' => true, 'update' => null, 'status' => ['due' => false], 'target' => PluginPrintgestionAgentsetting::getTargetVersion()];
+        // L'adresse de GLPI, à chaque passage : un serveur renommé ou déplacé se dit ici, et le PC la vérifie (un appel
+        // réussi à la nouvelle adresse) avant de l'écrire dans sa configuration.
+        $response = ['ok' => true, 'update' => null, 'status' => ['due' => false], 'target' => PluginPrintgestionAgentsetting::getTargetVersion(),
+            'endpoint' => self::getEndpointUrl()];
 
         // Mise à jour : la version du parc, la nuit si l'automatique est posé, ou tout de suite sur demande. Un
         // installeur envoyé il y a moins de deux heures attend son compte rendu : jamais deux téléchargements de suite.
@@ -264,27 +318,43 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             $response['check'] = self::STATE_UPTODATE;
         }
 
-        // Relevé d'état : au rythme de l'entité, et seulement pour une sonde qui suit des imprimantes.
+        // Relevé d'état (erreurs, alertes, écran, consommables) : au rythme des erreurs de l'entité (toutes les heures
+        // par défaut, réglage à côté de la fréquence des relevés), seulement pour une sonde qui suit des imprimantes. Les
+        // imprimantes dues, les moins récemment lues d'abord, et pas plus que ce qu'un passage peut lire : un gros parc
+        // se lit par roulement, d'un passage à l'autre.
+        $no_printer = false;
         if ($agents_id > 0) {
-            $hours = PluginPrintgestionCollectfrequency::getForEntity((int) $row['entities_id'])['hours'];
-            $last  = empty($row['status_date']) ? 0 : (int) strtotime((string) $row['status_date']);
-            if ($last === 0 || time() - $last >= $hours * HOUR_TIMESTAMP - self::STATUS_MARGIN) {
-                $printers = PluginPrintgestionPrinterstatus::getPrintersForProbe($agents_id);
-                if (!empty($printers)) {
-                    $response['status'] = ['due' => true, 'printers' => $printers, 'interval' => $hours * HOUR_TIMESTAMP];
-                    // Première demande depuis le dernier relevé reçu : le veilleur de GLPI saura qu'il est attendu.
-                    $asked = (string) ($row['status_asked'] ?? '');
-                    if (PluginPrintgestionProbeevent::ensureSchema() && ($asked === '' || $asked <= (string) ($row['status_date'] ?? ''))) {
-                        $fields['status_asked'] = $now;
-                    }
+            $hours    = PluginPrintgestionCollectfrequency::getErrorHoursForEntity((int) $row['entities_id']);
+            $printers = PluginPrintgestionPrinterstatus::getPrintersForProbe($agents_id, $hours * HOUR_TIMESTAMP - self::STATUS_MARGIN, self::STATUS_MAX_PRINTERS, $no_printer);
+            if (!empty($printers)) {
+                $response['status'] = ['due' => true, 'printers' => $printers, 'interval' => $hours * HOUR_TIMESTAMP, 'chunk' => self::STATUS_CHUNK];
+                // Première demande depuis le dernier relevé reçu : le veilleur de GLPI saura qu'il est attendu.
+                $asked = (string) ($row['status_asked'] ?? '');
+                if (PluginPrintgestionProbeevent::ensureSchema() && ($asked === '' || $asked <= (string) ($row['status_date'] ?? ''))) {
+                    $fields['status_asked'] = $now;
                 }
             }
+        } else {
+            $no_printer = true;
+        }
+        if ($no_printer && PluginPrintgestionProbeevent::ensureSchema()) {
+            // Plus aucune imprimante à relever (déplacées, exclues, sonde sans agent) : plus de relevé attendu.
+            $fields['status_asked'] = null;
         }
 
-        // Script plus récent que celui du PC : il le télécharge et le met en place lui-même.
+        // Script différent de celui du serveur (plus récent, ou retouché sous le même numéro) : le PC le télécharge, le
+        // contrôle et le met en place lui-même. Un ancien script ne donne que son numéro.
         $version = self::getScriptVersion();
-        if ($version > (int) ($payload['sonde'] ?? 0)) {
-            $response['sonde'] = ['version' => $version, 'sha256' => hash('sha256', self::getScript())];
+        $sha     = self::getScriptSha();
+        $pc_sha  = strtolower((string) ($payload['sonde_sha'] ?? ''));
+        if ($version > (int) ($payload['sonde'] ?? 0) || (preg_match('/^[0-9a-f]{64}$/', $pc_sha) === 1 && $pc_sha !== $sha)) {
+            $response['sonde'] = ['version' => $version, 'sha256' => $sha, 'size' => strlen(self::getScript())];
+        }
+
+        // Commandes demandées depuis GLPI (test d'une imprimante, capture, journal…) : remises à ce passage.
+        $commands = PluginPrintgestionProbecommand::takePending(array_merge($row, ['agents_id' => $agents_id]));
+        if ($commands !== []) {
+            $response['commands'] = $commands;
         }
 
         self::store($id, $fields);
@@ -293,6 +363,9 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         $probe = array_merge($row, $fields);
         PluginPrintgestionProbeevent::onHello($probe, $payload, $agent_found);
         $owner = PluginPrintgestionProbeevent::fromProbekey($probe);
+        if ($no_printer) {
+            PluginPrintgestionProbeevent::resolve($owner, 'releve');
+        }
         match ($response['check'] ?? ($response['update'] !== null ? self::STATE_SENT : '')) {
             self::STATE_UPTODATE    => PluginPrintgestionProbeevent::resolve($owner, 'maj'),
             self::STATE_SENT        => PluginPrintgestionProbeevent::resolve($owner, 'maj', ['installeur']),
@@ -313,7 +386,12 @@ class PluginPrintgestionProbekey extends CommonDBTM {
 
         $deviceid = trim($deviceid);
         if ($deviceid !== '' && mb_strlen($deviceid) <= 255) {
-            $row = $DB->request(['SELECT' => ['id'], 'FROM' => Agent::getTable(), 'WHERE' => ['deviceid' => $deviceid], 'LIMIT' => 1])->current();
+            // Dans l'entité de la sonde et ses sous-entités seulement : la clé d'une sonde ouvre les imprimantes de son
+            // agent (adresses, identifiants SNMP), jamais celles d'un agent d'un autre client, même avec son deviceid.
+            $row = $DB->request(['SELECT' => ['id'], 'FROM' => Agent::getTable(), 'WHERE' => [
+                'deviceid'    => $deviceid,
+                'entities_id' => array_values(array_map('intval', getSonsOf(Entity::getTable(), $entities_id))),
+            ], 'LIMIT' => 1])->current();
             if (is_array($row)) {
                 return (int) $row['id'];
             }
@@ -380,17 +458,21 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     public static function composeMessage(array $payload): string {
         $raw = trim((string) ($payload['message'] ?? ''));
         return match ((string) ($payload['reason'] ?? '')) {
-            'unreachable' => __('agent injoignable sur son interface locale (127.0.0.1:62354) : nouvel essai la nuit suivante', 'printgestion'),
+            'unreachable' => __('agent injoignable sur son interface locale : nouvel essai la nuit suivante', 'printgestion'),
             'busy'        => __('agent en plein travail : nouvel essai la nuit suivante', 'printgestion'),
+            'msi_busy'    => __('une autre installation est en cours sur ce PC (Windows Installer occupé) : nouvel essai la nuit suivante', 'printgestion'),
+            'reboot'      => __('installeur passé, Windows demande un redémarrage du PC pour finir : la version est revérifiée la nuit suivante', 'printgestion'),
             'download'    => sprintf(__('téléchargement de l\'installeur refusé ou interrompu (%s)', 'printgestion'), (string) ($payload['status'] ?? '?')),
+            'incomplete'  => sprintf(__('téléchargement de l\'installeur incomplet (%s) : coupure du réseau ou disque plein sur le PC, nouvel essai la nuit suivante', 'printgestion'), (string) ($payload['status'] ?? '?')),
             'checksum'    => __('fichier reçu différent de celui vérifié par GLPI (empreinte) : refusé, rien n\'a été installé', 'printgestion'),
+            'files'       => __('le PC n\'a pas pu écrire la commande d\'installation (disque plein, droits du dossier) : rien n\'a été installé', 'printgestion'),
             'install'     => sprintf(__('code de l\'installeur %1$s, version constatée %2$s', 'printgestion'), (string) ($payload['code'] ?? '?'), ($payload['found'] ?? '') !== '' ? (string) $payload['found'] : __('inconnue', 'printgestion'))
                 . (trim((string) ($payload['details'] ?? '')) !== '' ? ' — ' . trim((string) $payload['details']) : ''),
             default       => $raw,
         };
     }
 
-    /** Relevé reçu : date et volume, pour la fiche de la sonde. */
+    /** Relevé reçu (son dernier morceau) : date et volume, pour la fiche de la sonde. */
     public static function recordStatus(array $row, int $printers, int $read): void {
         self::store((int) $row['id'], [
             'status_date'     => self::now(),
@@ -398,6 +480,11 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             'status_read'     => $read,
             'last_contact'    => self::now(),
         ]);
+    }
+
+    /** Morceau intermédiaire d'un relevé : la sonde est vivante, le relevé n'est pas fini. */
+    public static function touch(array $row): void {
+        self::store((int) $row['id'], ['last_contact' => self::now()]);
     }
 
     // ── Ce que voit l'écran ────────────────────────────────────────────────────
@@ -506,11 +593,13 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         }
         $out      = [];
         $by_agent = [];
+        $by_key   = [];
         foreach ($DB->request(['FROM' => self::getTable(), 'WHERE' => $where, 'ORDER' => ['last_contact']]) as $row) {
             $out[] = $row + ['events' => []];
             if ((int) $row['agents_id'] > 0) {
                 $by_agent[(int) $row['agents_id']] = array_key_last($out);
             }
+            $by_key[(int) $row['id']] = array_key_last($out);
         }
         $open    = PluginPrintgestionProbeevent::getAllOpen($entities);
         $missing = array_values(array_diff(array_keys($open), array_keys($by_agent)));
@@ -535,6 +624,23 @@ class PluginPrintgestionProbekey extends CommonDBTM {
                 'update_state' => null,
                 'events'       => $events,
             ];
+        }
+        // Sondes que GLPI n'a pas encore rattachées à un agent : leurs erreurs aussi, sous le nom du PC.
+        foreach (PluginPrintgestionProbeevent::getOpenWithoutAgent($entities) as $orphan) {
+            $key_id = (int) $orphan['probekeys_id'];
+            if ($key_id > 0 && isset($by_key[$key_id])) {
+                $out[$by_key[$key_id]]['events'] = array_merge($out[$by_key[$key_id]]['events'], $orphan['events']);
+                continue;
+            }
+            $row = $key_id > 0 ? $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $key_id], 'LIMIT' => 1])->current() : null;
+            $out[] = (is_array($row) ? $row : [
+                'id'           => 0,
+                'agents_id'    => 0,
+                'entities_id'  => $orphan['entities_id'],
+                'computer'     => $orphan['computer'],
+                'last_contact' => (string) $orphan['events'][0]['date_last'],
+                'update_state' => null,
+            ]) + ['events' => $orphan['events']];
         }
         return $out;
     }
@@ -617,7 +723,16 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         return (bool) $DB->update(self::getTable(), ['auto_update' => $auto ? 1 : 0, 'date_mod' => self::now()], ['id' => (int) $row['id']]);
     }
 
-    /** Une sonde retirée (fichier de retrait, agent supprimé) : sa clé ne vaut plus rien. */
+    /** Agent supprimé de GLPI : sa clé reste, sans agent, jusqu'à ce que le PC revienne ou se taise trente jours. */
+    public static function detachAgent(int $agents_id): void {
+        global $DB;
+
+        if ($agents_id > 0 && $DB->tableExists(self::getTable())) {
+            $DB->update(self::getTable(), ['agents_id' => 0, 'date_mod' => self::now()], ['agents_id' => $agents_id]);
+        }
+    }
+
+    /** Une sonde retirée (fichier de retrait) : sa clé ne vaut plus rien. */
     public static function revoke(int $entities_id, string $computer, int $agents_id = 0): void {
         global $DB;
 

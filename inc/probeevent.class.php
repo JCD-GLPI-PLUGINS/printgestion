@@ -46,15 +46,15 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
     /** Erreurs lues d'un envoi du PC, au plus. */
     const MAX_REPORT = 100;
 
+    /** Clé de sonde sans agent dans GLPI et sans nouvelles depuis ce délai (jours) : retirée par le veilleur. */
+    const ORPHAN_KEY_DAYS = 30;
+
     /** Où l'erreur s'est produite. */
     const SOURCES = ['installation', 'lanceur', 'script', 'agent', 'maj', 'releve', 'connexion', 'serveur'];
 
     /** Ce que le PC peut signaler lui-même ; le reste n'est constaté que par GLPI. */
     const PC_SOURCES = ['lanceur', 'script', 'agent', 'maj', 'releve', 'connexion'];
 
-    const CACHE_SCHEMA = 'printgestion_probeevents_schema';
-
-    private static ?bool $schema_ok = null;
 
     static function getTypeName($nb = 0) {
         return _n('Erreur de sonde', 'Erreurs de sonde', $nb, 'printgestion');
@@ -80,37 +80,9 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
      * marche.
      */
     public static function ensureSchema(): bool {
-        global $GLPI_CACHE;
-
-        if (self::$schema_ok !== null) {
-            return self::$schema_ok;
-        }
-        try {
-            if (isset($GLPI_CACHE) && $GLPI_CACHE->get(self::CACHE_SCHEMA) === 1) {
-                return self::$schema_ok = true;
-            }
-        } catch (Throwable $e) {
-            // Cache indisponible : on vérifie la base.
-        }
-        try {
-            PluginPrintgestionSchema::createIfMissing(self::TABLE);
-            PluginPrintgestionSchema::createIfMissing(PluginPrintgestionPrinterexclusion::TABLE);
-            PluginPrintgestionSchema::ensureColumn(PluginPrintgestionProbekey::getTable(), 'status_asked', 'timestamp NULL DEFAULT NULL');
-            PluginPrintgestionSchema::ensureColumn(PluginPrintgestionAgentview::getTable(), 'probe_error', 'tinyint NOT NULL DEFAULT 0');
-            PluginPrintgestionSchema::ensureColumn(PluginPrintgestionAgentview::getTable(), 'probe_error_label', 'varchar(255) NULL DEFAULT NULL');
-            self::$schema_ok = true;
-            try {
-                if (isset($GLPI_CACHE)) {
-                    $GLPI_CACHE->set(self::CACHE_SCHEMA, 1, DAY_TIMESTAMP);
-                }
-            } catch (Throwable $e) {
-                // Sans cache : revérifié à la requête suivante.
-            }
-        } catch (Throwable $e) {
-            self::$schema_ok = false;
-            PluginPrintgestionLogger::error('probeevent', 'Tables des erreurs de sondes et des imprimantes exclues non préparées.', $e);
-        }
-        return self::$schema_ok;
+        // Tables et colonnes de la 1.0.3 posées en un seul endroit (PluginPrintgestionSchema::ensureLate()), avec un
+        // cache propre à la base.
+        return PluginPrintgestionSchema::ensureLate();
     }
 
     // ── La sonde d'une erreur ──────────────────────────────────────────────────
@@ -152,15 +124,19 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
      * Ouvre une erreur, ou compte une occurrence de plus si la même est déjà ouverte.
      *
      * @param array $opt count (occurrences), begin / last (horodatages du PC), closed (fait passé : historique
-     *                   seulement), once (déjà ouverte : rien à compter, cas des veilleurs)
+     *                   seulement), once (déjà ouverte : rien à compter, cas des veilleurs), throw (erreur d'écriture
+     *                   relancée vers l'appelant au lieu d'être seulement journalisée : réception des envois du PC)
      * @return bool une erreur a été ouverte (pas une occurrence de plus)
      */
     public static function raise(array $owner, string $source, string $code, string $message, string $details = '', array $opt = []): bool {
         global $DB;
 
         try {
-            if (!in_array($source, self::SOURCES, true) || !self::ensureSchema()) {
+            if (!in_array($source, self::SOURCES, true)) {
                 return false;
+            }
+            if (!self::ensureSchema()) {
+                throw new RuntimeException('table des erreurs de sondes absente');
             }
             $now     = self::now();
             $code    = mb_substr((string) preg_replace('/[^a-z0-9_]/', '', strtolower($code)), 0, 40) ?: 'inconnu';
@@ -219,7 +195,49 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             return !$closed;
         } catch (Throwable $e) {
             self::fail('Erreur de sonde non enregistrée (' . $source . ' / ' . $code . ').', $e);
+            if (!empty($opt['throw'])) {
+                throw $e;
+            }
             return false;
+        }
+    }
+
+    /**
+     * Clés remplacées (réinstallation, clé fantôme d'un même agent) : leurs erreurs, ouvertes et refermées, passent à la
+     * nouvelle clé. Ouvertes, elles se refermeront avec elle ; sinon elles resteraient sans propriétaire.
+     */
+    public static function moveToKey(array $old_ids, int $new_id): void {
+        global $DB;
+
+        $old_ids = array_values(array_filter(array_map('intval', $old_ids), static fn(int $id): bool => $id > 0 && $id !== $new_id));
+        if ($old_ids === [] || $new_id <= 0) {
+            return;
+        }
+        try {
+            if (self::ensureSchema()) {
+                $DB->update(self::TABLE, ['probekeys_id' => $new_id, 'date_mod' => self::now()], ['probekeys_id' => $old_ids]);
+            }
+        } catch (Throwable $e) {
+            self::fail('Erreurs d\'une clé de sonde remplacée non reprises par la nouvelle.', $e);
+        }
+    }
+
+    /**
+     * Agent supprimé de GLPI (purge native, nettoyage des agents anciens) : ses erreurs restent à sa clé, qui retrouvera
+     * l'agent au passage suivant si le PC revient (nouvel inventaire, même deviceid ou même nom).
+     */
+    public static function detachAgent(int $agents_id): void {
+        global $DB;
+
+        if ($agents_id <= 0) {
+            return;
+        }
+        try {
+            if (self::ensureSchema()) {
+                $DB->update(self::TABLE, ['agents_id' => 0, 'date_mod' => self::now()], ['agents_id' => $agents_id]);
+            }
+        } catch (Throwable $e) {
+            self::fail('Erreurs d\'un agent supprimé non détachées.', $e);
         }
     }
 
@@ -276,8 +294,10 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
 
     // ── Ce que le PC signale ───────────────────────────────────────────────────
 
-    private static function cleanText(string $text, int $max): string {
+    private static function cleanText(string $text, int $max, bool $single = false): string {
         $text = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/', ' ', $text);
+        // Message : une ligne (journal, listes) ; détail : ses lignes, sans retour chariot.
+        $text = (string) preg_replace($single ? '/[\r\n\t]+/' : '/\r/', $single ? ' ' : '', $text);
         if (!mb_check_encoding($text, 'UTF-8')) {
             $text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
         }
@@ -294,9 +314,11 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
 
     /**
      * Erreurs envoyées par le PC (file du script, signalement de secours du lanceur). Une ligne illisible est comptée
-     * comme reçue et ignorée : le PC ne la renverrait pas indéfiniment.
+     * comme reçue et ignorée : le PC ne la renverrait pas indéfiniment. Une ligne lisible que la base refuse lève une
+     * exception : la page répond « non enregistrée » et le PC garde toute sa file pour le passage suivant.
      *
-     * @return int lignes reçues (lues ou ignorées)
+     * @return int lignes reçues (écrites ou ignorées)
+     * @throws Throwable base indisponible ou écriture refusée
      */
     public static function receive(array $probe, array $events): int {
         $owner    = self::fromProbekey($probe);
@@ -313,8 +335,13 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             }
             $first = self::cleanTime($event['first'] ?? null);
             $last  = self::cleanTime($event['last'] ?? null);
+            // « Relevé non reçu » alors que GLPI l'a bien rangé après (réponse perdue en route) : rien à signaler.
+            if ($source === 'releve' && strtolower($code) === 'envoi' && $last !== null && !empty($probe['status_date'])
+                && (int) strtotime((string) $probe['status_date']) >= $last) {
+                continue;
+            }
             $count = max(1, min(100000, (int) ($event['count'] ?? 1)));
-            $raw   = self::cleanText((string) ($event['message'] ?? ''), 250);
+            $raw   = self::cleanText((string) ($event['message'] ?? ''), 250, true);
             self::raise($owner, $source, $code, self::composeMessage($source, $code, $raw, $count),
                 self::cleanText((string) ($event['details'] ?? ''), 2000), [
                     'count'  => $count,
@@ -323,6 +350,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
                     // GLPI injoignable : on l'apprend une fois la liaison revenue, c'est donc déjà du passé. De même
                     // pour une mise à jour réussie dont le compte rendu arrive en retard.
                     'closed' => $source === 'connexion' || strtolower($code) === 'compte_rendu_ok',
+                    'throw'  => true,
                 ]);
             if (strtolower($code) === 'compte_rendu_ok') {
                 self::resolve($owner, 'maj');
@@ -343,6 +371,13 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             'lanceur/result_crash'    => sprintf(__('Le compte rendu de la mise à jour s\'est arrêté net (%s) : la cause est dans le détail.', 'printgestion'), $raw !== '' ? $raw : '?'),
             'script/exception'        => __('Erreur inattendue du script de sonde : le passage s\'est arrêté avant la fin.', 'printgestion'),
             'script/nouvelle_version' => __('Nouvelle version du script de sonde refusée (téléchargement interrompu ou empreinte différente) : nouvel essai au passage suivant.', 'printgestion'),
+            'script/telechargement'   => __('Nouvelle version du script de sonde incomplète (coupure du réseau ou disque plein sur le PC) : nouvel essai au passage suivant.', 'printgestion'),
+            'script/empreinte'        => __('Nouvelle version du script de sonde refusée : le fichier reçu n\'est pas celui de GLPI (empreinte différente). Nouvel essai au passage suivant.', 'printgestion'),
+            'script/compilation'      => __('Nouvelle version du script de sonde refusée : elle ne démarre pas sur ce PC (détail). L\'ancienne reste en place et continue de tourner.', 'printgestion'),
+            'lanceur/retour_arriere'  => __('Nouvelle version du script de sonde arrêtée net à son premier passage : le lanceur a remis l\'ancienne en place (détail). Elle ne sera plus proposée à ce PC tant que le script du serveur ne change pas.', 'printgestion'),
+            'lanceur/connexion_perl'  => __('Le script de sonde n\'arrive plus à joindre GLPI alors que le PC, lui, y arrive : réglages réseau de GLPI Agent (proxy, certificat du serveur). La cause est dans le détail.', 'printgestion'),
+            'releve/tronque'          => __('Relevé d\'état reçu incomplet par GLPI : nouvel essai au relevé suivant.', 'printgestion'),
+            'connexion/refus'         => sprintf(__('GLPI refuse les appels de la sonde (%s) : module Collecte SNMP / Déploiement Agent coupé, ou plugin désactivé ?', 'printgestion'), $raw !== '' ? $raw : '?'),
             'script/fichiers'         => __('Le script de sonde n\'arrive pas à écrire ses fichiers sur le PC (disque plein, droits du dossier).', 'printgestion'),
             'agent/injoignable'       => __('GLPI Agent ne répond pas sur ce PC (service arrêté ?) : plus d\'inventaire ni de découverte réseau tant qu\'il ne repart pas.', 'printgestion'),
             'maj/compte_rendu'        => sprintf(__('Compte rendu de la mise à jour de l\'agent non reçu par GLPI : %s', 'printgestion'), $raw !== '' ? $raw : '?'),
@@ -375,17 +410,31 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             $owner = self::fromProbekey($probe);
             if ($agent_found && $owner['agents_id'] > 0 && $owner['probekeys_id'] > 0) {
                 $DB->update(self::TABLE, ['agents_id' => $owner['agents_id']], ['probekeys_id' => $owner['probekeys_id'], 'agents_id' => 0]);
+                self::syncView($owner['agents_id']);
             }
             $previous_ok = isset($payload['previous_ok']) && (int) $payload['previous_ok'] === 1;
             $agent_up    = isset($payload['agent_up']) && (int) $payload['agent_up'] === 1;
-            $has_script  = (int) ($payload['sonde'] ?? 0) >= PluginPrintgestionProbekey::getScriptVersion();
+            $sha         = strtolower((string) ($payload['sonde_sha'] ?? ''));
+            $has_script  = $sha !== ''
+                ? $sha === PluginPrintgestionProbekey::getScriptSha()
+                : (int) ($payload['sonde'] ?? 0) >= PluginPrintgestionProbekey::getScriptVersion();
+            // Fichiers du PC : le script 3 dit s'il a pu écrire son état ; un ancien script, seulement que son passage
+            // précédent s'est terminé (ce qui ne prouvait pas l'écriture).
+            $files_ok    = array_key_exists('files_ok', $payload) ? (int) $payload['files_ok'] === 1 : $previous_ok;
             $ids         = [];
             foreach (self::getOpen($owner) as $row) {
                 $key = $row['source'] . '/' . $row['code'];
+                // Un passage prouve l'installation (script posé, tâche planifiée qui le relance) et la liaison avec GLPI.
+                // Le script a joint GLPI : « perl ne joint pas GLPI » n'a plus lieu d'être. Une nouvelle version remise
+                // en arrière, refusée ou incomplète reste signalée tant que le PC n'a pas le script du serveur.
+                $script_kept = in_array($key, ['lanceur/retour_arriere', 'script/nouvelle_version', 'script/telechargement', 'script/empreinte', 'script/compilation'], true);
                 if ($row['source'] === 'serveur'
-                    || ($row['source'] === 'lanceur' && $previous_ok)
-                    || (in_array($key, ['script/exception', 'script/fichiers'], true) && $previous_ok)
-                    || ($key === 'script/nouvelle_version' && $has_script)
+                    || $row['source'] === 'installation'
+                    || $key === 'lanceur/connexion_perl'
+                    || ($row['source'] === 'lanceur' && !$script_kept && $previous_ok)
+                    || ($key === 'script/exception' && $previous_ok)
+                    || ($key === 'script/fichiers' && $files_ok)
+                    || ($script_kept && $has_script)
                     || ($row['source'] === 'agent' && $agent_up)) {
                     $ids[] = (int) $row['id'];
                 }
@@ -411,7 +460,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
      * Relevé reçu (a=status) : les erreurs de relevé se referment. Un module Perl absent du PC (SNMP v3 sans
      * Crypt::Rijndael, par exemple) est une erreur de la sonde, pas de l'imprimante : ouverte tant qu'il manque.
      */
-    public static function onStatus(array $probe, array $readings): void {
+    public static function onStatus(array $probe, array $readings, ?array $reported_modules = null): void {
         try {
             if (!self::ensureSchema()) {
                 return;
@@ -419,14 +468,27 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             $owner   = self::fromProbekey($probe);
             $modules = [];
             $ips     = [];
-            foreach ($readings as $reading) {
-                $module = is_array($reading) ? self::missingModule((string) ($reading['error'] ?? '')) : '';
-                if ($module !== '') {
-                    $modules[$module] = true;
-                    $ips[] = (string) ($reading['ip'] ?? '?');
+            if ($reported_modules !== null) {
+                // Script 3 : le relevé part en morceaux, le dernier dit les modules absents sur tout le relevé.
+                foreach ($reported_modules as $module => $module_ips) {
+                    $module = (string) preg_replace('/[^A-Za-z0-9_:]/', '', (string) $module);
+                    if ($module !== '') {
+                        $modules[$module] = true;
+                        foreach ((array) $module_ips as $ip) {
+                            $ips[] = (string) $ip;
+                        }
+                    }
+                }
+            } else {
+                foreach ($readings as $reading) {
+                    $module = is_array($reading) ? self::missingModule((string) ($reading['error'] ?? '')) : '';
+                    if ($module !== '') {
+                        $modules[$module] = true;
+                        $ips[] = (string) ($reading['ip'] ?? '?');
+                    }
                 }
             }
-            self::resolve($owner, 'releve', ['absent', 'envoi', 'exception']);
+            self::resolve($owner, 'releve', ['absent', 'envoi', 'exception', 'tronque']);
             if ($modules === []) {
                 self::resolve($owner, 'releve', ['module']);
                 return;
@@ -507,7 +569,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
         }
     }
 
-    /** Agent supprimé de GLPI : son historique d'erreurs part avec lui. */
+    /** Agent supprimé et sa sonde retirée : son historique d'erreurs part avec lui. */
     public static function forgetAgent(int $agents_id): void {
         global $DB;
 
@@ -570,19 +632,39 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
         }
         // Erreurs notées sur le seul nom du PC (installation signalée avant que GLPI connaisse l'agent) : rattachées à
         // l'agent dès qu'il est connu, pour paraître sur sa ligne.
+        // En roulement : les moins récemment essayées d'abord, et une erreur qui ne trouve pas son agent repasse en fin de
+        // file (date_mod) ; aucune ne bloque les autres.
+        $tried = [];
         foreach ($DB->request([
-            'SELECT'   => ['entities_id', 'computer'],
-            'DISTINCT' => true,
-            'FROM'     => self::TABLE,
-            'WHERE'    => ['agents_id' => 0, 'probekeys_id' => 0, 'date_end' => null],
-            'LIMIT'    => 200,
+            'SELECT'  => ['entities_id', 'computer', 'MAX' => 'date_mod AS tried'],
+            'FROM'    => self::TABLE,
+            'WHERE'   => ['agents_id' => 0, 'probekeys_id' => 0, 'date_end' => null],
+            'GROUPBY' => ['entities_id', 'computer'],
+            'ORDER'   => ['tried ASC'],
+            'LIMIT'   => 200,
         ]) as $row) {
+            $where     = ['agents_id' => 0, 'probekeys_id' => 0, 'entities_id' => (int) $row['entities_id'], 'computer' => (string) $row['computer']];
             $agents_id = PluginPrintgestionRaccordement::findAgentByComputer((int) $row['entities_id'], (string) $row['computer']);
             if ($agents_id > 0) {
-                $DB->update(self::TABLE, ['agents_id' => $agents_id, 'date_mod' => self::now()],
-                    ['agents_id' => 0, 'probekeys_id' => 0, 'entities_id' => (int) $row['entities_id'], 'computer' => (string) $row['computer']]);
+                $DB->update(self::TABLE, ['agents_id' => $agents_id, 'date_mod' => self::now()], $where);
                 self::syncView($agents_id);
+            } else {
+                $tried[] = $where;
             }
+        }
+        foreach ($tried as $where) {
+            $DB->update(self::TABLE, ['date_mod' => self::now()], $where + ['date_end' => null]);
+        }
+        // Clé sans agent et sans nouvelles depuis ORPHAN_KEY_DAYS jours (PC retiré, agent supprimé de GLPI) : retirée,
+        // ses erreurs refermées. Un PC qui reviendrait se réinstalle avec le fichier d'installation de l'entité.
+        foreach ($DB->request(['FROM' => $keys, 'WHERE' => [
+            'agents_id'    => 0,
+            'last_contact' => ['<', date('Y-m-d H:i:s', $now - self::ORPHAN_KEY_DAYS * DAY_TIMESTAMP)],
+        ], 'LIMIT' => 200]) as $row) {
+            $DB->update(self::TABLE, ['date_end' => self::now(), 'date_mod' => self::now()], ['probekeys_id' => (int) $row['id'], 'date_end' => null]);
+            $DB->delete($keys, ['id' => (int) $row['id']]);
+            PluginPrintgestionLogger::info('probeevent', sprintf('Clé de la sonde %1$s (entité %2$d) retirée : sans agent dans GLPI et sans nouvelles depuis %3$d jours.',
+                (string) $row['computer'], (int) $row['entities_id'], self::ORPHAN_KEY_DAYS));
         }
         // Installeur toujours en attente de compte rendu ? Plus de mise à jour en cours : l'alerte n'a plus d'objet.
         foreach ($DB->request([
@@ -661,6 +743,32 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
         return $out;
     }
 
+    /**
+     * Erreurs ouvertes des sondes que GLPI n'a pas encore rattachées à un agent (agent jamais inventorié, nom ou deviceid
+     * qui ne correspondent pas, agent supprimé) : souvent celles qui ont le plus besoin d'aide. Une entrée par clé, ou
+     * par nom du PC dans l'entité quand l'installation a échoué avant la clé.
+     *
+     * @return array[] ['probekeys_id', 'entities_id', 'computer', 'events' => lignes, les plus récentes d'abord]
+     */
+    public static function getOpenWithoutAgent(?array $entities = null): array {
+        global $DB;
+
+        if (!self::ensureSchema()) {
+            return [];
+        }
+        $where = ['agents_id' => 0, 'date_end' => null];
+        if ($entities !== null) {
+            $where['entities_id'] = array_values(array_map('intval', $entities)) ?: [-1];
+        }
+        $out = [];
+        foreach ($DB->request(['FROM' => self::TABLE, 'WHERE' => $where, 'ORDER' => ['date_last DESC'], 'LIMIT' => 2000]) as $row) {
+            $key = (int) $row['probekeys_id'] > 0 ? 'k' . (int) $row['probekeys_id'] : 'c' . (int) $row['entities_id'] . '|' . mb_strtolower((string) $row['computer']);
+            $out[$key] ??= ['probekeys_id' => (int) $row['probekeys_id'], 'entities_id' => (int) $row['entities_id'], 'computer' => (string) $row['computer'], 'events' => []];
+            $out[$key]['events'][] = $row;
+        }
+        return array_values($out);
+    }
+
     /** Ce que la vue des sondes retient d'un agent : erreur rencontrée ou non, et en une ligne. */
     public static function viewFields(array $open): array {
         if ($open === []) {
@@ -709,9 +817,11 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
      */
     public static function showForAgent(int $agents_id): void {
         $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $rows    = self::getHistory($agents_id);
-        $open    = array_values(array_filter($rows, static fn(array $row): bool => $row['date_end'] === null));
-        $closed  = array_values(array_filter($rows, static fn(array $row): bool => $row['date_end'] !== null));
+        // Les erreurs ouvertes à part, toutes : une erreur qui revient souvent ne pousse jamais une erreur ouverte plus
+        // ancienne hors de la carte. L'historique, lui, est borné.
+        $open    = self::getOpenByAgents([$agents_id])[$agents_id] ?? [];
+        $closed  = array_values(array_filter(self::getHistory($agents_id), static fn(array $row): bool => $row['date_end'] !== null));
+        $rows    = array_merge($open, $closed);
         $sources = self::getSourceLabels();
         echo "<div class='card mb-3' id='pg-probe-errors'><div class='card-header d-flex align-items-center gap-2'><h3 class='card-title mb-0'>" . $esc(__('Erreurs de la sonde', 'printgestion')) . "</h3>";
         if ($open !== []) {

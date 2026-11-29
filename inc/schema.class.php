@@ -38,7 +38,7 @@ class PluginPrintgestionSchema {
         'glpi_plugin_printgestion_agentalerts' => 'CREATE TABLE `glpi_plugin_printgestion_agentalerts` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
-            `type` enum(\'agent_silent\',\'printer_silent\') NOT NULL,
+            `type` enum(\'agent_silent\',\'printer_silent\',\'probe_error\') NOT NULL,
             `agents_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `printers_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `reason` varchar(30) NULL DEFAULT NULL,
@@ -451,6 +451,7 @@ class PluginPrintgestionSchema {
             `clientreading_days` int NOT NULL DEFAULT 30,
             `clientreading_alert_days` int NOT NULL DEFAULT 7,
             `auto_raccordement` tinyint NOT NULL DEFAULT 1,
+            `autoticket_settings` text NULL DEFAULT NULL,
             `enable_prioalerts` tinyint NOT NULL DEFAULT 1,
             `enable_ordertoday` tinyint NOT NULL DEFAULT 1,
             `printer_block_hours` int NOT NULL DEFAULT 4,
@@ -899,6 +900,7 @@ class PluginPrintgestionSchema {
             `hr_device` int NULL DEFAULT NULL,
             `hr_errors` varchar(16) NULL DEFAULT NULL,
             `console` varchar(500) NULL DEFAULT NULL,
+            `supplies_hash` varchar(40) NULL DEFAULT NULL,
             `date_mod` timestamp NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             UNIQUE KEY `printers_id` (`printers_id`),
@@ -970,6 +972,61 @@ class PluginPrintgestionSchema {
             KEY `is_recursive` (`is_recursive`),
             KEY `rules_id` (`rules_id`),
             KEY `users_id` (`users_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        'glpi_plugin_printgestion_errorfrequencies' => 'CREATE TABLE `glpi_plugin_printgestion_errorfrequencies` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `hours` smallint unsigned NOT NULL DEFAULT 1,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            `date_mod` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `entities_id` (`entities_id`),
+            KEY `users_id` (`users_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        'glpi_plugin_printgestion_probecommands' => 'CREATE TABLE `glpi_plugin_printgestion_probecommands` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `probekeys_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `agents_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `command` varchar(20) NOT NULL DEFAULT \'\',
+            `printers_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `status` varchar(10) NOT NULL DEFAULT \'pending\',
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `output` mediumtext NULL DEFAULT NULL,
+            `error` varchar(255) NULL DEFAULT NULL,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            `date_sent` timestamp NULL DEFAULT NULL,
+            `date_done` timestamp NULL DEFAULT NULL,
+            `date_mod` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            KEY `agents_id` (`agents_id`),
+            KEY `date_creation` (`date_creation`),
+            KEY `entities_id` (`entities_id`),
+            KEY `printers_id` (`printers_id`),
+            KEY `probekeys_status` (`probekeys_id`, `status`),
+            KEY `users_id` (`users_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        'glpi_plugin_printgestion_autotickets' => 'CREATE TABLE `glpi_plugin_printgestion_autotickets` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `subject` varchar(60) NOT NULL DEFAULT \'\',
+            `itemtype` varchar(100) NOT NULL DEFAULT \'\',
+            `items_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `tickets_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `problems` text NULL DEFAULT NULL,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            `date_end` timestamp NULL DEFAULT NULL,
+            `end_action` varchar(20) NULL DEFAULT NULL,
+            `date_mod` timestamp NULL DEFAULT NULL,
+            `open_lock` tinyint GENERATED ALWAYS AS (if(`date_end` is null,1,NULL)) STORED,
+            PRIMARY KEY (`id`),
+            KEY `date_end` (`date_end`),
+            KEY `entities_id` (`entities_id`),
+            KEY `item` (`itemtype`, `items_id`),
+            KEY `tickets_id` (`tickets_id`),
+            UNIQUE KEY `uniq_open_subject` (`subject`, `open_lock`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_toner_readings' => 'CREATE TABLE `glpi_plugin_printgestion_toner_readings` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
@@ -1118,6 +1175,113 @@ class PluginPrintgestionSchema {
         if ($DB->doQuery('ALTER TABLE ' . $DB::quoteName($table) . ' MODIFY COLUMN ' . $DB::quoteName($column) . ' ' . $definition) === false) {
             throw new RuntimeException(sprintf('Print Gestion : valeur « %s » non ajoutée à la colonne %s.%s : %s', $value, $table, $column, $DB->error()));
         }
+    }
+
+    /**
+     * 1.0.3 (suite) : tables arrivées après la première publication de ce numéro. Chacune est aussi dans TABLES
+     * (installation neuve) ; sur une base déjà en 1.0.3, ensureLate() la crée à la première requête : ni « Mettre à
+     * jour » ni réinstallation forcée.
+     */
+    const LATE_TABLES = [
+        // Sondes : erreurs, imprimantes exclues.
+        'glpi_plugin_printgestion_probeevents',
+        'glpi_plugin_printgestion_printerexclusions',
+
+        // — sondes, commandes à distance, tickets automatiques —
+        'glpi_plugin_printgestion_errorfrequencies',
+        'glpi_plugin_printgestion_probecommands',
+        'glpi_plugin_printgestion_autotickets',
+
+        // — toner → livraison —
+
+        // — facturation —
+
+    ];
+
+    /**
+     * Colonnes arrivées après la première publication de ce numéro : [table, colonne, définition]. Chacune est aussi
+     * dans le CREATE TABLE de TABLES ; ensureLate() l'ajoute sur une base déjà en 1.0.3.
+     */
+    const LATE_COLUMNS = [
+        ['glpi_plugin_printgestion_probekeys', 'status_asked', 'timestamp NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_agentviews', 'probe_error', 'tinyint NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_agentviews', 'probe_error_label', 'varchar(255) NULL DEFAULT NULL'],
+
+        // — sondes, commandes à distance, tickets automatiques —
+        ['glpi_plugin_printgestion_printerstates', 'supplies_hash', 'varchar(40) NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_configs', 'autoticket_settings', 'text NULL DEFAULT NULL'],
+
+        // — toner → livraison —
+
+        // — facturation —
+
+    ];
+
+    /**
+     * Valeurs ajoutées à une colonne énumérée après la première publication de ce numéro : [table, colonne, valeur,
+     * définition complète] (ensureEnumValue()). Chacune est aussi dans le CREATE TABLE de TABLES.
+     */
+    const LATE_ENUMS = [
+        ['glpi_plugin_printgestion_agentalerts', 'type', 'probe_error', "enum('agent_silent','printer_silent','probe_error') NOT NULL"],
+    ];
+
+    /** Clé du cache de ensureLate() : propre à la base et au contenu des deux listes (une liste qui change revérifie). */
+    public static function getLateCacheKey(): string {
+        global $DB;
+        return 'printgestion_schema_late_' . md5(((string) ($DB->dbdefault ?? '')) . '|' . json_encode([self::LATE_TABLES, self::LATE_COLUMNS, self::LATE_ENUMS]));
+    }
+
+    /** Résultat de ensureLate() pour la requête en cours. */
+    private static ?bool $late_ok = null;
+
+    /**
+     * Pose ce qui manque de LATE_TABLES et LATE_COLUMNS. Appelée à l'initialisation du plugin (une lecture du cache
+     * par requête une fois tout posé) et à l'installation. La clé du cache dépend de la base : une base restaurée ou
+     * changée est revérifiée. Faux si quelque chose manque encore (droits de la base) : journalisé, le reste marche.
+     *
+     * @param bool $force revérifier la base, sans lire le cache (installation)
+     */
+    public static function ensureLate(bool $force = false): bool {
+        global $GLPI_CACHE, $DB;
+
+        if (!$force && self::$late_ok !== null) {
+            return self::$late_ok;
+        }
+        $key = self::getLateCacheKey();
+        if (!$force) {
+            try {
+                if (isset($GLPI_CACHE) && $GLPI_CACHE->get($key) === 1) {
+                    return self::$late_ok = true;
+                }
+            } catch (Throwable $e) {
+                // Cache indisponible : on vérifie la base.
+            }
+        }
+        try {
+            foreach (self::LATE_TABLES as $table) {
+                self::createIfMissing($table);
+            }
+            foreach (self::LATE_COLUMNS as [$table, $column, $definition]) {
+                self::ensureColumn($table, $column, $definition);
+            }
+            foreach (self::LATE_ENUMS as [$table, $column, $value, $definition]) {
+                self::ensureEnumValue($table, $column, $value, $definition);
+            }
+            self::$late_ok = true;
+            try {
+                if (isset($GLPI_CACHE)) {
+                    $GLPI_CACHE->set($key, 1, DAY_TIMESTAMP);
+                }
+            } catch (Throwable $e) {
+                // Sans cache : revérifié à la requête suivante.
+            }
+        } catch (Throwable $e) {
+            self::$late_ok = false;
+            if (class_exists('PluginPrintgestionLogger')) {
+                PluginPrintgestionLogger::error('schema', 'Tables ou colonnes de la 1.0.3 non posées : vérifier les droits de la base.', $e);
+            }
+        }
+        return self::$late_ok;
     }
 
     /**

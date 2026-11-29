@@ -45,6 +45,9 @@ function plugin_init_printgestion() {
 
     $plugin = new Plugin();
     if ($plugin->isInstalled('printgestion') && $plugin->isActivated('printgestion')) {
+        // 1.0.3 : tables et colonnes arrivées après la première publication du numéro, posées à la première requête
+        // sur une base déjà à jour (une lecture du cache par requête une fois tout posé).
+        PluginPrintgestionSchema::ensureLate();
         // Entité des données client : suit l'imprimante ou le contrat quand il change d'entité
         // (fiche ou transfert), quels que soient les modules actifs.
         $PLUGIN_HOOKS['item_update']['printgestion'] = [

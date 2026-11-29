@@ -195,6 +195,32 @@ class PluginPrintgestionGuard {
                     $tickets[$pid] = $ticket;
                 }
             }
+            // 1.0.3 : un ticket ouvert par Print Gestion lui-même (tickets automatiques) ne retient pas une cartouche,
+            // sauf réglage contraire : il dit une panne, pas qu'un technicien a pris la machine en main.
+            if ($tickets !== [] && !PluginPrintgestionAutoticket::getSettings()['blocks_orders']) {
+                $own = PluginPrintgestionAutoticket::getOwnTicketIds(array_column($tickets, 'id'));
+                if ($own !== []) {
+                    // Le ticket le plus récent de la machine est celui du plugin : le plus récent d'un technicien compte.
+                    $kept = [];
+                    foreach ($DB->request([
+                        'SELECT'     => ['it.items_id', 't.id', 't.date'],
+                        'FROM'       => 'glpi_items_tickets AS it',
+                        'INNER JOIN' => ['glpi_tickets AS t' => ['ON' => ['it' => 'tickets_id', 't' => 'id']]],
+                        'WHERE'      => [
+                            'it.itemtype'  => Printer::class,
+                            'it.items_id'  => array_keys($tickets),
+                            't.is_deleted' => 0,
+                            't.status'     => Ticket::getNotSolvedStatusArray(),
+                            't.date'       => ['>=', date('Y-m-d H:i:s', time() - $ticket_days * DAY_TIMESTAMP)],
+                            'NOT'          => ['t.id' => array_keys($own)],
+                        ],
+                        'ORDER'      => ['t.date DESC'],
+                    ]) as $ticket) {
+                        $kept[(int) $ticket['items_id']] ??= $ticket;
+                    }
+                    $tickets = $kept;
+                }
+            }
         }
 
         $now = date('Y-m-d H:i:s');
