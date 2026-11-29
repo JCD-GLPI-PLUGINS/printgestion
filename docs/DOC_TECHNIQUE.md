@@ -83,7 +83,7 @@ printgestion/
 | `Confighealth` | Carte « Santé de la configuration », en tête de la configuration (droit de configuration du plugin ; boutons avec UPDATE) : contrôles automatiques obligatoires (URL de l'application GLPI : absolue, avec schéma, ni locale ni nom sans domaine qui ne se résout pas, `Agentdeploy::getApplicationUrlIssue()` ; puis preuve par le réel, `getUrlConfirmation()` : « confirmée par un agent le … » si un agent portant le TAG d'une entité a contacté GLPI depuis que cette URL est en place, sinon « jamais confirmée », état d'attente qui empêche la carte de se replier ; « depuis quand » = mémo dérivé dans `glpi_configs` contexte `plugin:printgestion` (`url_base_seen`, `url_base_seen_since`), réécrit seulement quand l'URL change, jamais saisi ; inventaire GLPI activé ; GLPI Inventory via `Collectsetup::getPrerequisites()` ; actions automatiques, `getCronStatus()` : jugées sur les tâches du plugin et sur celles de GLPI Inventory quand il est actif (`getTaskScope()` — la collecte dépend de `taskscheduler`, qui prépare les inventaires réseau, et GLPI Inventory crée toujours ses tâches en mode CLI à son installation) + `queuednotification` en lecture ; cron système prouvé par la **seule** tâche témoin `PrintgestionTemoinCron` (CLI seulement, chaque minute, ne fait que dater son passage, passée dans les 15 min) — `GLPI_SYSTEM_CRON` déclaré sans passage du témoin est **rouge** (« déclaré, mais aucun cron système ne tourne », avec le nombre de tâches CLI actives de GLPI à l'arrêt), parce que GLPI crée et remet alors ses tâches en CLI, où rien ne part : le 20/09/2026, une déclaration sans cron réel a laissé la carte au vert pendant onze jours sans inventaire réseau ; rien ne se corrige tout seul et rien n'est groupé : `getCronButtons()` pose un bouton par correction, affiché seulement s'il a quelque chose à corriger, chacun confirmé, chacun disant ce qu'il ne touche pas — `cron_switch_cli` (`switchTasksToCli()` : le mode seulement, les tâches dont `allowmode` accepte le CLI ; proposé ET accepté côté serveur seulement une fois le cron prouvé par le témoin, `isCronProven()` — en CLI sans cron, les tâches s'arrêteraient, le planificateur de GLPI Inventory compris), `cron_enable_tasks` (`enableTasks()` : l'état seulement, `PrintgestionProposeDemandes` exceptée), `cron_unblock_tasks` (`unblockTasks()` : tâches du périmètre coincées en `STATE_RUNNING` d'après `CronTask::getZombieCronTasks()`), `cron_declare_system` (`declareSystemCron()` : écrit `define('GLPI_SYSTEM_CRON', true);` dans `config/local_define.php` — ligne remplacée si elle existe, ajoutée sinon, copie horodatée avant, jamais de réécriture du fichier ; proposé seulement une fois le cron prouvé par le témoin, si le fichier est inscriptible et à qui a le droit GLPI `config, UPDATE`, exigé aussi côté `config.form.php` ; il déclare le cron système, il ne le crée pas, et la confirmation le dit) ; **aucun bouton pour la proposition automatique des demandes d'envoi** — ce n'est pas une correction mais un choix de fonctionnement, son interrupteur est dans les réglages (carte « Proposition automatique des demandes d'envoi », `Config::showConfigForm()`), et `getProposeTask()` / `setProposeTask()` le lisent et l'écrivent dans `glpi_crontasks` ; la tâche reste affichée ici, en lecture, comme les autres ; les trois boutons de tâches couvrent le plugin et GLPI Inventory (libellés « de Print Gestion et GLPI Inventory », `getTaskScopeLabel()`), jamais les tâches de GLPI ni d'un autre plugin ; le seul point qu'aucun bouton ne corrige est le cron du serveur : tant que le témoin n'est pas passé, le détail affiche la ligne de crontab à recopier, et quand tout le reste est réglé la ligne le dit (« les N tâches du plugin sont déjà en CLI et actives ») ; détail = GLPI_SYSTEM_CRON, chaque tâche avec état, mode, fréquence, dernière exécution et lien vers sa fiche (`renderTaskTable()`) ; c'est le **seul** endroit où une tâche du plugin est affichée (l'ancienne carte « Suivi des expéditions : tâche automatique » de la configuration est supprimée, elle montrait `TrackingUpdate` une deuxième fois ; son avertissement « fréquence plus longue qu'une heure » est repris ici, sous le tableau) ; xlsx autorisé via `Document::isValidDoc()` ; règle d'affectation par TAG active, bouton `Agentdeploy::getTagRuleButton()` traité par `config.form.php`) et recommandés (sauvegarde de `glpicrypt.key` : non vérifiable, rappel ; journal inscriptible et écriture de test). Ligne : état, ce qui casse, où corriger ; bannière rouge si un obligatoire manque, sans bloquer ; détail toujours replié derrière un chevron : « Configuration : complète » tout vert, sinon « N points à voir : … à corriger, … jamais confirmés par le réel, … à acquitter » (`Ui::statusLine()`). Harnais `tests/securite/sante.py` |
 | `Ui` | Fragments d'interface partagés : barre de statistiques ; `jsonData()`, seul passage des données PHP vers le JavaScript (bloc JSON non exécuté, drapeaux `JSON_HEX_*`) ; deux publics : `isAdmin()` (droit de configuration du plugin), `statusLine()` (ligne d'état, détail replié pour l'administrateur), `adminDetails()` (chevron fermé), `infoButton()` (fenêtre « i ») ; tout élément réservé porte `data-pg-admin` et n'est jamais envoyé à un autre profil |
 | `Entityscope` | Entité des données client : entité à écrire à la création ; données techniques qui suivent l'imprimante ou le contrat ; données commerciales figées ; lignes orphelines (`findOrphans()`) ; tâche de contrôle `PrintgestionEntityScope` |
-| `Cartridgehistory` | Détection automatique des changements de cartouche (hausse de niveau ≥ `detection_delta` %) |
+| `Cartridgehistory` | Détection automatique des changements de cartouche (hausse de niveau ≥ `detection_delta` %) ; toner sans pourcentage : pose constatée quand l'état bas se lève après la livraison (`detectStateInstalls()`, 1.0.3) |
 | `Alert` | Calcul intelligent des alertes toner (vitesse de conso sur fenêtre 30 j) + **digest mail commercial** ; `listPriorityAlerts()` rend trois sortes de lignes : `wrong_printer`, `late_shipment` (partie, pose non constatée après `reminder_days`) et `late_delivery` (partie et **toujours pas livrée** au-delà du délai du transporteur, en jours ouvrés, `Delivery::delayThreshold()` ; pré-filtre SQL sur le plus court des seuils en jours calendaires, décompte exact ensuite en PHP) |
 | `Alertview` | Table **matérialisée** des alertes et écran natif (recherche, colonnes verrou / référence, actions de masse Commander, Ne plus alerter, Réactiver) |
 | `Expedition` | Cycle d'expédition des cartouches, **tous les circuits mail** (planif/achats/courtoisie/rappels) |
@@ -151,7 +151,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_sageimports` | Trace des imports (référentiel, fichier, auteur, volumes) ; type `compat` (consommables compatibles, beta4) : `nb_absent` = références ignorées, `nb_linked` = compatibilités ajoutées |
 | `glpi_plugin_printgestion_cartridgecapacities` | Capacité (pages) d'un consommable sur un modèle d'imprimante (unique cartouche × modèle) : importée du fichier fournisseur ou corrigée sur la fiche de la cartouche (`is_manual` = 1 : un import ne la remplace pas), auteur, date ; beta4 |
 | `glpi_plugin_printgestion_alerttransfers` | Alertes transférées par mail (beta5) : imprimante, emplacement, rôles (`planif`, `technicien`), message, auteur, date ; relue 30 jours pour la colonne « Transférée » |
-| `glpi_plugin_printgestion_billingschedules` | Envois programmés des compteurs (beta5) : entité du client, cadence en mois, imprimantes décochées, destinataires (utilisateurs, adresses), prochain envoi, dernier résultat |
+| `glpi_plugin_printgestion_billingschedules` | Envois programmés des compteurs (beta5) : entité du client, cadence en mois, imprimantes décochées, destinataires (utilisateurs, adresses), prochain envoi, jour de la série (`anchor_day`, 1.0.3 ; 0 = celui du prochain envoi), dernier résultat |
 | `glpi_plugin_printgestion_readingrequests` | Relevés demandés aux clients (beta5) : imprimante, empreinte SHA-256 de la clé du lien (jamais la clé), adresses, envoi, expiration, réponse, alerte |
 | `glpi_plugin_printgestion_snmprules` | Règles de lecture SNMP par constructeur (ignorer / inverser une propriété) |
 | `glpi_plugin_printgestion_expedition_bls` | Liaison expéditions ↔ BL du plugin Gestion |
@@ -224,13 +224,14 @@ rattachées à une entité (raccordements et leurs adresses et journaux via le r
 sondes, réglages de sonde via l'agent natif).
 
 **Colonnes et valeurs de la 1.0.3 (suite)**, posées par `Schema::ensureLate()` sur une base déjà en 1.0.3 (voir
-« 1.0.3 (suite) ») : `configs` (les quatorze réglages de `Config::TONER_SETTINGS`, les neuf `billing_*`,
+« 1.0.3 (suite) ») : `configs` (les quinze réglages de `Config::TONER_SETTINGS`, les neuf `billing_*`,
 `clientreading_day`, `autoticket_settings`) ; `alertview` (`estimate_source`, `readings_age`) ; `historical_yields`
 (`counter`) ; `purchaseorders` (`send_planif`, `send_courtesy`, `followups_sent`, `courtesy_done`) ; `expeditions`
-(`tracking_warning`, `public_checked_at`, `public_misses`, `public_next_at`) ; `priority_mutes` (`toner_status`) ;
-`printerstates` (`supplies_hash`) ; `contractrates` (`date_start`, `date_end`) ; `printerrates` (`date_start`, vide =
-« toujours ») ; `billing_view` (`flags`, `flags_text`, `last_reading`) ; `manualreadings` (`source`, `warnings`) ;
-`readingrequests` (`batch_id` et son index, `warnings`, `date_warned`) ; `probekeys.status_asked`,
+(`tracking_warning`, `public_checked_at`, `public_misses`, `public_next_at`, `slot_missing_since`) ; `priority_mutes`
+(`toner_status`) ; `printerstates` (`supplies_hash`) ; `contractrates` (`date_start`, `date_end`, `closed_by` : le
+tarif qui l'a terminé) ; `printerrates` (`date_start`, vide = « toujours ») ; `billing_view` (`flags`, `flags_text`,
+`last_reading`) ; `manualreadings` (`source`, `warnings`) ; `readingrequests` (`batch_id` et son index, `warnings`,
+`date_warned`) ; `probekeys.status_asked`,
 `agentviews.probe_error` et `probe_error_label` ; valeurs `agentalerts.type` = `probe_error`, `alerts.alert_type` =
 `early_install`.
 
@@ -255,6 +256,8 @@ Tonerreading::snapshotAllPrinters() ──> toner_readings (horodaté)
         │
         ├─> Cartridgehistory::detectChanges()   hausse ≥ detection_delta % = cartouche changée
         │                                        → Expedition::markInstalledOnDetection()
+        ├─> Cartridgehistory::detectStateInstalls()   toner sans %, cartouche livrée, état bas levé = posée
+        │                                        (même chemin ; réglage state_install_detect)
         │  (cron 2, horaire)
         ▼
 Alert : pages restantes = niveau fiable × rendement (mesuré sur le cycle, sinon historique, sinon rendement réglé
@@ -318,8 +321,9 @@ pending ──(planif saisit transporteur+tracking)──> shipped ──> trans
   **et delivered**. « Livrée » ne clôt pas l'envoi : seule la **pose** le fait.
 - **Aucun statut lié au stock** : aucun statut `stock_empty` calculé sur le stock GLPI (le stock est dans Sage, que le
   plugin ne lit pas).
-- **Clôture** : `installed` quand la pose est détectée (hausse de niveau, §4), confirmée manuellement
-  (fenêtre « Modifier expédition ») ou constatée sur une autre imprimante (réattribution) ;
+- **Clôture** : `installed` quand la pose est détectée (hausse de niveau, §4 ; toner sans pourcentage : état bas levé
+  après la livraison), confirmée manuellement (fenêtre « Modifier expédition ») ou constatée sur une autre imprimante
+  (réattribution) ;
   `cancelled` pour une annulation (aucune suppression de ligne).
 - `delivered` : BL signé du plugin Gestion, API transporteur (cron 3) ou saisie manuelle — n'a plus
   d'effet sur le blocage. Rappels de pose et « expéditions en retard » couvrent aussi les livrées non posées.
@@ -371,8 +375,9 @@ une autre entité, jamais la même machine : un envoi d'un client ne bloque pas 
   du cœur) : ni supprimé ni modèle, date de début renseignée et atteinte, puis reconduction tacite, ou fin
   (début + durée en mois, calcul `DATE_ADD` MySQL) strictement postérieure à aujourd'hui. Sans durée et sans
   reconduction tacite : pas en cours (GLPI le considère expiré).
-- **Choix du contrat** (`getContractIdForPrinter()`, utilisé aussi par le coût à la page) : le contrat en
-  cours le plus récemment commencé ; un contrat terminé n'est plus retenu.
+- **Choix du contrat** (`getContractIdForPrinter()`, aujourd'hui par défaut ; règle `chooseContract()`, que la
+  Facturation applique partie par partie) : le contrat en cours, celui qui a des tarifs d'abord, sinon le plus
+  récemment commencé ; un contrat terminé n'est plus retenu.
 - **Sous contrat** : un contrat en cours dont le type natif figure dans la configuration
   (`consumables_contracttypes`, « Contrats — consommables inclus ») ; si plusieurs, le plus récemment
   commencé. **Hors contrat** sinon, y compris quand aucun type n'est paramétré. Le motif est restitué
@@ -929,7 +934,7 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   et pas un de plus — toutes les heures, 3 h, 6 h, **une fois par jour (défaut)**, 2 semaines, un mois. Un technicien
   devant une liste de vingt ne choisit pas, il prend le premier. Le code part avec le compte rendu, dans une liste
   fermée : ce qui vient d'un poste client est refusé s'il n'en fait pas partie.
-  Le serveur l'enregistre comme **fréquence de relevés de l'entité** — la même valeur que le chevron « Fréquence des
+  Le serveur l'enregistre comme **fréquence de relevés de l'entité** — la même valeur que la carte « 4. Fréquence des
   relevés » de l'onglet Déploiement Agent — **avant** de créer le raccordement, pour que les tâches naissent
   directement à la bonne cadence. Et parce que `Collectfrequency::getSilentDaysForEntity()` vaut
   `max(silent_days, fréquence + 1 jour)`, le seuil « cette imprimante ne remonte plus » suit tout seul : un parc
@@ -1633,9 +1638,13 @@ revérifient le format, un menu se forge aussi facilement qu'un champ.
 
 La table `glpi_plugin_printgestion_agentsettings` n'est donc plus ni lue ni écrite (colonnes `auto_update` et
 `target_version` laissées dans le schéma) ; `getSettingsFor()` garde sa forme pour ses lecteurs (conformité, alertes,
-écrans) et rend la version cible du parc. La page « Sondes » n'a plus qu'une action en POST : marquer le PC sonde. Onglet « Sonde Print Gestion » de la fiche Agent native (droit Déploiement en lecture, agent
-visible) : conformité, réglages, imprimantes collectées, rien de ce que la fiche native affiche déjà. Même contenu
-dans la page « Sondes » du module (`front/sondes.php`), pour les profils sans droit Agent. Enregistrement : droit
+écrans) et rend la version cible du parc. La page « Sondes » n'a plus qu'une action en POST : marquer le PC sonde. Onglets de la fiche Agent native (droit Déploiement en lecture, agent
+visible ; `Agentsetting::getTabNameForItem()`, onglets 1 à 3) : « Sonde Print Gestion » (conformité, réglages,
+imprimantes collectées, rien de ce que la fiche native affiche déjà ; `showForAgent($agent, false)`), « Erreurs de la
+sonde » (`Probeevent::showForAgent()`, nombre d'erreurs ouvertes) et « Commandes à distance »
+(`Probecommand::showForAgent()`, nombre `countWaiting()` : en attente ou parties) ; les nombres seulement si GLPI
+affiche les nombres sur les onglets (`glpishow_count_on_tabs`). Même contenu, avec les deux cartes, dans la page
+« Sondes » du module (`front/sondes.php?id=`), pour les profils sans droit Agent. Enregistrement : droit
 Déploiement en modification, sonde dans les entités de l'utilisateur.
 
 **Qui décide de la mise à jour automatique** (règle du OU, décidée le 20/09/2026) : le réglage
@@ -1804,12 +1813,13 @@ l'interface locale de l'agent (geste « Force an Inventory » de l'assistant, co
 jour) ; l'installeur Linux ne connaît que `--cron` (horaire) et aucune clé de `conf.d` ou de `local.cfg` ne règle
 l'intervalle (`delaytime` ne vaut que pour le premier contact).
 
-**Réglage** : onglet « Déploiement Agent » de l'entité, bloc 2, avant le téléchargement (droit Déploiement en
-modification, `front/collectfrequency.php`) : « Toutes les N heures » (1 à 23), « Tous les N jours » (1 à 365, défaut
-1) ou « Comme l'entité parente ». Sans réglage propre, l'entité hérite de l'entité parente la plus proche qui en a un,
-sinon quotidienne. Chaque changement est tracé dans l'historique de l'entité et dans le journal des raccordements dont
-la fréquence effective change ; l'étape 3 de l'assistant journalise la fréquence retenue ; la note d'une page des
-trois paquets la rappelle.
+**Réglage** : onglet « Déploiement Agent » de l'entité, carte « 4. Fréquence des relevés », après le raccordement
+(administrateur du plugin ; droits Déploiement et configuration en modification, `front/collectfrequency.php` ;
+explications et tâches sous le chevron « Comment la fréquence s'applique ») : « Toutes les N heures » (1 à 23), « Tous
+les N jours » (1 à 365, défaut 1) ou « Comme l'entité parente ». Sans réglage propre, l'entité hérite de l'entité
+parente la plus proche qui en a un, sinon quotidienne. Chaque changement est tracé dans l'historique de l'entité et
+dans le journal des raccordements dont la fréquence effective change ; l'étape 3 de l'assistant journalise la
+fréquence retenue ; la note d'une page des trois paquets la rappelle.
 
 **Application** : aux tâches GLPI Inventory de découverte et d'inventaire réseau enregistrées par les raccordements
 (tous statuts). Vérifié dans GLPI Inventory : un job n'est préparé que si la date de début de sa tâche est vide ou
@@ -1943,6 +1953,9 @@ pastilles sur un même écran n'auraient rien apporté. `collect.php?state=` red
   droits natifs (`canUpdate()` → `Agent::canUpdate()`…). **Aucune action massive** sur ces types
   (`showmassiveactions = false`) : une action de masse jouée sur un type dérivé écrirait l'historique et les hooks
   sous ce nom ; elles se font dans Administration > Agents et Parc > Imprimantes, qui portent les mêmes colonnes.
+  Colonne Version des sondes (option 8 de la fiche Agent, champ brut `{"INVENTORY":"v1.21"}`) : `datatype`
+  `specific`, `itemtype` = `PluginPrintgestionSonde`, `getSpecificValueToDisplay()` → « 1.21 »
+  (`Agentsetting::normalizeVersion()`), recherche « contient ».
 - `Collect::showPrerequisitesLine($pre)` (ligne repliée des prérequis, `$pre` = `Collectview::getPrerequisites()`,
   lu dans les vues) et `Collect::showAdminAnalyses($printer_ids)` (valeurs par modèle, compteurs, doublons de
   série) remplacent `Collect::showPage()` ; `Agentsetting::showList()` a disparu (`showDetail()` reste pour
@@ -2063,6 +2076,9 @@ Ce qui a changé :
   règle que pour une imprimante : dernier relevé avant le début, sinon premier à partir du début ; dernier jusqu'à la
   fin de journée), noms des contrats en une requête. Mesuré sur GLPI 12 de test, 2 505 imprimantes et 375 000
   compteurs : calcul du trimestre 7,8 s → 0,7 s, les 2 505 lignes identiques (pages, tarifs, contrats, montants).
+  1.0.3 (pas remesuré) : par paquet, deux requêtes de plus — relevé du rythme (90 jours avant) et relevé suivant
+  (31 jours après) —, tous les relevés autour de la période pour les seules imprimantes à détailler
+  (`Billingcounters::needsDetail()`), relevés d'un paquet mesurés puis oubliés avant le suivant.
 
 ### 1.0.2 : tout le plugin sur un gros parc (banc du 24/11/2026)
 
@@ -2293,9 +2309,15 @@ numéro est déclaré deux fois : dans `Schema::TABLES` (installation neuve) et 
 `alerts.alert_type` reçoit `early_install` ; `ensureEnumValue()` : `MODIFY COLUMN` avec la définition complète).
 `plugin_init_printgestion()` l'appelle à chaque requête : une lecture du cache de GLPI (`getLateCacheKey()` : nom de la
 base + md5 des trois listes, gardé un jour ; une liste qui change revérifie) une fois tout posé, sinon la base. Puis
-`ensureIndexes()` et `lateData()` : `Notify::upgradeLevelTag()`, `plugin_printgestion_upgrade_default_templates()`,
-`NotificationTargetAgentalert::install()` (notification `probe_error`, inactive), `CronTask::Register()` de
-`PrintgestionAutoTickets` ; chaque étape à part, un échec journalisé (contexte `schema`) et repris au contrôle suivant.
+`ensureIndexes()` et `lateData()` : `Notify::upgradeLevelTag()` (`level_tag`),
+`plugin_printgestion_upgrade_default_templates()` (`default_templates`), `NotificationTargetAgentalert::install()`
+(`probe_error_notification` : notification `probe_error`, inactive), `CronTask::Register()` de
+`PrintgestionAutoTickets` (`autotickets_task`). Chaque étape est jouée **une fois par base** : son identifiant entre
+dans `late_data_done` (`Config`, contexte `plugin:printgestion`, `LATE_DATA_KEY`, liste séparée par des virgules,
+effacé par `uninstall()`), écrit seulement quand une étape vient de réussir ; une étape faite n'est pas rejouée à
+chaque fin du cache (une notification supprimée par l'administrateur n'est pas recréée par là). Un échec est
+journalisé (contexte `schema`), l'identifiant n'est pas noté : reprise au contrôle suivant. Rejouer une étape :
+retirer son identifiant du repère.
 Rend faux si quelque chose manque (droits de la base) : journalisé, le reste du plugin marche ; les classes testent
 `ensureLate()` ou `fieldExists()` avant de lire une table ou une colonne nouvelle. « Mettre à jour » (et
 `plugin:install --force`) l'appelle avec `$force = true`, sans lire le cache. `Probeevent::ensureSchema()` n'est plus
@@ -2409,14 +2431,16 @@ l'historique borné.
 
 **Sondes en erreur : alerte et mail.** `Agentalert::refreshProbeErrors()` (tâche `PrintgestionRaccordements`, dix
 minutes) : par agent (ou par clé sans agent), la plus ancienne erreur ouverte ; plus vieille que
-`_printgestion_probe_error_hours` (Configuration → Inventaire → Agent cleanup ; 0, 1, 2, 4, 8 ou 24 ; 2 par défaut) →
+`_printgestion_probe_error_hours` (Configuration → Inventaire → Agent cleanup, liste native
+`Dropdown::showFromArray()` de `getProbeHoursChoices()` ; 0, 1, 2, 4, 8 ou 24 ; 2 par défaut) →
 alerte `agentalerts` de type `probe_error` (`printers_id` porte l'identifiant de la clé quand il n'y a pas d'agent),
 close quand plus rien n'est ouvert. Notifiée si `_printgestion_notify_probe_errors` (Non par défaut) : événement
 `probe_error` de `NotificationTargetAgentalert`, une notification par sonde ; balises `##agent.name##`,
 `##agent.url##` (page de la sonde, sinon l'onglet Alertes filtré sur les sondes), `##alert.entity##`,
 `##alert.datebegin##`, `##errors.count##` et la boucle `##FOREACHerrors##` (`##error.where##`, `##error.why##`,
 `##error.since##`, 20 au plus). Notification « Print Gestion - Erreur rencontrée sur une sonde » créée inactive,
-destinataire l'administrateur de GLPI (`install()`, au premier besoin aussi, et par `lateData()`).
+destinataire l'administrateur de GLPI (`install()` à l'installation et à la mise à jour, et une fois par base par
+`lateData()` ; plus au premier besoin : supprimée par l'administrateur, elle ne revient pas).
 
 **Commandes à distance** (`Probecommand`, table `probecommands`, `front/probecommand.php`). `request()` : commande de
 `getCommands()` — `test` et `capture` avec une imprimante de la couverture de la sonde qui a une IPv4
@@ -2435,15 +2459,18 @@ heure → `failed`, lignes de plus de 30 jours effacées. `?download=id` : Dépl
 `probeevents` ouverts (`date_begin` avant le délai), par agent ou par clé. Sujets `printer:<id>`, `probe:<agent>`,
 `probekey:<clé>` (ticket sans élément lié). `run()` : un épisode ouvert par sujet (colonne générée `open_lock`) ;
 sujet nouveau → `Ticket::add()` (« [Print Gestion] … », type, urgence, catégorie, élément lié — l'imprimante, ou
-l'ordinateur de l'agent —, groupe attribué par `_actors`), dans la limite de `max_per_run` (le reste : « en attente du
-passage suivant ») ; problème nouveau → `ITILFollowup` sans auteur ; sujet disparu → `closeEpisode()` : ticket ni
-supprimé, ni résolu, ni clos → `ITILSolution` si `solve` et aucun suivi ni tâche d'un `users_id` > 0, sinon un suivi ;
+l'ordinateur de l'agent —, groupe attribué par `_actors`, `_auto_import` comme les tickets récurrents de GLPI : ni
+rédacteur ni demandeur pris dans la session, champs obligatoires d'un gabarit de ticket sans effet), dans la limite de
+`max_per_run` (le reste : « en attente du passage suivant ») ; problème nouveau → `ITILFollowup` à `users_id` = 0 ;
+sujet disparu → `closeEpisode()` : ticket ni supprimé, ni résolu, ni clos → `ITILSolution` (`users_id` = 0,
+`_disable_auto_assign`) si `solve` et aucun suivi ni tâche d'un `users_id` > 0, sinon un suivi ; la tâche jouée en
+mode GLPI pendant la page d'un utilisateur ne met donc rien à son nom ;
 `end_action` (`solved`, `followup`, `none`, `deleted`). Un épisode ne se ferme que quand son sujet disparaît : un
 ticket résolu ou supprimé à la main n'en rouvre pas. `Guard` : avec `blocks_orders` = 0, les tickets d'`autotickets`
 ne comptent pas comme « ticket récent » (le plus récent d'un technicien compte encore). Tâche `PrintgestionAutoTickets`
-(5 minutes ; posée par `Reminder::install()`, `lateData()` et l'enregistrement de la carte allumée) ; journal
-« Tickets créés : … — problèmes ajoutés en suivi : … — épisodes terminés : … (résolus : …) — en attente du passage
-suivant : … — erreurs : … ».
+(5 minutes ; posée par `Reminder::install()`, `lateData()` une fois par base et l'enregistrement de la carte allumée) ;
+journal « Tickets créés : … — problèmes ajoutés en suivi : … — épisodes terminés : … (résolus : …) — en attente du
+passage suivant : … — erreurs : … ».
 
 **Ne plus remonter (suite).** `isGenericSerial()` : moins de 5 caractères, un seul caractère répété, ou une valeur de
 remplissage (`unknown`, `none`, `tobefilledbyoem`, `123456789`…) → la MAC sert. `findTwin()` : autre imprimante hors
@@ -2459,56 +2486,104 @@ défaut ; `readTonerSettings()` : un réglage absent du formulaire garde sa vale
   plus récente (`install_resets`, `loadInstalls()`) ; rendement : mesuré (3 points du cycle au moins) > `historical_yields`
   du même toner sur le même `counter` (`bw`, `color`, `total` ; une ligne sans compteur ne sert jamais à un toner
   C/M/Y) > moyenne du modèle (`model_yield_min_cycles`) > capacité > `default_color_pages_per_cartridge` (C/M/Y, s'il
-  n'est pas nul) ou `default_pages_per_cartridge` ; l'estimation vieillit (niveau en direct plus bas et plus récent, jours
-  écoulés retirés, dernier rythme gardé) ; `estimate_source` et `readings_age` dans `alertview` (âge du dernier
-  inventaire, ou du dernier relevé manuel pour une imprimante sans sonde, 35 jours au moins ; seuil
-  `readings_stale_days`). Niveau sans % (`state_alerts`) : WARNING de l'inventaire, et alertes « consommable » de
-  `printerevents` (12 et 1104-1106 presque vide, 13 et 1101-1103 vide, `B:noToner`, `B:lowToner`) rattachées à
-  l'emplacement (créé `tonerCOULEUR` s'il manque ; bac de récupération ignoré) ; `LEVEL_LOW_STATE`,
-  `LEVEL_EMPTY_STATE`, jamais de % ni de jours. `suspect_no_auto` : ni mail ni proposition. Anti-doublon des 24 heures
-  sur les alertes `mail_sent` = 1 seulement. Pose détectée : en une transaction (`Cartridgehistory`), veille et
-  « niveau figé » forcé levés (`onInstall()`).
+  n'est pas nul) ou `default_pages_per_cartridge` ; l'estimation vieillit (niveau en direct plus bas et plus récent ;
+  inventaire passé depuis le relevé : pages imprimées depuis retirées, d'après le compteur du dernier inventaire
+  — `live_counters`, `Tonerreading::latestCounters()`, une requête par paquet —, et les jours ne comptent qu'à partir
+  de cet inventaire ; sans inventaire depuis, jours écoulés retirés ; dernier rythme gardé) ; `estimate_source` et
+  `readings_age` dans `alertview` (âge du dernier inventaire, ou du dernier relevé manuel pour une imprimante sans
+  sonde, 35 jours au moins ; seuil `readings_stale_days`). Niveau sans % (`state_alerts`) : WARNING de l'inventaire,
+  et alertes « consommable » de `printerevents` (12 et 1104-1106 presque vide, 13 et 1101-1103 vide, `B:noToner`,
+  `B:lowToner`) rattachées à l'emplacement (`matchEventSlot()` ; créé `tonerCOULEUR` s'il manque ; bac de récupération
+  ignoré) ; `LEVEL_LOW_STATE`, `LEVEL_EMPTY_STATE`, jamais de % ni de jours. Toner seulement sur les codes du toner
+  (`TONER_ONLY_CODES` 1101-1106, `TONER_ONLY_SIGNATURES`) ou un libellé qui le dit (toner, encre, cartouche, ruban) :
+  une alerte 12 ou 13 sur des agrafes, un kit, un bac, le papier ou le four ne devient jamais un toner noir
+  (`supplyKind()`) ; développeur rattaché par sa couleur. `suspect_no_auto` : niveau figé suspect ou relevés arrêtés
+  (`readings_age`, `Alert::isDoubtful()`) : ni mail ni proposition, la ligne reste à l'écran. `state_install_detect`
+  (`Cartridgehistory::detectStateInstalls()`, tâche quotidienne, avec `state_alerts`) : expédition `delivered` sans
+  `level_at_alert` (commandée sur l'état), lecture de l'imprimante (`last_inventory_update`,
+  `printerstates.date_answer`) postérieure à la livraison et de moins de `STATE_FRESH_DAYS` (2) jours, plus aucun
+  état bas et, chiffré, au moins `STATE_INSTALL_MIN_LEVEL` (50) % → posée par le chemin d'une pose détectée,
+  journalisée. Anti-doublon des 24 heures sur les alertes `mail_sent` = 1 seulement ; un mail « toner bas » parti pour
+  au moins un destinataire est noté parti (`isDigestSent()`, avertissement journalisé), seul un envoi entièrement
+  manqué est repris. Pose détectée : en une transaction (`Cartridgehistory`), veille et « niveau figé » forcé levés
+  (`onInstall()`) ; pose détectée et pose confirmée le même jour : la plus ancienne ouvre le cycle
+  (`combineInstalls()`).
 - Pose avant l'envoi (`early_install_alert`) : pose détectée sur une expédition `pending` → commande gardée, ligne
   `alerts` de type `early_install` (une par commande) ; carte de code 7 (`Priorityalert`) à la place de « Commande sans
   nouvelles » ; résolue au départ, à l'annulation, à la livraison directe, à la pose, ou par « Garder la commande ».
+  Ligne `alerts` impossible à écrire (valeur d'énumération absente, SQL strict) : journalisée (contexte `expedition`),
+  la commande est close comme posée, comme réglage coupé, sans faire échouer la détection.
 - `Prioritymute` : `allowsForever()` faux pour `stale_order`, `late_delivery`, `early_install` (`mute_guard` ; menu et
   `ajax/priority_action.php`) ; `cleanup()` après le recalcul horaire (`selectObsolete()`) : problème réglé
   (`mute_auto_clear`), problème plus récent que le masquage, échéance, toner devenu critique alors qu'il ne l'était pas
   au masquage (`toner_status`), ancien masquage définitif sur ces trois natures. Erreurs d'imprimante et sondes jugées
   seulement module Déploiement allumé.
-- Expéditions : `Expedition::reconcileOrphanSlots()` (tâche quotidienne, `orphan_slot_days`) ; `Delivery` : livraison
-  annoncée plus de `delivery_date_tolerance_days` jours avant `date_shipped` → `tracking_warning`, aucun constat ;
+- Expéditions : `Expedition::reconcileOrphanSlots()` (tâche quotidienne, `orphan_slot_days`) : absence continue de
+  l'emplacement (`slot_missing_since`, posé au premier passage qui ne le voit plus, effacé dès qu'il revient ; sans la
+  colonne, rien n'est jugé ; imprimante qui ne remonte rien, rien n'est conclu), rattachement ou clôture seulement
+  après `orphan_slot_days` jours d'absence : un inventaire incomplet ne rattache ni ne ferme rien ; `Delivery` :
+  livraison annoncée plus de `delivery_date_tolerance_days` jours avant `date_shipped` → `tracking_warning` (« GLS
+  annonce une livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? Rien n'a été
+  constaté. », nom du transporteur par `carrierName()`), aucun constat ;
   `Publictracking` : `public_tracking_max` par passage, numéros connus puis les moins récemment lus
   (`public_checked_at`), numéro inconnu relu après 1, 2, 4 puis 7 jours (`public_misses`, `public_next_at`) ; GLS
   « retour à l'expéditeur » → avertissement, l'emporte sur « livré ». Fenêtre d'édition (`ajax/edit_expedition.php`) :
   transporteur et numéro exigés au départ (sauf « Autre »), suivi remis à zéro au changement, mail « Suivi de colis » au
-  passage « En attente » → parti.
+  passage « En attente » → parti ; `date_delivered` et `date_installed` posées au passage dans le statut seulement
+  (réenregistrer une expédition livrée ou posée ne les déplace pas : une date de pose déplacée ferait repartir le cycle
+  de la cartouche).
 - `Purchaseorder` : `send_planif`, `send_courtesy` gardés avec la commande ; `followups_sent` réservé une fois (après
   un renvoi réussi aussi : `resend_followups`) ; `courtesy_queued` : courtoisie mise en file (`queuednotification`),
-  `courtesy_done` note les contacts servis.
+  `courtesy_done` note les contacts servis. Un mail de courtoisie en échec est signalé à l'auteur de la commande, pas
+  refait plus tard ; un passage interrompu n'est pas repris (réservation `followups_sent`).
 - `Notify` : balise `levelpercent` (« 45 % », « niveau non chiffré ») ; `level` vaut « ? » sans pourcentage ;
   `upgradeLevelTag()` remplace `##printgestion.level##%` par `##printgestion.levelpercent##` dans tous les gabarits du
-  plugin (toutes langues, sujet, texte, HTML), retouchés compris.
+  plugin (toutes langues, sujet, texte, HTML), retouchés compris, une fois par base (`lateData()`, `level_tag`).
 
 **Facturation.** `Billingcounters` (nouvelle) : pages d'une partie de période — total = le plus grand de
 `total_pages`, N&B + couleur, impressions + copies ; couleur = la plus grande des deux sources ; N&B = total −
-couleur —, début = dernier relevé avant la partie (première partie seulement : à défaut, premier relevé dedans), fin =
-dernier relevé jusqu'au dernier jour, 23:59:59 compris ; baisse tolérée 100 pages ou 2 % ; `runs()` (remises à zéro),
-relevé isolé incohérent écarté, relevé sans couleur écarté (`billing_skip_partial`), saut (`isJump()`, `dailyRate()`
-sur les 90 jours d'avant). `Billing` : parties coupées aux changements d'entité (historique `glpi_logs`, option 80 ;
-`billing_split_entity`) et de tarif, parties voisines d'un même client fusionnées ; contrat de la période
-(`Contractrate` : en cours le dernier jour, sinon le dernier en cours ; un contrat qui a des tarifs sur la période
-l'emporte) ; `Period::monthsInForce()` (prorata, intervalles de contrats fusionnés, 4 décimales ;
-`billing_prorate_price`) ; `flags`, `flags_text`, `last_reading` dans `billing_view` (`flagLabels()`), chaque ligne
-arrondie une fois ; filtre client = `getSonsOf()` dans les entités actives ; imprimante à la corbeille comptée si elle
-a été relevée. Cache invalidé par les crochets `Contract_Item` (ajout, purge), `Contract` (`pre_item_update` des dates
-et de la reconduction, corbeille, restauration), `Printer` (corbeille, restauration), transfert, `Entityscope`
-(changement d'entité), et par l'enregistrement de la configuration, d'un tarif ou d'un relevé manuel. `Contractrate` :
-`date_start`, `date_end` ; un ajout termine la veille le tarif du même type ; une suppression rouvre ce qu'elle avait
-terminé. `Printerrate` : `date_start` ; la version précédente part dans `printerratehistories` jusqu'à la veille ; une
-date antérieure à la version en cours la corrige. `Billingschedule` : `missedDates()`, `billing_catchup_max` périodes
-par passage, la plus ancienne d'abord, arrêt au premier échec ; accès au client et à toutes ses sous-entités.
-`Manualreading` : `reading_date`, `source` (`technician`, `client`), `warnings` ; `billing_require_color`.
+couleur —, début = dernier relevé avant la partie (à défaut, quelle que soit la partie — imprimante neuve, même après
+une coupure — : premier relevé dedans), fin = dernier relevé jusqu'au dernier jour, 23:59:59 compris ; baisse tolérée
+100 pages ou 2 %. Relevés lus autour de la période (`PrinterCostsTab::getReadingsForPrinters()` : 90 jours avant,
+`LOOKAHEAD_DAYS` = 31 jours après ; le détail seulement si une partie est coupée, si le compteur baisse avant le
+départ, entre départ et fin ou après la fin, ou s'il manque la couleur, `needsDetail()`). `classify()` sur toute la
+série : à chaque chute, jusqu'à `ANOMALY_MAX` (2) relevés trop bas ou trop hauts écartés (`anomaly`), au-delà vraie
+chute, remise à zéro comptée de part et d'autre (`pagesOf()`) ; le dernier relevé de la période est ainsi jugé avec
+ceux d'après. Relevé sans couleur écarté (`billing_skip_partial`). Saut (`isJump()`, rythme `dailyBefore()` sur les
+90 jours d'avant, depuis la dernière remise à zéro) ; `end_unconfirmed` quand le saut tient dans le dernier relevé
+(`last_step`) et qu'aucun relevé ne suit (`confirmed`) ; `reset_before` seulement quand le relevé de départ est plus
+bas que celui qui le précède (une remise à zéro plus ancienne n'est plus signalée). `Billing` : parties coupées aux
+changements d'entité (historique `glpi_logs`, option 80 ; `billing_split_entity`), au début et à la fin de chaque
+contrat lié (`Contractrate::contractBoundaries()`) et aux changements de tarif (tarifs de chaque contrat lié, tarif
+propre) ; contrat choisi partie par partie : `visibleFrom()` (contrats de l'entité de ces jours-là, ou d'une parente
+s'ils sont récursifs ; aucun → les contrats liés, `contract_entity`), puis `chooseContract()` sur la partie (en cours
+le dernier jour, sinon le dernier en cours ; un contrat qui a un tarif en vigueur le premier jour, `ratedOn()`,
+l'emporte) ; parties voisines de même entité, même contrat et mêmes tarifs réunies ; `no_rate` (contrat de ces jours
+sans tarif ni tarif propre : jamais 0 € en silence), `contract_change` (information) ; relevés lus et mesurés par
+paquets de 500 imprimantes, oubliés avant le paquet suivant. `Period::monthsInForce()` (prorata, intervalles de
+contrats fusionnés, 4 décimales ; `billing_prorate_price`) ; coupé, `monthsCoveredInPart()` : chaque mois compté une
+fois, dans la partie qui contient sa fin. `flags`, `flags_text` (8 000 caractères au plus, `FLAGS_TEXT_MAX`),
+`last_reading` dans `billing_view` (`flagLabels()`, `flagText()` : la bulle d'une partie et la colonne « À vérifier »
+des exports donnent ses dates), chaque ligne arrondie une fois ; vue par client : motif limité aux
+`CLIENT_FLAGS_MAX` (20) premières imprimantes, « … et N autres » ; filtre client = `getSonsOf()` dans les entités
+actives ; imprimante à la corbeille comptée si elle a été relevée. Cache invalidé par les crochets `Contract_Item`
+(ajout, purge), `Contract` (`pre_item_update` des dates et de la reconduction, corbeille, restauration), `Printer`
+(corbeille, restauration), transfert, `Entityscope` (changement d'entité), et par l'enregistrement de la
+configuration, d'un tarif ou d'un relevé manuel. `Contractrate` : `date_start`, `date_end`, `closed_by` ;
+`planAdd()` : un ajout termine la veille ce qui est en vigueur ce jour-là pour son type (« Les deux » : les trois) et
+s'arrête lui-même la veille d'un tarif déjà prévu qui le remplacera (« Les deux » seulement par un « Les deux » à
+venir, N&B ou couleur par un tarif à venir du même type ou « Les deux ») ; `planDelete()` : une suppression ne
+rouvre que les tarifs dont `closed_by` est le sien. `Printerrate` : `date_start` ; la version précédente part dans
+`printerratehistories` jusqu'à la veille ; une date antérieure à la version en cours la corrige ; mêmes montants que
+la version en vigueur (ou trois champs vides sans tarif propre) : rien n'est écrit, historique intact (`saveFor()`,
+`$unchanged`, « Tarif inchangé »). `Billingexport` (vue par imprimante) : total de chaque client et total des clients
+en SOUS.TOTAL, chacun sur une seule plage. `Billingview` : lignes cochées gardées par imprimante et début de partie
+(`lineKey()`, `filterSelection()`). `Billingschedule` : `missedDates()`, `billing_catchup_max` périodes par passage,
+la plus ancienne d'abord, arrêt au premier échec ; pendant ce rattrapage, chaque envoi range comme `date_next`
+l'échéance suivante de la même série (`stepDate()` avec le jour de la date prévue au début du passage) ; accès au
+client et à toutes ses sous-entités. `Manualreading` : `reading_date`, `source` (`technician`, `client`),
+`warnings` ; `billing_require_color` ; champ couleur proposé dès que `isColorPrinter()` (toner couleur connu ou pages
+couleur déjà comptées), dans la fenêtre comme sur la page du client.
 `Readingrequest` : `batch_id` (un mail par contact, adresses comparées sans casse), `warnings` et `date_warned`
 (anomalie signalée une fois), `clientreading_day` (0 à 28).
 
@@ -2671,10 +2746,17 @@ et les critères imbriqués sans nom.
   de l'onglet) : plus de calcul de dates en JavaScript. Testé par `.github/ci/test_periods.php`.
 - **Export Excel** (`ajax/export_excel.php`, période transmise par le lien d'export) :
   - vue par imprimante : un seul tableau — par client, une ligne nom (A:D) + période (E:G,
-    `Period::exportLabel()`, « Période du … au … (T3 2026) »), ses imprimantes, « Total <client> » (formules SOMME),
-    une ligne vide ; « TOTAL DES CLIENTS » (somme des totaux) à partir de deux clients. Remplace un onglet par client ;
+    `Period::exportLabel()`, « Période du … au … (T3 2026) »), ses imprimantes, « Total <client> » (formules
+    SOUS.TOTAL, 1.0.3), une ligne vide ; « TOTAL DES CLIENTS » (SOUS.TOTAL de toute la colonne, qui ignore ceux des
+    clients : une seule plage, quel que soit le nombre de clients) à partir de deux clients. Remplace un onglet par
+    client ;
   - vue par client : colonne « Période » à côté du client ;
-  - `fromArray(..., true)` (comparaison stricte) : un 0 est écrit, et non sauté comme une cellule vide.
+  - cellule par cellule (`number()`, `text()` : `setCellValueExplicit()` en texte) : un 0 est écrit, et non sauté
+    comme une cellule vide ; un texte reste un texte (zéros de tête, « = ») ;
+  - tenue (1.0.3) : largeurs de colonnes notées pendant l'écriture (`measure()`, `applyWidths()`, 8 à 60 caractères)
+    au lieu de la largeur automatique du tableur ; formats posés une fois par colonne, styles des lignes client et
+    total repris par l'index de style d'une ligne déjà faite (`getXfIndex()` / `setXfIndex()`) ; formules gardées
+    précalculées (aperçus des mails). 2 500 imprimantes : environ 7 s au lieu de 23.
 
 ### Prix du contrat (forfait Easy Print) et export des lignes cochées (beta3)
 
@@ -2695,14 +2777,16 @@ et les critères imbriqués sans nom.
   colonnes (`forcetoview`, avant le coût) seulement si `Billingview::metricsForUser()['total_price'] > 0`.
 - **Export Excel** : vue par imprimante, la ligne de l'imprimante vaut `pages_cost` et, si `contract_price_total > 0`,
   une ligne en italique la suit (A:F fusionnées, « Prix du contrat : 15,00 €/mois × 3 mois », montant en G, compris
-  dans les SOMME du client) ; vue par client, colonne F « Prix du contrat (€) » seulement si un client en a un.
+  dans le SOUS.TOTAL du client) ; vue par client, colonne F « Prix du contrat (€) » seulement si un client en a un.
 - **Export des lignes cochées** : action de masse `PluginPrintgestionBillingview:pg_export_excel` (droit `billing`
   CREATE, comme le bouton), aussi au clic droit (`kind` native). `processMassiveActionsForOneItemtype()` garde en
-  session (`Billingview::SESSION_EXPORT`) les imprimantes (vue par imprimante) ou les clients (vue par client) des
-  lignes cochées, celles de l'utilisateur seulement ; au retour sur la Facturation (GLPI renvoie à la page d'origine
-  après sa barre de progression), `emitQueuedExport()` lance une fois `export_excel.php?…&selection=1`, qui filtre les
-  lignes calculées (`getExportSelection()`) ; fichier `…_selection.xlsx`. Les actions natives sans objet sur des lignes
-  calculées (modifier, supprimer, transférer) sont retirées (`getForbiddenStandardMassiveAction()`).
+  session (`Billingview::SESSION_EXPORT`) les lignes cochées (vue par imprimante : imprimante et début de sa partie de
+  période, `lineKey()`, 1.0.3) ou les clients (vue par client), celles de l'utilisateur seulement ; au retour sur la
+  Facturation (GLPI renvoie à la page d'origine après sa barre de progression), `emitQueuedExport()` lance une fois
+  `export_excel.php?…&selection=1`, qui filtre les lignes calculées (`getExportSelection()`, `filterSelection()` : une
+  imprimante coupée en parties n'emporte que la partie cochée) ; fichier `…_selection.xlsx`. Les actions natives
+  sans objet sur des lignes calculées (modifier, supprimer, transférer) sont retirées
+  (`getForbiddenStandardMassiveAction()`).
 - **Tests** : `.github/ci/test_billing.php` (saisie, prix × mois, imprimante gardée par son forfait, critère contrat,
   total du client) et `test_periods.php` (`monthsCovered()`).
 
@@ -2771,7 +2855,9 @@ besoin), boutons natifs « Rechercher » et « + Ajouter » par les liens `searc
 (`Menu::getMenuContent()`, option passée à `Html::header()` ; `refreshMenuOnce()` refait un menu de session plus
 ancien), action de masse « Envoyer maintenant », suppression native (`cleanDBonPurge()` retire le fichier archivé). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
 la date), `periodKey()` (trimestre civil reconnu, pour le libellé « (T4 2026) »), `nextDate()` (date avancée de N mois
-jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court), `parseEmails()`, `buildFilename()`. `send($id)` :
+jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court ; jour de la série `anchorDay()` : `anchor_day`,
+sinon celui de `date_next`, passé à `nextDate()`, `missedDates()` et `stepDate()`, posé à l'enregistrement si la
+colonne existe : le 31 revient le 31 après février), `parseEmails()`, `buildFilename()`. `send($id)` :
 destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe ; saisis dans un
 seul champ à saisie libre, `renderRecipientsField()` — liste select2 sur le point d'entrée natif `ajax/getDropdownUsers.php`
 avec son jeton, adresse tapée acceptée comme pour le demandeur d'un ticket — et séparés par `splitRecipients()`),
@@ -3024,10 +3110,10 @@ commande non transmise), `NotificationTargetExpedition` (suivi de colis, rappel 
 
 ### 6.1 Destinataires par rôle
 
-3 rôles configurables (Configuration → Print Gestion → Rôles & notifications) : `planif`, `achat`, `commercial`,
-chacun un groupe GLPI **ou** une liste d'utilisateurs GLPI. Ils sont proposés dans Configuration → Notifications
-comme destinataires « Rôle Planification / Achats / Commercial (Print Gestion) » (`Notify::ROLE_*`, identifiants
-7311–7313 du type utilisateur) et résolus **au moment de l'envoi** (`Alert::resolveUsersForRole()` : identifiant,
+4 rôles configurables (Configuration → Print Gestion → Rôles & notifications) : `planif`, `achat`, `commercial`,
+`technicien`, chacun un groupe GLPI **ou** une liste d'utilisateurs GLPI. Ils sont proposés dans Configuration → Notifications
+comme destinataires « Rôle Planification / Achats / Commercial / Technicien (Print Gestion) » (`Notify::ROLE_*`,
+identifiants 7311–7313 et 7315 du type utilisateur) et résolus **au moment de l'envoi** (`Alert::resolveUsersForRole()` : identifiant,
 nom, adresse par défaut, langue). Ajoutés par leur adresse au type « utilisateur GLPI » (`Notify::addUser()`) :
 liens vers GLPI et pièces jointes comme pour un utilisateur, **sans le filtre d'entité** que GLPI applique aux
 destinataires donnés par identifiant — un rôle est une liste d'adresses réglée par l'administrateur, comme avant.
@@ -3071,8 +3157,10 @@ automatiques n'envoient aucun mail du plugin (un ticket suit les notifications n
   (elle le renverrait d'elle-même plus tard, et une commande partirait deux fois) et l'erreur du serveur mail est
   rendue à l'appelant (`reason` : `disabled`, `inactive`, `no_recipient`, `failed`, `exception`) ; l'appelant garde
   ses gestes d'avant : commande « non transmise » et « Renvoyer aux Achats », alertes `mail_sent = 0` reprises au
-  passage suivant, rappel recommencé. Les notifications de GLPI désactivées (`use_notifications`,
-  `notifications_mailing`) sont une cause explicite, plus un envoi silencieux à côté.
+  passage suivant (sauf mail « toner bas » parti pour une partie des destinataires, `sent` > 0 : noté parti, sinon
+  ceux qui l'ont reçu le recevraient chaque heure — `Alert::isDigestSent()`), rappel recommencé. Les notifications de
+  GLPI désactivées (`use_notifications`, `notifications_mailing`) sont une cause explicite, plus un envoi silencieux à
+  côté.
 - **Commande** (`Expedition::sendPurchaseOrderMail($order)`, appelée par `Purchaseorder::send()`) : au moins un
   destinataire du rôle Achats reste obligatoire (l'auteur seul ne vaut pas commande) ; le fichier archivé est
   rattaché à la commande (`Notify::ensureDocumentLink()`, `glpi_documents_items`) et la notification l'attache
@@ -3088,7 +3176,8 @@ automatiques n'envoient aucun mail du plugin (un ticket suit les notifications n
   livraison** ou du lieu parent le plus proche qui en porte, puis **utilisateur de la fiche imprimante** (adresse
   par défaut), puis **messagerie de l'entité** ou d'un parent jusqu'à l'entité qui porte le code. Les adresses
   lues hors des utilisateurs GLPI partent au type « externe » (`NotificationTarget::EXTERNAL_USER`). Aucune : pas
-  de mail pour cette imprimante, compté et signalé à la fin de la commande.
+  de mail pour cette imprimante, compté et signalé à la fin de la commande ; un mail en échec aussi (« Échec d'envoi de
+  N mail(s) de courtoisie »), sans nouvel essai plus tard.
 - **Digests** (`Alert::sendPendingAlerts()`, `Expedition::sendInstallReminders()`) : les items du passage sont
   collectés d'abord (anti-doublon 24 h par item dans `glpi_plugin_printgestion_alerts`), puis **un seul
   événement** est émis sur un objet vide (`getEmpty()`, `entities_id => 0`) avec la liste en option (`pending`,
@@ -3122,8 +3211,10 @@ automatiques n'envoient aucun mail du plugin (un ticket suit les notifications n
   gabarits « Relevé demandé au client » et « Relevé client sans réponse » dont la traduction fr_FR est encore
   exactement celle d'une version d'avant (`plugin_printgestion_template_previous_definitions()`) : un gabarit retouché
   n'est pas touché. `Notify::upgradeLevelTag()` remplace `##printgestion.level##%` par `##printgestion.levelpercent##`
-  dans tous les gabarits du plugin, toutes langues, retouchés compris. Les deux passent à « Mettre à jour », par
-  `Schema::lateData()` et avant le premier envoi concerné.
+  dans tous les gabarits du plugin, toutes langues, retouchés compris. La première passe à chaque « Mettre à jour »
+  (`plugin_printgestion_create_templates()`), avant chaque envoi des relevés demandés et une fois par base par
+  `Schema::lateData()` ; la seconde une fois par base seulement, par `lateData()` (étape `level_tag` du repère
+  `late_data_done`) : un `##printgestion.level##%` remis ensuite à la main reste.
 
 ### 6.4 Balises disponibles
 
@@ -3156,7 +3247,8 @@ tentatives, dernière erreur, URL).
 | `PrintgestionRaccordements` (classe `Raccordement`) | 10 minutes | Raccordements en cours ; veilleurs des sondes (`Probeevent::watch()`), alertes et mails des sondes en erreur (`Agentalert::refreshProbeErrors()`), commandes à distance expirées (`Probecommand::expire()`), règles « Ne plus remonter » tenues (`Printerexclusion::maintain()`) |
 | `PrintgestionAutoTickets` (classe `Autoticket`, 1.0.3) | 5 minutes | Tickets automatiques : épisodes ouverts, complétés en suivi, refermés ; rien tant que la carte est coupée |
 
-1.0.3 : `PrintgestionSnapshotReadings` reprend aussi les envois sur un emplacement disparu
+1.0.3 : `PrintgestionSnapshotReadings` constate aussi la pose des toners sans pourcentage livrés
+(`Cartridgehistory::detectStateInstalls()`) et reprend les envois sur un emplacement disparu
 (`Expedition::reconcileOrphanSlots()`) ; `PrintgestionCheckAlerts` fait les rappels et les demandes avant son unique
 calcul des alertes, puis retire les masquages devenus sans objet (`Prioritymute::cleanup()`) ;
 `PrintgestionBillingReports` rattrape les périodes manquées (`billing_catchup_max`).

@@ -7,7 +7,8 @@ tables nouvelles (clés et erreurs des sondes, état et historique des imprimant
 exclues, rythme du relevé des erreurs par entité, commandes à distance, tickets automatiques, historique des tarifs
 propres des imprimantes), des colonnes nouvelles (dates d'application des tarifs, lignes à vérifier de la
 Facturation, origine et anomalies des relevés manuels, relevés demandés groupés par contact, mails d'une commande,
-suivi public des colis, base de l'estimation des toners) et des réglages nouveaux : `printer_block_hours`, cartes
+suivi public des colis, base de l'estimation des toners, jour de la série des envois programmés) et des réglages
+nouveaux : `printer_block_hours`, cartes
 « Fiabilité des alertes et des envois », « Facturation à la page » et « Tickets automatiques », jour du mois des
 relevés demandés, mail des sondes en erreur. Depuis la 1.0.2 : remplacer le dossier du plugin, puis « Mettre à jour »
 dans Configuration → Plugins, puis « Activer ». Sur une base déjà en 1.0.3, ce qui manque (tables, colonnes, valeurs,
@@ -136,6 +137,8 @@ requête : ni « Mettre à jour » ni réinstallation.
   (Oui / Non, Non par défaut) et **Prévenir d'une sonde en erreur** (tout de suite, après 1, 2, 4, 8 ou 24 heures ;
   2 heures par défaut : une coupure passagère se referme seule). Contrôle toutes les dix minutes, par la tâche des
   raccordements.
+- La notification et son gabarit sont posés une fois par base (installation, mise à jour, ou reprise d'une base déjà
+  en 1.0.3) : supprimés par l'administrateur, ils ne reviennent plus.
 
 ### Imprimantes : erreurs et alertes
 
@@ -176,6 +179,10 @@ requête : ni « Mettre à jour » ni réinstallation.
   deux jours, une commande prise et sans résultat passe en échec après une heure ; résultats gardés 30 jours.
 - Droits : voir la carte avec **Collecte SNMP / Déploiement Agent → Lecture**, envoyer une commande avec **Mettre à
   jour**.
+- Fiche Agent de GLPI : erreurs et commandes ont chacune leur onglet, **Erreurs de la sonde** et **Commandes à
+  distance**, à côté de **Sonde Print Gestion**, avec le nombre d'erreurs ouvertes et de commandes pas encore rendues.
+  La page de la sonde du module garde ses trois cartes. Page « Sondes » : colonne Version lisible (« 1.21 » au lieu du
+  champ brut de GLPI), recherche comprise.
 
 ### Tickets automatiques
 
@@ -285,8 +292,8 @@ requête : ni « Mettre à jour » ni réinstallation.
 - Configuration → Print Gestion, section nouvelle **Coût à la page**, carte **Facturation à la page** (module Coût à
   la page allumé) : neuf réglages, tous allumés par défaut ou à leur valeur de correction.
 - Compteurs de la période : un relevé sans compteur couleur sur une imprimante couleur est écarté (le relevé complet
-  le plus proche sert) ; un compteur remis à zéro compte les pages de part et d'autre ; un relevé isolé incohérent est
-  écarté ; une baisse de 100 pages ou de 2 % au plus est du bruit ; couleur supérieure au total : N&B à 0. Saut
+  le plus proche sert) ; un compteur remis à zéro compte les pages de part et d'autre ; un ou deux relevés incohérents
+  de suite sont écartés ; une baisse de 100 pages ou de 2 % au plus est du bruit ; couleur supérieure au total : N&B à 0. Saut
   anormal : au-delà de 5 fois le rythme des 90 jours d'avant et d'au moins 1 000 pages. Aucun relevé sur la période :
   0 page, jamais d'estimation.
 - Chaque ligne en doute porte ce qu'il faut vérifier (« relevé sans couleur écarté », « compteur remis à zéro »,
@@ -312,6 +319,8 @@ requête : ni « Mettre à jour » ni réinstallation.
 - Envois programmés en retard : chaque période manquée part, la plus ancienne d'abord, 12 au plus par passage ;
   le mail liste chaque partie avec ses dates. Créer, voir ou envoyer un envoi demande l'accès au client et à toutes
   ses sous-entités.
+- Envois programmés : le jour choisi est gardé d'un passage à l'autre ; un envoi du 31 part le 28 février, puis de
+  nouveau le 31 mars (colonne `anchor_day`, créée d'elle-même).
 - Relevé manuel : **Date du relevé** (pas après aujourd'hui, pas avant le dernier relevé) ; sur une imprimante
   couleur, le compteur couleur est obligatoire avec le total, et son champ toujours proposé (toners couleur connus ou
   non, page du client comprise) ; un compteur couleur en baisse est signalé. Origine gardée (technicien ou client).
@@ -337,7 +346,9 @@ situations historisées :
 - réinventaire d'une imprimante : 302 requêtes avec le plugin, 295 sans ; les lignes ajoutées par le plugin restent ;
 - relevé d'état : état et lignes ouvertes de tout un morceau lus en une requête chacun, lignes inchangées confirmées
   en une requête, consommables réécrits seulement quand ils ont changé ; tickets automatiques et alertes des sondes en
-  erreur : quelques requêtes pour tout le parc, aucune par objet.
+  erreur : quelques requêtes pour tout le parc, aucune par objet ;
+- export Excel de la Facturation, tout le parc : environ 7 secondes au lieu de 23 (largeurs de colonnes calculées
+  pendant l'écriture, styles repris d'une ligne à l'autre).
 
 Essais réels : vraie montée de GLPI Agent 1.20 → 1.21 par la sonde, sous Windows (Windows Sandbox, compte SYSTEM) et
 sous Linux (Ubuntu 24.04), configuration de l'agent gardée ; fichiers d'installation et de retrait pilotés par leur
