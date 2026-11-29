@@ -71,7 +71,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
      *                                  (compteur bw|color|total => pages par point), 'model' (compteur => ['yield',
      *                                  'cycles']), 'default_color_yield' (int, 0 = $default_yield), 'live_date'
      *                                  (?string, date du niveau en direct), 'seen_at' (?string, dernier inventaire),
-     *                                  'stale_days' (int, 0 = jamais signalé), 'now' (int, horodatage)
+     *                                  'live_counters' (compteurs du dernier inventaire : total_pages, bw_pages,
+     *                                  color_pages), 'stale_days' (int, 0 = jamais signalé), 'now' (int, horodatage)
      */
     public static function computeRemainingPagesBased(
         int $level_live_snmp,
@@ -286,6 +287,20 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $pages_remaining = max(0.0, $pages_remaining - max(0, $pages_last - $pages_now_cnt));
         }
 
+        // Inventaire passé depuis le relevé (ou le niveau en direct) : un relevé n'est gardé que si le niveau change,
+        // l'imprimante a pourtant été lue. Ce sont les pages imprimées depuis qui comptent, pas les jours — une
+        // imprimante à l'arrêt trois semaines (vacances) ne perd rien. Sans inventaire depuis (relevés vraiment
+        // arrêtés), les jours écoulés sont la seule mesure.
+        if (!$after_install && $seen_ts !== false && $seen_ts > $since_ts) {
+            if (!$live_used && !empty($options['live_counters'])) {
+                $pages_inventory = $counter_of((array) $options['live_counters']);
+                if ($pages_inventory > $pages_last) {
+                    $pages_remaining = max(0.0, $pages_remaining - ($pages_inventory - $pages_last));
+                }
+            }
+            $since_ts = min($now, $seen_ts);
+        }
+
         // Niveau figé suspect, jugé ici avec le rendement de CETTE cartouche (mesuré, sinon historique, sinon
         // configuré) : pages imprimées depuis que le niveau n'a plus bougé, face à FROZEN_PERCENT_STEPS points de
         // cartouche. 1000 pages sans bouger : suspect ; 3 pages en un mois : non. Compteur de départ inconnu (0) ou
@@ -321,7 +336,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
             ] + $extra;
         }
 
-        // L'estimation vieillit : les jours passés depuis le relevé (ou le niveau en direct) qui la fonde sont retirés.
+        // L'estimation vieillit : les jours passés depuis ce qui la fonde (dernier inventaire, sinon relevé ou niveau
+        // en direct) sont retirés.
         $elapsed        = max(0, (int) floor(($now - $since_ts) / 86400));
         $days_remaining = max(0, (int)floor($pages_remaining / $pages_per_day) - $elapsed);
 
@@ -391,8 +407,16 @@ class PluginPrintgestionAlert extends CommonDBTM {
         return ($a === self::STATE_EMPTY || $b === self::STATE_EMPTY) ? self::STATE_EMPTY : ($a ?? $b);
     }
 
-    /** Nature d'un emplacement ou d'un libellé : toner (toner, cartouche, encre), tambour, développeur, autre. */
-    private static function supplyKind(string $text, bool $is_property): string {
+    /** Codes et signatures qui ne parlent que du toner (ou de l'encre), quel que soit le libellé. */
+    const TONER_ONLY_CODES      = [1101, 1102, 1103, 1104, 1105, 1106];
+    const TONER_ONLY_SIGNATURES = ['B:lowToner', 'B:noToner'];
+
+    /**
+     * Nature d'un emplacement ou d'une alerte : toner (toner, encre, cartouche de toner), tambour, développeur, autre.
+     * Une alerte « vide » générique (codes 12, 13) n'est un toner que si son libellé le dit : une cartouche
+     * d'agrafes, un bac ou un kit vide ne deviennent jamais un toner noir à commander.
+     */
+    private static function supplyKind(string $text, bool $is_property, bool $toner_code = false): string {
         $lower = mb_strtolower($text);
         if ($is_property) {
             return match (true) {
@@ -406,7 +430,10 @@ class PluginPrintgestionAlert extends CommonDBTM {
             (bool) preg_match('/waste|r[ée]cup|r[ée]sidu/u', $lower)                => 'other',
             (bool) preg_match('/drum|tambour|photoconduct|imaging unit/u', $lower) => 'drum',
             (bool) preg_match('/developer|d[ée]velop/u', $lower)                    => 'developer',
-            default                                                                 => 'toner',
+            $toner_code                                                             => 'toner',
+            (bool) preg_match('/staple|agrafe|fuser|four\b|fusion|transfer|courroie|belt|maintenance|roller|rouleau|paper|papier|tray|\bbac\b|finisher|finisseur|punch|perfor/u', $lower) => 'other',
+            (bool) preg_match('/toner|\bink\b|\bencre\b|cartouche|cartridge|ribbon|ruban/u', $lower) => 'toner',
+            default                                                                 => 'other',
         };
     }
 
@@ -419,20 +446,23 @@ class PluginPrintgestionAlert extends CommonDBTM {
      * @param string[] $properties emplacements remontés par l'imprimante
      */
     public static function matchEventSlot(array $event, array $properties): ?string {
-        $text = trim((string) ($event['label'] ?? '') . ' ' . (string) ($event['description'] ?? ''));
-        $kind = self::supplyKind($text, false);
+        $text       = trim((string) ($event['label'] ?? '') . ' ' . (string) ($event['description'] ?? ''));
+        $toner_code = in_array((int) ($event['code'] ?? 0), self::TONER_ONLY_CODES, true)
+            || in_array((string) ($event['signature'] ?? ''), self::TONER_ONLY_SIGNATURES, true);
+        $kind = self::supplyKind($text, false, $toner_code);
         if ($kind === 'other') {
             return null;
         }
-        $color = PluginPrintgestionSnmpmapping::detectColor($text);
-        $color = $color === 'other' ? 'black' : $color;
+        $raw_color = PluginPrintgestionSnmpmapping::detectColor($text);
+        // Toner et tambour sans couleur dite : le noir. Développeur : sa couleur, ou aucune (développeur unique).
+        $color = $raw_color === 'other' && $kind !== 'developer' ? 'black' : $raw_color;
         foreach ($properties as $property) {
             $property = (string) $property;
             if (self::supplyKind($property, true) !== $kind) {
                 continue;
             }
             $slot_color = PluginPrintgestionSnmpmapping::detectColor($property);
-            if ($kind === 'developer' || ($slot_color === 'other' ? 'black' : $slot_color) === $color) {
+            if (($slot_color === 'other' && $kind !== 'developer' ? 'black' : $slot_color) === $color) {
                 return $property;
             }
         }
@@ -464,6 +494,18 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $states[$property] = self::worstState($states[$property] ?? null, $state);
         }
         return $states;
+    }
+
+    /** États des toners sans pourcentage de ces imprimantes, maintenant : printers_id => [emplacement => état]. */
+    public static function currentSlotStates(array $printer_ids): array {
+        $printer_ids = array_values(array_unique(array_map('intval', $printer_ids)));
+        $levels      = PluginPrintgestionSnmpadapter::getLevels($printer_ids);
+        $events      = self::loadSupplyEvents($printer_ids);
+        $out         = [];
+        foreach ($printer_ids as $pid) {
+            $out[$pid] = self::slotStates($levels[$pid] ?? [], $events[$pid] ?? []);
+        }
+        return $out;
     }
 
     /** Alertes « consommable » ouvertes des imprimantes, vues récemment (une imprimante muette ne garde pas la sienne). */
@@ -501,21 +543,38 @@ class PluginPrintgestionAlert extends CommonDBTM {
         if (empty($printer_ids)) {
             return $out;
         }
+        $found = [];
         foreach ([
-            [PluginPrintgestionCartridgehistory::getTable(), 'date_install', ['is_detected' => 1]],
-            [PluginPrintgestionExpedition::getTable(), 'date_installed', ['statut' => PluginPrintgestionExpedition::STATUS_INSTALLED]],
-        ] as [$table, $field, $criteria]) {
+            'detected'  => [PluginPrintgestionCartridgehistory::getTable(), 'date_install', ['is_detected' => 1]],
+            'confirmed' => [PluginPrintgestionExpedition::getTable(), 'date_installed', ['statut' => PluginPrintgestionExpedition::STATUS_INSTALLED]],
+        ] as $source => [$table, $field, $criteria]) {
             foreach ($DB->request([
                 'SELECT'  => ['printers_id', 'toner_property', new \Glpi\DBAL\QueryExpression("MAX(`{$field}`) AS `last_date`")],
                 'FROM'    => $table,
                 'WHERE'   => $criteria + ['printers_id' => $printer_ids, 'NOT' => [$field => null]],
                 'GROUPBY' => ['printers_id', 'toner_property'],
             ]) as $row) {
-                $key       = $row['printers_id'] . '|' . $row['toner_property'];
-                $out[$key] = max($out[$key] ?? '', (string) $row['last_date']);
+                $found[$row['printers_id'] . '|' . $row['toner_property']][$source] = (string) ($row['last_date'] ?? '');
             }
         }
+        foreach ($found as $key => $dates) {
+            $out[$key] = self::combineInstalls($dates['detected'] ?? null, $dates['confirmed'] ?? null);
+        }
         return $out;
+    }
+
+    /**
+     * Pose qui ouvre le cycle : la plus récente des deux (détectée par une hausse, confirmée à la main). Les deux le
+     * même jour, c'est la même cartouche : la plus ancienne, pour ne pas faire repartir le cycle une seconde fois
+     * (« Marquer posée » le jour d'une hausse détectée).
+     */
+    public static function combineInstalls(?string $detected, ?string $confirmed): string {
+        $detected  = (string) $detected;
+        $confirmed = (string) $confirmed;
+        if ($detected !== '' && $confirmed !== '' && substr($detected, 0, 10) === substr($confirmed, 0, 10)) {
+            return min($detected, $confirmed);
+        }
+        return max($detected, $confirmed);
     }
 
     /** Rendements moyens par modèle, chargés une fois par requête : modèle => toner => compteur => ['yield', 'cycles']. */
@@ -712,6 +771,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
             // Niveaux lisibles de l'inventaire (PluginPrintgestionSnmpadapter), et date de chaque valeur.
             $levels     = PluginPrintgestionSnmpadapter::getLevels($chunk_ids);
             $live_dates = PluginPrintgestionSnmpadapter::getDates($chunk_ids);
+            // Compteurs du dernier inventaire : les pages imprimées depuis le relevé, en une requête pour le paquet.
+            $live_counters = PluginPrintgestionTonerreading::latestCounters($chunk_ids);
             // Toners sans pourcentage : leur état (WARNING de l'inventaire, alertes « consommable » de l'imprimante).
             $events = $state_alerts ? self::loadSupplyEvents($chunk_ids) : [];
             $slots  = [];
@@ -856,6 +917,11 @@ class PluginPrintgestionAlert extends CommonDBTM {
                             // Le rendement réglé sur l'imprimante vaut pour toutes ses couleurs.
                             'default_color_yield' => ($pt && !empty($pt['pages_per_cartridge'])) ? 0 : $color_yield,
                             'live_date'           => $live_dates[$printers_id][$property] ?? null,
+                            'live_counters'       => isset($live_counters[$printers_id]) ? [
+                                'total_pages' => $live_counters[$printers_id]['total'],
+                                'bw_pages'    => $live_counters[$printers_id]['bw'],
+                                'color_pages' => $live_counters[$printers_id]['color'],
+                            ] : null,
                             'seen_at'             => $seen_at,
                             'stale_days'          => $toner_stale_days,
                         ]
@@ -1006,7 +1072,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 $unsent[$key] = (int) $alert['id'];
             }
         }
-        $skip_suspect = PluginPrintgestionConfig::getTonerSetting('suspect_no_auto') === 1;
+        $skip_doubtful = PluginPrintgestionConfig::getTonerSetting('suspect_no_auto') === 1;
 
         foreach ($rows as $row) {
             if ($row['status'] === self::STATUS_OK) {
@@ -1018,8 +1084,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
             if (!empty($row['lock']) && $row['lock']['blocking']) {
                 continue;
             }
-            // Niveau figé suspect (puce bloquée) : à vérifier, pas à annoncer.
-            if ($skip_suspect && !empty($row['level_suspect'])) {
+            // Niveau figé suspect (puce bloquée) ou relevés arrêtés (estimation qui ne fait que vieillir) : à vérifier,
+            // pas à annoncer — la ligne reste à l'écran avec son marqueur.
+            if ($skip_doubtful && self::isDoubtful($row)) {
                 continue;
             }
 
@@ -1074,16 +1141,38 @@ class PluginPrintgestionAlert extends CommonDBTM {
         $digest = new self();
         $digest->getEmpty();
         $sent = PluginPrintgestionNotify::raise($digest, 'toner_alert', ['entities_id' => 0, 'pending' => $pending]);
-        if (!$sent['ok']) {
+        if (!self::isDigestSent($sent)) {
             if ($sent['reason'] !== 'no_recipient') {
                 PluginPrintgestionLogger::warning('alertes', sprintf('Alerte toner (%d alerte(s)) non envoyée : %s.', count($pending), $sent['error']));
             }
             return 0;
         }
+        // Parti pour une partie des destinataires : noté envoyé (anti-doublon 24 h), sinon ceux qui l'ont reçu le
+        // recevraient de nouveau chaque heure. Seul un envoi entièrement manqué est repris.
+        if (!$sent['ok']) {
+            PluginPrintgestionLogger::warning('alertes', sprintf('Alerte toner (%d alerte(s)) partie pour %d destinataire(s), pas pour les autres : %s.', count($pending), (int) $sent['sent'], $sent['error']));
+        }
 
         $DB->update(self::getTable(), ['mail_sent' => 1], ['id' => array_column($pending, 'alert_id')]);
 
         return count($pending);
+    }
+
+    /**
+     * Estimation douteuse, jamais annoncée ni commandée seule (réglage suspect_no_auto) : niveau figé suspect, ou
+     * relevés arrêtés (le toner ne devient critique qu'à force de vieillir). La ligne reste à l'écran, marquée.
+     */
+    public static function isDoubtful(array $row): bool {
+        return !empty($row['level_suspect']) || ($row['readings_age'] ?? null) !== null;
+    }
+
+    /**
+     * Mail « toner bas » parti ? Oui dès qu'un destinataire l'a reçu (Notify::raise() : sent > 0), même si d'autres
+     * copies ont échoué : le reprendre le renverrait chaque heure à ceux qui l'ont eu. Seul un envoi entièrement
+     * manqué est repris au passage suivant.
+     */
+    public static function isDigestSent(array $sent): bool {
+        return !empty($sent['ok']) || (int) ($sent['sent'] ?? 0) > 0;
     }
 
     /**

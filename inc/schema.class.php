@@ -454,6 +454,7 @@ class PluginPrintgestionSchema {
             `state_alerts` tinyint NOT NULL DEFAULT 1,
             `install_resets` tinyint NOT NULL DEFAULT 1,
             `suspect_no_auto` tinyint NOT NULL DEFAULT 1,
+            `state_install_detect` tinyint NOT NULL DEFAULT 1,
             `default_color_pages_per_cartridge` int NOT NULL DEFAULT 0,
             `model_yield_min_cycles` int NOT NULL DEFAULT 2,
             `readings_stale_days` int NOT NULL DEFAULT 7,
@@ -622,6 +623,7 @@ class PluginPrintgestionSchema {
             `public_checked_at` timestamp NULL DEFAULT NULL,
             `public_misses` int NOT NULL DEFAULT 0,
             `public_next_at` timestamp NULL DEFAULT NULL,
+            `slot_missing_since` timestamp NULL DEFAULT NULL,
             `mbe_master_tracking` varchar(32) NULL DEFAULT NULL,
             `locations_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
@@ -1283,6 +1285,7 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_configs', 'state_alerts', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'install_resets', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'suspect_no_auto', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'state_install_detect', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'default_color_pages_per_cartridge', 'int NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_configs', 'model_yield_min_cycles', 'int NOT NULL DEFAULT 2'],
         ['glpi_plugin_printgestion_configs', 'readings_stale_days', 'int NOT NULL DEFAULT 7'],
@@ -1309,6 +1312,8 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_expeditions', 'public_checked_at', 'timestamp NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_expeditions', 'public_misses', 'int NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_expeditions', 'public_next_at', 'timestamp NULL DEFAULT NULL'],
+        // Emplacement absent de l'inventaire depuis : un envoi n'est rattaché ou clos qu'après une absence continue.
+        ['glpi_plugin_printgestion_expeditions', 'slot_missing_since', 'timestamp NULL DEFAULT NULL'],
         // Masquage d'une alerte : état du toner au moment du masquage (levé s'il devient critique).
         ['glpi_plugin_printgestion_priority_mutes', 'toner_status', 'varchar(10) NULL DEFAULT NULL'],
 

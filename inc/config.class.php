@@ -84,6 +84,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         'state_alerts'                      => [1, 0, 1],
         'install_resets'                    => [1, 0, 1],
         'suspect_no_auto'                   => [1, 0, 1],
+        'state_install_detect'              => [1, 0, 1],
         'default_color_pages_per_cartridge' => [0, 0, 1000000],
         'model_yield_min_cycles'            => [2, 0, 50],
         'readings_stale_days'               => [7, 0, 365],
@@ -140,8 +141,10 @@ class PluginPrintgestionConfig extends CommonDBTM {
             __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : « presque vide » le met à surveiller, « vide » le met en critique — d\'après sa valeur et les alertes de l\'imprimante (toner vide, presque vide). Il se commande comme les autres.', 'printgestion'));
         $switch('install_resets', __('Une pose remet le toner à zéro', 'printgestion'),
             __('Pose détectée ou confirmée (« Marquer posée ») : le cycle de la cartouche repart de la pose, même sans hausse de niveau (puce figée), et sa mise en veille « Ne plus alerter » est levée.', 'printgestion'));
-        $switch('suspect_no_auto', __('Niveau figé : ni mail ni proposition', 'printgestion'),
-            __('Un toner au niveau figé suspect reste visible dans les alertes, mais ne part ni dans le mail « toner bas » ni dans les demandes d\'envoi proposées automatiquement : quelqu\'un vérifie d\'abord.', 'printgestion'));
+        $switch('suspect_no_auto', __('Estimation douteuse : ni mail ni proposition', 'printgestion'),
+            __('Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, reste visible dans les alertes avec son marqueur, mais ne part ni dans le mail « toner bas » ni dans les demandes d\'envoi proposées automatiquement : quelqu\'un vérifie d\'abord.', 'printgestion'));
+        $switch('state_install_detect', __('Pose d\'un toner sans pourcentage', 'printgestion'),
+            __('Toner sans pourcentage, cartouche livrée : quand l\'imprimante ne le dit plus presque vide ni vide (inventaire ou relevé de la sonde après la livraison), la pose est constatée comme une hausse de niveau. Jamais avant la livraison.', 'printgestion'));
         $number('default_color_pages_per_cartridge', __('Rendement couleur par défaut', 'printgestion'),
             __('Pages couleur par cartouche cyan, magenta ou jaune, quand rien d\'autre n\'est connu. 0 = le rendement par défaut ci-dessus.', 'printgestion'));
         $number('model_yield_min_cycles', __('Rendement du modèle (cycles mini)', 'printgestion'),

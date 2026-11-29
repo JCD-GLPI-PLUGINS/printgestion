@@ -71,6 +71,22 @@ $reset();
 $pending = fake_expedition([]);
 $E::markInstalledOnDetection(100, 'tonerblack', '2026-11-07 00:00:00', 92);
 $check('commande annulée : l\'alerte « posée avant l\'envoi » se résout', [$E::cancel($pending, 'Posée avec le stock du client'), (int) $early()[0]['is_resolved']], [true, 1]);
+// Base où le type d'alerte manque (SQL strict) : l'insertion échoue, la détection continue comme avant.
+$reset();
+$GLOBALS['DB'] = new class extends FakeDB {
+    public function insert(string $table, array $row): bool {
+        if ($table === 'glpi_plugin_printgestion_alerts' && ($row['alert_type'] ?? '') === 'early_install') {
+            throw new RuntimeException("(1265) Data truncated for column 'alert_type'");
+        }
+        return parent::insert($table, $row);
+    }
+};
+$GLOBALS['DB']->tables = ['glpi_plugin_printgestion_expeditions' => [], 'glpi_plugin_printgestion_alerts' => [], 'glpi_plugin_printgestion_demandelines' => [], 'glpi_plugin_printgestion_demandes' => []];
+$pending = fake_expedition([]);
+$check('alerte « posée avant l\'envoi » impossible à écrire : la commande est close comme avant, erreur journalisée',
+    [$E::markInstalledOnDetection(100, 'tonerblack', '2026-11-07 00:00:00', 92), $field($EXP, $pending, 'statut'), count(PluginPrintgestionLogger::$errors)],
+    ['installed', 'installed', 1]);
+PluginPrintgestionLogger::$errors = [];
 
 echo "── Marquer posée ──\n";
 $reset();
@@ -134,11 +150,25 @@ $GLOBALS['DB']->tables['glpi_plugin_printgestion_toner_readings'] = [];
 $renamed  = fake_expedition(['toner_property' => 'Toner Noir', 'statut' => 'shipped', 'date_alert' => '2026-10-01 09:00:00']);
 $vanished = fake_expedition(['toner_property' => 'Toner Magenta', 'statut' => 'delivered', 'date_alert' => '2026-10-01 09:00:00', 'date_delivered' => '2026-10-03 09:00:00']);
 $waiting  = fake_expedition(['toner_property' => 'Toner Jaune', 'statut' => 'pending', 'date_alert' => '2026-10-01 09:00:00']);
-$recent   = fake_expedition(['toner_property' => 'Toner Cyan', 'statut' => 'shipped', 'date_alert' => '2026-11-05 09:00:00']);
+$present  = fake_expedition(['printers_id' => 100, 'toner_property' => 'tonercyan', 'statut' => 'shipped', 'date_alert' => '2026-10-01 09:00:00']);
 PluginPrintgestionSnmpadapter::resetCache();
-$check('rattaché au nom qui l\'a remplacé, clos s\'il était parti sans remplaçant, en attente ou récent : laissé',
-    [$E::reconcileOrphanSlots('2026-11-07 10:00:00'), $field($EXP, $renamed, 'toner_property'), $field($EXP, $vanished, 'statut'), $field($EXP, $waiting, 'statut'), $field($EXP, $recent, 'toner_property')],
-    [['attached' => 1, 'closed' => 1], 'tonerblack', 'installed', 'pending', 'Toner Cyan']);
+$check('premier passage sans l\'emplacement : absence notée, rien de rattaché ni de clos',
+    [$E::reconcileOrphanSlots('2026-10-20 10:00:00'), $field($EXP, $renamed, 'slot_missing_since'), $field($EXP, $vanished, 'statut'), $field($EXP, $present, 'slot_missing_since')],
+    [['attached' => 0, 'closed' => 0], '2026-10-20 10:00:00', 'delivered', null]);
+// Un inventaire incomplet : l'emplacement « Toner Magenta » revient, son absence s'efface.
+$GLOBALS['DB']->tables['glpi_printers_cartridgeinfos'][] = ['printers_id' => 100, 'property' => 'Toner Magenta', 'value' => '40'];
+PluginPrintgestionSnmpadapter::resetCache();
+$E::reconcileOrphanSlots('2026-10-25 10:00:00');
+$check('l\'emplacement revient : son absence s\'efface (un inventaire manqué ne ferme rien)', $field($EXP, $vanished, 'slot_missing_since'), null);
+array_pop($GLOBALS['DB']->tables['glpi_printers_cartridgeinfos']);
+PluginPrintgestionSnmpadapter::resetCache();
+$E::reconcileOrphanSlots('2026-10-26 10:00:00');
+$check('absent depuis 18 jours : rattaché au nom qui l\'a remplacé ; absent depuis 12 jours (revenu entre-temps) : rien encore',
+    [$E::reconcileOrphanSlots('2026-11-07 10:00:00'), $field($EXP, $renamed, 'toner_property'), $field($EXP, $vanished, 'statut')],
+    [['attached' => 1, 'closed' => 0], 'tonerblack', 'delivered']);
+$check('quatorze jours d\'absence continue : clos s\'il était parti sans remplaçant ; en attente ou présent : laissé',
+    [$E::reconcileOrphanSlots('2026-11-10 10:00:00'), $field($EXP, $vanished, 'statut'), $field($EXP, $waiting, 'statut'), $field($EXP, $present, 'statut')],
+    [['attached' => 0, 'closed' => 1], 'installed', 'pending', 'shipped']);
 $check('le nouvel emplacement est verrouillé par l\'envoi rattaché', isset(PluginPrintgestionGuard::evaluate([['printers_id' => 100, 'property' => 'tonerblack']])['100|tonerblack']), true);
 $check('rattachement noté dans l\'expédition', str_contains((string) $field($EXP, $renamed, 'notes'), 'envoi rattaché à « tonerblack »'), true);
 
