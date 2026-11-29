@@ -170,7 +170,7 @@ sub can_secure {
     return 1 unless $WIN;
     if (!defined $can_secure) {
         my $out = `whoami.exe /user /groups 2>&1` // '';
-        $can_secure = $out =~ /S-1-5-18|S-1-16-12288|S-1-16-16384/ ? 1 : 0;
+        $can_secure = $out =~ /S-1-5-18\b|S-1-16-12288\b|S-1-16-16384\b/ ? 1 : 0;
     }
     return $can_secure;
 }
