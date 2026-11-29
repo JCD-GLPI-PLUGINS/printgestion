@@ -238,6 +238,8 @@ class FakeDB {
     public function fieldExists(string $table, string $field, bool $usecache = true): bool { return isset($this->tables[$table]); }
     public int $affected_rows = 0;
     public function getAffectedRows(): int { return $this->affected_rows; }
+    /** GLPI 11 : même chose, sous son ancien nom. */
+    public function affectedRows(): int { return $this->affected_rows; }
     public function beginTransaction(): void {
         if ($this->in_transaction) {
             throw new LogicException('Transaction déjà ouverte (pas d\'imbrication dans GLPI).');
