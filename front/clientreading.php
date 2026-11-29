@@ -49,19 +49,38 @@ if (!$posted) {
     return $page(PluginPrintgestionReadingrequest::renderPage('open', $found, $token));
 }
 
-// Ce qui vient du formulaire : deux listes de valeurs et une remarque, rien d'autre.
+// Ce qui vient du formulaire : par demande du lot, deux listes de valeurs ; une date et une remarque, rien d'autre.
+// Une ancienne page (une imprimante) envoie ses listes sans numéro de demande : gardées telles quelles.
+$values = static function ($raw): array {
+    $out = [];
+    foreach (is_array($raw) ? $raw : [] as $key => $value) {
+        if (is_array($value)) {
+            $out[(int) $key] = array_map('strval', array_filter($value, 'is_scalar'));
+        } elseif (is_scalar($value)) {
+            $out[(string) $key] = (string) $value;
+        }
+    }
+    return $out;
+};
 $input = [
-    'levels'   => is_array($_POST['levels'] ?? null) ? array_map('strval', array_filter($_POST['levels'], 'is_scalar')) : [],
-    'counters' => is_array($_POST['counters'] ?? null) ? array_map('strval', array_filter($_POST['counters'], 'is_scalar')) : [],
-    'comment'  => is_scalar($_POST['comment'] ?? '') ? (string) ($_POST['comment'] ?? '') : '',
+    'levels'       => $values($_POST['levels'] ?? null),
+    'counters'     => $values($_POST['counters'] ?? null),
+    'reading_date' => is_scalar($_POST['reading_date'] ?? '') ? (string) ($_POST['reading_date'] ?? '') : '',
+    'comment'      => is_scalar($_POST['comment'] ?? '') ? (string) ($_POST['comment'] ?? '') : '',
 ];
 try {
     $result = PluginPrintgestionReadingrequest::answer($found, $input);
 } catch (Throwable $e) {
     PluginPrintgestionLogger::error('releve_client', sprintf('Relevé du client non enregistré (demande %d).', (int) $found['request']['id']), $e);
-    $result = ['ok' => false, 'errors' => [__('Le relevé n\'a pas pu être enregistré. Merci de réessayer dans quelques minutes.', 'printgestion')]];
+    $result = ['ok' => false, 'errors' => [__('Le relevé n\'a pas pu être enregistré. Merci de réessayer dans quelques minutes.', 'printgestion')], 'saved' => []];
 }
+// Relu après l'enregistrement : les imprimantes saisies sortent du formulaire, celles qui restent y sont encore.
+$after = PluginPrintgestionReadingrequest::findByToken($token) ?? $found;
 if (!$result['ok']) {
-    return $page(PluginPrintgestionReadingrequest::renderPage('open', $found, $token, $result['errors'], $input));
+    return $page(PluginPrintgestionReadingrequest::renderPage($after['state'] === 'open' ? 'open' : 'done', $after, $token, $result['errors'], $input, $result['saved'] ?? []));
+}
+if ($after['state'] === 'open') {
+    // D'autres imprimantes du même mail restent à relever : le même lien les garde.
+    return $page(PluginPrintgestionReadingrequest::renderPage('open', $after, $token, [], [], $result['saved'] ?? []));
 }
 return $page(PluginPrintgestionReadingrequest::renderPage('done'));

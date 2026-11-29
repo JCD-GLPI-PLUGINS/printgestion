@@ -416,11 +416,49 @@ function plugin_printgestion_template_definitions(): array {
                 . '<p style="margin:0;color:#4b5563;">Envoi automatique, réglé dans Print Gestion → Coût à la page → Envois programmés.</p>'
             ),
         ],
-        // beta5 : relevé demandé au client (imprimante sans sonde), lien de saisie sans compte.
+        // beta5 : relevé demandé au client (imprimante sans sonde), lien de saisie sans compte. Un mail par contact :
+        // toutes ses imprimantes à relever, un seul lien.
         'gabarit_releve_client' => [
             'name'    => 'Print Gestion - Relevé demandé au client',
-            'subject' => 'Relevé de votre imprimante ##printgestion.printer##',
-            'html'    => plugin_printgestion_email_html('#16a34a', 'Relevé de votre imprimante',
+            'subject' => 'Relevé de compteurs : ##printgestion.printer##',
+            'html'    => plugin_printgestion_email_html('#16a34a', 'Relevé de vos imprimantes',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 6px;">Pour assurer le suivi de votre matériel d\'impression, nous avons besoin du compteur de pages '
+                . 'et du niveau des cartouches de :</p>'
+                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
+                . '<p style="margin:0 0 14px;">Ils figurent sur la page d\'état de chaque imprimante.</p>'
+                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#16a34a;color:#ffffff;'
+                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Saisir le relevé</a></p>'
+                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
+                . '<p style="margin:0;color:#4b5563;">Merci, et bonne journée.</p>'
+            ),
+        ],
+        // beta5 : relevés demandés restés sans réponse (les clients à appeler), et relevés reçus avec une anomalie à
+        // vérifier avant de facturer.
+        'gabarit_releve_relance' => [
+            'name'    => 'Print Gestion - Relevé client sans réponse',
+            'subject' => '[Print Gestion] ##printgestion.count## relevé(s) client à suivre',
+            'html'    => plugin_printgestion_email_html('#dc2626', 'Relevés clients à suivre',
+                '<p style="margin:0 0 6px;">Ces relevés demandés aux clients appellent une action. Sans réponse : un appel au client '
+                . 'permettra de le saisir (fiche de l\'imprimante → Saisir un relevé manuel). Reçu avec une anomalie : le vérifier avant de facturer.</p>'
+                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
+                . '<p style="margin:0;color:#4b5563;">Sans relevé fiable, ni les alertes toner ni les compteurs de facturation ne sont justes pour elles.</p>'
+            ),
+        ],
+    ];
+}
+
+/**
+ * Textes par défaut d'avant de gabarits dont le texte a changé : config_field => [[sujet, html], …]. Un gabarit
+ * encore exactement dans l'un de ces états n'a jamais été touché par l'administrateur ; il peut recevoir le texte
+ * actuel (plugin_printgestion_upgrade_default_templates()).
+ */
+function plugin_printgestion_template_previous_definitions(): array {
+    return [
+        // Jusqu'à la 1.0.3 : une imprimante par mail, lieu entre parenthèses (« (—) » quand il n'y en avait pas).
+        'gabarit_releve_client' => [[
+            'Relevé de votre imprimante ##printgestion.printer##',
+            plugin_printgestion_email_html('#16a34a', 'Relevé de votre imprimante',
                 '<p style="margin:0 0 14px;">Bonjour,</p>'
                 . '<p style="margin:0 0 14px;">Pour assurer le suivi de votre imprimante <strong>##printgestion.printer##</strong> (##printgestion.location##), '
                 . 'nous avons besoin de son compteur de pages et du niveau de ses cartouches. Ils figurent sur la page d\'état de l\'imprimante.</p>'
@@ -429,19 +467,57 @@ function plugin_printgestion_template_definitions(): array {
                 . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
                 . '<p style="margin:0;color:#4b5563;">Merci, et bonne journée.</p>'
             ),
-        ],
-        // beta5 : relevés demandés restés sans réponse : les clients à appeler.
-        'gabarit_releve_relance' => [
-            'name'    => 'Print Gestion - Relevé client sans réponse',
-            'subject' => '[Print Gestion] ##printgestion.count## relevé(s) client sans réponse : à appeler',
-            'html'    => plugin_printgestion_email_html('#dc2626', 'Relevés sans réponse',
+        ]],
+        // Jusqu'à la 1.0.3 : les seuls relevés sans réponse.
+        'gabarit_releve_relance' => [[
+            '[Print Gestion] ##printgestion.count## relevé(s) client sans réponse : à appeler',
+            plugin_printgestion_email_html('#dc2626', 'Relevés sans réponse',
                 '<p style="margin:0 0 6px;">Ces imprimantes sans sonde n\'ont pas reçu le relevé demandé à leur contact. '
                 . 'Un appel au client permettra de le saisir (fiche de l\'imprimante → Saisir un relevé manuel) :</p>'
                 . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
                 . '<p style="margin:0;color:#4b5563;">Sans relevé, ni les alertes toner ni les compteurs de facturation ne sont à jour pour elles.</p>'
             ),
-        ],
+        ]],
     ];
+}
+
+/**
+ * Gabarits du plugin jamais modifiés par l'administrateur (sujet et texte encore exactement ceux d'une version
+ * d'avant) : ils reçoivent le texte actuel. Un gabarit retouché, lui, n'est jamais réécrit. Appelée par « Mettre à
+ * jour » (plugin_printgestion_create_templates()) et avant le premier envoi des circuits concernés.
+ *
+ * @return int gabarits mis à jour
+ */
+function plugin_printgestion_upgrade_default_templates(): int {
+    global $DB;
+
+    $current = plugin_printgestion_template_definitions();
+    $updated = 0;
+    foreach (plugin_printgestion_template_previous_definitions() as $config_field => $versions) {
+        if (!isset($current[$config_field])) {
+            continue;
+        }
+        $tpl = $current[$config_field];
+        foreach ($DB->request([
+            'SELECT'     => ['tr.id', 'tr.subject', 'tr.content_html'],
+            'FROM'       => 'glpi_notificationtemplatetranslations AS tr',
+            'INNER JOIN' => ['glpi_notificationtemplates AS t' => ['ON' => ['tr' => 'notificationtemplates_id', 't' => 'id']]],
+            'WHERE'      => ['t.name' => $tpl['name'], 't.comment' => 'Created by plugin printgestion', 'tr.language' => 'fr_FR'],
+        ]) as $row) {
+            foreach ($versions as [$subject, $html]) {
+                if ((string) $row['subject'] === $subject && (string) $row['content_html'] === $html) {
+                    $DB->update('glpi_notificationtemplatetranslations', [
+                        'subject'      => $tpl['subject'],
+                        'content_text' => strip_tags($tpl['html']),
+                        'content_html' => $tpl['html'],
+                    ], ['id' => (int) $row['id']]);
+                    $updated++;
+                    break;
+                }
+            }
+        }
+    }
+    return $updated;
 }
 
 /**
@@ -506,6 +582,8 @@ function plugin_printgestion_create_templates() {
     if (!empty($config_updates)) {
         $DB->update('glpi_plugin_printgestion_configs', $config_updates, ['id' => 1]);
     }
+    // Gabarits encore dans leur texte d'origine : le texte actuel (relevés demandés groupés par contact).
+    plugin_printgestion_upgrade_default_templates();
 }
 
 /**
