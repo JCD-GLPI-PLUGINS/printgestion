@@ -25,7 +25,7 @@ simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du 
 | Contrôle de la remontée | … > Contrôle de la remontée | Déploiement |
 | Onglet « Déploiement Agent » (dont la fréquence des relevés, bloc 2) | Fiche Entité | Déploiement (modification pour la fréquence) |
 | Bloc « Sonde responsable » | Fiche Imprimante (carte « Informations d'inventaire », sinon sous le formulaire) | Déploiement |
-| Onglet « Sonde Print Gestion » | Fiche Agent (Administration > Inventaire > Agents) | Déploiement + droit Agent de GLPI |
+| Onglets « Sonde Print Gestion », « Erreurs de la sonde », « Commandes à distance » | Fiche Agent (Administration > Inventaire > Agents) | Déploiement + droit Agent de GLPI (modification de Déploiement pour lancer une commande) |
 | Réglages des notifications de sondes, avertissement « Nettoyer les agents » | Configuration > Inventaire > « Nettoyage de l'agent » | Configuration GLPI |
 | 2 notifications (modèles, destinataires) | Configuration > Notifications | Configuration GLPI |
 | 4 cartes « Print Gestion — Sondes » | Tableau de bord GLPI (ajouter une carte) | Déploiement |
@@ -91,6 +91,7 @@ simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du 
 | « Mise à jour automatique » (cochée par défaut) + « Version cible » | Oui | Version cible = épinglage, couvre le retour arrière |
 | Liste des imprimantes scannées | Oui | Avec IP et dernier inventaire réseau |
 | Rien de ce que la fiche native affiche déjà | Oui | |
+| Erreurs et commandes à distance de la sonde (1.0.3) | Oui | Chacune son onglet, avec le nombre d'erreurs ouvertes et de commandes pas encore rendues |
 
 ### Mise à jour des agents (§5.5)
 

@@ -38,6 +38,9 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_schedule.php` | beta5 : période et date suivante d'un envoi programmé, adresses saisies, nom du fichier ; clé et délai du relevé demandé au client ; réseau retenu pour le raccordement sans saisie |
 | `test_printerstatus.php` | 1.0.3 : ce que le plugin comprend d'un relevé de la sonde — nature de chaque alerte de l'imprimante (intervention, entretien, blocage, consommable, information), bruit écarté, état d'erreur sans doublon avec une alerte, nom et valeur d'un consommable que l'agent ne range pas |
 | `test_compat.php` | Consommables compatibles : familles de modèles (E77822 = E778), emplacement déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs gardés quand la sonde reprend une fiche manuelle |
+| `test_billing_counters.php` | 1.0.3 : pages d'une période tirées des relevés (relevé sans couleur, remise à zéro, fautes de frappe, petite baisse, saut anormal, période coupée, client de chaque jour), tarifs datés et contrat retenu, prix du contrat au prorata des jours |
+| `test_toners.php` | 1.0.3 : estimation des toners (cycle depuis la pose, rendement du modèle pour une imprimante neuve, estimation qui vieillit), toner sans pourcentage, masquages retirés, recalcul demandé servi par un calcul commencé après |
+| `test_livraison.php` | 1.0.3, base simulée : pose sur une commande encore en attente, « Marquer posée », masquages, mails d'une commande envoyés une seule fois, livraison annoncée avant le départ |
 
 Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif (voir le
 [guide administrateur](../administrateur/index.md)) : alertes, demandes, envois, mails (aperçu des gabarits :

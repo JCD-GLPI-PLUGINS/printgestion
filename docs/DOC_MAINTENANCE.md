@@ -587,7 +587,8 @@ Raccordement :
   msiexec est `%ProgramData%\PrintGestion\maj\installeur.log` ; l'installeur d'un échec y reste
   pour une reprise à la main, il est effacé au téléchargement suivant.
 - **Où regarder** : page « Sondes » (colonnes **Dernière vérification** et **Erreurs de la sonde**), page de la sonde
-  (cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à distance**), santé de la configuration
+  (cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à distance** ; dans la fiche Agent de
+  GLPI, les mêmes en trois onglets), santé de la configuration
   (sondes en erreur, sans nouvelles, encore sur l'ancien mécanisme, pas encore rattachées à un agent), onglet Alertes
   du module (carte « Sonde en difficulté »), et le mail « Erreur rencontrée sur une sonde » s'il est allumé. Sur le PC :
   `sonde.log`, une ligne par événement (« Vérification de version : … rien a faire », « Mise a jour … en echec : … »,
@@ -685,8 +686,8 @@ Raccordement :
 
 ### Commandes à distance d'une sonde (1.0.3)
 
-- **Où** : page de la sonde, carte « Commandes à distance » (droit Déploiement en lecture pour voir, en modification
-  pour envoyer). La carte dit « Disponible une fois le script de sonde posé » sur une sonde sans script.
+- **Où** : page de la sonde, carte « Commandes à distance », ou onglet « Commandes à distance » de la fiche Agent de
+  GLPI (droit Déploiement en lecture pour voir, en modification pour envoyer). La carte dit « Disponible une fois le script de sonde posé » sur une sonde sans script.
 - **Rien ne se passe** : le PC ne prend ses commandes qu'à son passage (30 minutes au plus). « Jamais reçue par le PC »
   après deux jours : sonde éteinte ou script arrêté (voir sa carte des erreurs). « En échec — aucun résultat du PC »
   une heure après la remise : passage interrompu, ou résultat refusé (plus de 2 Mo).

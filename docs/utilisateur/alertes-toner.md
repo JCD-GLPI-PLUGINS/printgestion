@@ -108,8 +108,8 @@ et se rallume dans [Mes préférences](index.md#choisir-ce-que-vous-affichez).
 ## Transférer une alerte
 
 Une alerte qui demande l'avis de quelqu'un d'autre — une livraison à organiser, un passage du technicien — se
-transmet sans quitter l'écran : clic droit → **Transférer** → **À la planification**, **Au technicien** ou **À la
-planification et au technicien**. Vous pouvez ajouter un message. Le mail part au groupe concerné, avec le client,
+transmet sans quitter l'écran : clic droit → **Transférer** → **À la planification**, **Au technicien** ou **Aux
+deux**. Vous pouvez ajouter un message. Le mail part au groupe concerné, avec le client,
 l'imprimante, son lieu, le consommable, son niveau et les jours restants.
 
 La ligne garde la trace (« à la planification le 12/11 par … », colonne **Transférée**). Rien d'autre ne change : la

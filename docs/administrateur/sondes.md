@@ -11,6 +11,13 @@ cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à di
 paquets, raccordement des imprimantes) est décrit dans la
 [documentation de maintenance](../DOC_MAINTENANCE.md#déployer-glpi-agent-chez-un-client-windows-linux-macos).
 
+La même sonde se retrouve dans la fiche **Agent** de GLPI (Administration → Inventaire → Agents, avec le droit Agent),
+en trois onglets sous les onglets natifs : **Sonde Print Gestion** (version, mise à jour, imprimantes collectées),
+**Erreurs de la sonde** et **Commandes à distance**. Le nombre sur l'onglet compte les erreurs encore ouvertes et les
+commandes pas encore rendues (si GLPI affiche les nombres sur les onglets).
+
+![La fiche Agent de GLPI : onglets Sonde Print Gestion, Erreurs de la sonde et Commandes à distance](../images/agent_onglets_sonde.png)
+
 Une sonde, c'est GLPI Agent installé chez le client sur un PC qui reste allumé. Depuis la 1.0.3, le fichier
 d'installation y pose aussi un petit **script de sonde** : c'est lui qui met l'agent à jour, qui relève l'état des
 imprimantes et qui joue les commandes demandées depuis GLPI. GLPI décide, le PC exécute : il n'y a plus rien à lancer

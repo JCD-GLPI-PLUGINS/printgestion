@@ -157,7 +157,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_sageimports` | Trace des imports (référentiel, fichier, auteur, volumes) ; type `compat` (consommables compatibles, beta4) : `nb_absent` = références ignorées, `nb_linked` = compatibilités ajoutées |
 | `glpi_plugin_printgestion_cartridgecapacities` | Capacité (pages) d'un consommable sur un modèle d'imprimante (unique cartouche × modèle) : importée du fichier fournisseur ou corrigée sur la fiche de la cartouche (`is_manual` = 1 : un import ne la remplace pas), auteur, date ; beta4 |
 | `glpi_plugin_printgestion_alerttransfers` | Alertes transférées par mail (beta5) : imprimante, emplacement, rôles (`planif`, `technicien`), message, auteur, date ; relue 30 jours pour la colonne « Transférée » |
-| `glpi_plugin_printgestion_billingschedules` | Envois programmés des compteurs (beta5) : entité du client, cadence en mois, imprimantes décochées, destinataires (utilisateurs, adresses), prochain envoi, dernier résultat |
+| `glpi_plugin_printgestion_billingschedules` | Envois programmés des compteurs (beta5) : entité du client, cadence en mois, imprimantes décochées, destinataires (utilisateurs, adresses), prochain envoi, jour de la série (`anchor_day`, 1.0.3 ; 0 = celui du prochain envoi), dernier résultat |
 | `glpi_plugin_printgestion_readingrequests` | Relevés demandés aux clients (beta5) : imprimante, empreinte SHA-256 de la clé du lien (jamais la clé), adresses, envoi, expiration, réponse, alerte |
 | `glpi_plugin_printgestion_snmprules` | Règles de lecture SNMP par constructeur (ignorer / inverser une propriété) |
 | `glpi_plugin_printgestion_expedition_bls` | Liaison expéditions ↔ BL du plugin Gestion |
@@ -1644,9 +1644,13 @@ revérifient le format, un menu se forge aussi facilement qu'un champ.
 
 La table `glpi_plugin_printgestion_agentsettings` n'est donc plus ni lue ni écrite (colonnes `auto_update` et
 `target_version` laissées dans le schéma) ; `getSettingsFor()` garde sa forme pour ses lecteurs (conformité, alertes,
-écrans) et rend la version cible du parc. La page « Sondes » n'a plus qu'une action en POST : marquer le PC sonde. Onglet « Sonde Print Gestion » de la fiche Agent native (droit Déploiement en lecture, agent
-visible) : conformité, réglages, imprimantes collectées, rien de ce que la fiche native affiche déjà. Même contenu
-dans la page « Sondes » du module (`front/sondes.php`), pour les profils sans droit Agent. Enregistrement : droit
+écrans) et rend la version cible du parc. La page « Sondes » n'a plus qu'une action en POST : marquer le PC sonde. Onglets de la fiche Agent native (droit Déploiement en lecture, agent
+visible ; `Agentsetting::getTabNameForItem()`, onglets 1 à 3) : « Sonde Print Gestion » (conformité, réglages,
+imprimantes collectées, rien de ce que la fiche native affiche déjà ; `showForAgent($agent, false)`), « Erreurs de la
+sonde » (`Probeevent::showForAgent()`, nombre d'erreurs ouvertes) et « Commandes à distance »
+(`Probecommand::showForAgent()`, nombre `countWaiting()` : en attente ou parties) ; les nombres seulement si GLPI
+affiche les nombres sur les onglets (`glpishow_count_on_tabs`). Même contenu, avec les deux cartes, dans la page
+« Sondes » du module (`front/sondes.php?id=`), pour les profils sans droit Agent. Enregistrement : droit
 Déploiement en modification, sonde dans les entités de l'utilisateur.
 
 **Qui décide de la mise à jour automatique** (règle du OU, décidée le 20/09/2026) : le réglage
@@ -1955,6 +1959,9 @@ pastilles sur un même écran n'auraient rien apporté. `collect.php?state=` red
   droits natifs (`canUpdate()` → `Agent::canUpdate()`…). **Aucune action massive** sur ces types
   (`showmassiveactions = false`) : une action de masse jouée sur un type dérivé écrirait l'historique et les hooks
   sous ce nom ; elles se font dans Administration > Agents et Parc > Imprimantes, qui portent les mêmes colonnes.
+  Colonne Version des sondes (option 8 de la fiche Agent, champ brut `{"INVENTORY":"v1.21"}`) : `datatype`
+  `specific`, `itemtype` = `PluginPrintgestionSonde`, `getSpecificValueToDisplay()` → « 1.21 »
+  (`Agentsetting::normalizeVersion()`), recherche « contient ».
 - `Collect::showPrerequisitesLine($pre)` (ligne repliée des prérequis, `$pre` = `Collectview::getPrerequisites()`,
   lu dans les vues) et `Collect::showAdminAnalyses($printer_ids)` (valeurs par modèle, compteurs, doublons de
   série) remplacent `Collect::showPage()` ; `Agentsetting::showList()` a disparu (`showDetail()` reste pour
@@ -2438,7 +2445,8 @@ close quand plus rien n'est ouvert. Notifiée si `_printgestion_notify_probe_err
 `##agent.url##` (page de la sonde, sinon l'onglet Alertes filtré sur les sondes), `##alert.entity##`,
 `##alert.datebegin##`, `##errors.count##` et la boucle `##FOREACHerrors##` (`##error.where##`, `##error.why##`,
 `##error.since##`, 20 au plus). Notification « Print Gestion - Erreur rencontrée sur une sonde » créée inactive,
-destinataire l'administrateur de GLPI (`install()`, au premier besoin aussi, et une fois par base par `lateData()`).
+destinataire l'administrateur de GLPI (`install()` à l'installation et à la mise à jour, et une fois par base par
+`lateData()` ; plus au premier besoin : supprimée par l'administrateur, elle ne revient pas).
 
 **Commandes à distance** (`Probecommand`, table `probecommands`, `front/probecommand.php`). `request()` : commande de
 `getCommands()` — `test` et `capture` avec une imprimante de la couverture de la sonde qui a une IPv4
@@ -2749,7 +2757,12 @@ et les critères imbriqués sans nom.
     clients : une seule plage, quel que soit le nombre de clients) à partir de deux clients. Remplace un onglet par
     client ;
   - vue par client : colonne « Période » à côté du client ;
-  - `fromArray(..., true)` (comparaison stricte) : un 0 est écrit, et non sauté comme une cellule vide.
+  - cellule par cellule (`number()`, `text()` : `setCellValueExplicit()` en texte) : un 0 est écrit, et non sauté
+    comme une cellule vide ; un texte reste un texte (zéros de tête, « = ») ;
+  - tenue (1.0.3) : largeurs de colonnes notées pendant l'écriture (`measure()`, `applyWidths()`, 8 à 60 caractères)
+    au lieu de la largeur automatique du tableur ; formats posés une fois par colonne, styles des lignes client et
+    total repris par l'index de style d'une ligne déjà faite (`getXfIndex()` / `setXfIndex()`) ; formules gardées
+    précalculées (aperçus des mails). 2 500 imprimantes : environ 7 s au lieu de 23.
 
 ### Prix du contrat (forfait Easy Print) et export des lignes cochées (beta3)
 
@@ -2848,7 +2861,9 @@ besoin), boutons natifs « Rechercher » et « + Ajouter » par les liens `searc
 (`Menu::getMenuContent()`, option passée à `Html::header()` ; `refreshMenuOnce()` refait un menu de session plus
 ancien), action de masse « Envoyer maintenant », suppression native (`cleanDBonPurge()` retire le fichier archivé). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
 la date), `periodKey()` (trimestre civil reconnu, pour le libellé « (T4 2026) »), `nextDate()` (date avancée de N mois
-jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court), `parseEmails()`, `buildFilename()`. `send($id)` :
+jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court ; jour de la série `anchorDay()` : `anchor_day`,
+sinon celui de `date_next`, passé à `nextDate()`, `missedDates()` et `stepDate()`, posé à l'enregistrement quand la date
+change, gardé sinon : le 31 revient le 31 après février), `parseEmails()`, `buildFilename()`. `send($id)` :
 destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe ; saisis dans un
 seul champ à saisie libre, `renderRecipientsField()` — liste select2 sur le point d'entrée natif `ajax/getDropdownUsers.php`
 avec son jeton, adresse tapée acceptée comme pour le demandeur d'un ticket — et séparés par `splitRecipients()`),
@@ -3101,10 +3116,10 @@ commande non transmise), `NotificationTargetExpedition` (suivi de colis, rappel 
 
 ### 6.1 Destinataires par rôle
 
-3 rôles configurables (Configuration → Print Gestion → Rôles & notifications) : `planif`, `achat`, `commercial`,
-chacun un groupe GLPI **ou** une liste d'utilisateurs GLPI. Ils sont proposés dans Configuration → Notifications
-comme destinataires « Rôle Planification / Achats / Commercial (Print Gestion) » (`Notify::ROLE_*`, identifiants
-7311–7313 du type utilisateur) et résolus **au moment de l'envoi** (`Alert::resolveUsersForRole()` : identifiant,
+4 rôles configurables (Configuration → Print Gestion → Rôles & notifications) : `planif`, `achat`, `commercial`,
+`technicien`, chacun un groupe GLPI **ou** une liste d'utilisateurs GLPI. Ils sont proposés dans Configuration → Notifications
+comme destinataires « Rôle Planification / Achats / Commercial / Technicien (Print Gestion) » (`Notify::ROLE_*`,
+identifiants 7311–7313 et 7315 du type utilisateur) et résolus **au moment de l'envoi** (`Alert::resolveUsersForRole()` : identifiant,
 nom, adresse par défaut, langue). Ajoutés par leur adresse au type « utilisateur GLPI » (`Notify::addUser()`) :
 liens vers GLPI et pièces jointes comme pour un utilisateur, **sans le filtre d'entité** que GLPI applique aux
 destinataires donnés par identifiant — un rôle est une liste d'adresses réglée par l'administrateur, comme avant.
