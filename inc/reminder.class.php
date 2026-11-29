@@ -393,6 +393,14 @@ class PluginPrintgestionReminder extends CommonGLPI {
                 'frequency' => DAY_TIMESTAMP,
                 'options'   => ['state' => CronTask::STATE_WAITING],
             ],
+            // 1.0.3 : tickets automatiques des imprimantes et des sondes en difficulté, toutes les cinq minutes ; ne fait
+            // rien tant que le réglage « Créer les tickets automatiquement » est coupé.
+            [
+                'itemtype'  => 'PluginPrintgestionAutoticket',
+                'name'      => 'PrintgestionAutoTickets',
+                'frequency' => 5 * MINUTE_TIMESTAMP,
+                'options'   => ['state' => CronTask::STATE_WAITING],
+            ],
         ];
     }
 

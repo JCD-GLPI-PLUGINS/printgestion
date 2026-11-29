@@ -67,7 +67,7 @@ class PluginPrintgestionNotificationTargetReadingrequest extends NotificationTar
             $tags['##printgestion.printer##']       = count($printers) > 1 ? sprintf(__('%d imprimantes', 'printgestion'), count($printers)) : (string) ($printers[0] ?? '');
             $tags['##printgestion.client##']        = count($clients) > 1 ? sprintf(__('%d clients', 'printgestion'), count($clients)) : (string) ($clients[0] ?? '');
         }
-        $this->data = array_merge($this->data, $tags);
+        $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
     }
 
     public function getTags() {

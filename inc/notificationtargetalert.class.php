@@ -95,7 +95,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 $tags['##printgestion.cartridge##'] = '—';
                 $tags['##printgestion.cartridges_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($rows) - $max));
             }
-            $this->data = array_merge($this->data, $tags);
+            $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
             return;
         }
 
@@ -131,7 +131,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
             $tags['##printgestion.cartridges_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($pending) - $max));
             $tags['##printgestion.count##']           = (string) count($pending);
         }
-        $this->data = array_merge($this->data, $tags);
+        $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
     }
 
     public function getTags() {

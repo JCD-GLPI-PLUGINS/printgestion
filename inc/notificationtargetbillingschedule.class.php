@@ -54,7 +54,7 @@ class PluginPrintgestionNotificationTargetBillingschedule extends NotificationTa
         $tags['##printgestion.period##']        = (string) ($options['period'] ?? '');
         $tags['##printgestion.count##']         = (string) count($rows);
         $tags['##printgestion.printers_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($rows) - $max));
-        $this->data = array_merge($this->data, $tags);
+        $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
     }
 
     public function getTags() {

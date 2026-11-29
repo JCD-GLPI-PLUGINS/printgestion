@@ -963,6 +963,11 @@ HTML;
             echo "</div></div>";
         }
 
+        // 1.0.3 : tickets GLPI automatiques des imprimantes et des sondes en difficulté (réglages à part, même formulaire).
+        if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
+            PluginPrintgestionAutoticket::showConfigCard($canedit);
+        }
+
         $section('maintenance', __('Lignes sans rattachement et correspondances de secours : à regarder quand quelque chose ne colle pas, pas au quotidien.', 'printgestion'));
         self::showOrphansCard();
         self::showSnmpMappingCard();

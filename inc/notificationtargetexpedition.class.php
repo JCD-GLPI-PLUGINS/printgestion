@@ -81,7 +81,7 @@ class PluginPrintgestionNotificationTargetExpedition extends NotificationTarget 
             $tags['##printgestion.client##']          = count($clients) > 1 ? sprintf(__('%d clients', 'printgestion'), count($clients)) : (string) ($clients[0] ?? '');
             $tags['##printgestion.days##']            = $days !== [] ? (string) max($days) : '';
         }
-        $this->data = array_merge($this->data, $tags);
+        $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
     }
 
     public function getTags() {

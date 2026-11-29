@@ -1325,6 +1325,10 @@ class PluginPrintgestionSchema {
             foreach (self::LATE_ENUMS as [$table, $column, $value, $definition]) {
                 self::ensureEnumValue($table, $column, $value, $definition);
             }
+            // Données à reprendre une fois avec ce schéma : balise du niveau dans les gabarits déjà en base.
+            if (class_exists('PluginPrintgestionNotify')) {
+                PluginPrintgestionNotify::upgradeLevelTag();
+            }
             self::$late_ok = true;
             try {
                 if (isset($GLPI_CACHE)) {

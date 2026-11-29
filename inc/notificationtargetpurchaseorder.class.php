@@ -162,7 +162,7 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
                 ]);
                 break;
         }
-        $this->data = array_merge($this->data, $tags);
+        $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
 
         $this->getTags();
         foreach ($this->tag_descriptions[NotificationTarget::TAG_LANGUAGE] as $tag => $values) {

@@ -459,6 +459,11 @@ if (isset($_POST['activate_contract_alerts'])) {
             );
         }
     }
+
+    // 1.0.3 : tickets automatiques (carte de la section Collecte SNMP), enregistrés à part dans leur colonne de réglages.
+    if (isset($_POST['autoticket']) && is_array($_POST['autoticket'])) {
+        PluginPrintgestionAutoticket::saveFromConfigForm($_POST['autoticket']);
+    }
 }
 
 Html::redirect($CFG_GLPI['root_doc'] . '/front/config.form.php?forcetab=' . urlencode('PluginPrintgestionConfig$1'));

@@ -295,7 +295,7 @@ function plugin_printgestion_template_definitions(): array {
                 . plugin_printgestion_email_rows([
                     ['Client',                '##printgestion.client##'],
                     ['Imprimante',            '##printgestion.printer##'],
-                    ['Toner',                 '##printgestion.toner## — ##printgestion.level##%'],
+                    ['Toner',                 '##printgestion.toner## — ##printgestion.levelpercent##'],
                     ['Temps estimé restant',  '##printgestion.days## jours'],
                     ['Cartouche à envoyer',   '##printgestion.cartridge##'],
                     ['Contrat',               '##printgestion.contract##'],
@@ -337,7 +337,7 @@ function plugin_printgestion_template_definitions(): array {
                 plugin_printgestion_email_rows([
                     ['Client',            '##printgestion.client##'],
                     ['Imprimante',        '##printgestion.printer##'],
-                    ['Toner',             '##printgestion.toner## — ##printgestion.level##%'],
+                    ['Toner',             '##printgestion.toner## — ##printgestion.levelpercent##'],
                     ['Temps estimé',      '##printgestion.days## jours'],
                     ['Statut expédition', '##printgestion.carrier## ##printgestion.tracking##'],
                 ])
@@ -391,7 +391,7 @@ function plugin_printgestion_template_definitions(): array {
                     ['Client',               '##printgestion.client##'],
                     ['Imprimante',           '##printgestion.printer##'],
                     ['Lieu',                 '##printgestion.location##'],
-                    ['Consommable',          '##printgestion.toner## — ##printgestion.level##%'],
+                    ['Consommable',          '##printgestion.toner## — ##printgestion.levelpercent##'],
                     ['Temps estimé restant', '##printgestion.days## jours'],
                     ['Cartouche',            '##printgestion.cartridge##'],
                     ['Message',              '##printgestion.comment##'],

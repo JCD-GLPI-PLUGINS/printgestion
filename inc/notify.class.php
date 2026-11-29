@@ -320,6 +320,7 @@ class PluginPrintgestionNotify {
             'printgestion.client'          => __('Client (entité)', 'printgestion'),
             'printgestion.toner'           => __('Toner', 'printgestion'),
             'printgestion.level'           => __('Niveau (%)', 'printgestion'),
+            'printgestion.levelpercent'    => __('Niveau avec son « % » (« niveau non chiffré » quand l\'imprimante ne donne qu\'un état)', 'printgestion'),
             'printgestion.days'            => __('Jours restants', 'printgestion'),
             'printgestion.cartridge'       => __('Cartouche', 'printgestion'),
             'printgestion.stock'           => __('Stock (toujours vide, gardé pour les gabarits existants)', 'printgestion'),
@@ -457,6 +458,60 @@ class PluginPrintgestionNotify {
             PluginPrintgestionAlert::STATE_LOW   => sprintf(__('%s, presque vide selon l\'imprimante', 'printgestion'), $label),
             default                              => $label,
         };
+    }
+
+    /**
+     * Balise « niveau avec son % » d'après la balise « niveau » déjà remplie : « 45 % », « niveau non chiffré » pour un
+     * toner qui ne donne qu'un état (« ? »), sinon la valeur telle quelle. Les gabarits du plugin l'emploient depuis la
+     * 1.0.3 : « ##printgestion.level##% » écrivait « ?% » pour un toner sans pourcentage.
+     */
+    public static function withLevelPercent(array $tags): array {
+        $level = (string) ($tags['##printgestion.level##'] ?? '');
+        $tags['##printgestion.levelpercent##'] = match (true) {
+            $level === '?'                       => __('niveau non chiffré', 'printgestion'),
+            preg_match('/^\d+$/', $level) === 1 => $level . ' %',
+            default                              => $level,
+        };
+        return $tags;
+    }
+
+    /**
+     * Gabarits du plugin déjà en base (jamais réécrits) : « ##printgestion.level##% » devient
+     * « ##printgestion.levelpercent## », qui sait dire « niveau non chiffré ». Idempotent ; rien d'autre n'est touché.
+     *
+     * @return int traductions de gabarits modifiées
+     */
+    public static function upgradeLevelTag(): int {
+        global $DB;
+
+        $templates = array_column(iterator_to_array($DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => 'glpi_notificationtemplates',
+            'WHERE'  => ['itemtype' => ['LIKE', 'PluginPrintgestion%']],
+        ]), false), 'id');
+        if ($templates === []) {
+            return 0;
+        }
+        $old  = '##printgestion.level##%';
+        $new  = '##printgestion.levelpercent##';
+        $done = 0;
+        foreach ($DB->request([
+            'SELECT' => ['id', 'subject', 'content_text', 'content_html'],
+            'FROM'   => 'glpi_notificationtemplatetranslations',
+            'WHERE'  => ['notificationtemplates_id' => $templates],
+        ]) as $row) {
+            $fields = [];
+            foreach (['subject', 'content_text', 'content_html'] as $field) {
+                $value = (string) ($row[$field] ?? '');
+                if (str_contains($value, $old)) {
+                    $fields[$field] = str_replace($old, $new, $value);
+                }
+            }
+            if ($fields !== [] && $DB->update('glpi_notificationtemplatetranslations', $fields, ['id' => (int) $row['id']])) {
+                $done++;
+            }
+        }
+        return $done;
     }
 
     /** Balise « niveau » d'un mail : le pourcentage, « ? » quand l'imprimante n'en donne pas (jamais vide, jamais 0 inventé). */
