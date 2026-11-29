@@ -10,13 +10,16 @@
  *
  * Ce qu'elle fait d'un verdict : une remise au destinataire devient un constat de livraison remis à Delivery, avec la
  * source du transporteur (« gls » ou « ups » : c'est l'événement du transporteur qu'on lit, par une autre porte ; le
- * détail du constat dit « suivi public »). Point relais, retour, anomalie, numéro inconnu : comptés dans le journal de
- * la tâche, rien n'est écrit. Elle n'a aucune colonne (le schéma de la 1.0.0 n'en ajoute pas sur une base installée) :
- * son état tient dans le contexte de configuration du plugin — interrupteur, dernier passage, santé par transporteur.
+ * détail du constat dit « suivi public »). Point relais, anomalie, numéro inconnu : comptés dans le journal de la
+ * tâche ; un retour à l'expéditeur est en plus signalé sur l'expédition (tracking_warning). Son état tient dans le
+ * contexte de configuration du plugin — interrupteur, dernier passage, santé par transporteur — et, par colis, dans le
+ * rythme de lecture de l'expédition (public_checked_at, public_misses, public_next_at).
  *
- * Cadence et bornes, déduites (aucun réglage hormis l'interrupteur) :
+ * Cadence et bornes (l'interrupteur, et le nombre de colis par passage : public_tracking_max) :
  *   - un passage par heure au plus, même si la tâche est remise à la minute ;
- *   - expéditions parties depuis 30 jours au plus, 150 au plus par passage, les plus anciennes d'abord ;
+ *   - expéditions parties depuis 30 jours au plus, 150 par défaut par passage : d'abord celles dont le numéro est
+ *     connu, puis les moins récemment lues, puis les plus récentes ; un numéro inconnu ou mal formé est relu de moins
+ *     en moins souvent (1, 2, 4 puis 7 jours) au lieu de tenir une place à chaque passage pendant 30 jours ;
  *   - un appel à la fois, une pause entre deux : ce sont des pages faites pour des personnes ;
  *   - un transporteur qui refuse l'accès (403, 429 ; la page UPS est gardée par un filtre anti-robots) est laissé de
  *     côté six heures, sans insister et sans chercher à passer ;
@@ -38,7 +41,10 @@ class PluginPrintgestionPublictracking {
     /** Parties, pas encore livrées : une expédition livrée, posée ou annulée n'a plus rien à apprendre. */
     const LIVE_STATUSES = ['shipped', 'transit'];
     const LOOKUP_DAYS   = 30;
+    /** Colis par passage par défaut (réglage public_tracking_max). */
     const MAX_PER_PASS  = 150;
+    /** Plus long délai avant de relire un numéro que le transporteur ne connaît pas (heures). */
+    const MAX_BACKOFF_HOURS = 168;
     const MIN_INTERVAL  = HOUR_TIMESTAMP;
     const PAUSE_MICROSECONDS = 500000;
     const BLOCK_DURATION     = 6 * HOUR_TIMESTAMP;
@@ -118,11 +124,13 @@ class PluginPrintgestionPublictracking {
             }
             if ($verdict === null) {
                 $stats['invalid']++; // numéro qui n'a pas la forme du transporteur : rien n'est appelé
+                self::noteChecked($row, false, $now);
                 continue;
             }
             $failures[$carrier] = 0;
             $last_ok[$carrier]  = true;
             $stats['checked']++;
+            self::noteChecked($row, $verdict['status'] !== PluginPrintgestionPublicclient::STATUS_NOT_FOUND, $now);
             switch ($verdict['status']) {
                 case PluginPrintgestionPublicclient::STATUS_DELIVERED:
                     $constats[] = [
@@ -133,9 +141,10 @@ class PluginPrintgestionPublictracking {
                     ];
                     break;
                 case PluginPrintgestionPublicclient::STATUS_RETURNED:
-                    // Un retour ne se constate pas en livraison, mais il demande quelqu'un : journalisé.
+                    // Un retour ne se constate pas en livraison, mais il demande quelqu'un : signalé sur l'expédition
+                    // (près de son numéro de suivi) et journalisé.
                     $stats['returned']++;
-                    PluginPrintgestionLogger::warning('suivi_public', sprintf('Expédition #%d : retour à l\'expéditeur annoncé (%s)', $id, $verdict['detail']));
+                    PluginPrintgestionDelivery::flagTracking($id, sprintf(__('Retour à l\'expéditeur annoncé (%s) : colis à réexpédier ou à retrouver.', 'printgestion'), $verdict['detail']));
                     break;
                 case PluginPrintgestionPublicclient::STATUS_EXCEPTION:
                     // Anomalie (passage raté, adresse à préciser…) : rien n'est constaté, mais quelqu'un doit agir, et
@@ -199,25 +208,56 @@ class PluginPrintgestionPublictracking {
     public static function candidates(string $now): array {
         global $DB;
 
+        // Rythme par colis (colonnes venues après) : sans elles, l'ordre d'avant.
+        $paced = $DB->fieldExists(self::TABLE, 'public_next_at');
+        $where = [
+            'statut'            => self::LIVE_STATUSES,
+            'transport_carrier' => self::CARRIERS,
+            'transport_number'  => ['<>', ''], // exclut aussi NULL
+            'OR'                => [
+                ['date_shipped' => ['>=', date('Y-m-d H:i:s', strtotime($now) - self::LOOKUP_DAYS * DAY_TIMESTAMP)]],
+                ['date_shipped' => null],
+            ],
+        ];
+        if ($paced) {
+            // Numéro inconnu relu plus tard : il ne prend pas la place d'un colis qui avance.
+            $where[] = ['OR' => [['public_next_at' => null], ['public_next_at' => ['<=', $now]]]];
+        }
         $rows = [];
         foreach ($DB->request([
-            'SELECT' => ['id', 'transport_carrier', 'transport_number', 'tracking_key'],
+            'SELECT' => array_merge(['id', 'transport_carrier', 'transport_number', 'tracking_key'], $paced ? ['public_misses'] : []),
             'FROM'   => self::TABLE,
-            'WHERE'  => [
-                'statut'            => self::LIVE_STATUSES,
-                'transport_carrier' => self::CARRIERS,
-                'transport_number'  => ['<>', ''], // exclut aussi NULL
-                'OR'                => [
-                    ['date_shipped' => ['>=', date('Y-m-d H:i:s', strtotime($now) - self::LOOKUP_DAYS * DAY_TIMESTAMP)]],
-                    ['date_shipped' => null],
-                ],
-            ],
-            'ORDER'  => ['date_shipped ASC', 'id ASC'],
-            'LIMIT'  => self::MAX_PER_PASS,
+            'WHERE'  => $where,
+            // Numéros connus d'abord, puis les moins récemment lus (jamais lus en tête), puis les plus récents.
+            'ORDER'  => $paced ? ['public_misses ASC', 'public_checked_at ASC', 'date_shipped DESC', 'id DESC'] : ['date_shipped ASC', 'id ASC'],
+            'LIMIT'  => PluginPrintgestionConfig::getTonerSetting('public_tracking_max'),
         ]) as $row) {
             $rows[] = $row;
         }
         return $rows;
+    }
+
+    /**
+     * Heures avant de relire un numéro que le transporteur ne connaît pas (ou mal formé), après $misses échecs de
+     * suite : 24, 48, 96, puis 168 (une semaine) au plus.
+     */
+    public static function backoffHours(int $misses): int {
+        return $misses <= 0 ? 0 : min(self::MAX_BACKOFF_HOURS, 24 * (2 ** min(10, $misses - 1)));
+    }
+
+    /** Lecture d'un colis notée : connu, il garde son rang ; inconnu ou mal formé, il recule (backoffHours()). */
+    private static function noteChecked(array $row, bool $known, string $now): void {
+        global $DB;
+
+        if (!array_key_exists('public_misses', $row)) {
+            return;
+        }
+        $misses = $known ? 0 : (int) $row['public_misses'] + 1;
+        $DB->update(self::TABLE, [
+            'public_checked_at' => $now,
+            'public_misses'     => $misses,
+            'public_next_at'    => $misses > 0 ? date('Y-m-d H:i:s', strtotime($now) + self::backoffHours($misses) * HOUR_TIMESTAMP) : null,
+        ], ['id' => (int) $row['id']]);
     }
 
     /** UPS : un appel si le numéro saisi est un numéro UPS valide, rien sinon (null). */

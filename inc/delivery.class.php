@@ -78,7 +78,7 @@ class PluginPrintgestionDelivery {
             return false;
         }
         $row = $DB->request([
-            'SELECT' => ['id', 'statut'],
+            'SELECT' => ['id', 'statut', 'date_shipped'],
             'FROM'   => self::TABLE,
             'WHERE'  => ['id' => $expeditions_id],
         ])->current();
@@ -103,11 +103,26 @@ class PluginPrintgestionDelivery {
             return false;
         }
 
+        // Un transporteur qui dit livré AVANT le départ enregistré parle d'un autre colis (ancien numéro recopié) :
+        // rien n'est constaté, l'expédition est signalée (avertissement sur son numéro de suivi, journal).
+        if (in_array($source, self::CARRIER_SOURCES, true) && trim((string) $delivered_at) !== ''
+            && self::isDeliveredBeforeShipped((string) ($row['date_shipped'] ?? ''), (string) $delivered_at, PluginPrintgestionConfig::getTonerSetting('delivery_date_tolerance_days'))) {
+            self::flagTracking($expeditions_id, sprintf(
+                __('%1$s annonce une livraison le %2$s, avant le départ enregistré le %3$s : numéro de suivi d\'un autre colis ? Rien n\'a été constaté.', 'printgestion'),
+                self::describeSource($source),
+                Html::convDate(date('Y-m-d', (int) strtotime((string) $delivered_at))),
+                Html::convDate(substr((string) $row['date_shipped'], 0, 10))
+            ));
+            return false;
+        }
+
         $date = self::normalizeDate($delivered_at);
+        // Livraison constatée pour de bon : un avertissement de suivi d'avant (constat douteux) n'a plus d'objet.
+        $clear = $DB->fieldExists(self::TABLE, 'tracking_warning') ? ['tracking_warning' => null] : [];
         if (!$DB->update(self::TABLE, [
             'statut'         => PluginPrintgestionExpedition::STATUS_DELIVERED,
             'date_delivered' => $date,
-        ], ['id' => $expeditions_id])) {
+        ] + $clear, ['id' => $expeditions_id])) {
             PluginPrintgestionLogger::error('livraison', sprintf('Expédition #%d : passage en « livrée » refusé par la base.', $expeditions_id));
             return false;
         }
@@ -119,6 +134,44 @@ class PluginPrintgestionDelivery {
             $detail !== '' ? ' ' . $detail : ''
         ));
         return true;
+    }
+
+    /** Sources qui rapportent ce qu'un transporteur a vu (et sa date), pas un geste ni une preuve signée. */
+    const CARRIER_SOURCES = [self::SOURCE_GLS, self::SOURCE_UPS, self::SOURCE_MBE];
+
+    /**
+     * Livraison datée de plus de $tolerance_days jours avant le jour du départ enregistré : impossible pour ce colis.
+     * Départ inconnu ou date illisible : rien à conclure (faux).
+     */
+    public static function isDeliveredBeforeShipped(string $date_shipped, string $delivered_at, int $tolerance_days): bool {
+        $shipped   = $date_shipped !== '' ? strtotime(substr($date_shipped, 0, 10)) : false;
+        $delivered = strtotime($delivered_at);
+        if ($shipped === false || $delivered === false || $delivered <= 0) {
+            return false;
+        }
+        return strtotime(date('Y-m-d', $delivered)) < $shipped - max(0, $tolerance_days) * DAY_TIMESTAMP;
+    }
+
+    /**
+     * Avertissement de suivi sur une expédition (affiché près de son numéro, journalisé) : constat douteux d'un
+     * transporteur, retour à l'expéditeur. Écrit et journalisé une seule fois tant qu'il ne change pas ; remis à zéro
+     * avec le numéro de suivi (Expedition::TRACKING_RESET).
+     */
+    public static function flagTracking(int $expeditions_id, string $message): void {
+        global $DB;
+
+        if (!$DB->fieldExists(self::TABLE, 'tracking_warning')) {
+            PluginPrintgestionLogger::warning('livraison', sprintf('Expédition #%d : %s', $expeditions_id, $message));
+            return;
+        }
+        $message = mb_substr($message, 0, 255);
+        $DB->update(self::TABLE, ['tracking_warning' => $message], [
+            'id'  => $expeditions_id,
+            'OR'  => [['tracking_warning' => null], ['tracking_warning' => ['<>', $message]]],
+        ]);
+        if ($DB->getAffectedRows() > 0) {
+            PluginPrintgestionLogger::warning('livraison', sprintf('Expédition #%d : %s', $expeditions_id, $message));
+        }
     }
 
     /**
