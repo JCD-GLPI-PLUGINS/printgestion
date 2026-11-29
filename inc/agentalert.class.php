@@ -647,17 +647,13 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         };
 
         // Délai avant de prévenir d'une sonde en erreur : une coupure de quelques minutes se referme seule.
+        // Liste native, comme les Oui/Non voisins : sa largeur suit le texte (« après 24 heures » jamais tronqué).
         $hours_rand  = mt_rand();
-        $hours_value = self::getProbeErrorHours();
-        $hours_opts  = '';
-        foreach (self::PROBE_HOURS_CHOICES as $hours) {
-            $hours_opts .= "<option value='{$hours}'" . ($hours === $hours_value ? ' selected' : '') . ">" . $esc($hours === 0
-                ? __('tout de suite', 'printgestion')
-                : sprintf(_n('après %d heure', 'après %d heures', $hours, 'printgestion'), $hours)) . "</option>";
-        }
         $hours_field = "<div class='form-field row align-items-center col-12 col-sm-6 mb-2'>"
-            . "<label class='col-form-label col-xxl-6 d-flex justify-content-start text-xxl-start' for='pg-probe-hours-{$hours_rand}'>" . $esc(__('Prévenir d\'une sonde en erreur', 'printgestion')) . "</label>"
-            . "<div class='col-xxl-6 d-flex justify-content-end field-container'><select class='form-select' id='pg-probe-hours-{$hours_rand}' name='" . self::CONF_PROBE_HOURS . "'>" . $hours_opts . "</select></div></div>";
+            . "<label class='col-form-label col-xxl-6 d-flex justify-content-start text-xxl-start' for='" . $esc(Html::cleanId('dropdown_' . self::CONF_PROBE_HOURS . $hours_rand)) . "'>" . $esc(__('Prévenir d\'une sonde en erreur', 'printgestion')) . "</label>"
+            . "<div class='col-xxl-6 d-flex justify-content-end field-container'>"
+            . Dropdown::showFromArray(self::CONF_PROBE_HOURS, self::getProbeHoursChoices(), ['value' => self::getProbeErrorHours(), 'display' => false, 'rand' => $hours_rand])
+            . "</div></div>";
 
         return "<div class='w-100'>"
             . "<div id='pg-stale-agents-settings' data-pg-title='" . $esc(__('Print Gestion : notifications des sondes', 'printgestion')) . "'>"
@@ -672,6 +668,17 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             . $warning
             . "</div>"
             . $script;
+    }
+
+    /** Délais proposés avant de prévenir d\'une sonde en erreur : heures => libellé. */
+    public static function getProbeHoursChoices(): array {
+        $out = [];
+        foreach (self::PROBE_HOURS_CHOICES as $hours) {
+            $out[$hours] = $hours === 0
+                ? __('tout de suite', 'printgestion')
+                : sprintf(_n('après %d heure', 'après %d heures', $hours, 'printgestion'), $hours);
+        }
+        return $out;
     }
 
     /**
