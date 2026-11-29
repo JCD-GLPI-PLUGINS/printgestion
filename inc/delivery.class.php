@@ -61,6 +61,16 @@ class PluginPrintgestionDelivery {
         };
     }
 
+    /** Nom du transporteur, sujet d'une phrase (« GLS annonce… ») : describeSource() dit d'où vient un constat. */
+    private static function carrierName(string $source): string {
+        return match ($source) {
+            self::SOURCE_GLS => 'GLS',
+            self::SOURCE_UPS => 'UPS',
+            self::SOURCE_MBE => 'MBE',
+            default          => self::describeSource($source),
+        };
+    }
+
     /**
      * Constate la livraison d'une expédition. Sans effet — et c'est voulu — si elle est déjà livrée, posée,
      * annulée, ou pas encore partie.
@@ -109,7 +119,7 @@ class PluginPrintgestionDelivery {
             && self::isDeliveredBeforeShipped((string) ($row['date_shipped'] ?? ''), (string) $delivered_at, PluginPrintgestionConfig::getTonerSetting('delivery_date_tolerance_days'))) {
             self::flagTracking($expeditions_id, sprintf(
                 __('%1$s annonce une livraison le %2$s, avant le départ enregistré le %3$s : numéro de suivi d\'un autre colis ? Rien n\'a été constaté.', 'printgestion'),
-                self::describeSource($source),
+                self::carrierName($source),
                 Html::convDate(date('Y-m-d', (int) strtotime((string) $delivered_at))),
                 Html::convDate(substr((string) $row['date_shipped'], 0, 10))
             ));

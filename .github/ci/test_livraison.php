@@ -132,7 +132,7 @@ $reset();
 $exp = fake_expedition(['statut' => 'shipped', 'date_shipped' => '2026-11-05 15:00:00', 'transport_carrier' => 'gls', 'tracking_warning' => null]);
 $D   = 'PluginPrintgestionDelivery';
 $check('GLS annonce une livraison le 28/10 pour un départ le 05/11 : rien de constaté, signalé',
-    [$D::markDelivered($exp, $D::SOURCE_GLS, '2026-10-28 11:00:00'), $field($EXP, $exp, 'statut'), str_starts_with((string) $field($EXP, $exp, 'tracking_warning'), 'événement de livraison GLS annonce une livraison le 28/10/2026')],
+    [$D::markDelivered($exp, $D::SOURCE_GLS, '2026-10-28 11:00:00'), $field($EXP, $exp, 'statut'), str_starts_with((string) $field($EXP, $exp, 'tracking_warning'), 'GLS annonce une livraison le 28/10/2026')],
     [false, 'shipped', true]);
 $check('vraie livraison ensuite : constatée, l\'avertissement tombe',
     [$D::markDelivered($exp, $D::SOURCE_GLS, '2026-11-06 11:00:00'), $field($EXP, $exp, 'statut'), $field($EXP, $exp, 'tracking_warning')], [true, 'delivered', null]);
