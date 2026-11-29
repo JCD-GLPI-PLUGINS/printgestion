@@ -370,7 +370,7 @@ class PluginPrintgestionPublicclient {
                 continue;
             }
             $text = mb_strtolower(self::text($value));
-            if (preg_match('/retour\w*\s+(?:à\s+|a\s+|vers\s+)?(?:l[\'’]\s*)?exp[ée]diteur|return(?:ed)?\s+to\s+(?:sender|shipper)/u', $text)) {
+            if (preg_match('/retour\S*\s+(?:à\s+|a\s+|vers\s+)?(?:l[\'’]\s*)?exp[ée]diteur|return(?:ed)?\s+to\s+(?:sender|shipper)/u', $text)) {
                 return true;
             }
         }

@@ -164,6 +164,7 @@ $returned = $C::parseGls(['colis' => ['statutColis' => 'LIV'], 'evenements' => [
 ]], 'ABCD1234');
 $check('GLS : retour à l\'expéditeur puis « livré » chez nous — jamais livré au client', $returned['status'], $C::STATUS_RETURNED);
 $check('GLS : « retour à l\'expéditeur » dit par le libellé seul', $C::parseGls(['colis' => ['statutColis' => 'TRV', 'libelleStatutColis' => 'Colis en retour à l\'expéditeur'], 'evenements' => []], 'ABCD1234')['status'], $C::STATUS_RETURNED);
+$check('GLS : « Retourné à l’expéditeur » (accent, apostrophe typographique)', $C::parseGls(['colis' => ['statutColis' => 'XXX'], 'evenements' => [['typeEvenement' => 'XXX', 'statutEvenement' => 'XXX', 'datereference' => '2026-11-22 10:00:00.0', 'libelleEvenement' => 'Retourné à l’expéditeur']]], 'ABCD1234')['status'], $C::STATUS_RETURNED);
 $check('GLS : « retour en agence » n\'est pas un retour à l\'expéditeur', $C::parseGls(['colis' => ['statutColis' => 'REC', 'libelleStatutColis' => 'Retour en agence'], 'evenements' => []], 'ABCD1234')['status'], $C::STATUS_TRANSIT);
 $check('GLS : livré sans retour, toujours livré', $C::parseGls(['colis' => ['statutColis' => 'LIV'], 'evenements' => [['typeEvenement' => 'LIV', 'statutEvenement' => 'LIV', 'datereference' => '2026-11-22 10:00:00.0']]], 'ABCD1234')['status'], $C::STATUS_DELIVERED);
 $check('numéro inconnu relu de moins en moins souvent : 1, 2, 4 puis 7 jours au plus',

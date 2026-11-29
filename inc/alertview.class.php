@@ -164,22 +164,6 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         return $text;
     }
 
-    /** Base de l'estimation des lignes affichées, lue une fois par affichage : id => [source, âge des relevés]. */
-    private static ?array $estimates = null;
-
-    private static function estimateOfRow(int $id): array {
-        global $DB;
-
-        if (self::$estimates === null) {
-            self::$estimates = [];
-            if ($DB->fieldExists(self::getTable(), 'estimate_source')) {
-                foreach ($DB->request(['SELECT' => ['id', 'estimate_source', 'readings_age'], 'FROM' => self::getTable()]) as $row) {
-                    self::$estimates[(int) $row['id']] = [(string) ($row['estimate_source'] ?? ''), $row['readings_age'] !== null ? (int) $row['readings_age'] : null];
-                }
-            }
-        }
-        return self::$estimates[$id] ?? ['', null];
-    }
 
     /** Lignes de toners à l'alerte coupée (« Ne plus alerter »), lues une fois par affichage : id => true. */
     private static ?array $snoozed_rows = null;
@@ -1608,7 +1592,9 @@ HTML;
 
             case 'is_estimate':
                 // Oui / Non, et d'où vient l'estimation en bulle (mesurée, modèle, défaut…) ; relevés arrêtés signalés.
-                [$source, $age] = self::estimateOfRow((int) ($options['raw_data']['id'] ?? 0));
+                // Base et âge lus avec la ligne (additionalfields), sans requête de plus.
+                $source = (string) ($values['estimate_source'] ?? '');
+                $age    = isset($values['readings_age']) && $values['readings_age'] !== '' ? (int) $values['readings_age'] : null;
                 $out = $esc((int) $value === 1 ? __('Oui') : __('Non'));
                 if ($source !== '' || $age !== null) {
                     $out .= PluginPrintgestionUi::hint(self::describeEstimate($source, $age));
@@ -1655,6 +1641,8 @@ HTML;
     }
 
     public function rawSearchOptions() {
+        global $DB;
+
         $table = self::getTable();
         $tab   = [];
 
@@ -1695,9 +1683,13 @@ HTML;
                   'name' => __('Niveau figé suspect', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
         $tab[] = ['id' => '16', 'table' => $table, 'field' => 'expedition_statut',
                   'name' => __('Envoi en cours', 'printgestion'), 'datatype' => 'specific', 'nosearch' => true, 'massiveaction' => false];
-        // Oui / Non, et la base de l'estimation en bulle (Alertview::describeEstimate()).
-        $tab[] = ['id' => '17', 'table' => $table, 'field' => 'is_estimate',
-                  'name' => __('Estimation approximative', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
+        // Oui / Non, et la base de l'estimation en bulle (Alertview::describeEstimate()), lue avec la ligne.
+        $estimate = ['id' => '17', 'table' => $table, 'field' => 'is_estimate',
+                     'name' => __('Estimation approximative', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
+        if ($DB->fieldExists($table, 'estimate_source')) {
+            $estimate['additionalfields'] = ['estimate_source', 'readings_age'];
+        }
+        $tab[] = $estimate;
         // Dernier transfert par mail (planification, technicien), 30 jours ; colonne montrée seulement s'il y en a.
         $tab[] = ['id' => '18', 'table' => $table, 'field' => 'transfer_info',
                   'name' => __('Transférée', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false];
