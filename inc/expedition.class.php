@@ -487,6 +487,12 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 $v   = trim((string) ($values[$field] ?? ''));
                 $out = $v === '' ? "<span class='text-muted'>—</span>" : htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
                 $rawid = (int) ($options['raw_data']['id'] ?? 0);
+                // Constat douteux du transporteur (livré avant le départ, retour à l'expéditeur) : l'icône, le détail en bulle.
+                $warning = $rawid > 0 ? (self::getTrackingWarnings()[$rawid] ?? '') : '';
+                if ($warning !== '') {
+                    $out .= " <i class='ti ti-alert-triangle text-warning' data-bs-toggle='tooltip' title='"
+                        . htmlspecialchars($warning, ENT_QUOTES, 'UTF-8') . "' aria-label='" . htmlspecialchars($warning, ENT_QUOTES, 'UTF-8') . "'></i>";
+                }
                 if ($v !== '' && $rawid > 0) {
                     $out .= PluginPrintgestionGlstracking::renderLineFor($rawid);
                 }
@@ -505,6 +511,60 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             return Dropdown::showFromArray($name, PluginPrintgestionAlertview::getTonerChoices(), $options);
         }
         return parent::getSpecificValueToSelect($field, $name, $values, $options);
+    }
+
+    /** Avertissements de suivi des expéditions qui en portent, lus une fois par affichage : id => texte. */
+    private static ?array $tracking_warnings = null;
+
+    private static function getTrackingWarnings(): array {
+        global $DB;
+
+        if (self::$tracking_warnings === null) {
+            self::$tracking_warnings = [];
+            if ($DB->fieldExists(self::getTable(), 'tracking_warning')) {
+                foreach ($DB->request([
+                    'SELECT' => ['id', 'tracking_warning'],
+                    'FROM'   => self::getTable(),
+                    'WHERE'  => ['NOT' => ['tracking_warning' => null], 'statut' => self::ACTIVE_STATUSES],
+                ]) as $row) {
+                    self::$tracking_warnings[(int) $row['id']] = (string) $row['tracking_warning'];
+                }
+            }
+        }
+        return self::$tracking_warnings;
+    }
+
+    /**
+     * Colonnes de suivi remises à zéro quand le numéro change (nouveau départ, numéro corrigé) : ce qu'un transporteur
+     * a dit de l'ancien numéro ne vaut pas pour le nouveau, ni son rythme de lecture des pages publiques.
+     */
+    const TRACKING_RESET = [
+        'tracking_key'            => null,
+        'tracking_suffix'         => null,
+        'tracking_status'         => null,
+        'tracking_label'          => null,
+        'tracking_event_datetime' => null,
+        'tracking_event_place'    => null,
+        'tracking_checked_at'     => null,
+        'tracking_failures'       => 0,
+        'tracking_state'          => '',
+        'tracking_parcels'        => null,
+        'mbe_master_tracking'     => null,
+        'tracking_warning'        => null,
+        'public_checked_at'       => null,
+        'public_misses'           => 0,
+        'public_next_at'          => null,
+    ];
+
+    /** Colonnes de TRACKING_RESET que la table porte (base pas encore complétée : les autres seulement). */
+    public static function trackingResetFields(): array {
+        global $DB;
+
+        return array_filter(
+            self::TRACKING_RESET,
+            static fn(string $field): bool => $DB->fieldExists(self::getTable(), $field),
+            ARRAY_FILTER_USE_KEY
+        );
     }
 
     /**
@@ -536,7 +596,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
     public static function createFromAlert(
         int $printers_id,
         string $property,
-        int $level,
+        ?int $level,
         ?int $estimated_days,
         ?string $group_id = null,
         int $locations_id = 0
@@ -788,7 +848,9 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             $clean[$key] = [
                 'printers_id'  => $printers_id,
                 'property'     => $property,
-                'level'        => (int)($item['level'] ?? 0),
+                // Toner sans pourcentage (état de l'imprimante) : aucun niveau, son état à la place.
+                'level'        => isset($item['level']) && $item['level'] !== null ? (int) $item['level'] : null,
+                'level_state'  => (string) ($item['level_state'] ?? '') !== '' ? (string) $item['level_state'] : null,
                 'days'         => ($days !== null && $days > 0) ? $days : null,
                 // Lieu de livraison demandé : vérifié par buildPurchaseRowData() (sous le lieu de l'imprimante, sinon le sien).
                 'locations_id' => max(0, (int)($item['locations_id'] ?? 0)),
@@ -862,6 +924,9 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             // Niveau / jours restants : utilisés par le mail planif (envoi simple)
             $row['level'] = $c['level'];
             $row['days']  = $c['days'];
+            if ($c['level_state'] !== null) {
+                $row['level_state'] = $c['level_state'];
+            }
             $rows[] = $row;
 
             $to_create[] = [
@@ -943,7 +1008,8 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 $archive = new Document();
                 $archive->getFromDB($documents_id);
 
-                $order_id = PluginPrintgestionPurchaseorder::record($group_id, PluginPrintgestionPurchaseorder::SOURCE_DIRECT, $documents_id, $rows);
+                // Mails cochés à la commande, gardés avec elle : un « Renvoyer aux Achats » les envoie aussi.
+                $order_id = PluginPrintgestionPurchaseorder::record($group_id, PluginPrintgestionPurchaseorder::SOURCE_DIRECT, $documents_id, $rows, $send_planif, $send_courtesy);
                 $DB->commit();
                 $in_transaction = false;
             } catch (Throwable $e) {
@@ -978,9 +1044,10 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 $result['not_sent'] = PluginPrintgestionPurchaseorder::getNotSentMessage($sent['error']);
             }
 
-            // ── 5. Mails complémentaires, seulement si la commande est transmise : non bloquants, mais jamais passés sous silence ──
+            // ── 5. Mails complémentaires, seulement si la commande est transmise : non bloquants, mais jamais passés sous
+            //       silence ; une seule fois par commande (un renvoi ne les refait pas). ──
             if ($sent['ok']) {
-                $result['warnings'] = array_merge($result['warnings'], self::sendFollowUpMails($order_id, $send_planif, $send_courtesy));
+                $result['warnings'] = array_merge($result['warnings'], PluginPrintgestionPurchaseorder::sendFollowUps($order_id, $send_planif, $send_courtesy));
             }
         } finally {
             // Fichier temporaire supprimé dans tous les cas : succès, échec ou exception.
@@ -1221,9 +1288,21 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             . "</label></div>";
     }
 
+    /**
+     * Clé d'un contact de courtoisie : ses adresses, triées. Un contact servi pour une commande ne l'est plus jamais
+     * pour elle (courtesy_done), quel que soit le chemin qui relance les mails.
+     */
+    public static function courtesyKey(array $users): string {
+        $emails = array_map(static fn(array $u) => strtolower(trim((string) $u['email'])), $users);
+        sort($emails);
+        return implode(',', $emails);
+    }
+
     protected static function sendOrderCourtesyMails(PluginPrintgestionPurchaseorder $order): array {
+        global $DB;
+
         // Bilan renvoyé à l'appelant : rien ne doit rester non signalé.
-        $stats = ['sent' => 0, 'failed' => 0, 'no_contact' => 0, 'no_template' => false];
+        $stats = ['sent' => 0, 'failed' => 0, 'no_contact' => 0, 'no_template' => false, 'already' => 0];
         if (!PluginPrintgestionNotify::isActive(PluginPrintgestionPurchaseorder::class, 'purchaseorder_courtesy')) {
             $stats['no_template'] = true;
             return $stats;
@@ -1251,21 +1330,35 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 $stats['no_contact']++;
                 continue;
             }
-            $emails = array_map(static fn(array $u) => strtolower($u['email']), $users);
-            sort($emails);
-            $key = implode(',', $emails);
+            $key = self::courtesyKey($users);
             if (!isset($groups[$key])) {
                 $groups[$key] = ['users' => $users, 'printers' => []];
             }
             $groups[$key]['printers'][] = $r;
         }
 
-        foreach ($groups as $g) {
-            $sent = PluginPrintgestionNotify::raise($order, 'purchaseorder_courtesy', ['rows' => $g['printers'], 'recipients' => $g['users']]);
+        // Contacts déjà servis pour cette commande (passage interrompu, renvoi) : jamais deux fois. Par la file de
+        // GLPI (réglage courtesy_queued), chaque mail est mis en file et noté aussitôt : une grosse commande ne
+        // s'arrête pas à mi-chemin d'une page, la tâche queuednotification les envoie.
+        $tracked = $DB->fieldExists(PluginPrintgestionPurchaseorder::getTable(), 'courtesy_done');
+        $done    = $tracked ? (json_decode((string) ($order->fields['courtesy_done'] ?? ''), true) ?: []) : [];
+        $queued  = PluginPrintgestionConfig::getTonerSetting('courtesy_queued') === 1;
+        foreach ($groups as $key => $g) {
+            if (in_array($key, $done, true)) {
+                $stats['already']++;
+                continue;
+            }
+            $sent = PluginPrintgestionNotify::raise($order, 'purchaseorder_courtesy', ['rows' => $g['printers'], 'recipients' => $g['users'], 'queued' => $queued]);
             if (!$sent['ok']) {
                 PluginPrintgestionLogger::warning('commande', sprintf('Transmission #%d : mail de courtoisie non parti : %s.', $order->getID(), $sent['error']));
+                $stats['failed']++;
+                continue;
             }
-            $stats[$sent['ok'] ? 'sent' : 'failed']++;
+            $stats['sent']++;
+            if ($tracked) {
+                $done[] = $key;
+                $DB->update(PluginPrintgestionPurchaseorder::getTable(), ['courtesy_done' => json_encode($done, JSON_UNESCAPED_UNICODE)], ['id' => $order->getID()]);
+            }
         }
 
         return $stats;
@@ -1305,13 +1398,14 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             return false;
         }
 
+        // Nouveau départ : ce qu'un suivi aurait dit d'un ancien numéro ne vaut plus.
         $data = [
             'statut'            => self::STATUS_SHIPPED,
             'transport_carrier' => $carrier,
             'transport_number'  => trim($tracking),
             'date_shipped'      => date('Y-m-d H:i:s'),
             'users_id_planif'   => (int)(Session::getLoginUserID() ?: 0),
-        ];
+        ] + self::trackingResetFields();
         if ($bl_surveys_id !== null && $bl_surveys_id > 0) {
             $data['bl_surveys_id'] = $bl_surveys_id;
         }
@@ -1321,10 +1415,19 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             'statut' => self::STATUS_PENDING,
         ]) && $DB->getAffectedRows() > 0;
         if ($ok) {
-            self::syncAlertView($expedition_id);
-            self::notifyShippedToCommercial($expedition_id);
+            self::onShipped($expedition_id);
         }
         return $ok;
+    }
+
+    /**
+     * Ce qui suit un passage à « Expédiée » (markShipped(), fenêtre « Modifier expédition ») : écran des alertes à jour,
+     * information de suivi au commercial, question « cartouche posée avant l'envoi » tranchée (la commande part).
+     */
+    public static function onShipped(int $expedition_id): void {
+        self::syncAlertView($expedition_id);
+        self::notifyShippedToCommercial($expedition_id);
+        self::resolveAlertsOf($expedition_id, [PluginPrintgestionAlert::ALERT_EARLY_INSTALL]);
     }
 
     /**
@@ -1371,13 +1474,25 @@ class PluginPrintgestionExpedition extends CommonDBTM {
      * Appelée depuis cartridgehistory quand une pose est détectée (hausse de niveau) :
      * clôt l'envoi en cours de cette imprimante et de ce toner. Avec la confirmation
      * manuelle, c'est le seul événement qui clôt un envoi (« livrée » ne le fait pas).
+     *
+     * Seul un envoi parti (expédié, en transit, livré) est clos : une commande encore en attente n'a pas pu être
+     * posée. La cartouche posée vient d'ailleurs (stock du client, technicien) : la commande est gardée et une alerte
+     * « cartouche posée avant l'envoi » laisse le technicien décider — la garder ou l'annuler (réglage
+     * early_install_alert ; éteint : close comme posée, comme avant).
+     *
+     * @return string 'installed' | 'early' | '' (aucun envoi en cours)
      */
-    public static function markInstalledOnDetection(int $printers_id, string $property, string $detected_at): void {
+    public static function markInstalledOnDetection(int $printers_id, string $property, string $detected_at, ?int $level = null): string {
         global $DB;
 
         $active = self::getActiveForPrinterProperty($printers_id, $property);
         if ($active === null) {
-            return;
+            return '';
+        }
+        if ((string) $active['statut'] === self::STATUS_PENDING
+            && PluginPrintgestionConfig::getTonerSetting('early_install_alert') === 1) {
+            self::logEarlyInstall($active, $level, $detected_at);
+            return 'early';
         }
 
         $DB->update(self::getTable(), [
@@ -1385,6 +1500,44 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             'date_installed' => $detected_at,
             'date_delivered' => !empty($active['date_delivered']) ? $active['date_delivered'] : $detected_at,
         ], ['id' => (int)$active['id']]);
+        return 'installed';
+    }
+
+    /**
+     * Alerte « cartouche posée avant l'envoi » sur une commande en attente : une seule ouverte par commande. Rangée
+     * dans la table des alertes, comme « mauvaise imprimante » (entité de l'envoi, figée à sa création).
+     */
+    private static function logEarlyInstall(array $expedition, ?int $level, string $detected_at): void {
+        global $DB;
+
+        $existing = $DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => 'glpi_plugin_printgestion_alerts',
+            'WHERE'  => ['alert_type' => PluginPrintgestionAlert::ALERT_EARLY_INSTALL, 'expeditions_id' => (int) $expedition['id'], 'is_resolved' => 0],
+            'LIMIT'  => 1,
+        ])->current();
+        if (is_array($existing)) {
+            return;
+        }
+        $DB->insert('glpi_plugin_printgestion_alerts', [
+            'entities_id'    => (int) $expedition['entities_id'],
+            'is_recursive'   => (int) ($expedition['is_recursive'] ?? 0),
+            'alert_type'     => PluginPrintgestionAlert::ALERT_EARLY_INSTALL,
+            'printers_id'    => (int) $expedition['printers_id'],
+            'expeditions_id' => (int) $expedition['id'],
+            'toner_property' => (string) $expedition['toner_property'],
+            'level_percent'  => $level,
+            'date_alert'     => $detected_at,
+            'is_resolved'    => 0,
+            'mail_sent'      => 0,
+        ]);
+        PluginPrintgestionLogger::warning('expedition', sprintf(
+            'Expédition #%d encore en attente : pose détectée le %s sur l\'imprimante #%d (%s). Commande gardée, à garder ou à annuler.',
+            (int) $expedition['id'],
+            $detected_at,
+            (int) $expedition['printers_id'],
+            (string) $expedition['toner_property']
+        ));
     }
 
     /**
@@ -1654,6 +1807,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             'notes'             => self::appendNote($row['notes'] ?? null, $line),
         ], ['id' => $expedition_id, 'statut' => self::STATUS_PENDING]);
         self::syncAlertView($expedition_id);
+        self::resolveAlertsOf($expedition_id, [PluginPrintgestionAlert::ALERT_EARLY_INSTALL]);
         PluginPrintgestionDemande::syncForExpedition($expedition_id);
         PluginPrintgestionAlert::invalidateCache();
         return ['ok' => true, 'error' => ''];
@@ -1764,6 +1918,8 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             'notes'          => self::appendNote($row['notes'] ?? null, $line),
         ], ['id' => $expedition_id, 'statut' => $statut]);
         self::resolveWrongPrinterAlerts($expedition_id);
+        // Cartouche neuve : sa veille « Ne plus alerter » et son niveau figé forcé tombent, le cycle repart de la pose.
+        PluginPrintgestionAlert::onInstall((int) $row['printers_id'], (string) $row['toner_property']);
         PluginPrintgestionDemande::syncForExpedition($expedition_id);
         PluginPrintgestionAlert::invalidateCache();
         return ['ok' => true, 'error' => ''];
@@ -1865,19 +2021,8 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             'transport_number'        => null,
             'date_shipped'            => null,
             'date_delivered'          => null,
-            'tracking_key'            => null,
-            'tracking_suffix'         => null,
-            'tracking_status'         => null,
-            'tracking_label'          => null,
-            'tracking_event_datetime' => null,
-            'tracking_event_place'    => null,
-            'tracking_checked_at'     => null,
-            'tracking_failures'       => 0,
-            'tracking_state'          => '',
-            'tracking_parcels'        => null,
-            'mbe_master_tracking'     => null,
             'notes'                   => self::appendNote($row['notes'] ?? null, $line),
-        ], ['id' => $expedition_id, 'statut' => $statut]);
+        ] + self::trackingResetFields(), ['id' => $expedition_id, 'statut' => $statut]);
         if (!$ok) {
             return ['ok' => false, 'error' => sprintf(__('Expédition #%d : réexpédition non enregistrée.', 'printgestion'), $expedition_id)];
         }
@@ -2035,14 +2180,174 @@ class PluginPrintgestionExpedition extends CommonDBTM {
         return $out;
     }
 
-    /** Résout les alertes « mauvaise imprimante » ouvertes d'un envoi (réattribué, annulé ou posé). */
+    /**
+     * Résout les alertes ouvertes d'un envoi (réattribué, annulé ou posé) qui demandaient une décision : « mauvaise
+     * imprimante » et « cartouche posée avant l'envoi ».
+     */
     public static function resolveWrongPrinterAlerts(int $expedition_id): void {
+        self::resolveAlertsOf($expedition_id, ['wrong_printer', PluginPrintgestionAlert::ALERT_EARLY_INSTALL]);
+    }
+
+    /**
+     * Envois en cours sur un emplacement que l'imprimante ne remonte plus (renommé par une mise à jour de l'agent ou de
+     * l'imprimante : « Toner Noir » devenu « tonerblack ») : jamais posés faute de relevé, ils restaient en cours pour
+     * toujours pendant que le nouvel emplacement, libre, se recommandait. Après orphan_slot_days jours sans valeur ni
+     * relevé sous l'ancien nom : rattachés à l'emplacement de même nature et de même couleur que l'imprimante remonte
+     * (s'il n'a pas déjà son envoi), sinon clos comme posés s'ils étaient partis (la cartouche est chez le client) ;
+     * une commande encore en attente reste telle quelle (« Commande sans nouvelles » la montre). Une ligne de journal
+     * par envoi. Une imprimante qui ne remonte plus rien n'est pas jugée (les alertes de collecte s'en chargent), ni
+     * un toner commandé sur l'état de l'imprimante (emplacement parfois connu d'elle seule).
+     *
+     * @return array ['attached' => int, 'closed' => int]
+     */
+    public static function reconcileOrphanSlots(?string $now = null): array {
+        global $DB;
+
+        $stats = ['attached' => 0, 'closed' => 0];
+        $days  = PluginPrintgestionConfig::getTonerSetting('orphan_slot_days');
+        if ($days <= 0) {
+            return $stats;
+        }
+        $now  ??= date('Y-m-d H:i:s');
+        $cutoff = date('Y-m-d H:i:s', strtotime($now) - $days * DAY_TIMESTAMP);
+        $rows   = iterator_to_array($DB->request([
+            'FROM'  => self::getTable(),
+            'WHERE' => ['statut' => self::ACTIVE_STATUSES, 'date_alert' => ['<=', $cutoff], 'NOT' => ['level_at_alert' => null]],
+        ]), false);
+        if (empty($rows)) {
+            return $stats;
+        }
+        $printer_ids = array_values(array_unique(array_map(static fn(array $e): int => (int) $e['printers_id'], $rows)));
+        $current     = PluginPrintgestionSnmpadapter::getLevels($printer_ids);
+        // Relevés récents sous l'ancien nom : il vit encore (inventaire en retard), on attend.
+        $recent = [];
+        foreach ($DB->request([
+            'SELECT'  => ['printers_id', 'property_name'],
+            'FROM'    => PluginPrintgestionTonerreading::getTable(),
+            'WHERE'   => ['printers_id' => $printer_ids, 'reading_date' => ['>', $cutoff]],
+            'GROUPBY' => ['printers_id', 'property_name'],
+        ]) as $reading) {
+            $recent[(int) $reading['printers_id'] . '|' . mb_strtolower((string) $reading['property_name'])] = true;
+        }
+        // Emplacements qui ont déjà un envoi en cours : un seul par emplacement (clé uniq_active_slot).
+        $busy = [];
+        foreach ($DB->request([
+            'SELECT' => ['printers_id', 'toner_property'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => ['printers_id' => $printer_ids, 'statut' => self::ACTIVE_STATUSES],
+        ]) as $slot) {
+            $busy[(int) $slot['printers_id'] . '|' . mb_strtolower((string) $slot['toner_property'])] = true;
+        }
+
+        foreach ($rows as $e) {
+            $id         = (int) $e['id'];
+            $pid        = (int) $e['printers_id'];
+            $property   = (string) $e['toner_property'];
+            $properties = array_map('strval', array_keys($current[$pid] ?? []));
+            if (empty($properties)
+                || in_array(mb_strtolower($property), array_map('mb_strtolower', $properties), true)
+                || isset($recent[$pid . '|' . mb_strtolower($property)])) {
+                continue;
+            }
+            $replacement = self::findReplacementSlot($property, $properties);
+            if ($replacement !== null && !isset($busy[$pid . '|' . mb_strtolower($replacement)])) {
+                $line = sprintf(__('Emplacement « %1$s » plus remonté par l\'imprimante depuis %2$d jours : envoi rattaché à « %3$s », qui l\'a remplacé.', 'printgestion'), $property, $days, $replacement);
+                try {
+                    $DB->update(self::getTable(), ['toner_property' => $replacement, 'notes' => self::appendNote($e['notes'] ?? null, $line)], ['id' => $id]);
+                    $DB->update(PluginPrintgestionDemandeline::getTable(), ['toner_property' => $replacement], ['expeditions_id' => $id]);
+                } catch (Throwable $exception) {
+                    PluginPrintgestionLogger::error('expedition', sprintf('Expédition #%d : rattachement à « %s » impossible.', $id, $replacement), $exception);
+                    continue;
+                }
+                $busy[$pid . '|' . mb_strtolower($replacement)] = true;
+                PluginPrintgestionLogger::warning('expedition', sprintf('Expédition #%d (imprimante #%d) : %s', $id, $pid, $line));
+                $stats['attached']++;
+                continue;
+            }
+            if (!in_array((string) $e['statut'], self::DEPARTED_STATUSES, true)) {
+                continue;
+            }
+            $line = sprintf(__('Emplacement « %1$s » plus remonté par l\'imprimante depuis %2$d jours, sans remplaçant : envoi clos comme posé (pose non constatée).', 'printgestion'), $property, $days);
+            $DB->update(self::getTable(), [
+                'statut'         => self::STATUS_INSTALLED,
+                'date_installed' => $now,
+                'date_delivered' => !empty($e['date_delivered']) ? $e['date_delivered'] : $now,
+                'notes'          => self::appendNote($e['notes'] ?? null, $line),
+            ], ['id' => $id, 'statut' => (string) $e['statut']]);
+            self::resolveWrongPrinterAlerts($id);
+            PluginPrintgestionDemande::syncForExpedition($id);
+            PluginPrintgestionLogger::warning('expedition', sprintf('Expédition #%d (imprimante #%d) : %s', $id, $pid, $line));
+            $stats['closed']++;
+        }
+        if ($stats['attached'] + $stats['closed'] > 0) {
+            PluginPrintgestionAlert::invalidateCache();
+        }
+        return $stats;
+    }
+
+    /** Nature et couleur d'un emplacement, quel que soit son nom (« Toner Noir », « tonerblack », « Black Toner »). */
+    private static function slotSignature(string $property): string {
+        $lower = mb_strtolower($property);
+        $kind  = match (true) {
+            (bool) preg_match('/drum|tambour/u', $lower)                         => 'drum',
+            (bool) preg_match('/developer|d[ée]velop/u', $lower)                 => 'developer',
+            (bool) preg_match('/waste|r[ée]cup/u', $lower)                       => 'waste',
+            (bool) preg_match('/fuser|four|fusion/u', $lower)                    => 'fuser',
+            (bool) preg_match('/transfer/u', $lower)                             => 'transfer',
+            (bool) preg_match('/maintenance/u', $lower)                          => 'maintenance',
+            (bool) preg_match('/toner|cartridge|cartouche|\bink|encre/u', $lower) => 'toner',
+            default                                                              => '',
+        };
+        if ($kind === '') {
+            return '';
+        }
+        $color = PluginPrintgestionSnmpmapping::detectColor($lower);
+        return $kind . '|' . ($color === 'other' && $kind === 'toner' ? 'black' : $color);
+    }
+
+    /**
+     * Emplacement qui remplace un emplacement disparu : le seul de même nature et de même couleur parmi ceux que
+     * l'imprimante remonte ; aucun ou plusieurs : null (jamais de choix au hasard).
+     */
+    public static function findReplacementSlot(string $old, array $properties): ?string {
+        $signature = self::slotSignature($old);
+        if ($signature === '') {
+            return null;
+        }
+        $found = array_values(array_filter(
+            $properties,
+            static fn(string $p): bool => mb_strtolower($p) !== mb_strtolower($old) && self::slotSignature($p) === $signature
+        ));
+        return count($found) === 1 ? $found[0] : null;
+    }
+
+    /**
+     * Base installée avant l'alerte « cartouche posée avant l'envoi » : la valeur s'ajoute à la colonne énumérée des
+     * alertes. À appeler hors de toute transaction (un ALTER TABLE valide la transaction en cours) : la détection des
+     * poses le fait avant d'en enregistrer une.
+     */
+    public static function ensureEarlyInstallType(): void {
+        static $done = false;
+        if ($done) {
+            return; // une fois par requête suffit
+        }
+        $done = true;
+        PluginPrintgestionSchema::ensureEnumValue(
+            'glpi_plugin_printgestion_alerts',
+            'alert_type',
+            PluginPrintgestionAlert::ALERT_EARLY_INSTALL,
+            "enum('low_toner','no_install_reminder','contract_expiry','wrong_printer','early_install') NOT NULL"
+        );
+    }
+
+    /** Résout les alertes ouvertes de ces types pour un envoi. */
+    public static function resolveAlertsOf(int $expedition_id, array $types): void {
         global $DB;
 
         $DB->update('glpi_plugin_printgestion_alerts', [
             'is_resolved' => 1,
         ], [
-            'alert_type'     => 'wrong_printer',
+            'alert_type'     => $types,
             'expeditions_id' => $expedition_id,
             'is_resolved'    => 0,
         ]);
@@ -2114,6 +2419,8 @@ class PluginPrintgestionExpedition extends CommonDBTM {
 
         // 3. Marque toutes les alertes wrong_printer liées comme résolues
         self::resolveWrongPrinterAlerts($expedition_id);
+        // Pose constatée sur la nouvelle imprimante : sa veille « Ne plus alerter » tombe.
+        PluginPrintgestionAlert::onInstall($new_printers_id, $property);
 
         return true;
     }

@@ -48,12 +48,14 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
      * Enregistre la transmission d'une commande, statut « en attente ». À appeler DANS la transaction qui crée
      * les expéditions et archive le fichier : une commande n'existe jamais sans sa ligne de transmission.
      *
-     * @param array $rows lignes du mail (Expedition::buildPurchaseRowData), gardées pour un renvoi identique
+     * @param array $rows          lignes du mail (Expedition::buildPurchaseRowData), gardées pour un renvoi identique
+     * @param bool  $send_planif   mail à la planification coché à la commande
+     * @param bool  $send_courtesy courtoisie client cochée à la commande
      */
-    public static function record(string $group_id, string $source, int $documents_id, array $rows): int {
+    public static function record(string $group_id, string $source, int $documents_id, array $rows, bool $send_planif = false, bool $send_courtesy = false): int {
         global $DB;
 
-        $DB->insert(self::getTable(), [
+        $fields = [
             'group_id'      => $group_id,
             'source'        => $source,
             'documents_id'  => $documents_id,
@@ -63,7 +65,13 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
             'status'        => self::STATUS_PENDING,
             'attempts'      => 0,
             'date_creation' => self::now(),
-        ]);
+        ];
+        // Choix des mails qui suivent la commande, gardés avec elle : « Renvoyer aux Achats » les reprend.
+        if ($DB->fieldExists(self::getTable(), 'send_planif')) {
+            $fields['send_planif']   = $send_planif ? 1 : 0;
+            $fields['send_courtesy'] = $send_courtesy ? 1 : 0;
+        }
+        $DB->insert(self::getTable(), $fields);
         $id = (int) $DB->insertId();
         if ($id <= 0) {
             throw new RuntimeException('Transmission aux Achats non enregistrée.');
@@ -142,6 +150,41 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
             $error
         ));
         return ['ok' => false, 'already' => false, 'error' => $error];
+    }
+
+    /**
+     * Mails qui suivent une commande transmise — planification et courtoisie —, une seule fois par commande : la
+     * réservation est atomique (followups_sent), deux pages ou un renvoi ne les refont jamais.
+     *
+     * Premier envoi : les choix cochés à la commande sont donnés. Après un « Renvoyer aux Achats » réussi (choix
+     * null) : ceux gardés avec la commande, si le réglage resend_followups est allumé.
+     *
+     * @return string[] avertissements à montrer à l'auteur
+     */
+    public static function sendFollowUps(int $id, ?bool $send_planif = null, ?bool $send_courtesy = null): array {
+        global $DB;
+
+        $resend = $send_planif === null || $send_courtesy === null;
+        if ($id <= 0 || ($resend && PluginPrintgestionConfig::getTonerSetting('resend_followups') !== 1)) {
+            return [];
+        }
+        $order = new self();
+        if (!$order->getFromDB($id) || (string) $order->fields['status'] !== self::STATUS_SENT) {
+            return [];
+        }
+        if (!$DB->fieldExists(self::getTable(), 'followups_sent')) {
+            // Base pas encore complétée : les choix ne sont pas gardés, seul le premier envoi les connaît.
+            return $resend ? [] : PluginPrintgestionExpedition::sendFollowUpMails($id, $send_planif, $send_courtesy);
+        }
+        $DB->update(self::getTable(), ['followups_sent' => self::now()], ['id' => $id, 'followups_sent' => null]);
+        if ($DB->getAffectedRows() !== 1) {
+            return [];
+        }
+        return PluginPrintgestionExpedition::sendFollowUpMails(
+            $id,
+            $send_planif ?? ((int) ($order->fields['send_planif'] ?? 0) === 1),
+            $send_courtesy ?? ((int) ($order->fields['send_courtesy'] ?? 0) === 1)
+        );
     }
 
     /** Message affiché quand une commande est enregistrée mais pas transmise. */
