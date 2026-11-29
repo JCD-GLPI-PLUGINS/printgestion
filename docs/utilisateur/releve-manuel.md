@@ -61,7 +61,7 @@ compteur de pages et le niveau de ses cartouches. Ce relevé arrive dans GLPI co
 - Un relevé reçu avec une anomalie (compteur en baisse…) est signalé une fois dans le mail « Relevés clients à
   suivre » : à vérifier avant de facturer.
 
-<!-- IMAGE À FAIRE : releve_client_lot.png — page publique « Relevé de vos imprimantes » d'un client fictif (CABINETDEMO) : la date commune, deux imprimantes avec leurs compteurs (couleur marqué « obligatoire avec le compteur total ») et leurs cartouches -->
+![La page publique Relevé de vos imprimantes, deux imprimantes d'un même contact](../images/releve_client_lot.png)
 
 - Le client ne répond pas : au bout de quelques jours (7 par défaut), les personnes désignées reçoivent la liste des
   **clients à appeler**. Appelez, puis saisissez le relevé comme ci-dessus : la demande se ferme toute seule.

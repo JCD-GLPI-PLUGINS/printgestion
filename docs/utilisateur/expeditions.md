@@ -76,4 +76,4 @@ Une expédition annulée par erreur se rouvre avec **Changer le statut › Rouvr
 - GLS annonce un **retour à l'expéditeur** : l'expédition n'est pas livrée, et elle est signalée de la même façon.
   **Colis revenu : réexpédier…** la fait repartir.
 
-<!-- IMAGE À FAIRE : expedition_avertissement.png — écran Expéditions, une ligne fictive (CABINETDEMO) avec l'icône d'avertissement près du numéro de suivi et sa bulle (« GLS annonce une livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? Rien n'a été constaté. ») -->
+![Une expédition au suivi douteux : l'icône près du numéro et sa bulle](../images/expedition_avertissement.png)

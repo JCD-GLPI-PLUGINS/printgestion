@@ -37,7 +37,7 @@ celui du même type (*Les deux* termine les trois) : une période passée se rec
 hausse au 1er janvier ne touche pas décembre. Supprimer un tarif rouvre celui qu'il avait remplacé (« Supprimer ce
 tarif ? Les périodes qu'il couvrait seront recalculées avec le tarif d'avant. »).
 
-<!-- IMAGE À FAIRE : contrat_tarifs_dates.png — onglet « Tarifs Print Gestion » d'un contrat fictif : deux tarifs N&B (« du … au … » et « depuis le … »), la colonne « Applicable », et le champ « Applicable à partir du » du formulaire d'ajout -->
+![Les tarifs datés d'un contrat et la date du formulaire d'ajout](../images/contrat_tarifs_dates.png)
 
 > **À savoir**
 > Le **type** du contrat compte aussi pour les cartouches. Si votre administrateur l'a déclaré « consommables

@@ -44,7 +44,7 @@ suivant, quand la sonde est à jour, n'a plus d'erreur ou se manifeste de nouvea
 l'envoi » part quand la commande part, est annulée, livrée en direct ou posée, ou d'un clic sur **Garder la
 commande** ; elle prend la place de « Commande sans nouvelles » pour cette commande.
 
-<!-- IMAGE À FAIRE : alerte_pose_avant_envoi.png — onglet Alertes, carte « Cartouche posée avant l'envoi » d'une imprimante fictive (CABINETDEMO), avec le bouton « Garder la commande » et le menu ⋯ Actions ouvert -->
+![La carte Cartouche posée avant l'envoi et son menu Actions](../images/alerte_pose_avant_envoi.png)
 
 ## Le menu « ⋯ Actions »
 

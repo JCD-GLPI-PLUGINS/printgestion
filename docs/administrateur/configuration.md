@@ -77,7 +77,7 @@ Carte de la section *Gestion toner & expéditions*, juste après l'anti-double-e
 comportement : ils sont tous allumés, ou à leur valeur de correction, d'origine. Coupez-en un seulement pour retrouver
 l'ancien comportement. Chaque champ a sa bulle **i**.
 
-<!-- IMAGE À FAIRE : config_fiabilite.png — Configuration > Print Gestion, carte « Fiabilité des alertes et des envois » : les deux blocs « Estimation » et « Envois et suivi », valeurs par défaut -->
+![La carte Fiabilité des alertes et des envois, réglages par défaut](../images/config_fiabilite.png)
 
 **Estimation**
 
@@ -295,7 +295,7 @@ Carte **Tickets automatiques** de la section *Collecte SNMP* (module Collecte SN
 **coupée par défaut**. Allumée, elle ouvre d'elle-même un ticket GLPI pour ce qui demande quelqu'un : la file des
 techniciens l'a avant que le client n'appelle, avec les délais (SLA, OLA) de sa catégorie.
 
-<!-- IMAGE À FAIRE : config_tickets_auto.png — Configuration > Print Gestion, section Collecte SNMP, carte « Tickets automatiques » : interrupteur « Créer les tickets automatiquement », tableau des six sortes avec leurs interrupteurs et délais par défaut, puis Type, Catégorie, Urgence, Groupe chargé et les trois derniers réglages -->
+![La carte Tickets automatiques : les six sortes de problèmes, leur interrupteur et leur délai](../images/config_tickets_auto.png)
 
 1. Allumez **Créer les tickets automatiquement**.
 2. Pour chaque sorte de problème, choisissez s'il fait un ticket (colonne *Ticket*) et au bout de combien de temps
@@ -360,7 +360,7 @@ Ce que fait la sonde selon la fiche qu'elle trouve :
 Section **Coût à la page** du sommaire (module Coût à la page allumé), carte **Facturation à la page** : ce qui protège
 une facture. Ce que l'écran Facturation en montre est dans le [guide utilisateur](../utilisateur/cout-page.md).
 
-<!-- IMAGE À FAIRE : config_facturation.png — Configuration > Print Gestion, section « Coût à la page », carte « Facturation à la page » : les six interrupteurs et les trois nombres à leurs valeurs par défaut -->
+![La carte Facturation à la page, réglages par défaut](../images/config_facturation.png)
 
 | Réglage | Effet | Défaut |
 |---|---|---|

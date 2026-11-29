@@ -99,7 +99,7 @@ niveaux et compteurs, une fois par jour d'habitude). Pour changer ce rythme chez
 3. Choisissez **toutes les heures**, **toutes les 2, 3, 4, 6, 12 ou 24 heures**, ou **Comme l'entité parente**, puis
    **Enregistrer**.
 
-<!-- IMAGE À FAIRE : frequence_erreurs.png — onglet Déploiement Agent d'une entité fictive (MAIRIEEXEMPLE), carte « 4. Fréquence des relevés » : la fréquence des relevés, et juste dessous la ligne « Erreurs des imprimantes : toutes les heures (…) » avec sa liste et son bouton Enregistrer -->
+![La carte Fréquence des relevés d'une entité, avec la ligne Erreurs des imprimantes](../images/frequence_erreurs.png)
 
 Le réglage vaut au passage suivant de chaque sonde, rien à relancer. Il demande le droit de configuration du plugin et
 *Collecte SNMP / Déploiement Agent* en modification (c'est une décision de service, comme la fréquence des relevés) ; les sous-entités sans réglage propre
@@ -113,7 +113,7 @@ vingt minutes.
 
 Sur la page de la sonde, la carte **Commandes à distance** fait travailler le PC sans rien demander au client.
 
-<!-- IMAGE À FAIRE : sonde_commandes.png — page d'une sonde fictive (PCSONDE-MAIRIEEXEMPLE) : carte « Commandes à distance » avec la liste des commandes, la liste des imprimantes, le bouton « Envoyer à la sonde », et le tableau des dernières commandes (une « Faite » avec « Voir » déplié, une « En attente du prochain passage ») -->
+![La carte Commandes à distance d'une sonde : une commande faite, une en attente](../images/sonde_commandes.png)
 
 1. Choisissez la commande. Pour **Tester une imprimante** et **Capturer une imprimante**, choisissez aussi
    l'imprimante (la liste ne montre que celles que suit la sonde).
@@ -177,7 +177,7 @@ Par défaut, une sonde en erreur ne fait qu'une carte dans l'onglet Alertes. Pou
 2. *Configuration → Notifications* → **Print Gestion - Erreur rencontrée sur une sonde** : choisissez les
    destinataires (onglet Destinataires), puis **Activé** à **Oui**. Elle est créée inactive, comme les autres.
 
-<!-- IMAGE À FAIRE : agent_cleanup_sondes.png — Configuration > Inventaire > Agent cleanup, carte Print Gestion : les trois Oui/Non (sondes sans contact, imprimantes qui ne remontent plus, sondes en « Erreur rencontrée ») et la liste « Prévenir d'une sonde en erreur » sur « après 2 heures » -->
+![La carte Print Gestion de l'écran Agent cleanup : notifications des sondes](../images/agent_cleanup_sondes.png)
 
 Le contrôle passe toutes les dix minutes. Un mail par sonde, une fois par épisode : il donne chaque erreur en cours
 (où, pourquoi, depuis quand) et le lien de la sonde.

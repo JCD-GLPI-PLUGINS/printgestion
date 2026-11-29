@@ -25,10 +25,11 @@ la période pour cette imprimante. »
 **Tarif propre à cette imprimante** : si une imprimante a un prix différent de son contrat, saisissez-le ici, avec la
 date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Enregistrer**. Il passe avant le tarif du
 contrat à partir de cette date ; les périodes d'avant gardent le tarif d'avant. Laissez vide pour garder celui du
-contrat. **Historique du tarif** (replié) liste les tarifs précédents, avec leurs dates. Une date plus ancienne que
-celle du tarif en cours corrige celui-ci au lieu d'en ajouter un.
+contrat. **Historique du tarif** (replié) liste toutes ses versions, celle en vigueur comprise, avec leurs dates. Une date plus ancienne que
+celle du tarif en cours corrige celui-ci au lieu d'en ajouter un. Les mêmes montants que le tarif en vigueur ne
+changent rien : « Tarif inchangé », la date seule ne crée pas de nouveau tarif.
 
-<!-- IMAGE À FAIRE : tarif_imprimante_date.png — onglet Coût à la page d'une imprimante fictive (MAIRIEEXEMPLE) : tarif propre avec « Applicable à partir du », et « Historique du tarif (1) » déplié -->
+![L'onglet Coût à la page d'une imprimante : tarif propre daté et son historique](../images/tarif_imprimante_date.png)
 
 ### Le prix du contrat (forfait Easy Print)
 
@@ -80,7 +81,7 @@ imprimé : le forfait est dû.
 Deux colonnes aident à contrôler : **Dernier relevé** (date du dernier compteur connu) et **À vérifier** (ce qui
 cloche, en clair). Chaque ligne est arrondie au centime ; les totaux additionnent ces lignes arrondies.
 
-<!-- IMAGE À FAIRE : facturation_a_verifier.png — écran Facturation d'un parc fictif : vignette orange « À vérifier » dans le résumé, colonnes « Dernier relevé » et « À vérifier » remplies sur deux lignes (« compteur remis à zéro », « aucun relevé sur la période »), et une imprimante coupée en deux parties « du … au … » -->
+![L'écran Facturation : vignette À vérifier, colonnes Dernier relevé et À vérifier, imprimante en deux parties](../images/facturation_a_verifier.png)
 
 ### Les lignes à vérifier
 
@@ -106,7 +107,9 @@ compte ce qui est sûr et vous le dit.
 - **Changement de client** (transfert d'entité en cours de période) : chaque client reçoit les pages de ses jours,
   d'après l'historique de l'imprimante. L'ancien client voit encore sa partie, même si l'imprimante est partie.
 - **Changement de tarif** (contrat ou tarif propre) : une ligne par tarif, chacune à son tarif.
-- Chaque partie a sa ligne : « Imprimante — du … au … ». En vue par client, elle compte chez son client.
+- Chaque partie a sa ligne, marquée « changement de client » (ou « changement de tarif ») : sa bulle dit les jours
+  qu'elle couvre (« cette ligne couvre du … au … »), comme la colonne « À vérifier » des exports. En vue par client,
+  elle compte chez son client.
 - Le **contrat** de la période est celui qui est en cours le dernier jour (à défaut, le dernier en cours pendant la
   période) : une période recalculée plus tard garde son contrat. Un changement de contrat en cours de période ne
   coupe pas la période.
