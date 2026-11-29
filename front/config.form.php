@@ -220,6 +220,9 @@ if (isset($_POST['activate_contract_alerts'])) {
         'enable_ordertoday'      => ((int)($_POST['enable_ordertoday'] ?? 1) === 1) ? 1 : 0,
     ];
 
+    // — toner → livraison — : réglages bornés par Config::TONER_SETTINGS, absents du formulaire = inchangés.
+    $values += PluginPrintgestionConfig::readTonerSettings($_POST);
+
     // Suivi GLS : identifiant en clair (ce n'est pas un secret), secret chiffré (GLPIKey), jamais réaffiché.
     // Secret vide = inchangé ; « Retirer les clés » est un bouton à part.
     $values['gls_client_id'] = mb_substr(trim((string) ($_POST['gls_client_id'] ?? '')), 0, 255);

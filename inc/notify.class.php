@@ -385,6 +385,9 @@ class PluginPrintgestionNotify {
 
         $out      = ['ok' => false, 'sent' => 0, 'error' => '', 'reason' => ''];
         $itemtype = $item::class;
+        // Événement envoyé par la file d'attente de GLPI (pas tout de suite) : ce qui est mis en file est parti pour
+        // nous, la tâche queuednotification l'envoie et le renvoie au besoin — rien n'est retiré de la file.
+        $queued = !empty($options['queued']);
         if ((int) ($CFG_GLPI['use_notifications'] ?? 0) !== 1 || (int) ($CFG_GLPI['notifications_mailing'] ?? 0) !== 1) {
             $out['reason'] = 'disabled';
             $out['error']  = __('notifications par mail désactivées dans GLPI (Configuration → Notifications)', 'printgestion');
@@ -406,11 +409,14 @@ class PluginPrintgestionNotify {
         }
         $errors  = self::takeErrorMessages($messages);
         $pending = [];
+        // Seulement les messages de CET objet : deux commandes émises en même temps (deux pages) ne relisent ni ne
+        // retirent jamais le message de l'autre, encore en cours d'envoi.
         foreach ($DB->request([
-            'FROM'  => 'glpi_queuednotifications',
-            'WHERE' => ['id' => ['>', $before], 'itemtype' => $itemtype, 'event' => $event],
+            'SELECT' => ['id', 'sent_time'],
+            'FROM'   => 'glpi_queuednotifications',
+            'WHERE'  => ['id' => ['>', $before], 'itemtype' => $itemtype, 'items_id' => max(0, (int) $item->getID()), 'event' => $event],
         ]) as $row) {
-            if ($row['sent_time'] !== null) {
+            if ($row['sent_time'] !== null || $queued) {
                 $out['sent']++;
             } else {
                 $pending[] = (int) $row['id'];
@@ -438,6 +444,24 @@ class PluginPrintgestionNotify {
         }
         $out['ok'] = true;
         return $out;
+    }
+
+    /**
+     * Balise « toner » d'un mail : son nom lisible, et pour un toner que l'imprimante ne chiffre pas, ce qu'elle en
+     * dit (« Toner noir, presque vide selon l'imprimante »).
+     */
+    public static function tonerText(string $property, ?string $state): string {
+        $label = PluginPrintgestionManualreading::labelFor($property);
+        return match ($state) {
+            PluginPrintgestionAlert::STATE_EMPTY => sprintf(__('%s, vide selon l\'imprimante', 'printgestion'), $label),
+            PluginPrintgestionAlert::STATE_LOW   => sprintf(__('%s, presque vide selon l\'imprimante', 'printgestion'), $label),
+            default                              => $label,
+        };
+    }
+
+    /** Balise « niveau » d'un mail : le pourcentage, « ? » quand l'imprimante n'en donne pas (jamais vide, jamais 0 inventé). */
+    public static function levelText($level): string {
+        return $level === null || $level === '' || (int) $level < 0 ? '?' : (string) (int) $level;
     }
 
     /** Erreurs d'envoi que GLPI a posées en message de session pendant l'émission : reprises, retirées. */

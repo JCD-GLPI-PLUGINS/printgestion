@@ -46,6 +46,16 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
         $detected = 0;
         $started  = microtime(true);
 
+        // Type d'alerte « posée avant l'envoi » posé dans la colonne énumérée avant toute transaction (un ALTER TABLE
+        // en pleine transaction la validerait à moitié).
+        if (PluginPrintgestionConfig::getTonerSetting('early_install_alert') === 1) {
+            try {
+                PluginPrintgestionExpedition::ensureEarlyInstallType();
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('cartouches', 'Type d\'alerte « posée avant l\'envoi » non ajouté : ces alertes attendront.', $e);
+            }
+        }
+
         // Les deux derniers relevés de chaque toner, en UNE requête (ROW_NUMBER : MariaDB 10.6 / MySQL 8, versions
         // exigées par GLPI) au lieu d'une par toner. Toners d'au moins deux relevés seulement, du plus récent au précédent.
         $where = '';
@@ -96,122 +106,198 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
                 continue;
             }
 
-            // Nouvelle cartouche : un « niveau figé suspect » forcé à la main ne vaut plus pour elle.
-            PluginPrintgestionToneroverride::clearForToner($printers_id, $property);
-
-            // ══════════════════════════════════════════════════════════════
-            //  Check "mauvaise imprimante" :
-            //  uniquement si CETTE imprimante n'attendait aucun envoi pour ce toner
-            //  (sinon la cartouche posée est la sienne) et qu'un envoi EN COURS
-            //  existe sur une AUTRE imprimante de la MÊME entité → alerte
-            //  wrong_printer. La pose est tout de même enregistrée dans l'historique
-            //  ci-dessous : elle ouvre la garde anti-double-envoi de cette imprimante.
-            // ══════════════════════════════════════════════════════════════
-            $wrong_printer_alert_id = PluginPrintgestionExpedition::getActiveForPrinterProperty($printers_id, $property) === null
-                ? self::detectAndLogWrongPrinter(
+            // Une pose = une transaction : une erreur au milieu (historique écrit, envoi pas clos) ne laisse rien à
+            // moitié — tout est repris au passage suivant, et l'erreur est journalisée.
+            $DB->beginTransaction();
+            $in_transaction = true;
+            try {
+                self::recordChange($printers_id, $property, $current, $previous);
+                $DB->commit();
+                $in_transaction = false;
+                $detected++;
+            } catch (Throwable $e) {
+                if ($in_transaction) {
+                    try {
+                        $DB->rollBack();
+                    } catch (Throwable $rollback_error) {
+                        PluginPrintgestionLogger::error('cartouches', 'Annulation impossible après une pose en échec.', $rollback_error);
+                    }
+                }
+                PluginPrintgestionLogger::error('cartouches', sprintf(
+                    'Pose détectée sur l\'imprimante #%d (%s) le %s non enregistrée : reprise au passage suivant.',
                     $printers_id,
                     $property,
-                    (int)$current['level_percent'],
-                    (string)$current['reading_date']
-                )
-                : 0;
-
-            // Clôture la cartouche précédente (si existe)
-            $openEntry = $DB->request([
-                'SELECT' => ['id', 'level_at_install', 'printer_counter_at_install', 'date_install'],
-                'FROM'   => self::getTable(),
-                'WHERE'  => [
-                    'printers_id'    => $printers_id,
-                    'toner_property' => $property,
-                    'date_removal'   => null,
-                ],
-                'ORDER'  => ['id DESC'],
-                'LIMIT'  => 1,
-            ])->current();
-
-            // Résout le type de cartouche
-            $mapping = PluginPrintgestionSnmpmapping::resolveForPrinter($printers_id, $property);
-            $color   = is_array($mapping) ? (string)($mapping['toner_color'] ?? 'black') : 'black';
-
-            // Récupère le dernier compteur pages imprimées — avec fallback natif GLPI
-            $currentCounter = self::getPrinterPagesCounter($printers_id);
-
-            if (is_array($openEntry)) {
-                $pagesPrinted = null;
-                if (isset($openEntry['printer_counter_at_install'])) {
-                    $pagesPrinted = max(0, $currentCounter - (int)$openEntry['printer_counter_at_install']);
-                }
-                $DB->update(self::getTable(), [
-                    'level_at_removal'           => (int)$previous['level_percent'],
-                    'date_removal'               => $current['reading_date'],
-                    'printer_counter_at_removal' => $currentCounter,
-                    'pages_printed'              => $pagesPrinted,
-                ], ['id' => (int)$openEntry['id']]);
-
-                // ── Mémoization du yield mesuré pour le cycle qui vient de se terminer ──
-                // Formule : yield (pages / 1%) = pages_imprimées / (level_install - level_removal)
-                // Permet au prochain cycle d'avoir une estimation précise dès le 1er relevé.
-                $lvl_install = (int)($openEntry['level_at_install'] ?? 0);
-                $lvl_removal = (int)$previous['level_percent'];
-                $delta_pct   = $lvl_install - $lvl_removal;
-                if ($delta_pct >= 10 && is_int($pagesPrinted) && $pagesPrinted > 0) {
-                    $yield_per_pct = round($pagesPrinted / $delta_pct, 2);
-                    $DB->insert('glpi_plugin_printgestion_historical_yields', PluginPrintgestionEntityscope::forPrinter($printers_id) + [
-                        'printers_id'       => $printers_id,
-                        'property_name'     => $property,
-                        'yield_per_percent' => $yield_per_pct,
-                        'cycle_pages'       => $pagesPrinted,
-                        'cycle_start_date'  => (string)$openEntry['date_install'] ?? null,
-                        'cycle_end_date'    => (string)$current['reading_date'],
-                    ]);
-                }
+                    (string) $current['reading_date']
+                ), $e);
             }
-
-            // Nouvelle entrée d'installation : pose réellement détectée (is_detected = 1,
-            // contrairement aux lignes d'amorçage) — point de départ de la garde.
-            $DB->insert(self::getTable(), PluginPrintgestionEntityscope::forPrinter($printers_id) + [
-                'printers_id'                => $printers_id,
-                'toner_property'             => $property,
-                'toner_color'                => $color,
-                'level_at_install'           => (int)$current['level_percent'],
-                'date_install'               => $current['reading_date'],
-                'printer_counter_at_install' => $currentCounter,
-                'is_detected'                => 1,
-            ]);
-
-            if ($wrong_printer_alert_id > 0) {
-                // Cartouche d'un envoi destiné à une autre imprimante : cartouches natives
-                // et clôture de l'envoi sont faites à la réattribution.
-                $detected++;
-                continue;
-            }
-
-            // Sync avec les tables natives GLPI (glpi_cartridges) :
-            // → GLPI affiche nativement "Cartouches en cours" / "Cartouches usagées"
-            //    dans l'onglet Cartouches de la fiche imprimante.
-            // Le paramètre cartridge_type n'est plus utilisé (le résolveur lit le mapping).
-            self::syncNativeCartridges(
-                $printers_id,
-                $property,
-                $current['reading_date'],
-                $currentCounter
-            );
-
-            $detected++;
-
-            // Pose détectée : clôt l'envoi en cours de cette imprimante et de ce toner.
-            PluginPrintgestionExpedition::markInstalledOnDetection($printers_id, $property, (string)$current['reading_date']);
-
-            // Auto-résolution des alertes wrong_printer qui pointaient vers cette
-            // imprimante : elle vient enfin de recevoir sa cartouche, donc les alertes
-            // disant "cartouche attendue ici, détectée ailleurs" sont obsolètes.
-            self::resolveWrongPrinterAlertsForIntended($printers_id, $property);
         }
 
         if ($printer_ids === null) {
             PluginPrintgestionLogger::duration('cartouches', 'Détection des changements de cartouche (tout le parc)', $started, sprintf('%d changement(s)', $detected));
         }
         return $detected;
+    }
+
+    /**
+     * Rendement du cycle qui se termine, mesuré sur le compteur que l'estimation prend pour ce toner : couleur pour
+     * cyan, magenta et jaune, noir sinon, total si l'imprimante ne sépare pas. Mesurer sur le total un toner couleur
+     * rendait des estimations 3 à 5 fois trop optimistes.
+     *
+     * @param array  $first premier relevé du cycle (pose)
+     * @param array  $last  dernier relevé fiable du cycle (avant la nouvelle pose)
+     * @return ?array ['yield' => pages par point, 'pages' => int, 'counter' => bw|color|total] ; null : pas mesurable
+     *                (moins de 10 points consommés, compteur de départ inconnu ou revenu en arrière)
+     */
+    public static function measureCycleYield(array $first, array $last, string $color): ?array {
+        $is_color = in_array($color, ['cyan', 'magenta', 'yellow'], true);
+        $key      = $is_color ? 'color_pages' : 'bw_pages';
+        $counter  = $is_color ? 'color' : 'bw';
+        $start    = (int) ($first[$key] ?? 0);
+        $end      = (int) ($last[$key] ?? 0);
+        if ($end === 0 && (int) ($last['total_pages'] ?? 0) > 0) {
+            $start   = (int) ($first['total_pages'] ?? 0);
+            $end     = (int) $last['total_pages'];
+            $counter = 'total';
+        }
+        $points = (int) ($first['level_percent'] ?? 0) - (int) ($last['level_percent'] ?? 0);
+        $pages  = $end - $start;
+        if ($points < 10 || $start <= 0 || $pages <= 0) {
+            return null;
+        }
+        return ['yield' => round($pages / $points, 2), 'pages' => $pages, 'counter' => $counter];
+    }
+
+    /**
+     * Une pose détectée : cartouche précédente close (et son rendement mesuré), nouvelle cartouche ouverte, cartouches
+     * natives, envoi en cours clos (ou « posée avant l'envoi » s'il attend encore), alertes obsolètes résolues. À
+     * exécuter en transaction.
+     */
+    private static function recordChange(int $printers_id, string $property, array $current, array $previous): void {
+        global $DB;
+
+        // Nouvelle cartouche : sa mise en veille et un « niveau figé suspect » forcé à la main ne valent plus pour elle.
+        PluginPrintgestionAlert::onInstall($printers_id, $property);
+
+        // ══════════════════════════════════════════════════════════════
+        //  Check "mauvaise imprimante" :
+        //  uniquement si CETTE imprimante n'attendait aucun envoi pour ce toner
+        //  (sinon la cartouche posée est la sienne) et qu'un envoi EN COURS
+        //  existe sur une AUTRE imprimante de la MÊME entité → alerte
+        //  wrong_printer. La pose est tout de même enregistrée dans l'historique
+        //  ci-dessous : elle ouvre la garde anti-double-envoi de cette imprimante.
+        // ══════════════════════════════════════════════════════════════
+        $wrong_printer_alert_id = PluginPrintgestionExpedition::getActiveForPrinterProperty($printers_id, $property) === null
+            ? self::detectAndLogWrongPrinter(
+                $printers_id,
+                $property,
+                (int)$current['level_percent'],
+                (string)$current['reading_date']
+            )
+            : 0;
+
+        // Clôture la cartouche précédente (si existe)
+        $openEntry = $DB->request([
+            'SELECT' => ['id', 'level_at_install', 'printer_counter_at_install', 'date_install'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => [
+                'printers_id'    => $printers_id,
+                'toner_property' => $property,
+                'date_removal'   => null,
+            ],
+            'ORDER'  => ['id DESC'],
+            'LIMIT'  => 1,
+        ])->current();
+
+        // Résout le type de cartouche
+        $mapping = PluginPrintgestionSnmpmapping::resolveForPrinter($printers_id, $property);
+        $color   = is_array($mapping) ? (string)($mapping['toner_color'] ?? 'black') : 'black';
+        // Couleur du compteur : celle du mapping, sinon celle du nom de l'emplacement (comme l'estimation).
+        $counter_color = $color !== 'other' && is_array($mapping) ? $color : PluginPrintgestionSnmpmapping::detectColor($property);
+
+        // Récupère le dernier compteur pages imprimées — avec fallback natif GLPI
+        $currentCounter = self::getPrinterPagesCounter($printers_id);
+
+        if (is_array($openEntry)) {
+            $pagesPrinted = null;
+            if (isset($openEntry['printer_counter_at_install'])) {
+                $pagesPrinted = max(0, $currentCounter - (int)$openEntry['printer_counter_at_install']);
+            }
+            $DB->update(self::getTable(), [
+                'level_at_removal'           => (int)$previous['level_percent'],
+                'date_removal'               => $current['reading_date'],
+                'printer_counter_at_removal' => $currentCounter,
+                'pages_printed'              => $pagesPrinted,
+            ], ['id' => (int)$openEntry['id']]);
+
+            // ── Mémoization du yield mesuré pour le cycle qui vient de se terminer ──
+            // Sur les relevés du cycle (premier, dernier fiable), et sur le compteur de CE toner : le prochain
+            // cycle a une estimation juste dès le 1er relevé, et le modèle d'imprimante une moyenne de plus.
+            $cycle = iterator_to_array($DB->request([
+                'SELECT' => ['level_percent', 'reading_date', 'total_pages', 'bw_pages', 'color_pages', 'is_suspect'],
+                'FROM'   => PluginPrintgestionTonerreading::getTable(),
+                'WHERE'  => [
+                    'printers_id'   => $printers_id,
+                    'property_name' => $property,
+                    ['reading_date' => ['>=', (string) $openEntry['date_install']]],
+                    ['reading_date' => ['<=', (string) $previous['reading_date']]],
+                ],
+                'ORDER'  => ['reading_date ASC'],
+            ]), false);
+            $reliable = array_values(array_filter($cycle, static fn(array $r) => empty($r['is_suspect'])));
+            $measure  = count($reliable) >= 2 ? self::measureCycleYield($reliable[0], end($reliable), $counter_color) : null;
+            if ($measure !== null) {
+                $yield_row = PluginPrintgestionEntityscope::forPrinter($printers_id) + [
+                    'printers_id'       => $printers_id,
+                    'property_name'     => $property,
+                    'yield_per_percent' => $measure['yield'],
+                    'cycle_pages'       => $measure['pages'],
+                    'cycle_start_date'  => (string) $openEntry['date_install'],
+                    'cycle_end_date'    => (string)$current['reading_date'],
+                ];
+                if ($DB->fieldExists('glpi_plugin_printgestion_historical_yields', 'counter')) {
+                    $yield_row['counter'] = $measure['counter'];
+                }
+                $DB->insert('glpi_plugin_printgestion_historical_yields', $yield_row);
+            }
+        }
+
+        // Nouvelle entrée d'installation : pose réellement détectée (is_detected = 1,
+        // contrairement aux lignes d'amorçage) — point de départ de la garde.
+        $DB->insert(self::getTable(), PluginPrintgestionEntityscope::forPrinter($printers_id) + [
+            'printers_id'                => $printers_id,
+            'toner_property'             => $property,
+            'toner_color'                => $color,
+            'level_at_install'           => (int)$current['level_percent'],
+            'date_install'               => $current['reading_date'],
+            'printer_counter_at_install' => $currentCounter,
+            'is_detected'                => 1,
+        ]);
+
+        if ($wrong_printer_alert_id > 0) {
+            // Cartouche d'un envoi destiné à une autre imprimante : cartouches natives
+            // et clôture de l'envoi sont faites à la réattribution.
+            return;
+        }
+
+        // Sync avec les tables natives GLPI (glpi_cartridges) :
+        // → GLPI affiche nativement "Cartouches en cours" / "Cartouches usagées"
+        //    dans l'onglet Cartouches de la fiche imprimante.
+        // Le paramètre cartridge_type n'est plus utilisé (le résolveur lit le mapping).
+        self::syncNativeCartridges(
+            $printers_id,
+            $property,
+            $current['reading_date'],
+            $currentCounter
+        );
+
+        // Pose détectée : clôt l'envoi en cours de cette imprimante et de ce toner — s'il est parti. Encore en
+        // attente : la commande est gardée, une alerte laisse le technicien décider.
+        PluginPrintgestionExpedition::markInstalledOnDetection($printers_id, $property, (string)$current['reading_date'], (int) $current['level_percent']);
+
+        // Auto-résolution des alertes wrong_printer qui pointaient vers cette
+        // imprimante : elle vient enfin de recevoir sa cartouche, donc les alertes
+        // disant "cartouche attendue ici, détectée ailleurs" sont obsolètes.
+        self::resolveWrongPrinterAlertsForIntended($printers_id, $property);
     }
 
     /**

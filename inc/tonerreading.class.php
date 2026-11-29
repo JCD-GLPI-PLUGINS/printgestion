@@ -150,6 +150,8 @@ class PluginPrintgestionTonerreading extends CommonDBTM {
             }
         }
         foreach ($slots as [$pid, $prop, $parsed]) {
+            // Sans pourcentage (OK, WARNING, sentinelles) : rien à archiver ; l'alerte le juge sur son état
+            // (Alert::slotStates(), WARNING et alertes « consommable » de l'imprimante).
             if (!$parsed['usable']) {
                 continue;
             }

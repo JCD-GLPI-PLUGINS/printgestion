@@ -74,6 +74,102 @@ class PluginPrintgestionConfig extends CommonDBTM {
         return (int) (self::getInstance()->fields['install_reminder'] ?? 1) === 1;
     }
 
+    // — toner → livraison —
+
+    /**
+     * Réglages de l'audit toner → livraison : colonne => [défaut, minimum, maximum]. Minimum 0 et maximum 1 : un
+     * interrupteur. Les défauts sont ceux qui corrigent ; une colonne absente (base pas encore complétée) vaut le défaut.
+     */
+    const TONER_SETTINGS = [
+        'state_alerts'                      => [1, 0, 1],
+        'install_resets'                    => [1, 0, 1],
+        'suspect_no_auto'                   => [1, 0, 1],
+        'default_color_pages_per_cartridge' => [0, 0, 1000000],
+        'model_yield_min_cycles'            => [2, 0, 50],
+        'readings_stale_days'               => [7, 0, 365],
+        'early_install_alert'               => [1, 0, 1],
+        'mute_guard'                        => [1, 0, 1],
+        'mute_auto_clear'                   => [1, 0, 1],
+        'resend_followups'                  => [1, 0, 1],
+        'courtesy_queued'                   => [1, 0, 1],
+        'delivery_date_tolerance_days'      => [1, 0, 30],
+        'orphan_slot_days'                  => [14, 0, 365],
+        'public_tracking_max'               => [150, 10, 2000],
+    ];
+
+    /** Valeur d'un réglage de TONER_SETTINGS, ramenée dans ses bornes. */
+    public static function getTonerSetting(string $field): int {
+        [$default, $min, $max] = self::TONER_SETTINGS[$field];
+        $value = self::getInstance()->fields[$field] ?? null;
+        return ($value === null || $value === '') ? $default : max($min, min($max, (int) $value));
+    }
+
+    /** Valeurs postées de TONER_SETTINGS, bornées ; un réglage absent du formulaire garde sa valeur. */
+    public static function readTonerSettings(array $post): array {
+        $out = [];
+        foreach (self::TONER_SETTINGS as $field => [, $min, $max]) {
+            if (array_key_exists($field, $post)) {
+                $out[$field] = max($min, min($max, (int) $post[$field]));
+            }
+        }
+        return $out;
+    }
+
+    /** Carte « Fiabilité des alertes et des envois » : un réglage par comportement, l'explication en bulle. */
+    private static function showTonerSettingsCard(callable $label_with_tip): void {
+        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $switch = static function (string $field, string $label, string $tip) use ($esc, $label_with_tip): void {
+            $id = 'pg-' . str_replace('_', '-', $field);
+            echo "<div class='col-md-3'>" . $label_with_tip($label, $tip)
+                . "<div class='form-check form-switch mt-2'><input type='hidden' name='" . $esc($field) . "' value='0'>"
+                . "<input type='checkbox' class='form-check-input' role='switch' id='" . $esc($id) . "' name='" . $esc($field) . "' value='1'"
+                . (self::getTonerSetting($field) === 1 ? ' checked' : '') . ">"
+                . "<label class='form-check-label' for='" . $esc($id) . "'>" . $esc(__('Activé', 'printgestion')) . "</label></div></div>";
+        };
+        $number = static function (string $field, string $label, string $tip) use ($esc, $label_with_tip): void {
+            [, $min, $max] = self::TONER_SETTINGS[$field];
+            echo "<div class='col-md-3'>" . $label_with_tip($label, $tip)
+                . "<input type='number' class='form-control' min='" . (int) $min . "' max='" . (int) $max . "' name='" . $esc($field)
+                . "' value='" . self::getTonerSetting($field) . "'></div>";
+        };
+
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+            . $esc(__('Fiabilité des alertes et des envois', 'printgestion')) . "</h3></div><div class='card-body'>";
+        echo "<h5 class='mb-2'>" . $esc(__('Estimation', 'printgestion')) . "</h5><div class='row g-3 mb-3'>";
+        $switch('state_alerts', __('Toner sans pourcentage', 'printgestion'),
+            __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : « presque vide » le met à surveiller, « vide » le met en critique — d\'après sa valeur et les alertes de l\'imprimante (toner vide, presque vide). Il se commande comme les autres.', 'printgestion'));
+        $switch('install_resets', __('Une pose remet le toner à zéro', 'printgestion'),
+            __('Pose détectée ou confirmée (« Marquer posée ») : le cycle de la cartouche repart de la pose, même sans hausse de niveau (puce figée), et sa mise en veille « Ne plus alerter » est levée.', 'printgestion'));
+        $switch('suspect_no_auto', __('Niveau figé : ni mail ni proposition', 'printgestion'),
+            __('Un toner au niveau figé suspect reste visible dans les alertes, mais ne part ni dans le mail « toner bas » ni dans les demandes d\'envoi proposées automatiquement : quelqu\'un vérifie d\'abord.', 'printgestion'));
+        $number('default_color_pages_per_cartridge', __('Rendement couleur par défaut', 'printgestion'),
+            __('Pages couleur par cartouche cyan, magenta ou jaune, quand rien d\'autre n\'est connu. 0 = le rendement par défaut ci-dessus.', 'printgestion'));
+        $number('model_yield_min_cycles', __('Rendement du modèle (cycles mini)', 'printgestion'),
+            __('Imprimante neuve, sans mesure ni historique : rendement moyen des imprimantes du même modèle, dès ce nombre de cartouches mesurées. 0 = jamais.', 'printgestion'));
+        $number('readings_stale_days', __('Relevés arrêtés après (jours)', 'printgestion'),
+            __('Sans inventaire depuis ce nombre de jours, l\'alerte le dit (« relevés arrêtés depuis N j ») et l\'estimation continue au dernier rythme connu. 0 = jamais signalé.', 'printgestion'));
+        echo "</div>";
+
+        echo "<h5 class='mb-2'>" . $esc(__('Envois et suivi', 'printgestion')) . "</h5><div class='row g-3'>";
+        $switch('early_install_alert', __('Pose avant l\'envoi', 'printgestion'),
+            __('Cartouche posée alors que la commande est encore en attente : la commande est gardée et une alerte « cartouche posée avant l\'envoi » laisse le technicien la garder ou l\'annuler. Éteint : la commande est close comme posée.', 'printgestion'));
+        $switch('mute_guard', __('Masquage borné des commandes', 'printgestion'),
+            __('« Définitivement » refusé sur « Commande sans nouvelles » et « Livraison en retard », et tout masquage de ces cartes levé quand le toner devient critique.', 'printgestion'));
+        $switch('mute_auto_clear', __('Masquage levé quand c\'est réglé', 'printgestion'),
+            __('Une alerte masquée dont le problème est réglé perd son masquage : un nouveau problème sur la même expédition, imprimante ou sonde s\'affiche.', 'printgestion'));
+        $switch('resend_followups', __('« Renvoyer aux Achats » complet', 'printgestion'),
+            __('Après un renvoi réussi, les mails cochés à la commande (planification, courtoisie client) partent, une seule fois.', 'printgestion'));
+        $switch('courtesy_queued', __('Courtoisie par la file de GLPI', 'printgestion'),
+            __('Les mails de courtoisie partent par la file d\'attente des notifications (tâche queuednotification) et non pendant la page : une grosse commande ne s\'arrête pas à mi-chemin, chaque contact servi est noté.', 'printgestion'));
+        $number('delivery_date_tolerance_days', __('Livraison avant départ (jours)', 'printgestion'),
+            __('Un transporteur qui annonce une livraison plus de N jours avant le départ enregistré (ancien numéro recopié) : rien n\'est constaté, l\'expédition est signalée.', 'printgestion'));
+        $number('orphan_slot_days', __('Emplacement disparu (jours)', 'printgestion'),
+            __('Envoi en cours sur un emplacement que l\'imprimante ne remonte plus depuis N jours : rattaché à l\'emplacement de même couleur qui l\'a remplacé, sinon clos (journal). 0 = jamais.', 'printgestion'));
+        $number('public_tracking_max', __('Suivi public : colis par passage', 'printgestion'),
+            __('Colis lus sur les pages de suivi d\'UPS et de GLS à chaque passage, les plus récents et les moins lus d\'abord ; un numéro inconnu est relu de moins en moins souvent.', 'printgestion'));
+        echo "</div></div></div>";
+    }
+
     static function getTypeName($nb = 0) {
         return __('Print Gestion', 'printgestion');
     }
@@ -370,6 +466,9 @@ class PluginPrintgestionConfig extends CommonDBTM {
             . (int)($config->fields['guard_ticket_days'] ?? 10) . "'></div>";
 
         echo "</div></div></div>";
+
+        // — toner → livraison — : estimation, envois et suivi.
+        self::showTonerSettingsCard($label_with_tip);
 
         // ── Contrats : consommables inclus (sous contrat / hors contrat) ──
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"

@@ -108,6 +108,14 @@ jobs:
       # consommables que l'agent ne range pas).
       - name: Erreurs et alertes des imprimantes, consommables ajoutés (tests sans base)
         run: php .github/ci/test_printerstatus.php inc
+      # Toner → livraison : estimation (cycle depuis la pose, compteur, modèle, vieillissement), toner sans pourcentage,
+      # masquages, demande de recalcul servie, constats douteux des transporteurs, emplacement renommé.
+      - name: Toner → livraison, règles (tests sans base)
+        run: php .github/ci/test_toners.php inc
+      # Toner → livraison sur la base simulée : pose avant l'envoi, masquages levés, mails qui suivent une commande
+      # envoyés une seule fois, livraison avant le départ, emplacement renommé, rythme du suivi public.
+      - name: Toner → livraison, écritures (tests sans base)
+        run: php .github/ci/test_livraison.php inc
 
   glpi:
     name: GLPI 12.0.1 — ${{ matrix.scenario }}
