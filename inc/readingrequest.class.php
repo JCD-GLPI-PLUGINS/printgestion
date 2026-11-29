@@ -13,7 +13,8 @@
  * clients à appeler. Une imprimante dont aucun contact n'est connu y figure tout de suite.
  *
  * Réglages (Configuration → Print Gestion → Collecte) : activé ou non (coupé par défaut), intervalle entre deux
- * demandes, délai avant l'alerte. Seules sont concernées les imprimantes sans sonde liées à un contrat en cours.
+ * demandes, délai avant l'alerte, jour du mois des demandes (0 : dès que l'intervalle est écoulé). Seules sont
+ * concernées les imprimantes sans sonde liées à un contrat en cours. Un mail par contact, pour toutes ses imprimantes.
  *
  * Sécurité du lien : une clé aléatoire de 192 bits par demande, dont seule l'empreinte SHA-256 est gardée en base ;
  * elle ne vaut que pour cette imprimante, une seule saisie, jusqu'à la demande suivante. Elle ne donne à lire que le
