@@ -203,6 +203,8 @@ class PluginPrintgestionEntityscope {
             if (!empty($fixed)) {
                 PluginPrintgestionAlertview::markStale();
             }
+            // Coût à la page : l'imprimante change de client, les chiffres en cache se refont tout de suite.
+            PluginPrintgestionBilling::invalidateCache();
         }
     }
 

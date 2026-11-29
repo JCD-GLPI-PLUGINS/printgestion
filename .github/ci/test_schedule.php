@@ -52,6 +52,17 @@ $check('envoi suivant : le 31 ramené à la fin de février', $S::nextDate('2026
 $check('envoi resté en attente quatre mois : une seule date, après aujourd\'hui', $S::nextDate('2026-08-01', 1, '2026-12-03'), '2027-01-01');
 $check('envoi suivant : trimestre et année', [$S::nextDate('2026-10-01', 3, '2026-10-01'), $S::nextDate('2026-12-15', 12, '2026-12-15')], ['2027-01-01', '2027-12-15']);
 $check('envoi suivant toujours après aujourd\'hui, même parti en avance', $S::nextDate('2026-12-01', 1, '2026-11-20'), '2027-01-01');
+$check('envoi suivant : le 31 gardé d\'un mois à l\'autre (31/01 → 31/03 après février)', $S::nextDate('2026-01-31', 1, '2026-03-01'), '2026-03-31');
+// Rattrapage : chaque échéance manquée envoie sa propre période.
+$check('tâche arrêtée trois mois : octobre, novembre et décembre, du plus ancien au plus récent', array_map(
+    static fn(string $d) => $S::periodFor(1, $d)['start'],
+    $S::missedDates('2026-11-01', 1, '2027-01-05', 12)
+), ['2026-10-01', '2026-11-01', '2026-12-01']);
+$check('rattrapage borné par passage', count($S::missedDates('2024-01-01', 1, '2027-01-05', 12)), 12);
+$check('rien de manqué : seulement l\'échéance du jour ; trimestriel', [$S::missedDates('2027-01-01', 1, '2027-01-01', 12), $S::missedDates('2026-07-01', 3, '2027-01-02', 12)], [
+    ['2027-01-01'], ['2026-07-01', '2026-10-01', '2027-01-01'],
+]);
+$check('une échéance avancée d\'un cran (jour gardé)', [$S::stepDate('2026-01-31', 1), $S::stepDate('2026-02-28', 1, 31), $S::stepDate('2026-11-15', 3)], ['2026-02-28', '2026-03-31', '2027-02-15']);
 $check('adresses : séparateurs mêlés, doublon retiré, refusée signalée', $S::parseEmails("a@exemple.fr, c@exemple.fr;  A@EXEMPLE.FR\npas-une-adresse"), [
     'valid' => ['a@exemple.fr', 'c@exemple.fr'], 'invalid' => ['pas-une-adresse'],
 ]);
@@ -78,6 +89,26 @@ $check('demandé il y a plus de 30 jours, toujours rien : nouvelle demande', $R:
 $check('relevé saisi par un technicien il y a 7 jours : inutile d\'écrire', [$R::isDue(null, '2026-11-05 00:00:00', 30, $now), $R::isDue('2026-10-01 09:00:00', '2026-11-05 00:00:00', 30, $now)], [false, false]);
 $check('demande et relevé tous deux anciens : on écrit', $R::isDue('2026-10-01 09:00:00', '2026-10-05 00:00:00', 30, $now), true);
 $check('pile 30 jours : on écrit', $R::isDue('2026-10-13 09:00:00', null, 30, $now), true);
+// Jour du mois fixé (le 25) : la demande part à partir du 25, une fois par échéance, même en retard.
+$check('jour fixé : pas avant le 25, oui le 25, oui le lundi 27 après un week-end', [
+    $R::isDueOnDay('2026-10-25 09:00:00', null, 30, 25, '2026-11-24 09:00:00'),
+    $R::isDueOnDay('2026-10-25 09:00:00', null, 30, 25, '2026-11-25 09:00:00'),
+    $R::isDueOnDay('2026-10-27 09:00:00', null, 30, 25, '2026-11-27 09:00:00'),
+], [false, true, true]);
+$check('jour fixé : une seule demande par échéance, relevé récent = inutile', [
+    $R::isDueOnDay('2026-11-25 09:00:00', null, 30, 25, '2026-11-26 09:00:00'),
+    $R::isDueOnDay('2026-10-25 09:00:00', '2026-11-20 00:00:00', 30, 25, '2026-11-25 09:00:00'),
+], [false, false]);
+$check('jour fixé, le 2 du mois : l\'échéance du 25 d\'avant est encore à servir', $R::isDueOnDay('2026-09-25 09:00:00', null, 30, 25, '2026-11-02 09:00:00'), true);
+$check('jour fixé, tous les 90 jours : le 25, un trimestre sur trois mois', [
+    $R::isDueOnDay('2026-08-25 09:00:00', null, 90, 25, '2026-10-25 09:00:00'),
+    $R::isDueOnDay('2026-08-25 09:00:00', null, 90, 25, '2026-11-25 09:00:00'),
+], [false, true]);
+$check('jour 0 : la règle d\'avant', $R::isDueOnDay('2026-10-01 09:00:00', null, 30, 0, $now), $R::isDue('2026-10-01 09:00:00', null, 30, $now));
+$check('contact d\'un mail : mêmes adresses, même clé (casse et ordre ignorés)', [
+    $R::recipientsKey([['email' => 'B@exemple.fr'], ['email' => 'a@exemple.fr']]),
+    $R::recipientsKey([['email' => 'a@exemple.fr'], ['email' => 'b@exemple.fr'], ['email' => '']]),
+], ['a@exemple.fr;b@exemple.fr', 'a@exemple.fr;b@exemple.fr']);
 $CFG_GLPI = ['url_base' => 'https://glpi.exemple.fr/'];
 $check('adresse de la page de saisie', $R::getURL('abc'), 'https://glpi.exemple.fr/plugins/printgestion/front/clientreading.php?t=abc');
 

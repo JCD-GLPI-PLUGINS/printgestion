@@ -47,8 +47,12 @@ class PluginPrintgestionNotificationTargetBillingschedule extends NotificationTa
 
         $lines = [];
         foreach (array_slice($rows, 0, $max) as $row) {
-            $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong> — '
-                . $esc(sprintf(__('N&B : %1$s pages, couleur : %2$s pages', 'printgestion'), $num($row['pages_nb']), $num($row['pages_color'])));
+            // Une imprimante facturée en deux parties (changement de tarif, de client) : chaque partie avec ses dates ;
+            // une ligne à vérifier le dit (le détail est dans le fichier, colonne « À vérifier »).
+            $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong>'
+                . ((string) ($row['segment_label'] ?? '') !== '' ? ' (' . $esc($row['segment_label']) . ')' : '') . ' — '
+                . $esc(sprintf(__('N&B : %1$s pages, couleur : %2$s pages', 'printgestion'), $num($row['pages_nb']), $num($row['pages_color'])))
+                . (!empty($row['to_check']) ? ' — ' . $esc(__('à vérifier', 'printgestion')) : '');
         }
         $tags['##printgestion.client##']        = (string) ($options['client'] ?? '');
         $tags['##printgestion.period##']        = (string) ($options['period'] ?? '');

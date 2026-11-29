@@ -316,7 +316,19 @@ if (isset($_POST['activate_contract_alerts'])) {
     }
     $probe_after = ((int) $values['enable_deploiement'] === 1) && PluginPrintgestionProbefilter::isSettingOn();
 
+    // Coût à la page : réglages de la carte « Facturation à la page », bornés ; seulement si la carte était affichée
+    // (témoin caché), pour qu'un écran rendu sans elle (module coupé) ne remette rien à zéro. Jour du mois des relevés
+    // demandés : seulement s'il a été envoyé (carte du module toner).
+    if (!empty($_POST['billing_posted'])) {
+        $values = array_merge($values, PluginPrintgestionBilling::settingsFromForm($_POST));
+    }
+    if (isset($_POST['clientreading_day'])) {
+        $values['clientreading_day'] = max(0, min(28, (int) $_POST['clientreading_day']));
+    }
+
     if ($config->update($values)) {
+        // Réglages du calcul changés : la Facturation et ses exports recalculent au prochain affichage.
+        PluginPrintgestionBilling::invalidateCache();
         Session::addMessageAfterRedirect(__('Configuration mise à jour', 'printgestion'), true, INFO);
     } else {
         Session::addMessageAfterRedirect(__('Erreur lors de la mise à jour', 'printgestion'), true, ERROR);

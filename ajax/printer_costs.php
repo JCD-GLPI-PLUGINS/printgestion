@@ -42,40 +42,17 @@ if (!$printer->getFromDB($printers_id) || !$printer->canViewItem()) {
     exit;
 }
 
-$contracts_id = PluginPrintgestionContractrate::getContractIdForPrinter($printers_id);
-$rates        = PluginPrintgestionPrinterrate::getRatesForPrinter($printers_id, PluginPrintgestionContractrate::getRatesForContract($contracts_id));
-$counters     = PluginPrintgestionPrinterCostsTab::getCountersForPeriod($printers_id, $start, $end);
-
-$delta_nb    = max(0, $counters['end_nb']    - $counters['start_nb']);
-$delta_color = max(0, $counters['end_color'] - $counters['start_color']);
-// Prix du contrat (forfait mensuel) : × mois entamés de la période, compris dans le coût (même calcul que la Facturation).
-$months      = PluginPrintgestionPeriod::monthsCovered($start, $end);
-$price       = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
-$cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'] + $price;
-
-$contract_name = '—';
-if ($contracts_id > 0) {
-    $c = new Contract();
-    if ($c->getFromDB($contracts_id)) {
-        $contract_name = (string)$c->fields['name'];
-    }
+// Même calcul que la Facturation (lignes de l'imprimante, signalements compris), rendu par le serveur : le tableau de
+// l'onglet est remplacé tel quel.
+$rows = PluginPrintgestionPrinterCostsTab::computeRows($printer, $start, $end);
+$cost = 0.0;
+foreach ($rows as $row) {
+    $cost = round($cost + (float) $row['total_cost'], 2);
 }
 
 echo json_encode([
-    'ok'            => true,
-    'contract_name' => $contract_name,
-    'rate_nb'       => (float)$rates['nb'],
-    'rate_color'    => (float)$rates['color'],
-    'start_nb'      => (int)$counters['start_nb'],
-    'end_nb'        => (int)$counters['end_nb'],
-    'start_color'   => (int)$counters['start_color'],
-    'end_color'     => (int)$counters['end_color'],
-    'delta_nb'      => (int)$delta_nb,
-    'delta_color'   => (int)$delta_color,
-    'months'        => $months,
-    'contract_price'       => $rates['price'],
-    'contract_price_total' => $price,
-    'contract_price_text'  => ($rates['price'] !== null && $rates['price'] > 0)
-        ? PluginPrintgestionPrinterrate::describeContractPrice($rates['price'], $months) : '',
-    'cost'          => (float)$cost,
-]);
+    'ok'       => true,
+    'html'     => PluginPrintgestionPrinterCostsTab::renderResult($printer, $start, $end, 'pc-cost-' . $printers_id, $rows),
+    'cost'     => $cost,
+    'to_check' => in_array(true, array_column($rows, 'to_check'), true),
+], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);

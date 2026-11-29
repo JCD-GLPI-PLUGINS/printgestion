@@ -80,6 +80,16 @@ function plugin_init_printgestion() {
         $PLUGIN_HOOKS['item_add']['printgestion'] = [
             'PrinterModel' => [PluginPrintgestionCompatimport::class, 'onModelAdded'],
         ];
+        // Coût à la page : ce qui change un calcul déjà en cache — imprimante liée à un contrat ou déliée, dates d'un
+        // contrat, imprimante ou contrat à la corbeille, transfert vers un autre client — le refait au prochain
+        // affichage, sans attendre la fin du cache de 10 minutes.
+        $PLUGIN_HOOKS['item_add']['printgestion']['Contract_Item']   = [PluginPrintgestionBilling::class, 'onContractItemChange'];
+        $PLUGIN_HOOKS['item_purge']['printgestion']['Contract_Item'] = [PluginPrintgestionBilling::class, 'onContractItemChange'];
+        $PLUGIN_HOOKS['pre_item_update']['printgestion']['Contract'] = [PluginPrintgestionBilling::class, 'onContractPreUpdate'];
+        $PLUGIN_HOOKS['item_delete']['printgestion']['Printer']      = [PluginPrintgestionBilling::class, 'onItemDelete'];
+        $PLUGIN_HOOKS['item_delete']['printgestion']['Contract']     = [PluginPrintgestionBilling::class, 'onItemDelete'];
+        $PLUGIN_HOOKS['item_restore']['printgestion']['Contract']    = [PluginPrintgestionBilling::class, 'onItemDelete'];
+        $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::ITEM_TRANSFER]['printgestion'] = [PluginPrintgestionBilling::class, 'onTransfer'];
 
         // GLPI Inventory installé, mis à jour ou activé : ce que Print Gestion lui emprunte (tables, colonnes,
         // classes) est revérifié, message à l'administrateur sur la page suivante — rouge si quelque chose a bougé.

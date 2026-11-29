@@ -2,6 +2,11 @@
 /**
  * PluginPrintgestionContractrate — Point 1 : tarifs N&B / Couleur par contrat.
  * Onglet ajouté sur la fiche Contract GLPI.
+ *
+ * Tarifs datés : chaque tarif s'applique du « applicable à partir du » (le 1er du mois en cours par défaut) à son
+ * remplacement. Ajouter un tarif clôt la veille celui du même type encore en vigueur ; supprimer le dernier rouvre
+ * celui qu'il avait clos. Une période passée se facture donc toujours aux tarifs de l'époque, et l'export d'un mois
+ * déjà facturé redonne les chiffres envoyés.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -58,6 +63,25 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         return true;
     }
 
+    /** « depuis le 01/11/2026 », « du 01/01/2026 au 31/10/2026 », « toujours » : les jours où un tarif s'applique. */
+    public static function describeDates(?string $from, ?string $to): string {
+        $from = ($from === null || $from === '') ? null : substr($from, 0, 10);
+        $to   = ($to === null || $to === '') ? null : substr($to, 0, 10);
+        if ($from === null && $to === null) {
+            return __('toujours', 'printgestion');
+        }
+        if ($to === null) {
+            return sprintf(__('depuis le %s', 'printgestion'), Html::convDate($from));
+        }
+        if ($from === null) {
+            return sprintf(__('jusqu\'au %s', 'printgestion'), Html::convDate($to));
+        }
+        if ($to < $from) {
+            return __('remplacé avant d\'avoir servi', 'printgestion');
+        }
+        return sprintf(__('du %1$s au %2$s', 'printgestion'), Html::convDate($from), Html::convDate($to));
+    }
+
     static function showForContract(Contract $contract) {
         global $DB;
 
@@ -72,10 +96,18 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         ]) as $r) {
             $rates[] = $r;
         }
+        // Tarif en vigueur d'abord, les anciens ensuite (du plus récent au plus ancien) : on lit ce qui s'applique.
+        $today = date('Y-m-d');
+        usort($rates, static function (array $a, array $b) use ($today): int {
+            $rank = static fn(array $r): int => self::rowInForce($r, $today) ? 0 : 1;
+            return [$rank($a), (string) ($b['date_start'] ?? ''), (int) $b['id']] <=> [$rank($b), (string) ($a['date_start'] ?? ''), (int) $a['id']];
+        });
 
         echo "<div class='card mt-3'>";
         echo "<div class='card-header'><h3 class='card-title mb-0'>"
-            . __('Tarifs par page N&B / Couleur', 'printgestion') . "</h3></div>";
+            . __('Tarifs par page N&B / Couleur', 'printgestion')
+            . PluginPrintgestionUi::hint(__('Un nouveau tarif s\'applique à partir de la date choisie (le 1er du mois en cours par défaut) ; celui qu\'il remplace s\'arrête la veille et reste pour refacturer les périodes passées. Supprimer le dernier tarif rouvre celui qu\'il avait remplacé.', 'printgestion'))
+            . "</h3></div>";
         echo "<div class='card-body'>";
 
         if ($canedit) {
@@ -86,6 +118,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         $columns = [
             'type'   => __('Type', 'printgestion'),
             'rate'   => __('Tarif (€/page)', 'printgestion'),
+            'dates'  => __('Applicable', 'printgestion'),
             'active' => __('Actif', 'printgestion'),
         ];
         if ($canedit) $columns['action'] = __('Action', 'printgestion');
@@ -95,6 +128,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             'color' => __('Couleur', 'printgestion'),
             'both'  => __('Les deux', 'printgestion'),
         ];
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
         // Toutes les cellules en HTML : la ligne de saisie y met ses champs. Texte échappé ici.
         $entries = [];
@@ -102,16 +136,18 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             // Ligne « Aucun tarif défini » sur toute la largeur, comme avant : jamais l'état vide du gabarit
             // (« No results found » sans en-tête, faute de lignes, pour qui ne peut pas éditer).
             $entries[] = [
-                'type'         => "<div class='text-muted text-center'>" . htmlspecialchars(__('Aucun tarif défini', 'printgestion'), ENT_QUOTES, 'UTF-8') . "</div>",
+                'type'         => "<div class='text-muted text-center'>" . $esc(__('Aucun tarif défini', 'printgestion')) . "</div>",
                 'type_colspan' => count($columns),
             ];
         }
 
         foreach ($rates as $rate) {
-            $id    = (int)$rate['id'];
-            $entry = [
-                'type'   => htmlspecialchars($type_labels[$rate['type_cout']] ?? $rate['type_cout'], ENT_QUOTES, 'UTF-8'),
+            $id       = (int)$rate['id'];
+            $in_force = self::rowInForce($rate, $today);
+            $entry    = [
+                'type'   => $esc($type_labels[$rate['type_cout']] ?? $rate['type_cout']),
                 'rate'   => PluginPrintgestionBilling::formatRate((float) $rate['rate']),
+                'dates'  => "<span class='" . ($in_force ? '' : 'text-muted') . "'>" . $esc(self::describeDates($rate['date_start'] ?? null, $rate['date_end'] ?? null)) . '</span>',
                 // Badges clairs (texte foncé sur fond pâle) : lisibles quel que soit le thème.
                 'active' => (int)$rate['actif'] === 1
                     ? '<span class="badge bg-green-lt">' . __('Oui', 'printgestion') . '</span>'
@@ -119,17 +155,19 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             ];
             if ($canedit) {
                 $entry['action'] = "<button type='submit' class='btn btn-sm btn-outline-danger' name='delete_rate' value='{$id}' "
-                    . "onclick='return confirm(\"" . __('Confirmer la suppression ?', 'printgestion') . "\")'>"
+                    . "onclick='return confirm(" . $esc(json_encode(__('Supprimer ce tarif ? Les périodes qu\'il couvrait seront recalculées avec le tarif d\'avant.', 'printgestion'), JSON_HEX_APOS | JSON_HEX_QUOT)) . ")'>"
                     . __('Supprimer', 'printgestion') . "</button>";
             }
             $entries[] = $entry;
         }
 
         if ($canedit) {
-            // Ligne de saisie d'un tarif : mêmes champs type_cout, rate, actif et bouton add_rate qu'avant.
+            // Ligne de saisie d'un tarif : mêmes champs type_cout, rate, actif et bouton add_rate qu'avant, plus la date.
             $entries[] = [
                 'type'   => Dropdown::showFromArray('type_cout', $type_labels, ['value' => 'both', 'display' => false]),
                 'rate'   => "<input type='number' step='0.000001' min='0' name='rate' value='0' class='form-control'>",
+                'dates'  => "<input type='date' name='date_start' value='" . $esc(date('Y-m-01')) . "' class='form-control' aria-label='"
+                    . $esc(__('Applicable à partir du', 'printgestion')) . "' title='" . $esc(__('Applicable à partir du', 'printgestion')) . "'>",
                 'active' => Dropdown::showYesNo('actif', 1, -1, ['display' => false]),
                 'action' => "<button type='submit' class='btn btn-sm btn-primary' name='add_rate' value='1'>"
                     . _x('button', 'Add') . "</button>",
@@ -151,91 +189,307 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         echo "</div></div>";
     }
 
-    /**
-     * Récupère les tarifs actifs d'un contrat sous forme ['nb' => float, 'color' => float].
-     * Si type = 'both' et aucun tarif spécifique défini, applique ce tarif aux deux.
-     */
-    public static function getRatesForContract(int $contracts_id): array {
-        global $DB;
+    // ── Tarifs datés ──────────────────────────────────────────────────────────
 
-        if ($contracts_id <= 0) {
-            return ['nb' => 0.0, 'color' => 0.0];
-        }
-        return self::foldRates(iterator_to_array($DB->request([
-            'FROM'  => self::getTable(),
-            'WHERE' => [
-                'contracts_id' => $contracts_id,
-                'actif'        => 1,
-            ],
-            'ORDER' => ['id'],
-        ]), false));
+    /** Une ligne de tarif s'applique-t-elle ce jour-là ? Dates vides : sans borne. */
+    public static function rowInForce(array $row, string $date): bool {
+        $from = substr((string) ($row['date_start'] ?? ''), 0, 10);
+        $to   = substr((string) ($row['date_end'] ?? ''), 0, 10);
+        return ($from === '' || $from <= $date) && ($to === '' || $to >= $date);
     }
 
     /**
-     * Tarifs actifs de plusieurs contrats, en une requête (un écran sur tout le parc lisait les tarifs contrat par
-     * contrat) : contracts_id => ['nb' => float, 'color' => float], mêmes règles que getRatesForContract().
+     * Tarifs d'un contrat à partir de ses lignes actives : un tarif N&B ou couleur propre l'emporte, « Les deux » vaut
+     * pour le type qui n'a pas de ligne propre. Un tarif propre à 0 € reste à 0 € : il n'est pas remplacé par « Les
+     * deux » (un 0 voulu n'est pas un tarif manquant). Plusieurs lignes d'un même type : la dernière saisie.
      */
-    public static function getRatesForContracts(array $contracts_ids): array {
-        global $DB;
-
-        $ids  = array_values(array_unique(array_filter(array_map('intval', $contracts_ids))));
-        $rows = [];
-        foreach (array_chunk($ids, 1000) as $chunk) {
-            foreach ($DB->request([
-                'FROM'  => self::getTable(),
-                'WHERE' => ['contracts_id' => $chunk, 'actif' => 1],
-                'ORDER' => ['contracts_id', 'id'],
-            ]) as $row) {
-                $rows[(int) $row['contracts_id']][] = $row;
-            }
-        }
-        $out = [];
-        foreach ($ids as $id) {
-            $out[$id] = self::foldRates($rows[$id] ?? []);
-        }
-        return $out;
-    }
-
-    /** Tarifs d'un contrat à partir de ses lignes actives : « both » vaut pour le type resté à 0. */
-    private static function foldRates(array $rates): array {
-        $out  = ['nb' => 0.0, 'color' => 0.0];
+    public static function foldRates(array $rates): array {
+        $own  = ['nb' => null, 'color' => null];
         $both = null;
         foreach ($rates as $row) {
             $rate = (float)$row['rate'];
             switch ($row['type_cout']) {
                 case 'nb':
-                    $out['nb'] = $rate;
+                    $own['nb'] = $rate;
                     break;
                 case 'color':
-                    $out['color'] = $rate;
+                    $own['color'] = $rate;
                     break;
                 case 'both':
                     $both = $rate;
                     break;
             }
         }
+        return ['nb' => $own['nb'] ?? $both ?? 0.0, 'color' => $own['color'] ?? $both ?? 0.0];
+    }
 
-        if ($both !== null) {
-            if ($out['nb'] == 0.0)    $out['nb']    = $both;
-            if ($out['color'] == 0.0) $out['color'] = $both;
+    /** Tarifs en vigueur le jour donné, à partir des lignes actives d'un contrat (dates comprises). */
+    public static function ratesAt(array $rows, string $date): array {
+        return self::foldRates(array_values(array_filter($rows, static fn(array $row) => self::rowInForce($row, $date))));
+    }
+
+    /** Jours de ]début, fin] où les tarifs d'un contrat changent : une période se coupe là pour être facturée juste. */
+    public static function rateBoundaries(array $rows, string $start, string $end): array {
+        $out = [];
+        foreach ($rows as $row) {
+            $from = substr((string) ($row['date_start'] ?? ''), 0, 10);
+            $to   = substr((string) ($row['date_end'] ?? ''), 0, 10);
+            foreach ([$from, $to !== '' ? date('Y-m-d', strtotime($to . ' +1 day')) : ''] as $day) {
+                if ($day !== '' && $day > $start && $day <= $end) {
+                    $out[$day] = $day;
+                }
+            }
         }
+        sort($out);
+        return array_values($out);
+    }
 
+    /** Lignes de tarif actives lues d'avance (preloadLinkedContracts) : contracts_id => lignes. */
+    private static array $rates_preload = [];
+
+    /**
+     * Lignes de tarif actives de plusieurs contrats, dates comprises, en une requête par paquet de 1 000 :
+     * contracts_id => lignes (ordre de saisie). Celles déjà lues d'avance ne sont pas relues.
+     */
+    public static function getRateRows(array $contracts_ids): array {
+        global $DB;
+
+        $ids     = array_values(array_unique(array_filter(array_map('intval', $contracts_ids), static fn(int $id) => $id > 0)));
+        $out     = [];
+        $missing = [];
+        foreach ($ids as $id) {
+            if (isset(self::$rates_preload[$id])) {
+                $out[$id] = self::$rates_preload[$id];
+            } else {
+                $missing[] = $id;
+                $out[$id]  = [];
+            }
+        }
+        foreach (array_chunk($missing, 1000) as $chunk) {
+            foreach ($DB->request([
+                'FROM'  => self::getTable(),
+                'WHERE' => ['contracts_id' => $chunk, 'actif' => 1],
+                'ORDER' => ['contracts_id', 'id'],
+            ]) as $row) {
+                if ((int) ($row['actif'] ?? 1) === 1 && in_array((int) $row['contracts_id'], $chunk, true)) {
+                    $out[(int) $row['contracts_id']][] = $row;
+                }
+            }
+        }
         return $out;
     }
 
     /**
-     * ID du contrat EN COURS aujourd'hui lié à une imprimante ; si plusieurs le sont,
-     * le plus récemment commencé. 0 si aucun contrat n'est en cours — un contrat
-     * terminé n'est plus retenu (voir notInForceReason()).
+     * Récupère les tarifs actifs d'un contrat sous forme ['nb' => float, 'color' => float], ceux en vigueur le jour
+     * donné (aujourd'hui par défaut). « both » vaut pour le type qui n'a pas de tarif propre.
      */
-    public static function getContractIdForPrinter(int $printers_id): int {
-        $today = date('Y-m-d');
-        foreach (self::getLinkedContracts($printers_id) as $contract) {
-            if (self::notInForceReason($contract, $today) === '') {
-                return (int)$contract['id'];
+    public static function getRatesForContract(int $contracts_id, ?string $date = null): array {
+        if ($contracts_id <= 0) {
+            return ['nb' => 0.0, 'color' => 0.0];
+        }
+        return self::ratesAt(self::getRateRows([$contracts_id])[$contracts_id] ?? [], $date ?? date('Y-m-d'));
+    }
+
+    /**
+     * Tarifs actifs de plusieurs contrats, en une requête (un écran sur tout le parc lisait les tarifs contrat par
+     * contrat) : contracts_id => ['nb' => float, 'color' => float], mêmes règles que getRatesForContract().
+     */
+    public static function getRatesForContracts(array $contracts_ids, ?string $date = null): array {
+        $out = [];
+        foreach (self::getRateRows($contracts_ids) as $id => $rows) {
+            $out[$id] = self::ratesAt($rows, $date ?? date('Y-m-d'));
+        }
+        return $out;
+    }
+
+    /**
+     * Ajoute un tarif applicable à partir d'une date : le tarif du même type encore en vigueur ce jour-là s'arrête la
+     * veille (« Les deux » arrête aussi les tarifs N&B et couleur propres : il les remplace tous les deux). Un tarif
+     * déjà prévu après cette date reste : le nouveau s'arrête la veille de celui-là.
+     *
+     * @return int identifiant de la ligne ajoutée (0 : refusée)
+     */
+    public static function addRate(int $contracts_id, string $type, float $rate, int $actif, string $from): int {
+        global $DB;
+
+        $types   = $type === 'both' ? ['nb', 'color', 'both'] : [$type];
+        $eve     = date('Y-m-d', strtotime($from . ' -1 day'));
+        $end     = null;
+        if ($actif === 1) {
+            foreach ($DB->request([
+                'FROM'  => self::getTable(),
+                'WHERE' => ['contracts_id' => $contracts_id, 'type_cout' => $types, 'actif' => 1],
+            ]) as $row) {
+                $start = substr((string) ($row['date_start'] ?? ''), 0, 10);
+                if ($start !== '' && $start > $from) {
+                    // Tarif déjà prévu plus tard : le nouveau s'arrête la veille.
+                    $limit = date('Y-m-d', strtotime($start . ' -1 day'));
+                    $end   = $end === null ? $limit : min($end, $limit);
+                    continue;
+                }
+                // En vigueur ce jour-là : s'arrête la veille (un tarif qui commençait le même jour est ainsi remplacé
+                // avant d'avoir servi, et revient si l'on supprime le nouveau).
+                if (self::rowInForce($row, $from)) {
+                    $DB->update(self::getTable(), ['date_end' => $eve], ['id' => (int) $row['id']]);
+                }
             }
         }
-        return 0;
+        $DB->insert(self::getTable(), PluginPrintgestionEntityscope::forContract($contracts_id) + [
+            'contracts_id'  => $contracts_id,
+            'type_cout'     => $type,
+            'rate'          => $rate,
+            'actif'         => $actif,
+            'date_start'    => $from,
+            'date_end'      => $end,
+            'date_creation' => date('Y-m-d H:i:s'),
+        ]);
+        self::$rates_preload = [];
+        return (int) $DB->insertId();
+    }
+
+    /**
+     * Supprime un tarif. Ceux qu'il avait arrêtés la veille de son début reprennent jusqu'à sa propre fin : supprimer
+     * une saisie erronée remet le tarif d'avant, sans trou.
+     *
+     * @return bool vrai si une ligne de ce contrat a été supprimée
+     */
+    public static function deleteRate(int $contracts_id, int $rate_id): bool {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $rate_id, 'contracts_id' => $contracts_id], 'LIMIT' => 1])->current();
+        if (!is_array($row)) {
+            return false;
+        }
+        $DB->delete(self::getTable(), ['id' => $rate_id, 'contracts_id' => $contracts_id]);
+        $start = substr((string) ($row['date_start'] ?? ''), 0, 10);
+        if ($start !== '' && (int) $row['actif'] === 1) {
+            $types = $row['type_cout'] === 'both' ? ['nb', 'color', 'both'] : [(string) $row['type_cout']];
+            $DB->update(self::getTable(), ['date_end' => ($row['date_end'] ?? null) ?: null], [
+                'contracts_id' => $contracts_id,
+                'type_cout'    => $types,
+                'date_end'     => date('Y-m-d', strtotime($start . ' -1 day')),
+            ]);
+        }
+        self::$rates_preload = [];
+        return true;
+    }
+
+    // ── Contrat de la période ─────────────────────────────────────────────────
+
+    /** Un contrat est-il en cours ce jour-là ? Même règle que notInForceReason(), sans libellé. */
+    public static function isInForce(array $contract, string $date): bool {
+        $begin = substr((string) ($contract['begin_date'] ?? ''), 0, 10);
+        if ($begin === '' || $begin > $date) {
+            return false;
+        }
+        if ((int) ($contract['renewal'] ?? 0) === self::renewalTacit()) {
+            return true;
+        }
+        $duration = (int) ($contract['duration'] ?? 0);
+        return $duration > 0 && self::contractEndDate($begin, $duration) > $date;
+    }
+
+    /** Valeur de la reconduction tacite : constante native de Contract (1 dans GLPI 11 et 12), 1 hors GLPI (tests). */
+    private static function renewalTacit(): int {
+        return class_exists('Contract') && defined('Contract::RENEWAL_TACIT') ? (int) Contract::RENEWAL_TACIT : 1;
+    }
+
+    /**
+     * Jours où un contrat est en cours, bornés à la période : [premier, dernier], null s'il ne l'est aucun jour. Fin
+     * d'un contrat : la veille de début + durée (le jour de fin calculé par GLPI n'est plus couvert).
+     */
+    public static function inForceSpan(array $contract, string $start, string $end): ?array {
+        $begin = substr((string) ($contract['begin_date'] ?? ''), 0, 10);
+        if ($begin === '' || $begin > $end) {
+            return null;
+        }
+        $first = max($begin, $start);
+        if ((int) ($contract['renewal'] ?? 0) === self::renewalTacit()) {
+            return [$first, $end];
+        }
+        $duration = (int) ($contract['duration'] ?? 0);
+        if ($duration <= 0) {
+            return null;
+        }
+        $last = min($end, date('Y-m-d', strtotime(self::contractEndDate($begin, $duration) . ' -1 day')));
+        return $last >= $first ? [$first, $last] : null;
+    }
+
+    /**
+     * Contrat d'une imprimante pour une période (règle sans base, testée seule) : celui en cours le dernier jour, sinon
+     * le dernier à avoir été en cours pendant la période. Entre plusieurs, un contrat qui a des tarifs sur la période
+     * l'emporte sur un contrat plus récent qui n'en a pas ; à égalité, le plus récemment commencé.
+     *
+     * @param array $linked contrats liés, du plus récemment commencé au plus ancien (getLinkedContracts())
+     * @param array $rated  contracts_id => true : contrats qui ont un tarif actif sur la période
+     */
+    public static function chooseContract(array $linked, array $rated, string $start, string $end): int {
+        $pick = static function (array $candidates) use ($rated): int {
+            foreach ($candidates as $contract) {
+                if (isset($rated[(int) $contract['id']])) {
+                    return (int) $contract['id'];
+                }
+            }
+            return $candidates === [] ? 0 : (int) $candidates[0]['id'];
+        };
+        $at_end = array_values(array_filter($linked, static fn(array $c) => self::isInForce($c, $end)));
+        if ($at_end !== []) {
+            return $pick($at_end);
+        }
+        $during = [];
+        foreach ($linked as $rank => $contract) {
+            $span = self::inForceSpan($contract, $start, $end);
+            if ($span !== null) {
+                $during[] = ['last' => $span[1], 'rank' => $rank, 'contract' => $contract];
+            }
+        }
+        // Le dernier en cours d'abord ; à égalité, l'ordre de getLinkedContracts() (le plus récemment commencé).
+        usort($during, static fn(array $a, array $b) => [$b['last'], $a['rank']] <=> [$a['last'], $b['rank']]);
+        return $pick(array_column($during, 'contract'));
+    }
+
+    /**
+     * ID du contrat lié à une imprimante pour une période (par défaut : aujourd'hui) — voir chooseContract(). 0 si
+     * aucun contrat n'est en cours sur la période : un contrat terminé avant n'est plus retenu (voir notInForceReason()).
+     */
+    public static function getContractIdForPrinter(int $printers_id, ?string $start = null, ?string $end = null): int {
+        $end    = $end ?? date('Y-m-d');
+        $start  = $start ?? $end;
+        $linked = self::getLinkedContracts($printers_id);
+        if ($linked === []) {
+            return 0;
+        }
+        $rated = [];
+        foreach (self::getRateRows(array_column($linked, 'id')) as $contracts_id => $rows) {
+            foreach ($rows as $row) {
+                $from = substr((string) ($row['date_start'] ?? ''), 0, 10);
+                $to   = substr((string) ($row['date_end'] ?? ''), 0, 10);
+                if (($from === '' || $from <= $end) && ($to === '' || $to >= $start)) {
+                    $rated[(int) $contracts_id] = true;
+                    break;
+                }
+            }
+        }
+        return self::chooseContract($linked, $rated, $start, $end);
+    }
+
+    /**
+     * Jours de la période où au moins un contrat lié à l'imprimante est en cours ([premier, dernier] par contrat), pour
+     * le prorata du prix du contrat ; null si l'imprimante n'est liée à aucun contrat (le prix vaut alors toute la période).
+     */
+    public static function getInForceIntervals(int $printers_id, string $start, string $end): ?array {
+        $linked = self::getLinkedContracts($printers_id);
+        if ($linked === []) {
+            return null;
+        }
+        $out = [];
+        foreach ($linked as $contract) {
+            $span = self::inForceSpan($contract, $start, $end);
+            if ($span !== null) {
+                $out[] = $span;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -310,13 +564,15 @@ class PluginPrintgestionContractrate extends CommonDBTM {
 
     /**
      * Lit d'avance les contrats liés d'un lot d'imprimantes, une requête par paquet de 500 au lieu d'une par
-     * imprimante (écran Facturation). Mêmes lignes, même ordre que getLinkedContracts(). À vider après usage
-     * (clearLinkedContracts) : un contrat lié ensuite dans la même requête ne serait pas vu.
+     * imprimante (écran Facturation), et les tarifs de ces contrats. Mêmes lignes, même ordre que
+     * getLinkedContracts(). À vider après usage (clearLinkedContracts) : un contrat lié ensuite dans la même requête ne
+     * serait pas vu.
      */
     public static function preloadLinkedContracts(array $printer_ids): void {
         global $DB;
 
         $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids), static fn(int $id) => $id > 0)));
+        $contracts = [];
         foreach (array_chunk($ids, 500) as $chunk) {
             foreach ($chunk as $id) {
                 self::$linked_preload[$id] = [];
@@ -338,15 +594,25 @@ class PluginPrintgestionContractrate extends CommonDBTM {
                 'ORDER'      => ['c.begin_date DESC', 'c.id DESC'],
             ]) as $row) {
                 $printers_id = (int) $row['items_id'];
+                if (!in_array($printers_id, $chunk, true)) {
+                    continue;
+                }
                 unset($row['items_id']);
                 self::$linked_preload[$printers_id][] = $row;
+                $contracts[(int) $row['id']] = (int) $row['id'];
             }
+        }
+        // Tarifs de ces contrats, lus une fois : le choix du contrat (tarifs sur la période) n'interroge plus la base.
+        $rows = self::getRateRows(array_values($contracts));
+        foreach ($rows as $contracts_id => $list) {
+            self::$rates_preload[$contracts_id] = $list;
         }
     }
 
-    /** Oublie les contrats lus d'avance (fin du calcul qui les a demandés). */
+    /** Oublie les contrats et les tarifs lus d'avance (fin du calcul qui les a demandés). */
     public static function clearLinkedContracts(): void {
         self::$linked_preload = [];
+        self::$rates_preload  = [];
     }
 
     private static function getLinkedContracts(int $printers_id): array {
