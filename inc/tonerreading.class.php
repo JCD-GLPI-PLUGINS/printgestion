@@ -96,38 +96,7 @@ class PluginPrintgestionTonerreading extends CommonDBTM {
         // 2. Compteurs pages COURANTS (dernier relevé natif glpi_printerlogs) par imprimante, en une requête : jointure
         //    sur la date maximale (clé unique itemtype, items_id, date). Total/bw/color selon la logique universelle
         //    (même que printercoststab::getCountersForPeriod).
-        $printer_counters = [];
-        $result = $DB->doQuery(
-            "SELECT l.`items_id`, l.`total_pages`, l.`bw_pages`, l.`color_pages`, l.`bw_prints`, l.`color_prints`, l.`bw_copies`, l.`color_copies`"
-            . " FROM `glpi_printerlogs` l"
-            . " INNER JOIN (SELECT `items_id`, MAX(`date`) AS `max_date` FROM `glpi_printerlogs` WHERE `itemtype` = 'Printer'"
-            . " GROUP BY `items_id`) m"
-            . " ON m.`items_id` = l.`items_id` AND m.`max_date` = l.`date`"
-            . " WHERE l.`itemtype` = 'Printer'"
-        );
-        while ($result && ($row = $DB->fetchAssoc($result))) {
-            $pid = (int)$row['items_id'];
-            // Logique universelle (identique à printercoststab::getCountersForPeriod)
-            $total_p   = (int)$row['total_pages'];
-            $bw_p      = (int)$row['bw_pages'];
-            $color_p   = (int)$row['color_pages'];
-            $bw_pr     = (int)$row['bw_prints'];
-            $color_pr  = (int)$row['color_prints'];
-            $bw_co     = (int)$row['bw_copies'];
-            $color_co  = (int)$row['color_copies'];
-
-            $sum_gran = $bw_pr + $color_pr + $bw_co + $color_co;
-            $sum_agg  = $bw_p + $color_p;
-            $total    = max($total_p, $sum_agg, $sum_gran);
-            $color    = max($color_p, $color_pr + $color_co);
-            $bw       = max(0, $total - $color);
-
-            $printer_counters[$pid] = [
-                'total' => $total,
-                'bw'    => $bw,
-                'color' => $color,
-            ];
-        }
+        $printer_counters = self::latestCounters();
 
         // 3. Niveaux lisibles de l'inventaire SNMP (sentinelles écartées, règles appliquées,
         //    pourcentages reconstitués) et préparation des inserts
@@ -246,6 +215,54 @@ class PluginPrintgestionTonerreading extends CommonDBTM {
             }
         }
         return $inserted;
+    }
+
+    /**
+     * Compteurs d'une ligne de glpi_printerlogs selon la logique universelle (identique à
+     * printercoststab::getCountersForPeriod) : total, noir, couleur.
+     */
+    public static function countersFromLog(array $row): array {
+        $total_p  = (int) ($row['total_pages'] ?? 0);
+        $bw_p     = (int) ($row['bw_pages'] ?? 0);
+        $color_p  = (int) ($row['color_pages'] ?? 0);
+        $color_pr = (int) ($row['color_prints'] ?? 0);
+        $color_co = (int) ($row['color_copies'] ?? 0);
+        $sum_gran = (int) ($row['bw_prints'] ?? 0) + $color_pr + (int) ($row['bw_copies'] ?? 0) + $color_co;
+        $total    = max($total_p, $bw_p + $color_p, $sum_gran);
+        $color    = max($color_p, $color_pr + $color_co);
+        return ['total' => $total, 'bw' => max(0, $total - $color), 'color' => $color];
+    }
+
+    /**
+     * Compteurs COURANTS (dernier relevé natif glpi_printerlogs) par imprimante, en une requête : jointure sur la date
+     * maximale (clé unique itemtype, items_id, date). Tout le parc, ou ces imprimantes.
+     *
+     * @return array printers_id => ['total', 'bw', 'color']
+     */
+    public static function latestCounters(?array $printer_ids = null): array {
+        global $DB;
+
+        $filter = '';
+        if ($printer_ids !== null) {
+            $ids = array_values(array_unique(array_map('intval', $printer_ids)));
+            if (empty($ids)) {
+                return [];
+            }
+            $filter = ' AND `items_id` IN (' . implode(', ', $ids) . ')';
+        }
+        $out    = [];
+        $result = $DB->doQuery(
+            "SELECT l.`items_id`, l.`total_pages`, l.`bw_pages`, l.`color_pages`, l.`bw_prints`, l.`color_prints`, l.`bw_copies`, l.`color_copies`"
+            . " FROM `glpi_printerlogs` l"
+            . " INNER JOIN (SELECT `items_id`, MAX(`date`) AS `max_date` FROM `glpi_printerlogs` WHERE `itemtype` = 'Printer'" . $filter
+            . " GROUP BY `items_id`) m"
+            . " ON m.`items_id` = l.`items_id` AND m.`max_date` = l.`date`"
+            . " WHERE l.`itemtype` = 'Printer'"
+        );
+        while ($result && ($row = $DB->fetchAssoc($result))) {
+            $out[(int) $row['items_id']] = self::countersFromLog($row);
+        }
+        return $out;
     }
 
     /** Conservation des relevés : 400 jours, pour le graphique des cartouches sur l'année (calcul des alertes : 30 j). */

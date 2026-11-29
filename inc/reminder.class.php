@@ -50,6 +50,13 @@ class PluginPrintgestionReminder extends CommonGLPI {
         $inserted   = PluginPrintgestionTonerreading::snapshotAllPrinters();
         $bootstrap  = PluginPrintgestionCartridgehistory::bootstrapNativeCartridges();
         $detected   = PluginPrintgestionCartridgehistory::detectChanges();
+        // Toners sans pourcentage : la pose d'une cartouche livrée se voit à l'état qui se lève (réglage
+        // state_install_detect), aucune hausse de niveau ne la montrerait.
+        try {
+            $detected += PluginPrintgestionCartridgehistory::detectStateInstalls();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('cartouches', 'Poses des toners sans pourcentage non revues.', $e);
+        }
         // Envois en cours sur un emplacement que l'imprimante ne remonte plus (renommé par l'inventaire) : rattachés
         // à celui qui l'a remplacé, sinon clos (réglage orphan_slot_days).
         $orphans = ['attached' => 0, 'closed' => 0];
@@ -259,7 +266,7 @@ class PluginPrintgestionReminder extends CommonGLPI {
         if ($task !== null) {
             $task->addVolume($stats['lines_added']);
             $task->log(sprintf(
-                'Demandes créées : %d — Lignes proposées : %d (dont référence non résolue : %d) — Écartés (annulés < %d j) : %d — Écartés (niveau figé suspect) : %d — À surveiller en attente : %d — Groupes en échec : %d',
+                'Demandes créées : %d — Lignes proposées : %d (dont référence non résolue : %d) — Écartés (annulés < %d j) : %d — Écartés (niveau figé ou relevés arrêtés) : %d — À surveiller en attente : %d — Groupes en échec : %d',
                 $stats['demandes_created'],
                 $stats['lines_added'],
                 $stats['unresolved'],
