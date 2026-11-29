@@ -39,10 +39,8 @@ $rows           = PluginPrintgestionBilling::computeForPeriodCached($start, $end
 // « Actions → Exporter en Excel » : seulement les imprimantes (ou les clients) des lignes cochées, même présentation.
 $selection = !empty($_GET['selection']) ? PluginPrintgestionBillingview::getExportSelection() : null;
 if ($selection !== null) {
-    $keep_printers = array_flip(array_map('intval', $selection['printers'] ?? []));
-    $keep_entities = array_flip(array_map('intval', $selection['entities'] ?? []));
-    $rows = array_values(array_filter($rows, static fn(array $row) => isset($keep_printers[(int) $row['printers_id']])
-        || isset($keep_entities[(int) $row['entities_id']])));
+    // Lignes cochées : imprimante et partie de période (une imprimante déménagée a une ligne par client).
+    $rows = PluginPrintgestionBillingview::filterSelection($rows, $selection);
 }
 $spreadsheet = PluginPrintgestionBillingexport::build($rows, $view, $period_label);
 
