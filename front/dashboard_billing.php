@@ -126,7 +126,8 @@ echo "<div class='col-md-2' id='pc-billing-col-end' style='{$dates_display}'>"
 echo "<input type='date' class='form-control' name='pg_end' value='"
     . htmlspecialchars($end, ENT_QUOTES, 'UTF-8') . "'></div>";
 
-echo "<div class='col-md-3'><label class='form-label mb-1'>" . __('Client', 'printgestion') . "</label>";
+echo "<div class='col-md-3'><label class='form-label mb-1'>" . __('Client', 'printgestion')
+    . PluginPrintgestionUi::hint(__('Le client choisi et ses sous-entités, comme dans les envois programmés.', 'printgestion')) . "</label>";
 Entity::dropdown([
     'name'                => 'pg_entities',
     'value'               => $entities_id ?? -1,
@@ -154,7 +155,11 @@ foreach ([
 ] as $cle => $libelle) {
     echo "<div class='form-check form-switch mb-0'><input type='hidden' name='pg_{$cle}' value='0'>"
         . "<input type='checkbox' class='form-check-input' id='pg_{$cle}' name='pg_{$cle}' value='1'" . (!empty($filters[$cle]) ? ' checked' : '') . ">"
-        . "<label class='form-check-label' for='pg_{$cle}'>" . htmlspecialchars($libelle, ENT_QUOTES, 'UTF-8') . "</label></div>";
+        . "<label class='form-check-label' for='pg_{$cle}'>" . htmlspecialchars($libelle, ENT_QUOTES, 'UTF-8') . "</label>"
+        . ($cle === 'activity' && PluginPrintgestionBilling::getSettings()['show_unread']
+            ? PluginPrintgestionUi::hint(__('Une imprimante sans relevé sur la période reste affichée, signalée « aucun relevé sur la période » : une absence de relevé ne se cache pas.', 'printgestion'))
+            : '')
+        . "</div>";
 }
 echo "</div></div>";
 
@@ -162,7 +167,7 @@ echo "</div></div></form>";
 
 // ── Barre de stats (sur les lignes matérialisées) ────────────────────────────
 $m = PluginPrintgestionBillingview::metricsForUser($uid, $view);
-PluginPrintgestionUi::statsBar([
+$cards = [
     ['count' => number_format($m['nb_printers'], 0, ',', ' '),
      'label' => __('Imprimantes', 'printgestion'), 'icon' => 'ti ti-printer', 'color' => 'primary'],
     ['count' => number_format($m['nb_clients'], 0, ',', ' '),
@@ -173,7 +178,18 @@ PluginPrintgestionUi::statsBar([
      'icon' => 'ti ti-file-text', 'color' => 'secondary'],
     ['count' => number_format($m['total_cost'], 2, ',', ' ') . ' €',
      'label' => __('Coût total', 'printgestion'), 'icon' => 'ti ti-cash', 'color' => 'green'],
-], 'printgestionBillingStatsBar');
+];
+// Lignes à regarder avant de facturer : la vignette n'apparaît que s'il y en a, et filtre le tableau sur elles.
+if ($m['nb_flagged'] > 0) {
+    $cards[] = [
+        'count'   => number_format($m['nb_flagged'], 0, ',', ' '),
+        'label'   => __('À vérifier', 'printgestion'),
+        'tooltip' => __('Relevé sans compteur couleur, compteur remis à zéro, saut anormal, relevé client douteux, aucun relevé sur la période… La colonne « À vérifier » dit pourquoi ; aucune page n\'est retirée.', 'printgestion'),
+        'icon'    => 'ti ti-alert-triangle', 'color' => 'orange',
+        'url'     => PLUGIN_PRINTGESTION_WEBDIR . '/front/dashboard_billing.php?' . http_build_query(['criteria' => [['field' => 13, 'searchtype' => 'contains', 'value' => '!']]]),
+    ];
+}
+PluginPrintgestionUi::statsBar($cards, 'printgestionBillingStatsBar');
 
 // Rien à montrer : dire d'où vient le coût, pas un tableau vide.
 if ((int) $m['nb_printers'] === 0) {
@@ -201,6 +217,11 @@ $forced = ($view === 'client')
 if ($m['total_price'] > 0) {
     array_splice($forced, count($forced) - 1, 0, [12]);
 }
+// Après le coût : le dernier relevé (vue par imprimante) et « À vérifier ».
+if ($view !== 'client') {
+    $forced[] = 14;
+}
+$forced[] = 13;
 
 echo "<div class='search_page row'>";
 echo "<div class='col search-container' data-glpi-search-container>";
