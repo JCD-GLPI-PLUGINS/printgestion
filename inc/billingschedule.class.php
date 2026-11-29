@@ -478,9 +478,11 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
      * @param bool    $manual « Envoyer maintenant » : même rapport, la date du prochain envoi ne bouge pas
      * @param bool    $step   rattrapage : envoi parti, la date avance d'une échéance seulement (la suivante est peut-être
      *                        en retard aussi) ; sinon elle saute après aujourd'hui
+     * @param ?string $next   rattrapage : l'échéance suivante, calculée avec le jour prévu d'origine (un envoi du 31 reste
+     *                        le 31 après février)
      * @return array ['ok' => bool, 'sent' => int, 'message' => string, 'period' => string]
      */
-    public static function send(int $id, ?string $today = null, bool $manual = false, bool $step = false): array {
+    public static function send(int $id, ?string $today = null, bool $manual = false, bool $step = false, ?string $next = null): array {
         global $DB;
 
         $today    = $today ?? date('Y-m-d');
@@ -501,11 +503,11 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $client = (string) $entity->fields['completename'];
         $period = self::periodFor($months, $today);
         $label  = PluginPrintgestionPeriod::exportLabel(self::periodKey($period['start'], $period['end']), $period['start'], $period['end']);
-        $done   = static function (bool $ok, int $sent, string $message, bool $advance) use ($DB, $id, $fields, $months, $today, $manual, $step, $label): array {
+        $done   = static function (bool $ok, int $sent, string $message, bool $advance) use ($DB, $id, $fields, $months, $today, $manual, $step, $next, $label): array {
             $update = ['last_result' => mb_substr($message, 0, 250), 'date_last' => date('Y-m-d H:i:s')];
             if ($advance && !$manual) {
                 $update['date_next'] = $step
-                    ? self::stepDate((string) $fields['date_next'], $months)
+                    ? ($next ?? self::stepDate((string) $fields['date_next'], $months))
                     : self::nextDate((string) $fields['date_next'], $months, $today);
             }
             $DB->update(self::getTable(), $update, ['id' => $id]);
@@ -598,9 +600,13 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             $references = $max > 0
                 ? self::missedDates((string) $row['date_next'], (int) $row['months'], $today, $max)
                 : [$today];
+            // Jour prévu gardé d'une échéance à l'autre : chaque envoi range comme date suivante l'échéance d'après de la
+            // même série (31/01, 28/02, 31/03…), pas la date d'avant avancée d'un mois.
+            $day = (int) substr((string) $row['date_next'], 8, 2);
             foreach ($references as $reference) {
                 try {
-                    $result = self::send((int) $row['id'], $reference, false, $max > 0);
+                    $result = self::send((int) $row['id'], $reference, false, $max > 0,
+                        $max > 0 ? self::stepDate($reference, (int) $row['months'], $day) : null);
                 } catch (Throwable $e) {
                     PluginPrintgestionLogger::error('compteurs', sprintf('Envoi programmé #%d interrompu.', (int) $row['id']), $e);
                     $result = ['ok' => false, 'sent' => 0];
