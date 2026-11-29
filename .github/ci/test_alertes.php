@@ -46,6 +46,9 @@ $check('masquée : sortie des alertes affichées (et de la pastille), l\'autre t
 [, $muted] = $M::split($alerts);
 $check('listée dans « Alertes masquées » avec sa date de fin', [count($muted), $muted[0]['mute']['mute_until']], [1, '2026-11-14 10:00:00']);
 $check('décrite « jusqu\'au …, par … »', $M::describe($muted[0]['mute']), 'jusqu\'au 2026-11-14 10:00:00, par Technicien');
+// Mécanique du masquage définitif, réglage mute_guard éteint : allumé (défaut), une livraison en retard ne se masque
+// pas définitivement (test_toners.php).
+PluginPrintgestionConfig::$values['mute_guard'] = 0;
 $check('remasquer définitivement : remplace, une seule ligne', [$M::mute('late_delivery', $e1, 0), count($GLOBALS['DB']->tables['glpi_plugin_printgestion_priority_mutes'])], [true, 1]);
 $check('définitivement : sans date de fin', $M::split($alerts)[1][0]['mute']['mute_until'], null);
 $check('« Réactiver » : de nouveau affichée', [$M::unmute('late_delivery', $e1), count($M::split($alerts)[0])], [true, 3]);
