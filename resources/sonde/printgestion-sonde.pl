@@ -163,8 +163,21 @@ sub tail_lines {
 # tout utilisateur y creer des fichiers et des dossiers : un nouveau script ou une commande d'installation deposes
 # la seraient lances avec les droits du systeme. Les droits sont donc reposes a chaque passage (SID, pas les noms
 # traduits) ; la cle garde les siens (systeme et administrateurs seulement).
+# Les droits ne se reposent qu'avec ceux du systeme ou d'un administrateur eleve (tache planifiee, fichier
+# d'installation) : un autre compte qui les reposerait se fermerait la porte de son propre dossier.
+my $can_secure;
+sub can_secure {
+    return 1 unless $WIN;
+    if (!defined $can_secure) {
+        my $out = `whoami.exe /user /groups 2>&1` // '';
+        $can_secure = $out =~ /S-1-5-18|S-1-16-12288|S-1-16-16384/ ? 1 : 0;
+    }
+    return $can_secure;
+}
+
 sub secure_dir {
     my ($full) = @_;
+    return unless can_secure();
     if ($WIN) {
         my $q = '"' . $DIR . '"';
         `icacls.exe $q /setowner *S-1-5-32-544 /C /Q 2>&1`;
@@ -256,6 +269,8 @@ sub flush_queue {
 sub protect {
     my ($path) = @_;
     if ($WIN) {
+        # Meme regle que pour le dossier : pas sans les droits du systeme ou d'un administrateur eleve.
+        return unless can_secure();
         my $quoted = '"' . $path . '"';
         `icacls.exe $quoted /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F 2>&1`;
     } else {
@@ -1238,7 +1253,11 @@ sub run_command {
         my $text = $res->decoded_content // '';
         $text =~ s/<[^>]+>/ /g;
         $text =~ s/\s+/ /g;
-        return $res->is_success ? (1, "GLPI Agent : " . substr($text, 0, 300), '') : (0, '', 'GLPI Agent a refuse ou ne repond pas (' . $res->status_line . ') ; "httpd-trust" doit autoriser ' . $ip);
+        return (1, "GLPI Agent : " . substr($text, 0, 300), '') if $res->is_success;
+        # Refus de l'agent (adresse pas dans httpd-trust), ou agent qui ne repond pas du tout (service arrete).
+        return (0, '', $res->code == 403
+            ? "GLPI Agent refuse la demande (403) : son reglage httpd-trust doit autoriser $ip"
+            : 'GLPI Agent ne repond pas (' . $res->status_line . ') : service arrete ?');
     }
     if ($cmd eq 'agent_restart') {
         my $out;
@@ -1271,8 +1290,9 @@ sub run_commands {
             ($ok, $output, $error) = eval { run_command($command) };
             ($ok, $output, $error) = (0, '', 'commande interrompue : ' . ($@ // '')) unless defined $ok;
         }
+        # Textes de Windows (reseau, services) en cp1252 : ramenes en texte lisible par GLPI.
         my (undef, $answer) = api('cmdresult', { id => $command->{id}, ok => $ok ? JSON::PP::true : JSON::PP::false,
-            output => substr($output // '', 0, 2_000_000), error => substr($error // '', 0, 250) }, cfg => $cfg, key => $key);
+            output => substr(error_text($output // ''), 0, 2_000_000), error => substr(error_text($error // ''), 0, 250) }, cfg => $cfg, key => $key);
         logline(sprintf('Commande %s (#%d) demandee par GLPI : %s%s.', $command->{cmd} // '?', $command->{id}, $ok ? 'faite' : 'en echec',
             $answer && $answer->{ok} ? '' : ', resultat non recu par GLPI'));
     }

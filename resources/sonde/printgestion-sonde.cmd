@@ -10,8 +10,12 @@ setlocal
 set "PG=%ProgramData%\PrintGestion"
 rem Droits du dossier reposes a chaque passage : systeme et administrateurs en ecriture, utilisateurs en lecture.
 rem ProgramData laisserait tout utilisateur y deposer un fichier que ce lanceur lancerait avec les droits du systeme.
+rem Seulement avec les droits du systeme ou d un administrateur eleve : un autre compte se fermerait la porte.
+whoami /user /groups 2>nul | findstr /c:"S-1-5-18" /c:"S-1-16-12288" /c:"S-1-16-16384" >nul 2>&1
+if errorlevel 1 goto droits_ok
 icacls "%PG%" /setowner *S-1-5-32-544 /C /Q >nul 2>&1
 icacls "%PG%" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /C /Q >nul 2>&1
+:droits_ok
 set "AGDIR="
 for /f "tokens=2,*" %%a in ('reg query "HKLM\SOFTWARE\GLPI-Agent\Installer" /v InstallDir 2^>nul ^| findstr /i "InstallDir"') do set "AGDIR=%%b"
 if not defined AGDIR set "AGDIR=%ProgramFiles%\GLPI-Agent\"
