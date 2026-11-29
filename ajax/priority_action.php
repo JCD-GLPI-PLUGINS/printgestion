@@ -41,6 +41,11 @@ if ($expedition === null) {
 switch ($action) {
     case 'mute':
         $days = (int) ($_POST['days'] ?? -1);
+        if ($days === 0 && !PluginPrintgestionPrioritymute::allowsForever($kind)) {
+            // Commande qui verrouille la cartouche : la masquer pour toujours la ferait oublier, verrou compris.
+            $result = ['ok' => false, 'error' => __('Cette alerte ne se masque pas définitivement : la cartouche reste verrouillée tant que la commande n\'est pas réglée. Choisissez une durée.', 'printgestion')];
+            break;
+        }
         $ok   = PluginPrintgestionPrioritymute::mute($kind, $expedition_id, $days);
         $result = ['ok' => $ok, 'error' => $ok ? '' : __('Masquage impossible : type d\'alerte ou durée invalide (1 à 3650 jours, ou définitivement).', 'printgestion')];
         break;
