@@ -1349,6 +1349,7 @@ class PluginPrintgestionSchema {
      */
     const LATE_ENUMS = [
         ['glpi_plugin_printgestion_agentalerts', 'type', 'probe_error', "enum('agent_silent','printer_silent','probe_error') NOT NULL"],
+        ['glpi_plugin_printgestion_alerts', 'alert_type', 'early_install', "enum('low_toner','no_install_reminder','contract_expiry','wrong_printer','early_install') NOT NULL"],
     ];
 
     /** Clé du cache de ensureLate() : propre à la base et au contenu des deux listes (une liste qui change revérifie). */
@@ -1393,10 +1394,8 @@ class PluginPrintgestionSchema {
             foreach (self::LATE_ENUMS as [$table, $column, $value, $definition]) {
                 self::ensureEnumValue($table, $column, $value, $definition);
             }
-            // Données à reprendre une fois avec ce schéma : balise du niveau dans les gabarits déjà en base.
-            if (class_exists('PluginPrintgestionNotify')) {
-                PluginPrintgestionNotify::upgradeLevelTag();
-            }
+            self::ensureIndexes();
+            self::lateData();
             self::$late_ok = true;
             try {
                 if (isset($GLPI_CACHE)) {
@@ -1415,6 +1414,41 @@ class PluginPrintgestionSchema {
     }
 
     /**
+     * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore, repris une fois avec ce schéma (même
+     * cache que ensureLate()) : gabarits de mail à jour (balise du niveau, textes par défaut changés et jamais
+     * modifiés), notification des sondes en erreur (inactive, comme les autres), tâche des tickets automatiques. Chaque
+     * reprise est à part : un échec est journalisé et n'empêche ni les autres ni le reste du plugin.
+     */
+    private static function lateData(): void {
+        $steps = [
+            'balise du niveau des gabarits' => static function (): void {
+                PluginPrintgestionNotify::upgradeLevelTag();
+            },
+            'textes par défaut des gabarits' => static function (): void {
+                if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
+                    include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
+                }
+                plugin_printgestion_upgrade_default_templates();
+            },
+            'notification des sondes en erreur' => static function (): void {
+                PluginPrintgestionNotificationTargetAgentalert::install();
+            },
+            'tâche des tickets automatiques' => static function (): void {
+                CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
+            },
+        ];
+        foreach ($steps as $label => $step) {
+            try {
+                $step();
+            } catch (Throwable $e) {
+                if (class_exists('PluginPrintgestionLogger')) {
+                    PluginPrintgestionLogger::error('schema', sprintf('Reprise de la 1.0.3 non faite (%s) : refaite au prochain contrôle du schéma.', $label), $e);
+                }
+            }
+        }
+    }
+
+    /**
      * Index à ajouter sur une base déjà installée : nom => [table, colonnes]. Ils figurent aussi dans les CREATE TABLE
      * (installation neuve) ; ensureIndexes() les pose ailleurs, à « Mettre à jour » (ou plugin:install --force).
      * Chacun sert une requête fréquente sur un gros parc (2 500 imprimantes) : voir DOC_TECHNIQUE, « Performances ».
@@ -1428,6 +1462,8 @@ class PluginPrintgestionSchema {
         'type_resolved'       => ['glpi_plugin_printgestion_alerts', ['alert_type', 'is_resolved']],
         'type_date'           => ['glpi_plugin_printgestion_alerts', ['alert_type', 'date_alert']],
         'expeditions_id'      => ['glpi_plugin_printgestion_alerts', ['expeditions_id']],
+        // Demandes de relevé d'un même envoi (un mail par contact, 1.0.3).
+        'batch_id'            => ['glpi_plugin_printgestion_readingrequests', ['batch_id']],
     ];
 
     /** Pose les index de INDEXES qui manquent (sans effet sur ceux déjà là). */
