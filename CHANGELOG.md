@@ -189,7 +189,8 @@ requête : ni « Mettre à jour » ni réinstallation.
 - Un ticket par imprimante ou par sonde et par épisode : un problème de plus s'y ajoute en suivi. Quand plus rien
   n'est signalé, le ticket est résolu (« Résoudre quand la panne disparaît », allumé) s'il n'a reçu ni suivi ni tâche
   d'un technicien ; sinon un suivi le dit, et le technicien conclut. Un ticket résolu ou supprimé à la main pendant que
-  le problème dure n'en fait pas naître un autre.
+  le problème dure n'en fait pas naître un autre. Rien n'y est mis au nom de l'utilisateur connecté quand la tâche
+  tourne pendant sa page (mode GLPI) : ni rédacteur, ni auteur des suivis et de la solution, ni assignation.
 - **Tickets créés par passage, au plus** : 20 par défaut (1 à 200) ; une coupure qui touche tout un site ne fait pas
   cent tickets d'un coup. Ces tickets ne bloquent pas la commande d'une cartouche (verrou « ticket récent »), sauf si
   **Ces tickets bloquent les commandes de toner** est allumé.
@@ -300,8 +301,9 @@ requête : ni « Mettre à jour » ni réinstallation.
   mois entamé compte pour un mois. Chaque ligne est arrondie au centime une fois ; les totaux additionnent ces lignes.
 - Tarifs datés : onglet Tarifs Print Gestion du contrat, champ **Applicable à partir du** (le 1er du mois par défaut)
   et colonne **Applicable** ; un tarif nouveau termine la veille celui du même type ; en supprimer un rouvre celui
-  qu'il avait remplacé. Tarif propre d'une imprimante : **Applicable à partir du**, et **Historique du tarif**. Une
-  période passée se recalcule aux tarifs de ses jours.
+  qu'il avait remplacé. Tarif propre d'une imprimante : **Applicable à partir du**, et **Historique du tarif** ; les
+  mêmes montants que le tarif en vigueur ne changent rien (« Tarif inchangé »). Une période passée se recalcule aux
+  tarifs de ses jours.
 - Filtre **Client** de la Facturation : le client et ses sous-entités. Une imprimante à la corbeille, ou exclue par
   « Ne plus remonter », est facturée si elle a été relevée pendant la période (« imprimante à la corbeille »).
   L'onglet « Coût à la page » d'une imprimante montre exactement ses lignes de la Facturation.
@@ -311,8 +313,8 @@ requête : ni « Mettre à jour » ni réinstallation.
   le mail liste chaque partie avec ses dates. Créer, voir ou envoyer un envoi demande l'accès au client et à toutes
   ses sous-entités.
 - Relevé manuel : **Date du relevé** (pas après aujourd'hui, pas avant le dernier relevé) ; sur une imprimante
-  couleur, le compteur couleur est obligatoire avec le total ; un compteur couleur en baisse est signalé. Origine
-  gardée (technicien ou client).
+  couleur, le compteur couleur est obligatoire avec le total, et son champ toujours proposé (toners couleur connus ou
+  non, page du client comprise) ; un compteur couleur en baisse est signalé. Origine gardée (technicien ou client).
 - Relevé demandé au client : un seul mail par contact, pour toutes ses imprimantes à relever, avec un seul lien ; la
   page lui demande une date commune et garde ouvertes, sur le même lien, les imprimantes laissées vides. **Jour du
   mois des demandes** (0 par défaut : dès que l'intervalle est écoulé ; 1 à 28 : à partir de ce jour). Un relevé reçu
