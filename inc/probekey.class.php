@@ -337,7 +337,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         } else {
             $no_printer = true;
         }
-        if ($no_printer) {
+        if ($no_printer && PluginPrintgestionProbeevent::ensureSchema()) {
             // Plus aucune imprimante à relever (déplacées, exclues, sonde sans agent) : plus de relevé attendu.
             $fields['status_asked'] = null;
         }
