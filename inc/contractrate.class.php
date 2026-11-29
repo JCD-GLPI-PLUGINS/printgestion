@@ -303,53 +303,89 @@ class PluginPrintgestionContractrate extends CommonDBTM {
     }
 
     /**
-     * Ajoute un tarif applicable à partir d'une date : le tarif du même type encore en vigueur ce jour-là s'arrête la
-     * veille (« Les deux » arrête aussi les tarifs N&B et couleur propres : il les remplace tous les deux). Un tarif
-     * déjà prévu après cette date reste : le nouveau s'arrête la veille de celui-là.
+     * Ce qu'ajouter un tarif change (règle sans base, testée seule). Ferme la veille ce qui est en vigueur ce jour-là
+     * pour ce type (« Les deux » remplace aussi les tarifs N&B et couleur propres) ; s'arrête lui-même la veille d'un
+     * tarif déjà prévu plus tard qui le remplacera : « Les deux » seulement par un « Les deux » à venir (un N&B à venir ne
+     * remplace pas la couleur), N&B ou couleur par un tarif à venir du même type ou par un « Les deux ».
+     *
+     * @param array $rows lignes actives du contrat
+     * @return array ['close' => [ids], 'end' => ?Y-m-d]
+     */
+    public static function planAdd(array $rows, string $type, string $from): array {
+        $closes = $type === 'both' ? ['nb', 'color', 'both'] : [$type];
+        $caps   = $type === 'both' ? ['both'] : [$type, 'both'];
+        $out    = ['close' => [], 'end' => null];
+        foreach ($rows as $row) {
+            $start = substr((string) ($row['date_start'] ?? ''), 0, 10);
+            if ($start !== '' && $start > $from) {
+                if (in_array($row['type_cout'], $caps, true)) {
+                    $limit      = date('Y-m-d', strtotime($start . ' -1 day'));
+                    $out['end'] = $out['end'] === null ? $limit : min($out['end'], $limit);
+                }
+                continue;
+            }
+            // En vigueur ce jour-là : s'arrête la veille (un tarif qui commençait le même jour est ainsi remplacé
+            // avant d'avoir servi, et revient si l'on supprime le nouveau).
+            if (in_array($row['type_cout'], $closes, true) && self::rowInForce($row, $from)) {
+                $out['close'][] = (int) $row['id'];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Ce que supprimer un tarif change (règle sans base) : les tarifs qu'il avait arrêtés, et seulement eux (closed_by),
+     * reprennent jusqu'à sa propre fin et passent à celui qui l'avait arrêté lui-même. Un tarif arrêté par un autre
+     * reste arrêté : supprimer un N&B ne fait pas revenir l'ancien N&B qu'un « Les deux » a remplacé.
+     *
+     * @return array id => ['date_end' => ?Y-m-d, 'closed_by' => int]
+     */
+    public static function planDelete(array $rows, array $deleted): array {
+        $out = [];
+        foreach ($rows as $row) {
+            if ((int) ($row['closed_by'] ?? 0) > 0 && (int) $row['closed_by'] === (int) $deleted['id']) {
+                $out[(int) $row['id']] = [
+                    'date_end'  => ($deleted['date_end'] ?? null) ?: null,
+                    'closed_by' => (int) ($deleted['closed_by'] ?? 0),
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Ajoute un tarif applicable à partir d'une date (planAdd()) : le tarif remplacé s'arrête la veille et garde la
+     * trace de celui qui l'a remplacé.
      *
      * @return int identifiant de la ligne ajoutée (0 : refusée)
      */
     public static function addRate(int $contracts_id, string $type, float $rate, int $actif, string $from): int {
         global $DB;
 
-        $types   = $type === 'both' ? ['nb', 'color', 'both'] : [$type];
-        $eve     = date('Y-m-d', strtotime($from . ' -1 day'));
-        $end     = null;
-        if ($actif === 1) {
-            foreach ($DB->request([
-                'FROM'  => self::getTable(),
-                'WHERE' => ['contracts_id' => $contracts_id, 'type_cout' => $types, 'actif' => 1],
-            ]) as $row) {
-                $start = substr((string) ($row['date_start'] ?? ''), 0, 10);
-                if ($start !== '' && $start > $from) {
-                    // Tarif déjà prévu plus tard : le nouveau s'arrête la veille.
-                    $limit = date('Y-m-d', strtotime($start . ' -1 day'));
-                    $end   = $end === null ? $limit : min($end, $limit);
-                    continue;
-                }
-                // En vigueur ce jour-là : s'arrête la veille (un tarif qui commençait le même jour est ainsi remplacé
-                // avant d'avoir servi, et revient si l'on supprime le nouveau).
-                if (self::rowInForce($row, $from)) {
-                    $DB->update(self::getTable(), ['date_end' => $eve], ['id' => (int) $row['id']]);
-                }
-            }
-        }
+        $rows = $actif === 1
+            ? iterator_to_array($DB->request(['FROM' => self::getTable(), 'WHERE' => ['contracts_id' => $contracts_id, 'actif' => 1]]), false)
+            : [];
+        $plan = $actif === 1 ? self::planAdd($rows, $type, $from) : ['close' => [], 'end' => null];
         $DB->insert(self::getTable(), PluginPrintgestionEntityscope::forContract($contracts_id) + [
             'contracts_id'  => $contracts_id,
             'type_cout'     => $type,
             'rate'          => $rate,
             'actif'         => $actif,
             'date_start'    => $from,
-            'date_end'      => $end,
+            'date_end'      => $plan['end'],
             'date_creation' => date('Y-m-d H:i:s'),
         ]);
+        $id = (int) $DB->insertId();
+        if ($id > 0 && $plan['close'] !== []) {
+            $DB->update(self::getTable(), ['date_end' => date('Y-m-d', strtotime($from . ' -1 day')), 'closed_by' => $id], ['id' => $plan['close']]);
+        }
         self::$rates_preload = [];
-        return (int) $DB->insertId();
+        return $id;
     }
 
     /**
-     * Supprime un tarif. Ceux qu'il avait arrêtés la veille de son début reprennent jusqu'à sa propre fin : supprimer
-     * une saisie erronée remet le tarif d'avant, sans trou.
+     * Supprime un tarif (planDelete()) : ceux qu'il avait arrêtés reprennent jusqu'à sa propre fin — supprimer une
+     * saisie erronée remet le tarif d'avant, sans trou.
      *
      * @return bool vrai si une ligne de ce contrat a été supprimée
      */
@@ -361,14 +397,9 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             return false;
         }
         $DB->delete(self::getTable(), ['id' => $rate_id, 'contracts_id' => $contracts_id]);
-        $start = substr((string) ($row['date_start'] ?? ''), 0, 10);
-        if ($start !== '' && (int) $row['actif'] === 1) {
-            $types = $row['type_cout'] === 'both' ? ['nb', 'color', 'both'] : [(string) $row['type_cout']];
-            $DB->update(self::getTable(), ['date_end' => ($row['date_end'] ?? null) ?: null], [
-                'contracts_id' => $contracts_id,
-                'type_cout'    => $types,
-                'date_end'     => date('Y-m-d', strtotime($start . ' -1 day')),
-            ]);
+        $rows = iterator_to_array($DB->request(['FROM' => self::getTable(), 'WHERE' => ['contracts_id' => $contracts_id, 'closed_by' => $rate_id]]), false);
+        foreach (self::planDelete($rows, $row) as $id => $update) {
+            $DB->update(self::getTable(), $update, ['id' => $id]);
         }
         self::$rates_preload = [];
         return true;
@@ -471,6 +502,65 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             }
         }
         return self::chooseContract($linked, $rated, $start, $end);
+    }
+
+    /** Contrats (ni supprimés ni modèles) liés à une imprimante, du plus récemment commencé au plus ancien. */
+    public static function getLinked(int $printers_id): array {
+        return self::getLinkedContracts($printers_id);
+    }
+
+    /**
+     * Jours de ]début, fin] où un contrat commence ou cesse d'être en cours (renouvellement saisi comme un nouveau
+     * contrat, contrat terminé) : la période se coupe là, chaque partie est facturée au contrat de ses jours.
+     */
+    public static function contractBoundaries(array $contracts, string $start, string $end): array {
+        $out = [];
+        foreach ($contracts as $contract) {
+            $begin = substr((string) ($contract['begin_date'] ?? ''), 0, 10);
+            if ($begin === '') {
+                continue;
+            }
+            $days = [$begin];
+            if ((int) ($contract['renewal'] ?? 0) !== self::renewalTacit() && (int) ($contract['duration'] ?? 0) > 0) {
+                $days[] = self::contractEndDate($begin, (int) $contract['duration']);
+            }
+            foreach ($days as $day) {
+                if ($day > $start && $day <= $end) {
+                    $out[$day] = $day;
+                }
+            }
+        }
+        sort($out);
+        return array_values($out);
+    }
+
+    /**
+     * Contrats visibles depuis une entité, comme dans GLPI : ceux de l'entité, et ceux d'une entité parente déclarés
+     * récursifs. $ancestors : entités parentes (getAncestorsOf()). Un contrat sans entité connue reste visible.
+     */
+    public static function visibleFrom(array $contracts, int $entities_id, array $ancestors): array {
+        $parents = array_fill_keys(array_map('intval', $ancestors), true);
+        return array_values(array_filter($contracts, static function (array $contract) use ($entities_id, $parents): bool {
+            if (!array_key_exists('entities_id', $contract)) {
+                return true;
+            }
+            $entity = (int) $contract['entities_id'];
+            return $entity === $entities_id || (!empty($contract['is_recursive']) && isset($parents[$entity]));
+        }));
+    }
+
+    /** Contrats qui ont au moins un tarif actif en vigueur le jour donné : contracts_id => true. */
+    public static function ratedOn(array $rate_rows, string $date): array {
+        $out = [];
+        foreach ($rate_rows as $contracts_id => $rows) {
+            foreach ($rows as $row) {
+                if (self::rowInForce($row, $date)) {
+                    $out[(int) $contracts_id] = true;
+                    break;
+                }
+            }
+        }
+        return $out;
     }
 
     /**
@@ -578,7 +668,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
                 self::$linked_preload[$id] = [];
             }
             foreach ($DB->request([
-                'SELECT'     => ['ci.items_id', 'c.id', 'c.name', 'c.contracttypes_id', 'c.begin_date', 'c.duration', 'c.renewal'],
+                'SELECT'     => ['ci.items_id', 'c.id', 'c.name', 'c.contracttypes_id', 'c.begin_date', 'c.duration', 'c.renewal', 'c.entities_id', 'c.is_recursive'],
                 'FROM'       => 'glpi_contracts_items AS ci',
                 'INNER JOIN' => [
                     'glpi_contracts AS c' => [
@@ -627,7 +717,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
 
         $out = [];
         foreach ($DB->request([
-            'SELECT'     => ['c.id', 'c.name', 'c.contracttypes_id', 'c.begin_date', 'c.duration', 'c.renewal'],
+            'SELECT'     => ['c.id', 'c.name', 'c.contracttypes_id', 'c.begin_date', 'c.duration', 'c.renewal', 'c.entities_id', 'c.is_recursive'],
             'FROM'       => 'glpi_contracts_items AS ci',
             'INNER JOIN' => [
                 'glpi_contracts AS c' => [

@@ -18,6 +18,9 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
 
     static string $rightname = 'plugin_printgestion_billing';
 
+    /** Jours lus après la période pour juger son dernier relevé (relevés qui le démentent ou le confirment). */
+    const LOOKAHEAD_DAYS = 31;
+
     static function getTypeName($nb = 0) {
         return __('Coût à la page', 'printgestion');
     }
@@ -356,8 +359,18 @@ HTML;
     public static function getCountersForPrinters(array $printer_ids, string $start, string $end): array {
         $out = [];
         foreach (self::getReadingsForPrinters($printer_ids, $start, $end, [], false) as $printers_id => $data) {
-            $first = $data['readings'][0] ?? null;
-            $last  = $data['readings'] !== [] ? end($data['readings']) : null;
+            // Relevés lus autour de la période : départ = dernier avant le début (sinon premier de la période), fin =
+            // dernier jusqu'à la fin.
+            $first = null;
+            $last  = null;
+            foreach ($data['readings'] as $reading) {
+                if ($reading['date'] < $start || ($first === null && $reading['date'] <= $end)) {
+                    $first = $reading;
+                }
+                if ($reading['date'] <= $end) {
+                    $last = $reading;
+                }
+            }
             $out[$printers_id] = [
                 'start_nb'    => (int) ($first['nb'] ?? 0),
                 'end_nb'      => (int) ($last['nb'] ?? 0),
@@ -406,10 +419,13 @@ HTML;
         };
         $q        = static fn(string $date) => $DB->quoteValue($date);
         $lookback = date('Y-m-d', strtotime($start . ' -' . PluginPrintgestionBillingcounters::LOOKBACK_DAYS . ' days'));
+        // Après la période : de quoi juger son dernier relevé (une faute de frappe démentie par les relevés suivants).
+        $after    = date('Y-m-d', strtotime($end . ' +' . self::LOOKAHEAD_DAYS . ' days'));
         $before   = '`date` < ' . $q($start);
         $from     = '`date` >= ' . $q($start) . ' AND `date` <= ' . $q($end . ' 23:59:59');
         $until    = '`date` <= ' . $q($end . ' 23:59:59');
         $rhythm   = '`date` >= ' . $q($lookback) . ' AND `date` < ' . $q($start);
+        $next     = '`date` > ' . $q($end . ' 23:59:59') . ' AND `date` <= ' . $q($after . ' 23:59:59');
         // Relevé complet d'une imprimante couleur : un compteur couleur, sous l'une ou l'autre forme.
         $complete = 'GREATEST(`color_pages`, `color_prints` + `color_copies`) > 0';
 
@@ -421,27 +437,30 @@ HTML;
             }
             $ends   = $fetch($chunk, 'MAX', $until);
             $looks  = $fetch($chunk, 'MIN', $rhythm);
+            $nexts  = $fetch($chunk, 'MIN', $next);
             $detail = [];
             $redo   = [];
             foreach ($chunk as $printers_id) {
                 $s = $starts[$printers_id] ?? null;
                 $e = $ends[$printers_id] ?? null;
                 $l = $looks[$printers_id] ?? null;
+                $n = $nexts[$printers_id] ?? null;
                 $is_color = max($s['color'] ?? 0, $e['color'] ?? 0, $l['color'] ?? 0) > 0;
+                // Relevé du rythme (90 jours avant), départ, fin, relevé suivant : tout ce que le calcul compare.
                 $readings = [];
-                foreach ([$s, $e] as $reading) {
+                foreach ([$l, $s, $e, $n] as $reading) {
                     if ($reading !== null) {
                         $readings[$reading['date']] = $reading;
                     }
                 }
+                ksort($readings);
                 $out[$printers_id] = [
                     'readings'  => array_values($readings),
-                    'lookback'  => $l,
                     'last'      => $e['date'] ?? null,
                     'in_period' => $e !== null && $e['date'] >= $start,
                     'is_color'  => $is_color,
                 ];
-                if (PluginPrintgestionBillingcounters::needsDetail($s, $e, $is_color, isset($split[$printers_id]), $skip_partial)) {
+                if (PluginPrintgestionBillingcounters::needsDetail($s, $e, $is_color, isset($split[$printers_id]), $skip_partial, $l, $n)) {
                     $detail[] = $printers_id;
                     if ($is_color && $skip_partial && $s !== null && $s['date'] < $start && PluginPrintgestionBillingcounters::isPartial($s)) {
                         $redo[] = $printers_id;
@@ -451,11 +470,11 @@ HTML;
             if ($detail === []) {
                 continue;
             }
-            // Tous les relevés de la période, pour ces imprimantes seulement.
+            // Tous les relevés autour de la période (90 jours avant, un mois après), pour ces imprimantes seulement.
             $period = [];
             $result = $DB->doQuery(
                 "SELECT {$columns} FROM `glpi_printerlogs` l WHERE l.`itemtype` = 'Printer' AND l.`items_id` IN (" . implode(',', $detail) . ")"
-                . " AND l.`date` >= " . $q($start) . " AND l.`date` <= " . $q($end . ' 23:59:59') . " ORDER BY l.`items_id`, l.`date`"
+                . " AND l.`date` >= " . $q($lookback) . " AND l.`date` <= " . $q($after . ' 23:59:59') . " ORDER BY l.`items_id`, l.`date`"
             );
             while ($result && ($row = $DB->fetchAssoc($result))) {
                 $period[(int) $row['items_id']][] = PluginPrintgestionBillingcounters::extract($row);
@@ -479,6 +498,7 @@ HTML;
                     }
                 }
             }
+            unset($period);
         }
         return $out;
     }
