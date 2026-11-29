@@ -1257,10 +1257,16 @@ sub run_command {
         my $ua = LWP::UserAgent->new(timeout => 20);
         $ua->no_proxy($ip);
         my $res = $ua->get("http://$ip:$port/now");
-        my $text = $res->decoded_content // '';
-        $text =~ s/<[^>]+>/ /g;
-        $text =~ s/\s+/ /g;
-        return (1, "GLPI Agent : " . substr($text, 0, 300), '') if $res->is_success;
+        if ($res->is_success) {
+            # Page de l'agent (titre, OK, lien de retour) : seul ce qui sort de l'ordinaire est rapporte.
+            my $text = $res->decoded_content // '';
+            $text =~ s/<[^>]+>/ /g;
+            $text =~ s/\b(?:GLPI-Agent|OK|Back)\b//g;
+            $text =~ s/\s+/ /g;
+            $text =~ s/^ | $//g;
+            return (1, 'GLPI Agent a accepte la demande : il contacte GLPI maintenant (inventaire, taches de decouverte et de releve).'
+                . ($text ne '' ? ' Reponse : ' . substr($text, 0, 300) : ''), '');
+        }
         # Refus de l'agent (adresse pas dans httpd-trust), ou agent qui ne repond pas du tout (service arrete).
         return (0, '', $res->code == 403
             ? "GLPI Agent refuse la demande (403) : son reglage httpd-trust doit autoriser $ip"
@@ -1278,6 +1284,7 @@ sub run_command {
         my $rc = $? >> 8;
         $out = error_text($out // '');
         $out =~ s/\s+/ /g;
+        $out =~ s/^ | $//g;
         my ($idle) = eval { sleep 5; agent_idle() };
         return $rc == 0 ? (1, 'GLPI Agent relance' . ($idle ? ', il repond.' : ', il ne repond pas encore.') . ($out ne '' ? " ($out)" : ''), '')
             : (0, '', "relance refusee (code $rc) : " . substr($out, 0, 200));
