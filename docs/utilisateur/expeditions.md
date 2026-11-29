@@ -18,7 +18,7 @@ nav_order: 5
 | **Expédiée** | La cartouche est partie, de notre stock ou de chez le grossiste. | Automatique ensuite. |
 | **En transit** | Le transporteur a pris le colis en charge. | Le suivi du transporteur (GLS, UPS…), automatiquement. |
 | **Livrée (non posée)** | Le colis est arrivé chez le client, mais la cartouche n'est pas encore dans l'imprimante. | Le transporteur, un bon de livraison signé, ou vous (**Marquer livrée**). |
-| **Posée** | La cartouche neuve est dans l'imprimante. L'envoi est terminé. | Le plugin, quand il voit le niveau du toner remonter. Ou vous (**Marquer posée**). |
+| **Posée** | La cartouche neuve est dans l'imprimante. L'envoi est terminé. | Le plugin, quand il voit le niveau du toner remonter (pour un toner que l'imprimante ne chiffre pas : quand, la cartouche livrée, elle ne le dit plus presque vide ni vide). Ou vous (**Marquer posée**). |
 | **Annulée** | L'envoi a été annulé (motif gardé). | Vous (**Annuler l'expédition…**). |
 
 Les compteurs en haut de l'écran donnent le nombre d'expéditions à chaque étape ; un clic sur un compteur filtre le
@@ -33,8 +33,9 @@ la garder ou l'annuler.
 > Tant qu'une expédition n'est ni **posée** ni **annulée**, le toner de cette imprimante est **pris en charge** : impossible
 > de recommander la même cartouche par erreur. Quand la sonde voit le niveau remonter, le plugin passe l'expédition
 > à « posée » tout seul et libère le toner. Si l'imprimante change le nom d'un emplacement (mise à jour de son
-> logiciel), l'envoi passe sur l'emplacement de même couleur qui l'a remplacé, avec une note ; si l'emplacement a
-> disparu depuis 14 jours sans remplaçant, l'envoi parti est clos « posée ».
+> logiciel) et que l'ancien nom manque à tous ses inventaires pendant 14 jours, l'envoi passe sur l'emplacement de
+> même couleur qui l'a remplacé, avec une note ; sans remplaçant, l'envoi parti est clos « posée ». Un inventaire
+> incomplet ne déplace ni ne clôt rien : l'ancien nom qui reparaît remet le compte à zéro.
 
 ## Agir sur une expédition
 
@@ -51,7 +52,8 @@ la garder ou l'annuler.
 - **Modifier expédition…** : transporteur, numéro de suivi, notes. Une expédition **Expédiée** ou **En transit**
   demande un transporteur et un numéro de suivi (seul le transporteur « Autre » peut s'en passer). Changer de numéro
   ou de transporteur reprend le suivi à zéro. Passer une expédition **En attente** à un statut de départ envoie le
-  mail « Suivi de colis » au commercial, comme **Expédiée depuis notre stock…**.
+  mail « Suivi de colis » au commercial, comme **Expédiée depuis notre stock…**. Les dates de livraison et de pose
+  sont prises au passage dans le statut : réenregistrer une expédition déjà livrée ou posée ne les déplace pas.
 - **Changer le statut ›** :
   - **Marquer livrée** et **Marquer posée** si le client vous l'a confirmé ;
   - **Colis revenu : réexpédier…** quand le transporteur a ramené le colis : l'expédition repart, avec un nouveau
@@ -70,9 +72,9 @@ Une expédition annulée par erreur se rouvre avec **Changer le statut › Rouvr
 ## Un suivi qui ne colle pas
 
 - Un transporteur annonce une livraison **avant** le départ enregistré (ancien numéro de suivi recopié, par exemple) :
-  GLPI ne la prend pas pour vraie. Une icône d'avertissement, près du numéro de suivi, le signale (« … annonce une
-  livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? ») ; corrigez le numéro
-  avec **Modifier expédition…**. Une vraie livraison ensuite efface l'avertissement.
+  GLPI ne la prend pas pour vraie. Une icône d'avertissement, près du numéro de suivi, le signale (« GLS annonce une
+  livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? Rien n'a été constaté. ») ;
+  corrigez le numéro avec **Modifier expédition…**. Une vraie livraison ensuite efface l'avertissement.
 - GLS annonce un **retour à l'expéditeur** : l'expédition n'est pas livrée, et elle est signalée de la même façon.
   **Colis revenu : réexpédier…** la fait repartir.
 

@@ -48,7 +48,9 @@ Dans le tableau, une ligne par toner en alerte :
 - **Jours restants** : l'estimation du plugin, d'après ce que l'imprimante consomme d'habitude.
 - **Estimation approximative** : une horloge quand l'imprimante ne donne plus de relevé depuis plusieurs jours
   (l'estimation continue au dernier rythme connu) ; la bulle dit sur quoi repose l'estimation (« Rendement moyen du
-  même modèle d'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j »).
+  même modèle d'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j »). Tant que l'imprimante est
+  inventoriée, ce sont les pages imprimées depuis le dernier relevé qui font baisser l'estimation, pas les jours : une
+  imprimante à l'arrêt pendant les vacances ne perd rien.
 - **Statut** : *Critique* (rouge) ou *À surveiller* (orange).
 - **Pris en charge** : qui s'en occupe déjà, une couleur par cas : *Envoi en cours* en bleu (une cartouche est
   partie), *Demande en cours* en violet (elle est déjà dans une demande d'envoi), *Garde après pose* en turquoise (une
@@ -124,5 +126,5 @@ cartouche reste à commander normalement.
 - Cette imprimante imprime peu et alerte trop tôt : **Alerte › Seuils d'alerte de l'imprimante…**, puis baissez
   le seuil (en % ou en jours restants) pour elle seule.
 - Le niveau affiché est faux, parce que l'imprimante ne remonte plus rien : faites un [relevé manuel](releve-manuel.md).
-- Un toner au niveau figé suspect reste dans le tableau, mais ne part ni dans le mail « toner bas » ni dans les
-  demandes d'envoi proposées : vérifiez-le avant de commander.
+- Un toner au niveau figé suspect, ou dont les relevés sont arrêtés (horloge), reste dans le tableau, mais ne part ni
+  dans le mail « toner bas » ni dans les demandes d'envoi proposées : vérifiez-le avant de commander.

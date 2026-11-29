@@ -18,9 +18,9 @@ Fiche de l'imprimante → onglet **Coût à la page**. Choisissez la période, p
 
 Vous voyez exactement ce que l'écran Facturation compte pour elle : le contrat utilisé, ses tarifs, les compteurs **au
 début et à la fin** de la période (avec le nombre de pages imprimées entre les deux), la date du **dernier relevé**,
-ce qui est **à vérifier** et le **coût**. Une imprimante qui a changé de client ou de tarif pendant la période a une
-ligne par partie (« Partie de la période : du … au … »), chacune avec son coût. Rien de compté : « Rien à facturer sur
-la période pour cette imprimante. »
+ce qui est **à vérifier** et le **coût**. Une imprimante qui a changé de client, de contrat ou de tarif pendant la
+période a une ligne par partie (« Partie de la période : du … au … »), chacune avec son contrat et son coût. Rien de
+compté : « Rien à facturer sur la période pour cette imprimante. »
 
 **Tarif propre à cette imprimante** : si une imprimante a un prix différent de son contrat, saisissez-le ici, avec la
 date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Enregistrer**. Il passe avant le tarif du
@@ -49,7 +49,8 @@ un mois entier compte 1, un mois entamé compte ses jours sur les jours du mois.
 | Juin, contrat commencé le 16 juin | 15 € × 0,5 = 7,50 € (15 jours en contrat sur 30) |
 
 L'onglet affiche alors une ligne **Prix du contrat** (« 15,00 €/mois × 0,5 mois = 7,50 € ») et le **coût total** la
-comprend. Votre administrateur peut revenir au calcul d'avant, où chaque mois entamé compte pour un mois entier.
+comprend. Votre administrateur peut revenir au calcul d'avant, où chaque mois entamé compte pour un mois entier — une
+seule fois, même quand la période est coupée en parties.
 
 ## Pour tout le parc : l'écran Facturation
 
@@ -91,28 +92,34 @@ compte ce qui est sûr et vous le dit.
 | Ce qui s'affiche | Ce que ça veut dire | Pages comptées |
 |---|---|---|
 | **relevé sans couleur écarté** | Imprimante couleur : un relevé n'avait qu'un total (saisie partielle, inventaire incomplet). | Le relevé complet le plus proche sert à sa place. Si c'est le dernier du mois, ses pages passent au mois suivant. |
-| **compteur remis à zéro** | Le compteur est retombé (carte remplacée, remise à zéro). | Les pages d'avant et d'après la chute, additionnées. |
-| **relevé incohérent écarté** | Un relevé isolé trop haut ou trop bas, que les suivants démentent (faute de frappe). | Sans lui. |
+| **compteur remis à zéro** | Le compteur est retombé et ne revient pas à son niveau d'avant (carte remplacée, même d'occasion, remise à zéro). | Les pages d'avant et d'après la chute, additionnées. |
+| **relevé incohérent écarté** | Un ou deux relevés d'affilée trop hauts ou trop bas, que les relevés voisins démentent (faute de frappe). Le dernier relevé de la période est jugé avec ceux du mois suivant. Au-delà de deux relevés, c'est une vraie chute : « compteur remis à zéro ». | Sans eux. |
 | **compteur en baisse** | Petite baisse jamais rattrapée. Une baisse de 100 pages ou de 2 % au plus n'est que du bruit, jamais signalée. | 0 pour la baisse. |
-| **compteur en baisse avant la période** | Le compteur de début est plus bas que ceux des 90 jours d'avant. | Normalement. |
+| **compteur en baisse avant la période** | Le relevé de départ (le dernier avant la période) est plus bas que celui qui le précède : remise à zéro ou relevé faux juste avant la période. Une remise à zéro plus ancienne n'est pas signalée. | Normalement. |
 | **couleur supérieure au total** | Le compteur couleur dépasse le total. | N&B à 0. |
-| **saut anormal** | Bien plus de pages que d'habitude (5 fois le rythme des 90 jours d'avant, et au moins 1 000 pages). | Toutes : à vérifier avant d'envoyer. |
+| **saut anormal** | Bien plus de pages que d'habitude (5 fois le rythme des 90 jours d'avant, mesuré depuis la dernière remise à zéro s'il y en a eu une, et au moins 1 000 pages). | Toutes : à vérifier avant d'envoyer. |
+| **dernier relevé à confirmer** | Le saut anormal tient dans le dernier relevé de la période, et aucun relevé ne le suit encore : rien ne le confirme ni ne le dément. | Toutes : à vérifier ; une nouvelle recherche, une fois le relevé suivant arrivé, tranche. |
+| **contrat sans tarif** | Le contrat de ces jours-là n'a aucun tarif (un renouvellement saisi sans ses tarifs, par exemple). | Pages à 0 € : saisissez les tarifs du contrat. |
+| **contrat d'une autre entité** | Aucun contrat de l'imprimante n'est visible depuis le client de ces jours-là (imprimante transférée avec son contrat ?). | Aux tarifs du contrat lié : à vérifier. |
 | **aucun relevé sur la période** | Ni sonde, ni relevé manuel, ni réponse du client. | 0. Un relevé manuel, puis une nouvelle recherche, corrige. |
 | **relevé manuel à vérifier** / **relevé client à vérifier** | Un relevé saisi à la main ou par le client a été signalé douteux à la saisie. | Normalement. |
 | **imprimante à la corbeille** | Imprimante mise à la corbeille (ou « Ne plus remonter ») mais relevée pendant la période. | Normalement : ses pages sont dues. |
-| **changement de client** / **changement de tarif** | Pour information : la période est coupée (voir ci-dessous). | Chaque partie à part. |
+| **changement de client** / **changement de contrat** / **changement de tarif** | Pour information : la période est coupée (voir ci-dessous). | Chaque partie à part. |
 
-### Une imprimante qui change de client ou de tarif
+### Une imprimante qui change de client, de contrat ou de tarif
 
 - **Changement de client** (transfert d'entité en cours de période) : chaque client reçoit les pages de ses jours,
   d'après l'historique de l'imprimante. L'ancien client voit encore sa partie, même si l'imprimante est partie.
+- **Changement de contrat** : le contrat se choisit partie par partie, parmi ceux de l'imprimante que voit le client
+  de ces jours-là (son entité, ou une entité parente pour un contrat récursif). La période se coupe au début et à la
+  fin d'un contrat : une imprimante passée d'un contrat à l'autre, ou un contrat renouvelé en cours de mois, est
+  facturée à chaque contrat pour ses jours, à son prix. Une période recalculée plus tard garde ses contrats.
 - **Changement de tarif** (contrat ou tarif propre) : une ligne par tarif, chacune à son tarif.
-- Chaque partie a sa ligne, marquée « changement de client » (ou « changement de tarif ») : sa bulle dit les jours
-  qu'elle couvre (« cette ligne couvre du … au … »), comme la colonne « À vérifier » des exports. En vue par client,
-  elle compte chez son client.
-- Le **contrat** de la période est celui qui est en cours le dernier jour (à défaut, le dernier en cours pendant la
-  période) : une période recalculée plus tard garde son contrat. Un changement de contrat en cours de période ne
-  coupe pas la période.
+- Deux parties voisines qui ont le même client, le même contrat et les mêmes tarifs ne font qu'une ligne : une ligne
+  de plus seulement quand quelque chose change vraiment.
+- Chaque partie a sa ligne, au nom de l'imprimante, marquée « changement de client » (ou « de contrat », « de
+  tarif ») : sa bulle dit les jours qu'elle couvre (« cette ligne couvre du … au … »), comme la colonne « À vérifier »
+  des exports. En vue par client, elle compte chez son client.
 
 ## Exporter en Excel
 
@@ -123,21 +130,23 @@ Bouton vert **Exporter Excel**, en haut à droite. Le fichier reprend exactement
   termine le fichier dès qu'il y a au moins deux clients. Colonnes **Dernier relevé** (une vraie date) et **À
   vérifier** (en orange quand il y a quelque chose) ;
 - **par client** : une ligne par client, avec la période, et une dernière colonne **À vérifier** (imprimante : ce qui
-  cloche).
+  cloche ; les 20 premières imprimantes à vérifier sont nommées, les autres comptées : « … et 12 autres »).
 
 Une imprimante qui a un prix du contrat a **une ligne de plus, juste en dessous** : « Prix du contrat : 15,00 €/mois ×
 3 mois », avec son montant dans *Coût total*. Elle compte dans le total du client. En vue par client, une colonne
 **Prix du contrat (€)** s'ajoute, seulement si un client en a un.
 
-Les coûts et les totaux sont des formules Excel : si vous corrigez une valeur dans le fichier, les totaux suivent. Les
-textes restent tels quels (un numéro de série qui commence par des zéros, par exemple).
+Les coûts et les totaux sont des formules Excel : si vous corrigez une valeur dans le fichier, les totaux suivent. Ce
+sont des SOUS.TOTAL : la ligne **TOTAL DES CLIENTS** additionne les imprimantes une fois, sans recompter les totaux des
+clients, même avec des centaines de clients. Les textes restent tels quels (un numéro de série qui commence par des
+zéros, par exemple).
 
 ### Exporter seulement quelques lignes
 
 Cochez les lignes voulues, puis **Actions → Exporter en Excel → Exporter** (ou clic droit sur une ligne →
-*Exporter en Excel*). Le fichier a la même présentation que le bouton vert, avec seulement les imprimantes cochées
-(ou les clients cochés en vue par client). Le téléchargement part dès le retour sur la Facturation ; son nom se
-termine par `_selection`.
+*Exporter en Excel*). Le fichier a la même présentation que le bouton vert, avec seulement les lignes cochées (ou les
+clients cochés en vue par client) : une imprimante coupée en parties n'emporte que la partie cochée, pas les autres.
+Le téléchargement part dès le retour sur la Facturation ; son nom se termine par `_selection`.
 
 ![Actions → Exporter en Excel](../images/facturation_export_selection.png)
 
@@ -185,7 +194,7 @@ de votre part : l'envoi compterait des imprimantes hors de votre périmètre (le
 > Les compteurs viennent des relevés quotidiens des sondes (ou de vos [relevés manuels](releve-manuel.md)). Le plugin
 > prend le dernier compteur connu avant la période et le dernier de la période : la différence donne les pages
 > imprimées, en noir et en couleur, après les contrôles décrits plus haut. Il multiplie par les tarifs en vigueur ces
-> jours-là — ceux du contrat de la période, sauf si l'imprimante a son propre tarif —, puis ajoute le prix du contrat
+> jours-là — ceux du contrat de ces jours-là, sauf si l'imprimante a son propre tarif —, puis ajoute le prix du contrat
 > s'il y en a un (prix mensuel au prorata des jours).
 
 > **Une imprimante manque ?**

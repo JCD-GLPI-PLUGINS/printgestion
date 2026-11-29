@@ -5,14 +5,17 @@
 La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.3_glpi11` et `printgestion-1.0.3_glpi12`. Dix
 tables nouvelles (clés et erreurs des sondes, état et historique des imprimantes, consommables complétés, imprimantes
 exclues, rythme du relevé des erreurs par entité, commandes à distance, tickets automatiques, historique des tarifs
-propres des imprimantes), des colonnes nouvelles (dates d'application des tarifs, lignes à vérifier de la
-Facturation, origine et anomalies des relevés manuels, relevés demandés groupés par contact, mails d'une commande,
-suivi public des colis, base de l'estimation des toners) et des réglages nouveaux : `printer_block_hours`, cartes
-« Fiabilité des alertes et des envois », « Facturation à la page » et « Tickets automatiques », jour du mois des
-relevés demandés, mail des sondes en erreur. Depuis la 1.0.2 : remplacer le dossier du plugin, puis « Mettre à jour »
-dans Configuration → Plugins, puis « Activer ». Sur une base déjà en 1.0.3, ce qui manque (tables, colonnes, valeurs,
-notification des sondes en erreur, tâche des tickets automatiques, gabarits) se crée de lui-même à la première
-requête : ni « Mettre à jour » ni réinstallation.
+propres des imprimantes), des colonnes nouvelles (dates d'application des tarifs et tarif qui en a terminé un autre,
+lignes à vérifier de la Facturation, origine et anomalies des relevés manuels, relevés demandés groupés par contact,
+mails d'une commande, suivi public des colis, emplacement disparu, base de l'estimation des toners) et des réglages
+nouveaux : `printer_block_hours`, cartes « Fiabilité des alertes et des envois », « Facturation à la page » et
+« Tickets automatiques », jour du mois des relevés demandés, mail des sondes en erreur. Depuis la 1.0.2 : remplacer le
+dossier du plugin, puis « Mettre à jour » dans Configuration → Plugins, puis « Activer ». Sur une base déjà en 1.0.3,
+ce qui manque (tables, colonnes, valeurs, notification des sondes en erreur, tâche des tickets automatiques,
+gabarits) se crée de lui-même à la première requête : ni « Mettre à jour » ni réinstallation. Chaque reprise de
+données n'est faite qu'une fois par base (repère `late_data_done` de la configuration du plugin, effacé à la
+désinstallation) : une notification supprimée par l'administrateur n'est pas recréée par là ; une reprise en échec
+est journalisée et refaite au contrôle suivant.
 
 ### Sondes : la mise à jour de GLPI Agent pilotée par GLPI
 
@@ -133,9 +136,9 @@ requête : ni « Mettre à jour » ni réinstallation.
   cours (où, pourquoi, depuis quand) et le lien de la sonde. Créée inactive, comme les autres : destinataires et
   activation dans Configuration → Notifications.
 - Réglages dans Configuration → Inventaire → Agent cleanup, carte Print Gestion : **Sondes en « Erreur rencontrée »**
-  (Oui / Non, Non par défaut) et **Prévenir d'une sonde en erreur** (tout de suite, après 1, 2, 4, 8 ou 24 heures ;
-  2 heures par défaut : une coupure passagère se referme seule). Contrôle toutes les dix minutes, par la tâche des
-  raccordements.
+  (Oui / Non, Non par défaut) et **Prévenir d'une sonde en erreur** (liste native de GLPI : tout de suite, après 1, 2,
+  4, 8 ou 24 heures ; 2 heures par défaut : une coupure passagère se referme seule). Contrôle toutes les dix minutes,
+  par la tâche des raccordements.
 
 ### Imprimantes : erreurs et alertes
 
@@ -230,7 +233,12 @@ requête : ni « Mettre à jour » ni réinstallation.
 
 - Toner que l'imprimante ne chiffre pas (« WARNING », alertes « presque vide » ou « vide » de l'imprimante) : colonne
   Niveau **Presque vide (sans %)** (à surveiller) ou **Vide (sans %)** (critique), et il se commande comme les autres.
-  Aucun pourcentage ni nombre de jours n'est inventé. Réglage **Toner sans pourcentage**.
+  Aucun pourcentage ni nombre de jours n'est inventé. Réglage **Toner sans pourcentage**. Une alerte « consommable »
+  de l'imprimante n'est un toner que sur les codes du toner ou un libellé qui le dit : agrafes, kits, bacs ne
+  deviennent jamais un toner noir à commander ; un développeur est rattaché par sa couleur.
+- Pose d'un toner sans pourcentage : cartouche livrée dont l'imprimante ne dit plus le toner presque vide ni vide
+  (inventaire ou relevé de la sonde fait après la livraison, récent) = posée, comme une hausse de niveau détectée ;
+  jamais avant la livraison (réglage **Pose d'un toner sans pourcentage**).
 - Couleur : le rendement par défaut n'est plus multiplié par trois pour un toner cyan, magenta ou jaune. Il prend
   **Rendement couleur par défaut** (0 par défaut : le rendement par défaut tel quel). Sans historique, les jours
   restants d'un toner couleur sont donc plus courts qu'avant : plus d'alertes couleur après la mise à jour.
@@ -240,14 +248,20 @@ requête : ni « Mettre à jour » ni réinstallation.
 - Relevés arrêtés depuis 7 jours (**Relevés arrêtés après (jours)**) : l'estimation continue au dernier rythme connu,
   devient approximative et le dit (horloge et bulle de la colonne « Estimation approximative » : « Rendement moyen du
   même modèle d'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j »).
+- Estimation qui vieillit : un inventaire passé depuis le relevé, ce sont les pages imprimées depuis (compteur du
+  dernier inventaire) qui comptent, pas les jours — une imprimante à l'arrêt pendant les vacances ne perd rien. Les
+  jours ne comptent que sans inventaire depuis.
 - Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de
-  niveau (puce figée), et lève le « Ne plus alerter » de ce toner (**Une pose remet le toner à zéro**). La hausse qui
-  marque une cartouche changée suit « Delta détection cartouche (%) » (20 % par défaut), pour l'estimation aussi.
-- Niveau figé suspect : visible dans les alertes, mais ni mail « toner bas » ni demande d'envoi proposée (**Niveau
-  figé : ni mail ni proposition**) ; journal de la proposition : « Écartés (niveau figé suspect) ».
-- Mail « toner bas » : l'anti-doublon de 24 heures ne compte plus que les alertes vraiment parties ; un envoi en échec
-  repart au passage horaire suivant. Un recalcul demandé est servi par le calcul complet qui le suit ; la tâche
-  horaire n'en relance plus un second.
+  niveau (puce figée), et lève le « Ne plus alerter » de ce toner (**Une pose remet le toner à zéro**) ; confirmée le
+  jour d'une pose détectée, c'est la plus ancienne qui ouvre le cycle. La hausse qui marque une cartouche changée suit
+  « Delta détection cartouche (%) » (20 % par défaut), pour l'estimation aussi.
+- Niveau figé suspect ou relevés arrêtés : visible dans les alertes avec son marqueur, mais ni mail « toner bas » ni
+  demande d'envoi proposée (**Estimation douteuse : ni mail ni proposition**) ; journal de la proposition : « Écartés
+  (niveau figé ou relevés arrêtés) ».
+- Mail « toner bas » : l'anti-doublon de 24 heures ne compte plus que les alertes vraiment parties ; un envoi
+  entièrement manqué repart au passage horaire suivant, un envoi parti pour une partie des destinataires est noté
+  parti (journalisé) et n'est pas renvoyé chaque heure à ceux qui l'ont reçu. Un recalcul demandé est servi par le
+  calcul complet qui le suit ; la tâche horaire n'en relance plus un second.
 - Balise nouvelle `##printgestion.levelpercent##` : « 45 % », ou « niveau non chiffré ». Elle remplace
   `##printgestion.level##%` dans tous les gabarits du plugin, toutes langues ; `##printgestion.toner##` ajoute « ,
   presque vide selon l'imprimante » quand c'est le cas.
@@ -257,27 +271,34 @@ requête : ni « Mettre à jour » ni réinstallation.
 - Cartouche posée alors que sa commande est encore « En attente » : la commande est gardée, et l'onglet Alertes
   montre **Cartouche posée avant l'envoi** (à la place de « Commande sans nouvelles ») : **Garder la commande**, ou
   l'annuler par le menu ⋯ Actions. Aucun mail. Réglage **Pose avant l'envoi** ; coupé, la commande est close comme
-  posée.
+  posée. Une alerte qui ne peut pas s'écrire est journalisée, et la commande close comme avant, sans faire échouer la
+  détection des poses.
 - Fenêtre « Modifier l'expédition » : « Expédiée » ou « En transit » demande un transporteur et un numéro de suivi
   (seul « Autre » peut s'en passer) ; changer de numéro ou de transporteur remet le suivi à zéro ; passer d'« En
   attente » à parti envoie le mail « Suivi de colis » au commercial ; « Posée » lève le « Ne plus alerter » du toner.
+  Les dates de livraison et de pose sont posées au passage dans le statut seulement, plus à chaque enregistrement.
 - Envoi en cours sur un emplacement que l'imprimante ne remonte plus depuis 14 jours (**Emplacement disparu
   (jours)**) : rattaché à l'emplacement de même nature et de même couleur qui l'a remplacé, avec une note ; sinon clos
-  « posée » s'il était parti. Une commande en attente ne bouge pas.
+  « posée » s'il était parti. Une commande en attente ne bouge pas. L'absence doit être continue (notée au premier
+  inventaire qui ne voit plus l'emplacement, effacée dès qu'il revient) : un inventaire incomplet ne rattache ni ne
+  ferme rien.
 - Transporteur qui annonce une livraison plus d'un jour avant le départ enregistré (**Livraison avant départ
-  (jours)**, ancien numéro recopié) : rien n'est constaté, l'expédition est signalée (icône près du numéro de suivi).
+  (jours)**, ancien numéro recopié) : rien n'est constaté, l'expédition est signalée (icône près du numéro de suivi :
+  « GLS annonce une livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? Rien n'a été
+  constaté. »).
 - Pages de suivi publiques d'UPS et de GLS : 150 colis au plus par passage (**Suivi public : colis par passage**), les
   jamais lus et les moins récemment lus d'abord ; un numéro inconnu est relu après 1, 2, 4 puis 7 jours. Un « retour
   à l'expéditeur » GLS l'emporte sur « livré » et signale l'expédition.
 - Mails d'une commande : les choix planification et courtoisie sont gardés avec la commande ; après un « Renvoyer aux
   Achats » réussi, ils partent, une seule fois (**« Renvoyer aux Achats » complet**). La courtoisie part par la file
-  des notifications de GLPI, plus pendant la page (**Courtoisie par la file de GLPI**).
+  des notifications de GLPI, plus pendant la page (**Courtoisie par la file de GLPI**). Un mail de courtoisie en échec
+  est signalé à l'auteur de la commande, pas refait plus tard.
 - « Ne plus alerter › Définitivement » n'est plus proposé (ni accepté) sur « Commande sans nouvelles », « Livraison en
   retard » et « Cartouche posée avant l'envoi » ; un ancien masquage définitif sur ces cartes est retiré, et un
-  masquage est levé si le toner devient critique (**Masquage borné des commandes**). Une alerte masquée dont le
-  problème est réglé, ou remplacé par un plus récent, perd son masquage (**Masquage levé quand c'est réglé**), à chaque
-  passage horaire.
-- Ces quatorze réglages sont dans Configuration → Print Gestion, section Gestion toner & expéditions, carte nouvelle
+  masquage est levé si le toner devient critique, s'il ne l'était pas déjà au masquage (**Masquage borné des
+  commandes**). Une alerte masquée dont le problème est réglé, ou remplacé par un plus récent, perd son masquage
+  (**Masquage levé quand c'est réglé**), à chaque passage horaire.
+- Ces quinze réglages sont dans Configuration → Print Gestion, section Gestion toner & expéditions, carte nouvelle
   **Fiabilité des alertes et des envois** ; tous allumés, ou à leur valeur de correction, par défaut.
 
 ### Coût à la page : des factures justes
@@ -285,33 +306,48 @@ requête : ni « Mettre à jour » ni réinstallation.
 - Configuration → Print Gestion, section nouvelle **Coût à la page**, carte **Facturation à la page** (module Coût à
   la page allumé) : neuf réglages, tous allumés par défaut ou à leur valeur de correction.
 - Compteurs de la période : un relevé sans compteur couleur sur une imprimante couleur est écarté (le relevé complet
-  le plus proche sert) ; un compteur remis à zéro compte les pages de part et d'autre ; un relevé isolé incohérent est
-  écarté ; une baisse de 100 pages ou de 2 % au plus est du bruit ; couleur supérieure au total : N&B à 0. Saut
-  anormal : au-delà de 5 fois le rythme des 90 jours d'avant et d'au moins 1 000 pages. Aucun relevé sur la période :
-  0 page, jamais d'estimation.
+  le plus proche sert) ; un compteur remis à zéro compte les pages de part et d'autre ; un ou deux relevés incohérents
+  d'affilée sont écartés comme fautes de frappe, au-delà c'est une vraie chute (carte remplacée, même d'occasion) ; le
+  dernier relevé de la période est jugé avec ceux du mois suivant (écarté s'ils le démentent, « dernier relevé à
+  confirmer » si un saut tient en lui seul sans relevé après) ; une baisse de 100 pages ou de 2 % au plus est du
+  bruit ; couleur supérieure au total : N&B à 0. Saut anormal : au-delà de 5 fois le rythme des 90 jours d'avant,
+  mesuré depuis la dernière remise à zéro (une remise à zéro ancienne n'est pas signalée), et d'au moins 1 000 pages.
+  Imprimante neuve, même après une coupure : départ à son premier relevé. Aucun relevé sur la période : 0 page, jamais
+  d'estimation. Relevés lus et mesurés par paquets de 500 imprimantes.
 - Chaque ligne en doute porte ce qu'il faut vérifier (« relevé sans couleur écarté », « compteur remis à zéro »,
   « saut anormal », « aucun relevé sur la période », « relevé client à vérifier »…) : colonnes **À vérifier** et
   **Dernier relevé** de l'écran Facturation, vignette orange « À vérifier » qui filtre ces lignes. Rien n'est jamais
   retiré d'une facture par un signalement. Une imprimante à vérifier reste dans la liste même sans page.
 - Imprimante changée de client en cours de période : chaque client reçoit les pages de ses jours (historique de
-  l'imprimante) ; un changement de tarif coupe aussi la période. Chaque partie a sa ligne, « du … au … ». Le contrat
-  de la période est celui en cours le dernier jour (sinon le dernier en cours pendant la période) : une période
-  recalculée plus tard garde son contrat.
+  l'imprimante) ; un changement de tarif coupe aussi la période. Contrat choisi partie par partie, parmi les contrats
+  que voit le client de ces jours-là (son entité, ou une entité parente pour un contrat récursif), avec une coupure au
+  début et à la fin d'un contrat : une imprimante passée d'un contrat à l'autre, ou un contrat renouvelé en cours de
+  mois, est facturée à chaque contrat et à son prix ; une période recalculée plus tard garde ses contrats. Parties
+  voisines identiques réunies. Signalés : « contrat sans tarif » sur ces jours (jamais 0 € en silence), « contrat
+  d'une autre entité » ; « changement de contrat » pour information. Chaque partie a sa ligne, au nom de
+  l'imprimante ; ses dates sont dans la bulle de son signalement (« … : cette ligne couvre du … au … ») et dans la
+  colonne « À vérifier » des exports.
 - Prix du contrat (forfait mensuel) au prorata des jours où un contrat est en cours (« × 0,5 mois ») ; coupé, chaque
-  mois entamé compte pour un mois. Chaque ligne est arrondie au centime une fois ; les totaux additionnent ces lignes.
+  mois entamé compte pour un mois, une seule fois même sur une période coupée. Chaque ligne est arrondie au centime une
+  fois ; les totaux additionnent ces lignes.
 - Tarifs datés : onglet Tarifs Print Gestion du contrat, champ **Applicable à partir du** (le 1er du mois par défaut)
-  et colonne **Applicable** ; un tarif nouveau termine la veille celui du même type ; en supprimer un rouvre celui
-  qu'il avait remplacé. Tarif propre d'une imprimante : **Applicable à partir du**, et **Historique du tarif** ; les
-  mêmes montants que le tarif en vigueur ne changent rien (« Tarif inchangé »). Une période passée se recalcule aux
-  tarifs de ses jours.
+  et colonne **Applicable** ; un tarif nouveau termine la veille celui du même type ; « Les deux » n'est arrêté que
+  par un « Les deux » à venir, N&B ou couleur par un tarif à venir du même type ou « Les deux » ; en supprimer un
+  rouvre ceux qu'il avait terminés, et eux seuls. Tarif propre d'une imprimante : **Applicable à partir du**, et
+  **Historique du tarif** ; les mêmes montants que le tarif en vigueur ne changent rien (« Tarif inchangé »). Une
+  période passée se recalcule aux tarifs de ses jours.
 - Filtre **Client** de la Facturation : le client et ses sous-entités. Une imprimante à la corbeille, ou exclue par
   « Ne plus remonter », est facturée si elle a été relevée pendant la période (« imprimante à la corbeille »).
   L'onglet « Coût à la page » d'une imprimante montre exactement ses lignes de la Facturation.
-- Exports Excel : colonnes « Dernier relevé » et « À vérifier » (en orange), coûts en formules, feuille Compteurs
-  complétée ; texte gardé tel quel (zéros de tête, « = »).
-- Envois programmés en retard : chaque période manquée part, la plus ancienne d'abord, 12 au plus par passage ;
-  le mail liste chaque partie avec ses dates. Créer, voir ou envoyer un envoi demande l'accès au client et à toutes
-  ses sous-entités.
+- Exports Excel : colonnes « Dernier relevé » et « À vérifier » (en orange), coûts en formules, totaux des clients et
+  total des clients en SOUS.TOTAL sur une seule plage (jamais une formule trop longue, même avec des milliers de
+  clients), feuille Compteurs complétée ; texte gardé tel quel (zéros de tête, « = »). Vue par client : motif « À
+  vérifier » limité à 20 imprimantes nommées (« … et N autres »). Lignes cochées : l'imprimante et sa partie de
+  période (une imprimante déménagée n'emporte pas la ligne de l'autre client).
+- Envois programmés en retard : chaque période manquée part, la plus ancienne d'abord, 12 au plus par passage, et
+  chaque envoi range comme date suivante l'échéance d'après de la même série (un envoi du 31 rattrapé reste le 31
+  après février) ; le mail liste chaque partie avec ses dates. Créer, voir ou envoyer un envoi demande l'accès au
+  client et à toutes ses sous-entités.
 - Relevé manuel : **Date du relevé** (pas après aujourd'hui, pas avant le dernier relevé) ; sur une imprimante
   couleur, le compteur couleur est obligatoire avec le total, et son champ toujours proposé (toners couleur connus ou
   non, page du client comprise) ; un compteur couleur en baisse est signalé. Origine gardée (technicien ou client).
