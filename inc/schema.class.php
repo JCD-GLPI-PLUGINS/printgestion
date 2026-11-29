@@ -454,6 +454,7 @@ class PluginPrintgestionSchema {
             `state_alerts` tinyint NOT NULL DEFAULT 1,
             `install_resets` tinyint NOT NULL DEFAULT 1,
             `suspect_no_auto` tinyint NOT NULL DEFAULT 1,
+            `state_install_detect` tinyint NOT NULL DEFAULT 1,
             `default_color_pages_per_cartridge` int NOT NULL DEFAULT 0,
             `model_yield_min_cycles` int NOT NULL DEFAULT 2,
             `readings_stale_days` int NOT NULL DEFAULT 7,
@@ -503,6 +504,7 @@ class PluginPrintgestionSchema {
             `is_recursive` tinyint NOT NULL DEFAULT 0,
             `date_start` date NULL DEFAULT NULL,
             `date_end` date NULL DEFAULT NULL,
+            `closed_by` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `contracts_id` (`contracts_id`),
             KEY `entities_id` (`entities_id`),
@@ -622,6 +624,7 @@ class PluginPrintgestionSchema {
             `public_checked_at` timestamp NULL DEFAULT NULL,
             `public_misses` int NOT NULL DEFAULT 0,
             `public_next_at` timestamp NULL DEFAULT NULL,
+            `slot_missing_since` timestamp NULL DEFAULT NULL,
             `mbe_master_tracking` varchar(32) NULL DEFAULT NULL,
             `locations_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
@@ -1283,6 +1286,7 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_configs', 'state_alerts', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'install_resets', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'suspect_no_auto', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'state_install_detect', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'default_color_pages_per_cartridge', 'int NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_configs', 'model_yield_min_cycles', 'int NOT NULL DEFAULT 2'],
         ['glpi_plugin_printgestion_configs', 'readings_stale_days', 'int NOT NULL DEFAULT 7'],
@@ -1309,6 +1313,8 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_expeditions', 'public_checked_at', 'timestamp NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_expeditions', 'public_misses', 'int NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_expeditions', 'public_next_at', 'timestamp NULL DEFAULT NULL'],
+        // Emplacement absent de l'inventaire depuis : un envoi n'est rattaché ou clos qu'après une absence continue.
+        ['glpi_plugin_printgestion_expeditions', 'slot_missing_since', 'timestamp NULL DEFAULT NULL'],
         // Masquage d'une alerte : état du toner au moment du masquage (levé s'il devient critique).
         ['glpi_plugin_printgestion_priority_mutes', 'toner_status', 'varchar(10) NULL DEFAULT NULL'],
 
@@ -1327,6 +1333,8 @@ class PluginPrintgestionSchema {
         // Tarifs datés : contrat (du … au …) et imprimante (en vigueur depuis le …).
         ['glpi_plugin_printgestion_contractrates', 'date_start', 'date NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_contractrates', 'date_end', 'date NULL DEFAULT NULL'],
+        // Tarif qui en a arrêté un autre : supprimer le nouveau rouvre celui-là, et lui seul.
+        ['glpi_plugin_printgestion_contractrates', 'closed_by', 'int unsigned NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_printerrates', 'date_start', 'date NULL DEFAULT NULL'],
         // Lignes à vérifier et dernier relevé, sur l'écran Facturation.
         ['glpi_plugin_printgestion_billing_view', 'flags', 'varchar(255) NULL DEFAULT NULL'],
@@ -1413,38 +1421,65 @@ class PluginPrintgestionSchema {
         return self::$late_ok;
     }
 
+    /** Reprises de données déjà faites sur cette base (configuration du plugin) : identifiants séparés par des virgules. */
+    const LATE_DATA_KEY = 'late_data_done';
+
     /**
-     * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore, repris une fois avec ce schéma (même
-     * cache que ensureLate()) : gabarits de mail à jour (balise du niveau, textes par défaut changés et jamais
-     * modifiés), notification des sondes en erreur (inactive, comme les autres), tâche des tickets automatiques. Chaque
-     * reprise est à part : un échec est journalisé et n'empêche ni les autres ni le reste du plugin.
+     * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore : gabarits de mail à jour (balise du
+     * niveau, textes par défaut changés et jamais modifiés), notification des sondes en erreur (inactive, comme les
+     * autres), tâche des tickets automatiques. Chaque reprise est jouée une seule fois par base (repère dans la
+     * configuration du plugin, effacé à la désinstallation) et non à chaque fin du cache de ensureLate() : une
+     * notification que l'administrateur a supprimée ne revient pas. Une reprise en échec est journalisée et refaite au
+     * contrôle suivant, sans empêcher les autres ni le reste du plugin.
      */
     private static function lateData(): void {
+        $done  = array_values(array_filter(explode(',', (string) (Config::getConfigurationValue(self::CONFIG_CONTEXT, self::LATE_DATA_KEY) ?? ''))));
         $steps = [
-            'balise du niveau des gabarits' => static function (): void {
-                PluginPrintgestionNotify::upgradeLevelTag();
-            },
-            'textes par défaut des gabarits' => static function (): void {
-                if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
-                    include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
-                }
-                plugin_printgestion_upgrade_default_templates();
-            },
-            'notification des sondes en erreur' => static function (): void {
-                PluginPrintgestionNotificationTargetAgentalert::install();
-            },
-            'tâche des tickets automatiques' => static function (): void {
-                CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
-            },
+            'level_tag' => [
+                'balise du niveau des gabarits',
+                static function (): void {
+                    PluginPrintgestionNotify::upgradeLevelTag();
+                },
+            ],
+            'default_templates' => [
+                'textes par défaut des gabarits',
+                static function (): void {
+                    if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
+                        include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
+                    }
+                    plugin_printgestion_upgrade_default_templates();
+                },
+            ],
+            'probe_error_notification' => [
+                'notification des sondes en erreur',
+                static function (): void {
+                    PluginPrintgestionNotificationTargetAgentalert::install();
+                },
+            ],
+            'autotickets_task' => [
+                'tâche des tickets automatiques',
+                static function (): void {
+                    CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
+                },
+            ],
         ];
-        foreach ($steps as $label => $step) {
+        $changed = false;
+        foreach ($steps as $id => [$label, $step]) {
+            if (in_array($id, $done, true)) {
+                continue;
+            }
             try {
                 $step();
+                $done[]  = $id;
+                $changed = true;
             } catch (Throwable $e) {
                 if (class_exists('PluginPrintgestionLogger')) {
                     PluginPrintgestionLogger::error('schema', sprintf('Reprise de la 1.0.3 non faite (%s) : refaite au prochain contrôle du schéma.', $label), $e);
                 }
             }
+        }
+        if ($changed) {
+            Config::setConfigurationValues(self::CONFIG_CONTEXT, [self::LATE_DATA_KEY => implode(',', $done)]);
         }
     }
 

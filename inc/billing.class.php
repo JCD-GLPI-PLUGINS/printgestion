@@ -233,24 +233,30 @@ class PluginPrintgestionBilling extends CommonDBTM {
         }
         $ids = array_keys($printers);
 
-        $contracts = [];
+        // Contrats liés et leurs tarifs, lus d'avance pour tout le lot ; le contrat se choisit ensuite partie par partie.
+        $linked    = [];
         $intervals = [];
         PluginPrintgestionContractrate::preloadLinkedContracts($ids);
         try {
+            $contract_ids = [];
             foreach ($ids as $printers_id) {
-                $contracts[$printers_id] = PluginPrintgestionContractrate::getContractIdForPrinter($printers_id, $start, $end);
+                $linked[$printers_id]    = PluginPrintgestionContractrate::getLinked($printers_id);
                 $intervals[$printers_id] = PluginPrintgestionContractrate::getInForceIntervals($printers_id, $start, $end);
+                foreach ($linked[$printers_id] as $contract) {
+                    $contract_ids[(int) $contract['id']] = (int) $contract['id'];
+                }
             }
-            $rate_rows = PluginPrintgestionContractrate::getRateRows(array_values(array_unique(array_filter($contracts))));
+            $rate_rows = PluginPrintgestionContractrate::getRateRows(array_values($contract_ids));
         } finally {
             PluginPrintgestionContractrate::clearLinkedContracts();
         }
 
-        // Imprimante écartée de toute façon (filtre contrat) : inutile de lire ses compteurs.
-        $kept  = $require_contract ? array_keys(array_filter($contracts)) : $ids;
-        $plans = [];
-        $split = [];
-        foreach ($kept as $printers_id) {
+        // Parties de chaque imprimante : coupées au changement de client, au début ou à la fin d'un contrat, au
+        // changement d'un tarif ; puis les parties voisines qui ont le même client, le même contrat et les mêmes tarifs
+        // sont réunies (une ligne de plus seulement quand quelque chose change vraiment).
+        $ancestors = [];
+        $plans     = [];
+        foreach ($ids as $printers_id) {
             $p       = $printers[$printers_id];
             $current = (int) $p['entities_id'];
             $eparts  = $settings['split_entity']
@@ -258,21 +264,52 @@ class PluginPrintgestionBilling extends CommonDBTM {
                 : [[$start, $end, $current]];
             $cuts    = array_merge(
                 array_map(static fn(array $part) => $part[0], array_slice($eparts, 1)),
-                PluginPrintgestionContractrate::rateBoundaries($rate_rows[$contracts[$printers_id]] ?? [], $start, $end),
+                PluginPrintgestionContractrate::contractBoundaries($linked[$printers_id], $start, $end),
                 PluginPrintgestionPrinterrate::boundaries($printers_id, $start, $end)
             );
-            $plans[$printers_id] = ['eparts' => $eparts, 'parts' => PluginPrintgestionBillingcounters::split($start, $end, $cuts)];
-            if (count($plans[$printers_id]['parts']) > 1) {
-                $split[$printers_id] = true;
+            foreach ($linked[$printers_id] as $contract) {
+                $cuts = array_merge($cuts, PluginPrintgestionContractrate::rateBoundaries($rate_rows[(int) $contract['id']] ?? [], $start, $end));
             }
+            $parts = [];
+            foreach (PluginPrintgestionBillingcounters::split($start, $end, $cuts) as [$from, $to]) {
+                $entity = self::entityAt($eparts, $from);
+                $ancestors[$entity] ??= function_exists('getAncestorsOf') ? array_map('intval', getAncestorsOf('glpi_entities', $entity)) : [];
+                // Contrats visibles depuis le client de ces jours-là ; aucun : les contrats liés, signalé.
+                $visible = PluginPrintgestionContractrate::visibleFrom($linked[$printers_id], $entity, $ancestors[$entity]);
+                $other   = $visible === [] && $linked[$printers_id] !== [];
+                if ($other) {
+                    $visible = $linked[$printers_id];
+                }
+                $contracts_id = PluginPrintgestionContractrate::chooseContract(
+                    $visible,
+                    PluginPrintgestionContractrate::ratedOn(array_intersect_key($rate_rows, array_flip(array_map(static fn(array $c) => (int) $c['id'], $visible))), $from),
+                    $from,
+                    $to
+                );
+                $in_force = array_values(array_filter($rate_rows[$contracts_id] ?? [], static fn(array $row) => PluginPrintgestionContractrate::rowInForce($row, $from)));
+                $key      = json_encode([$entity, $contracts_id, $other && $contracts_id > 0, PluginPrintgestionContractrate::foldRates($in_force), $in_force === [],
+                    PluginPrintgestionPrinterrate::overrideAt($printers_id, $from)]);
+                $last = count($parts) - 1;
+                if ($last >= 0 && $parts[$last]['key'] === $key) {
+                    $parts[$last]['to'] = $to;
+                    continue;
+                }
+                $parts[] = ['from' => $from, 'to' => $to, 'entity' => $entity, 'contract' => $contracts_id, 'other' => $other && $contracts_id > 0,
+                    'rates' => $in_force, 'key' => $key];
+            }
+            // Imprimante écartée de toute façon (filtre contrat) : inutile de lire ses compteurs.
+            if ($require_contract && array_filter(array_column($parts, 'contract')) === []) {
+                continue;
+            }
+            $plans[$printers_id] = $parts;
         }
-        $all_readings = PluginPrintgestionPrinterCostsTab::getReadingsForPrinters($kept, $start, $end, $split, $settings['skip_partial']);
-        // Relevés manuels signalés à la saisie (compteur plus bas qu'avant, total incohérent) : avant la période aussi, le
-        // relevé de départ peut en être un.
-        $doubtful = PluginPrintgestionManualreading::getWarningsForPrinters($kept, date('Y-m-d', strtotime($start . ' -' . PluginPrintgestionBillingcounters::LOOKBACK_DAYS . ' days')), $end);
+        if ($plans === []) {
+            return [];
+        }
 
         $names_by_contract = [0 => '—'];
-        foreach (array_chunk(array_values(array_unique(array_filter($contracts))), 500) as $chunk) {
+        $used              = array_values(array_unique(array_filter(array_merge(...array_map(static fn(array $parts) => array_column($parts, 'contract'), array_values($plans))))));
+        foreach (array_chunk($used, 500) as $chunk) {
             foreach ($DB->request(['SELECT' => ['id', 'name'], 'FROM' => 'glpi_contracts', 'WHERE' => ['id' => $chunk]]) as $c) {
                 $names_by_contract[(int) $c['id']] = (string) $c['name'];
             }
@@ -283,10 +320,10 @@ class PluginPrintgestionBilling extends CommonDBTM {
             $entity_names[(int) $p['entities_id']] = (string) ($p['entity_name'] ?? '');
         }
         $other = [];
-        foreach ($plans as $plan) {
-            foreach ($plan['eparts'] as $part) {
-                if (!isset($entity_names[$part[2]])) {
-                    $other[$part[2]] = $part[2];
+        foreach ($plans as $parts) {
+            foreach ($parts as $part) {
+                if (!isset($entity_names[$part['entity']])) {
+                    $other[$part['entity']] = $part['entity'];
                 }
             }
         }
@@ -296,143 +333,175 @@ class PluginPrintgestionBilling extends CommonDBTM {
             }
         }
 
-        $empty = ['readings' => [], 'lookback' => null, 'last' => null, 'in_period' => false, 'is_color' => false];
+        $empty = ['readings' => [], 'last' => null, 'in_period' => false, 'is_color' => false];
         $rows  = [];
-        foreach ($kept as $printers_id) {
-            $p            = $printers[$printers_id];
-            $contracts_id = $contracts[$printers_id] ?? 0;
-            $data         = $all_readings[$printers_id] ?? $empty;
-            $deleted      = (int) ($p['is_deleted'] ?? 0) === 1;
-            if ($deleted && !$data['in_period']) {
-                // À la corbeille et pas relevée sur la période : plus rien à facturer.
-                continue;
+        // Par paquets de 500 imprimantes : les relevés d'un paquet sont lus, mesurés puis oubliés avant le suivant (un
+        // parc dont beaucoup d'imprimantes ont une période coupée ne garde pas tous ses relevés en mémoire).
+        foreach (array_chunk(array_keys($plans), 500) as $chunk) {
+            $split = [];
+            foreach ($chunk as $printers_id) {
+                if (count($plans[$printers_id]) > 1) {
+                    $split[$printers_id] = true;
+                }
             }
-            $parts    = $plans[$printers_id]['parts'];
-            $eparts   = $plans[$printers_id]['eparts'];
-            $measures = PluginPrintgestionBillingcounters::measure($data['readings'], $parts, [
-                'is_color'       => $data['is_color'],
-                'skip_partial'   => $settings['skip_partial'],
-                'reset_segments' => $settings['reset_segments'],
-            ]);
-            $daily = PluginPrintgestionBillingcounters::dailyRate($data['lookback'], $measures[0]['start'] ?? null);
-
-            foreach ($parts as $index => [$from, $to]) {
-                $m      = $measures[$index];
-                $entity = $eparts[0][2];
-                foreach ($eparts as [$ef, $et, $eid]) {
-                    if ($from >= $ef && $from <= $et) {
-                        $entity = $eid;
+            $all_readings = PluginPrintgestionPrinterCostsTab::getReadingsForPrinters($chunk, $start, $end, $split, $settings['skip_partial']);
+            // Relevés manuels signalés à la saisie (compteur plus bas qu'avant, total incohérent) : avant la période aussi,
+            // le relevé de départ peut en être un.
+            $doubtful = PluginPrintgestionManualreading::getWarningsForPrinters($chunk, date('Y-m-d', strtotime($start . ' -' . PluginPrintgestionBillingcounters::LOOKBACK_DAYS . ' days')), $end);
+            foreach ($chunk as $printers_id) {
+                $p       = $printers[$printers_id];
+                $data    = $all_readings[$printers_id] ?? $empty;
+                $deleted = (int) ($p['is_deleted'] ?? 0) === 1;
+                if ($deleted && !$data['in_period']) {
+                    // À la corbeille et pas relevée sur la période : plus rien à facturer.
+                    continue;
+                }
+                $plan     = $plans[$printers_id];
+                $measures = PluginPrintgestionBillingcounters::measure($data['readings'], array_map(static fn(array $part) => [$part['from'], $part['to']], $plan), [
+                    'is_color'       => $data['is_color'],
+                    'skip_partial'   => $settings['skip_partial'],
+                    'reset_segments' => $settings['reset_segments'],
+                ]);
+                foreach ($plan as $index => $part) {
+                    if (!isset($allowed[$part['entity']])) {
+                        // Partie facturée à un autre client, hors du périmètre demandé.
+                        continue;
                     }
-                }
-                if (!isset($allowed[$entity])) {
-                    // Partie facturée à un autre client, hors du périmètre demandé.
-                    continue;
-                }
-                // Tarifs de ces jours-là : celui de l'imprimante type par type, sinon celui du contrat de la période.
-                $rates = PluginPrintgestionPrinterrate::getRatesForPrinter(
-                    $printers_id,
-                    PluginPrintgestionContractrate::ratesAt($rate_rows[$contracts_id] ?? [], $from),
-                    $from
-                );
-                $pages_cost = round($m['nb'] * $rates['nb'] + $m['color'] * $rates['color'], 2);
-                // Prix du contrat (forfait mensuel) : au prorata des jours couverts et des jours où un contrat est en cours.
-                $months = $settings['prorate_price']
-                    ? PluginPrintgestionPeriod::monthsInForce($from, $to, $intervals[$printers_id] ?? null)
-                    : (float) PluginPrintgestionPeriod::monthsCovered($from, $to);
-                $price  = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
-                $cost   = round($pages_cost + $price, 2);
-
-                $flags = $m['flags'];
-                if ($index === 0 && $data['lookback'] !== null && $m['start'] !== null
-                    && PluginPrintgestionBillingcounters::isDrop($data['lookback']['total'], $m['start']['total'])) {
-                    $flags[] = ['code' => 'reset_before', 'level' => 'warning', 'dates' => [$m['start']['date']]];
-                }
-                $days = (int) (new DateTimeImmutable($from))->diff(new DateTimeImmutable($to))->days + 1;
-                if (PluginPrintgestionBillingcounters::isJump($m['total'], $daily, $days, (float) $settings['jump_factor'], (int) $settings['jump_min_pages'])) {
-                    $flags[] = ['code' => 'jump', 'level' => 'warning', 'dates' => [], 'pages' => $m['total'], 'ratio' => $daily > 0 ? $m['total'] / ($daily * $days) : 0];
-                }
-                $since = $m['start']['date'] ?? $from;
-                foreach ($doubtful[$printers_id] ?? [] as $warning) {
-                    if ($warning['date'] >= $since && $warning['date'] <= $to) {
-                        $flags[] = ['code' => $warning['source'] === 'client' ? 'client' : 'manual', 'level' => 'warning', 'dates' => [$warning['date']], 'text' => $warning['text']];
+                    if ($require_contract && $part['contract'] === 0) {
+                        continue;
                     }
+                    $row = self::buildRow($p, $printers_id, $part, $plan, $index, $measures[$index], $data, $doubtful[$printers_id] ?? [], $deleted,
+                        $intervals[$printers_id] ?? null, $end, $settings, $names_by_contract, $entity_names);
+                    // Filtres de l'écran Facturation (3 interrupteurs, ON par défaut) :
+                    //   - contract : n'affiche que les imprimantes (les parties) avec contrat
+                    //   - counter  : n'affiche que celles avec au moins un relevé jusqu'à la fin de la période
+                    //   - activity : n'affiche que celles avec N&B ou Couleur > 0 — sauf celles à vérifier (aucun relevé sur la
+                    //                période, relevé écarté, compteur en baisse…), gardées et signalées (réglage) : ce qui
+                    //                manque ne se cache pas.
+                    $has_counter  = $data['last'] !== null || $measures[$index]['start'] !== null;
+                    $has_activity = ($row['pages_nb'] > 0 || $row['pages_color'] > 0);
+                    // Un prix du contrat est dû même sans page imprimée ni compteur : l'imprimante reste dans la liste.
+                    $has_price    = $row['contract_price_total'] > 0;
+                    if ($require_counter && !$has_counter && !$has_price) {
+                        continue;
+                    }
+                    if ($require_activity && !$has_activity && !$has_price && !($settings['show_unread'] && $row['to_check'])) {
+                        continue;
+                    }
+                    $rows[] = $row;
                 }
-                $no_reading = $m['readings'] === 0 && !self::hasFlag($flags, 'partial');
-                if ($no_reading) {
-                    $flags[] = ['code' => 'no_reading', 'level' => 'warning', 'dates' => []];
-                }
-                if ($deleted) {
-                    $flags[] = ['code' => 'deleted', 'level' => 'info', 'dates' => []];
-                }
-                if (count($parts) > 1) {
-                    $moved_here = ($index > 0 && self::entityAt($eparts, $parts[$index - 1][0]) !== $entity)
-                        || ($index < count($parts) - 1 && self::entityAt($eparts, $parts[$index + 1][0]) !== $entity);
-                    $flags[] = ['code' => $moved_here ? 'moved' : 'rate_change', 'level' => 'info', 'dates' => [$from, $to]];
-                }
-
-                // Filtres de l'écran Facturation (3 interrupteurs, ON par défaut) :
-                //   - contract : n'affiche que les imprimantes avec contrat
-                //   - counter  : n'affiche que celles avec au moins un relevé jusqu'à la fin de la période
-                //   - activity : n'affiche que celles avec N&B ou Couleur > 0 — sauf celles à vérifier (aucun relevé sur la
-                //                période, relevé écarté, compteur en baisse…), gardées et signalées (réglage) : ce qui
-                //                manque ne se cache pas.
-                $has_counter  = $data['last'] !== null || $m['start'] !== null;
-                $has_activity = ($m['nb'] > 0 || $m['color'] > 0);
-                // Un prix du contrat est dû même sans page imprimée ni compteur : l'imprimante reste dans la liste.
-                $has_price    = $price > 0;
-                if ($require_counter && !$has_counter && !$has_price) {
-                    continue;
-                }
-                if ($require_activity && !$has_activity && !$has_price && !($settings['show_unread'] && self::hasWarning($flags))) {
-                    continue;
-                }
-
-                $rows[] = [
-                    'printers_id'          => $printers_id,
-                    'printer_name'         => (string) $p['printer_name'],
-                    'serial'               => (string) ($p['serial'] ?? ''),
-                    'entities_id'          => $entity,
-                    'entity_name'          => (string) ($entity_names[$entity] ?? ''),
-                    'contracts_id'         => $contracts_id,
-                    'contract_name'        => $names_by_contract[$contracts_id] ?? '—',
-                    // Partie de période (toute la période si l'imprimante n'a changé ni de client ni de tarif).
-                    'period_start'         => $from,
-                    'period_end'           => $to,
-                    'segment_label'        => count($parts) > 1 ? PluginPrintgestionPeriod::describe($from, $to) : '',
-                    'pages_nb'             => $m['nb'],
-                    'pages_color'          => $m['color'],
-                    // Relevés de début et de fin de période (feuille « Compteurs » de l'envoi programmé).
-                    'start_nb'             => (int) ($m['start']['nb'] ?? 0),
-                    'end_nb'               => (int) ($m['end']['nb'] ?? 0),
-                    'start_color'          => (int) ($m['start']['color'] ?? 0),
-                    'end_color'            => (int) ($m['end']['color'] ?? 0),
-                    'start_date'           => (string) ($m['start']['date'] ?? ''),
-                    'end_date'             => (string) ($m['end']['date'] ?? ''),
-                    // Dernier relevé connu jusqu'à la fin de la période (partiel compris) : vide s'il n'y en a jamais eu.
-                    'last_reading'         => $data['last'],
-                    'rate_nb'              => $rates['nb'],
-                    'rate_color'           => $rates['color'],
-                    'nb_own'               => $rates['nb_own'],
-                    'color_own'            => $rates['color_own'],
-                    // Pages × tarifs, puis prix du contrat de la période (prix mensuel × mois, 0 sans prix du contrat),
-                    // chacun arrondi au centime une fois : tous les documents additionnent ces montants-là.
-                    'pages_cost'           => $pages_cost,
-                    'contract_price'       => $rates['price'],
-                    'months'               => $months,
-                    'contract_price_total' => $price,
-                    'total_cost'           => $cost,
-                    'is_deleted'           => $deleted,
-                    'flags'                => $flags,
-                    'flags_codes'          => implode(',', array_values(array_unique(array_column($flags, 'code')))),
-                    'flags_text'           => implode(' ; ', array_map([self::class, 'flagText'], $flags)),
-                    'to_check'             => self::hasWarning($flags),
-                ];
             }
+            unset($all_readings, $doubtful);
         }
         // Ordre de la liste : client, imprimante, partie de période.
         usort($rows, static fn(array $a, array $b) => [$a['entity_name'], $a['printer_name'], $a['printers_id'], $a['period_start']]
             <=> [$b['entity_name'], $b['printer_name'], $b['printers_id'], $b['period_start']]);
         return $rows;
+    }
+
+    /** Une ligne de facturation : une partie de période d'une imprimante, chiffrée, arrondie et signalée. */
+    private static function buildRow(array $p, int $printers_id, array $part, array $plan, int $index, array $m, array $data, array $doubtful,
+        bool $deleted, ?array $intervals, string $end, array $settings, array $names_by_contract, array $entity_names): array {
+        $from         = $part['from'];
+        $to           = $part['to'];
+        $entity       = $part['entity'];
+        $contracts_id = $part['contract'];
+        // Tarifs de ces jours-là : celui de l'imprimante type par type, sinon celui du contrat de ces jours-là.
+        $rates      = PluginPrintgestionPrinterrate::getRatesForPrinter($printers_id, PluginPrintgestionContractrate::foldRates($part['rates']), $from);
+        $pages_cost = round($m['nb'] * $rates['nb'] + $m['color'] * $rates['color'], 2);
+        // Prix du contrat (forfait mensuel) : au prorata des jours couverts et des jours où un contrat est en cours ;
+        // réglage coupé : chaque mois une fois, dans la partie qui contient sa fin.
+        $months = $settings['prorate_price']
+            ? PluginPrintgestionPeriod::monthsInForce($from, $to, $intervals)
+            : (float) PluginPrintgestionPeriod::monthsCoveredInPart($from, $to, $end);
+        $price  = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
+        $cost   = round($pages_cost + $price, 2);
+
+        $flags = $m['flags'];
+        $days  = (int) (new DateTimeImmutable($from))->diff(new DateTimeImmutable($to))->days + 1;
+        $daily = $m['daily'];
+        if (PluginPrintgestionBillingcounters::isJump($m['total'], $daily, $days, (float) $settings['jump_factor'], (int) $settings['jump_min_pages'])) {
+            $flags[] = ['code' => 'jump', 'level' => 'warning', 'dates' => [], 'pages' => $m['total'], 'ratio' => $daily > 0 ? $m['total'] / ($daily * $days) : 0];
+            // Le saut tient dans le dernier relevé et aucun relevé ne suit encore : rien ne le confirme ni ne le dément.
+            if (!$m['confirmed'] && $m['end'] !== null && 2 * $m['last_step'] >= $m['total']) {
+                $flags[] = ['code' => 'end_unconfirmed', 'level' => 'warning', 'dates' => [$m['end']['date']]];
+            }
+        }
+        $since = $m['start']['date'] ?? $from;
+        foreach ($doubtful as $warning) {
+            if ($warning['date'] >= $since && $warning['date'] <= $to) {
+                $flags[] = ['code' => $warning['source'] === 'client' ? 'client' : 'manual', 'level' => 'warning', 'dates' => [$warning['date']], 'text' => $warning['text']];
+            }
+        }
+        if ($m['readings'] === 0 && !self::hasFlag($flags, 'partial')) {
+            $flags[] = ['code' => 'no_reading', 'level' => 'warning', 'dates' => []];
+        }
+        if ($contracts_id > 0 && $part['rates'] === [] && !$rates['nb_own'] && !$rates['color_own']) {
+            // Contrat de ces jours-là sans aucun tarif (renouvellement saisi sans ses tarifs) : 0 € ne se facture pas en silence.
+            $flags[] = ['code' => 'no_rate', 'level' => 'warning', 'dates' => [$from, $to], 'text' => $names_by_contract[$contracts_id] ?? ''];
+        }
+        if ($part['other']) {
+            $flags[] = ['code' => 'contract_entity', 'level' => 'warning', 'dates' => [], 'text' => $names_by_contract[$contracts_id] ?? ''];
+        }
+        if ($deleted) {
+            $flags[] = ['code' => 'deleted', 'level' => 'info', 'dates' => []];
+        }
+        if (count($plan) > 1) {
+            // Pourquoi la période est coupée ici : changement de client, de contrat, ou de tarif.
+            $near = array_filter([$plan[$index - 1] ?? null, $plan[$index + 1] ?? null]);
+            $code = 'rate_change';
+            foreach ($near as $other) {
+                if ($other['entity'] !== $entity) {
+                    $code = 'moved';
+                    break;
+                }
+                if ($other['contract'] !== $contracts_id) {
+                    $code = 'contract_change';
+                }
+            }
+            $flags[] = ['code' => $code, 'level' => 'info', 'dates' => [$from, $to]];
+        }
+
+        return [
+            'printers_id'          => $printers_id,
+            'printer_name'         => (string) $p['printer_name'],
+            'serial'               => (string) ($p['serial'] ?? ''),
+            'entities_id'          => $entity,
+            'entity_name'          => (string) ($entity_names[$entity] ?? ''),
+            'contracts_id'         => $contracts_id,
+            'contract_name'        => $names_by_contract[$contracts_id] ?? '—',
+            // Partie de période (toute la période si rien n'a changé : client, contrat, tarif).
+            'period_start'         => $from,
+            'period_end'           => $to,
+            'segment_label'        => count($plan) > 1 ? PluginPrintgestionPeriod::describe($from, $to) : '',
+            'pages_nb'             => $m['nb'],
+            'pages_color'          => $m['color'],
+            // Relevés de début et de fin de période (feuille « Compteurs » de l'envoi programmé).
+            'start_nb'             => (int) ($m['start']['nb'] ?? 0),
+            'end_nb'               => (int) ($m['end']['nb'] ?? 0),
+            'start_color'          => (int) ($m['start']['color'] ?? 0),
+            'end_color'            => (int) ($m['end']['color'] ?? 0),
+            'start_date'           => (string) ($m['start']['date'] ?? ''),
+            'end_date'             => (string) ($m['end']['date'] ?? ''),
+            // Dernier relevé connu jusqu'à la fin de la période (partiel compris) : vide s'il n'y en a jamais eu.
+            'last_reading'         => $data['last'],
+            'rate_nb'              => $rates['nb'],
+            'rate_color'           => $rates['color'],
+            'nb_own'               => $rates['nb_own'],
+            'color_own'            => $rates['color_own'],
+            // Pages × tarifs, puis prix du contrat de la période (prix mensuel × mois, 0 sans prix du contrat),
+            // chacun arrondi au centime une fois : tous les documents additionnent ces montants-là.
+            'pages_cost'           => $pages_cost,
+            'contract_price'       => $rates['price'],
+            'months'               => $months,
+            'contract_price_total' => $price,
+            'total_cost'           => $cost,
+            'is_deleted'           => $deleted,
+            'flags'                => $flags,
+            'flags_codes'          => implode(',', array_values(array_unique(array_column($flags, 'code')))),
+            'flags_text'           => implode(' ; ', array_map([self::class, 'flagText'], $flags)),
+            'to_check'             => self::hasWarning($flags),
+        ];
     }
 
     /** Client d'un jour, d'après les parties par client d'une imprimante. */
@@ -470,8 +539,15 @@ class PluginPrintgestionBilling extends CommonDBTM {
             'deleted'          => __('imprimante à la corbeille', 'printgestion'),
             'moved'            => __('changement de client', 'printgestion'),
             'rate_change'      => __('changement de tarif', 'printgestion'),
+            'contract_change'  => __('changement de contrat', 'printgestion'),
+            'no_rate'          => __('contrat sans tarif', 'printgestion'),
+            'contract_entity'  => __('contrat d\'une autre entité', 'printgestion'),
+            'end_unconfirmed'  => __('dernier relevé à confirmer', 'printgestion'),
         ];
     }
+
+    /** Signalements qui informent sans demander de vérification (période coupée, corbeille). */
+    const INFO_FLAGS = ['deleted', 'moved', 'rate_change', 'contract_change'];
 
     /** Ce qu'un signalement veut dire, en une phrase (bulle de l'écran, colonne des exports). */
     public static function flagText(array $flag): string {
@@ -508,6 +584,15 @@ class PluginPrintgestionBilling extends CommonDBTM {
                 return sprintf(__('Changement de client : cette ligne couvre %s.', 'printgestion'), PluginPrintgestionPeriod::describe((string) ($flag['dates'][0] ?? ''), (string) ($flag['dates'][1] ?? '')));
             case 'rate_change':
                 return sprintf(__('Changement de tarif : cette ligne couvre %s.', 'printgestion'), PluginPrintgestionPeriod::describe((string) ($flag['dates'][0] ?? ''), (string) ($flag['dates'][1] ?? '')));
+            case 'contract_change':
+                return sprintf(__('Changement de contrat : cette ligne couvre %s.', 'printgestion'), PluginPrintgestionPeriod::describe((string) ($flag['dates'][0] ?? ''), (string) ($flag['dates'][1] ?? '')));
+            case 'no_rate':
+                return sprintf(__('Contrat « %1$s » sans tarif %2$s : pages comptées à 0 €, tarif à saisir.', 'printgestion'), (string) ($flag['text'] ?? ''),
+                    PluginPrintgestionPeriod::describe((string) ($flag['dates'][0] ?? ''), (string) ($flag['dates'][1] ?? '')));
+            case 'contract_entity':
+                return sprintf(__('Contrat « %s » d\'une autre entité que le client de ces jours-là (imprimante transférée avec son contrat ?).', 'printgestion'), (string) ($flag['text'] ?? ''));
+            case 'end_unconfirmed':
+                return sprintf(__('Le saut tient dans le dernier relevé (%s), qu\'aucun relevé suivant ne confirme encore : à vérifier avant de facturer.', 'printgestion'), $dates);
         }
         return (string) ($flag['code'] ?? '');
     }
@@ -660,13 +745,25 @@ class PluginPrintgestionBilling extends CommonDBTM {
             if (!empty($r['to_check'])) {
                 $out[$eid]['flagged']++;
                 $out[$eid]['to_check'] = true;
-                $short = array_intersect_key(self::flagLabels(), array_fill_keys(explode(',', (string) ($r['flags_codes'] ?? '')), true));
-                $out[$eid]['flags_text'] .= ($out[$eid]['flags_text'] !== '' ? ' ; ' : '') . $r['printer_name'] . ' : ' . implode(', ', $short);
+                // Les CLIENT_FLAGS_MAX premières imprimantes nommées, les autres comptées : un client de 2 000 imprimantes
+                // ne fait pas déborder la cellule ni la colonne de la table.
+                if ($out[$eid]['flagged'] <= self::CLIENT_FLAGS_MAX) {
+                    $short = array_intersect_key(self::flagLabels(), array_fill_keys(explode(',', (string) ($r['flags_codes'] ?? '')), true));
+                    $out[$eid]['flags_text'] .= ($out[$eid]['flags_text'] !== '' ? ' ; ' : '') . $r['printer_name'] . ' : ' . implode(', ', $short);
+                }
+            }
+        }
+        foreach ($out as $eid => $client) {
+            if ($client['flagged'] > self::CLIENT_FLAGS_MAX) {
+                $out[$eid]['flags_text'] .= ' ; ' . sprintf(__('… et %d autres', 'printgestion'), $client['flagged'] - self::CLIENT_FLAGS_MAX);
             }
         }
         usort($out, fn($a, $b) => $b['total_cost'] <=> $a['total_cost']);
         return array_values($out);
     }
+
+    /** Imprimantes à vérifier nommées sur la ligne d'un client (vue par client), les autres comptées. */
+    const CLIENT_FLAGS_MAX = 20;
 
     // ── Réglages : carte de la configuration ───────────────────────────────────
 

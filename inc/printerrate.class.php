@@ -210,11 +210,15 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
      * Enregistre le tarif propre d'une imprimante et son prix du contrat, applicables à partir d'une date (les trois
      * champs vides : retour au tarif du contrat, sans prix du contrat, à partir de cette date). Le tarif d'avant reste
      * dans l'historique jusqu'à la veille : une période déjà facturée garde ses chiffres. Une date antérieure au début
-     * du tarif en vigueur est une correction : il est remplacé, et l'historique raccourci d'autant.
+     * du tarif en vigueur est une correction : il est remplacé, et l'historique raccourci d'autant. Mêmes montants que
+     * le tarif en vigueur (ou trois champs vides sans tarif propre) : rien n'est touché, la date seule ne fait pas un
+     * nouveau tarif — le formulaire propose toujours le 1er du mois.
      *
-     * @return string[] erreurs (vide : enregistré)
+     * @param ?bool $unchanged rendu vrai quand rien n'a été enregistré parce que rien ne changeait
+     * @return string[] erreurs (vide : enregistré, ou inchangé)
      */
-    public static function saveFor(Printer $printer, string $raw_nb, string $raw_color, string $raw_price = '', string $raw_from = ''): array {
+    public static function saveFor(Printer $printer, string $raw_nb, string $raw_color, string $raw_price = '', string $raw_from = '', ?bool &$unchanged = null): array {
+        $unchanged = false;
         global $DB;
 
         $nb    = self::parseRate($raw_nb);
@@ -241,8 +245,12 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         $existing    = new self();
         $found       = $existing->getFromDBByCrit(['printers_id' => $printers_id]);
         $current     = $found ? self::versionOf($existing->fields) : null;
-        if ($current !== null && $current['nb'] === $nb && $current['color'] === $color && $current['price'] === $price) {
-            // Rien ne change : ni nouvelle version, ni historique.
+        if ($current === null
+            ? ($nb === null && $color === null && $price === null)
+            : ($current['nb'] === $nb && $current['color'] === $color && $current['price'] === $price)) {
+            // Rien ne change : ni nouvelle version, ni historique (raccourcir l'historique d'une imprimante sans tarif
+            // propre ferait perdre ses derniers jours à un tarif retiré).
+            $unchanged = true;
             return [];
         }
         $users_id = (int) Session::getLoginUserID();

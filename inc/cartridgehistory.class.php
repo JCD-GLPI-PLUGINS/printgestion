@@ -138,6 +138,131 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
         return $detected;
     }
 
+    /** Toner devenu chiffrable après la livraison : au moins ce niveau pour y voir la cartouche neuve. */
+    const STATE_INSTALL_MIN_LEVEL = 50;
+
+    /** Lecture de l'imprimante (inventaire, sonde) assez récente pour juger son état : jours. */
+    const STATE_FRESH_DAYS = 2;
+
+    /**
+     * Pose d'un toner sans pourcentage (réglage state_install_detect) : aucune hausse de niveau ne la montre, la
+     * commande restait en cours et son verrou bloquait l'alerte suivante. Une cartouche LIVRÉE (commandée sur l'état
+     * de l'imprimante) dont le toner n'est plus dit presque vide ni vide — ou se chiffre maintenant à
+     * STATE_INSTALL_MIN_LEVEL % ou plus — par une lecture faite après la livraison et récente : posée, par le même
+     * chemin qu'une pose détectée, journalisé. Jamais un envoi pas encore livré (secouer une cartouche efface un
+     * « presque vide » quelques jours).
+     *
+     * @return int poses constatées
+     */
+    public static function detectStateInstalls(?string $now = null): int {
+        global $DB;
+
+        if (PluginPrintgestionConfig::getTonerSetting('state_install_detect') !== 1
+            || PluginPrintgestionConfig::getTonerSetting('state_alerts') !== 1) {
+            return 0;
+        }
+        $now   ??= date('Y-m-d H:i:s');
+        $fresh   = date('Y-m-d H:i:s', strtotime($now) - self::STATE_FRESH_DAYS * DAY_TIMESTAMP);
+        $orders  = iterator_to_array($DB->request([
+            'SELECT' => ['id', 'printers_id', 'toner_property', 'date_delivered'],
+            'FROM'   => PluginPrintgestionExpedition::getTable(),
+            'WHERE'  => ['statut' => PluginPrintgestionExpedition::STATUS_DELIVERED, 'level_at_alert' => null, 'NOT' => ['date_delivered' => null]],
+        ]), false);
+        if (empty($orders)) {
+            return 0;
+        }
+        $printer_ids = array_values(array_unique(array_map(static fn(array $e): int => (int) $e['printers_id'], $orders)));
+        // Dernière lecture réelle de chaque imprimante : inventaire, et relevé d'état de la sonde.
+        $read = [];
+        foreach ($DB->request(['SELECT' => ['id', 'last_inventory_update'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $printer_ids]]) as $p) {
+            $read[(int) $p['id']] = (string) ($p['last_inventory_update'] ?? '');
+        }
+        $states_table = 'glpi_plugin_printgestion_printerstates';
+        if ($DB->tableExists($states_table)) {
+            foreach ($DB->request(['SELECT' => ['printers_id', 'date_answer'], 'FROM' => $states_table, 'WHERE' => ['printers_id' => $printer_ids]]) as $s) {
+                $read[(int) $s['printers_id']] = max($read[(int) $s['printers_id']] ?? '', (string) ($s['date_answer'] ?? ''));
+            }
+        }
+        $levels = PluginPrintgestionSnmpadapter::getLevels($printer_ids);
+        $states = PluginPrintgestionAlert::currentSlotStates($printer_ids);
+
+        $detected = 0;
+        foreach ($orders as $e) {
+            $pid      = (int) $e['printers_id'];
+            $property = (string) $e['toner_property'];
+            $last     = $read[$pid] ?? '';
+            $parsed   = $levels[$pid][$property] ?? null;
+            if (!self::isStateCleared($last, (string) $e['date_delivered'], $fresh, $states[$pid][$property] ?? null, $parsed)) {
+                continue;
+            }
+            $level = !empty($parsed['usable']) ? (int) $parsed['value'] : null;
+            $DB->beginTransaction();
+            $in_transaction = true;
+            try {
+                self::recordStateInstall($pid, $property, $level, $now);
+                $DB->commit();
+                $in_transaction = false;
+                $detected++;
+                PluginPrintgestionLogger::warning('cartouches', sprintf(
+                    'Expédition #%d livrée : toner %s de l\'imprimante #%d plus signalé presque vide ni vide (lecture du %s) — pose constatée.',
+                    (int) $e['id'],
+                    $property,
+                    $pid,
+                    $last
+                ));
+            } catch (Throwable $exception) {
+                if ($in_transaction) {
+                    try {
+                        $DB->rollBack();
+                    } catch (Throwable $rollback_error) {
+                        PluginPrintgestionLogger::error('cartouches', 'Annulation impossible après une pose en échec.', $rollback_error);
+                    }
+                }
+                PluginPrintgestionLogger::error('cartouches', sprintf('Pose du toner %s de l\'imprimante #%d non enregistrée : reprise au passage suivant.', $property, $pid), $exception);
+            }
+        }
+        if ($detected > 0) {
+            PluginPrintgestionAlert::invalidateCache();
+        }
+        return $detected;
+    }
+
+    /**
+     * Le toner d'une cartouche livrée a-t-il quitté son état « presque vide / vide » ? Lecture de l'imprimante après la
+     * livraison ET récente (une imprimante muette garde son dernier état, une alerte vieillie n'efface rien), plus
+     * aucun état bas, et — s'il se chiffre maintenant — au moins STATE_INSTALL_MIN_LEVEL %.
+     */
+    public static function isStateCleared(string $last_read, string $date_delivered, string $fresh_after, ?string $state, ?array $parsed): bool {
+        if ($last_read === '' || $last_read <= $date_delivered || $last_read < $fresh_after || $state !== null) {
+            return false;
+        }
+        return empty($parsed['usable']) || (int) $parsed['value'] >= self::STATE_INSTALL_MIN_LEVEL;
+    }
+
+    /** Pose d'un toner sans pourcentage : le même chemin qu'une pose détectée (historique, natives, envoi clos). */
+    private static function recordStateInstall(int $printers_id, string $property, ?int $level, string $now): void {
+        global $DB;
+
+        PluginPrintgestionAlert::onInstall($printers_id, $property);
+        $counter = self::getPrinterPagesCounter($printers_id);
+        $DB->update(self::getTable(), [
+            'date_removal'               => $now,
+            'printer_counter_at_removal' => $counter,
+        ], ['printers_id' => $printers_id, 'toner_property' => $property, 'date_removal' => null]);
+        $DB->insert(self::getTable(), PluginPrintgestionEntityscope::forPrinter($printers_id) + [
+            'printers_id'                => $printers_id,
+            'toner_property'             => $property,
+            'toner_color'                => PluginPrintgestionSnmpmapping::detectColor($property),
+            'level_at_install'           => $level,
+            'date_install'               => $now,
+            'printer_counter_at_install' => $counter,
+            'is_detected'                => 1,
+        ]);
+        self::syncNativeCartridges($printers_id, $property, $now, $counter);
+        PluginPrintgestionExpedition::markInstalledOnDetection($printers_id, $property, $now, $level);
+        self::resolveWrongPrinterAlertsForIntended($printers_id, $property);
+    }
+
     /**
      * Rendement du cycle qui se termine, mesuré sur le compteur que l'estimation prend pour ce toner : couleur pour
      * cyan, magenta et jaune, noir sinon, total si l'imprimante ne sépare pas. Mesurer sur le total un toner couleur

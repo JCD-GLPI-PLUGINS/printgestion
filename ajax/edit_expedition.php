@@ -76,10 +76,12 @@ if (trim((string) ($before['transport_number'] ?? '')) !== $tracking || $current
 if ($statut === 'shipped' && empty($before['date_shipped'])) {
     $data['date_shipped'] = date('Y-m-d H:i:s');
 }
-if ($statut === 'delivered') {
+// Dates posées au passage dans le statut seulement : réenregistrer une expédition déjà livrée ou posée ne les
+// déplace pas (une date de pose déplacée ferait repartir le cycle de la cartouche).
+if ($statut === 'delivered' && (string) $before['statut'] !== 'delivered') {
     $data['date_delivered'] = date('Y-m-d H:i:s');
 }
-if ($statut === 'installed') {
+if ($statut === 'installed' && (string) $before['statut'] !== 'installed') {
     // Confirmation manuelle de la pose (ex. pose non détectée en SNMP) : clôt l'envoi.
     $data['date_installed'] = date('Y-m-d H:i:s');
 }

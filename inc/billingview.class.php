@@ -117,10 +117,10 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             return;
         }
         $found     = [];
-        $selection = ['view' => 'printer', 'printers' => [], 'entities' => [], 'pending' => true];
+        $selection = ['view' => 'printer', 'printers' => [], 'lines' => [], 'entities' => [], 'pending' => true];
         if (Session::haveRight(self::$rightname, CREATE)) {
             foreach ($DB->request([
-                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id'],
+                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id', 'period_start'],
                 'FROM'   => self::getTable(),
                 'WHERE'  => ['id' => array_map('intval', $ids), 'users_id' => (int) Session::getLoginUserID()],
             ]) as $row) {
@@ -130,6 +130,8 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     $selection['entities'][] = (int) $row['entities_id'];
                 } else {
                     $selection['printers'][] = (int) $row['printers_id'];
+                    // Une imprimante coupée en deux parties (deux clients) : seule la partie cochée part.
+                    $selection['lines'][]    = self::lineKey((int) $row['printers_id'], (string) $row['period_start']);
                 }
             }
         }
@@ -139,6 +141,24 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         if (!empty($found)) {
             $_SESSION[self::SESSION_EXPORT] = $selection;
         }
+    }
+
+    /** Clé d'une ligne de la vue par imprimante : l'imprimante et le début de sa partie de période. */
+    public static function lineKey(int $printers_id, string $period_start): string {
+        return $printers_id . '|' . substr($period_start, 0, 10);
+    }
+
+    /**
+     * Garde les lignes cochées : clients cochés (vue par client), ou imprimantes cochées partie par partie (vue par
+     * imprimante ; une sélection d'avant les parties de période garde toute l'imprimante).
+     */
+    public static function filterSelection(array $rows, array $selection): array {
+        $keep_lines    = array_flip(array_map('strval', $selection['lines'] ?? []));
+        $keep_printers = isset($selection['lines']) ? [] : array_flip(array_map('intval', $selection['printers'] ?? []));
+        $keep_entities = array_flip(array_map('intval', $selection['entities'] ?? []));
+        return array_values(array_filter($rows, static fn(array $row) => isset($keep_lines[self::lineKey((int) $row['printers_id'], (string) ($row['period_start'] ?? ''))])
+            || isset($keep_printers[(int) $row['printers_id']])
+            || isset($keep_entities[(int) $row['entities_id']])));
     }
 
     /** Lignes cochées à exporter, null sans sélection (lien rouvert plus tard : la dernière sélection). */
@@ -165,6 +185,9 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $DB->dropTable(self::getTable(), true);
         return true;
     }
+
+    /** Longueur gardée du motif « À vérifier » (colonne TEXT de 64 Ko) : la réécriture ne casse jamais sur un long motif. */
+    const FLAGS_TEXT_MAX = 8000;
 
     /** Durée de vie de l'empreinte des lignes matérialisées d'un utilisateur ($GLPI_CACHE). */
     const MARKER_TTL = 86400;
@@ -318,7 +341,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     // Imprimantes du client à vérifier : « ACCUEIL : saut anormal ; … ».
                     // « ! » en tête : une ligne à regarder avant de facturer (compteur « À vérifier » de l'écran).
                     'flags'          => !empty($r['to_check']) ? '!to_check' : null,
-                    'flags_text'     => ($r['flags_text'] ?? '') !== '' ? $r['flags_text'] : null,
+                    'flags_text'     => ($r['flags_text'] ?? '') !== '' ? mb_substr((string) $r['flags_text'], 0, self::FLAGS_TEXT_MAX) : null,
                     'last_reading'   => null,
                 ];
             }
@@ -345,7 +368,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'period_end'     => (string) ($r['period_end'] ?? $end),
                     'date_compute'   => $now,
                     'flags'          => ($r['flags_codes'] ?? '') !== '' ? mb_substr((!empty($r['to_check']) ? '!' : '') . $r['flags_codes'], 0, 255) : null,
-                    'flags_text'     => ($r['flags_text'] ?? '') !== '' ? $r['flags_text'] : null,
+                    'flags_text'     => ($r['flags_text'] ?? '') !== '' ? mb_substr((string) $r['flags_text'], 0, self::FLAGS_TEXT_MAX) : null,
                     'last_reading'   => $r['last_reading'] ?? null,
                 ];
             }
@@ -420,7 +443,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $labels = PluginPrintgestionBilling::flagLabels();
         if (!$warn) {
             // Lignes arrivées des lignes calculées (onglet) : niveau déduit des codes.
-            $warn = array_diff($list, ['deleted', 'moved', 'rate_change', 'to_check']) !== [] || in_array('to_check', $list, true);
+            $warn = array_diff($list, array_merge(PluginPrintgestionBilling::INFO_FLAGS, ['to_check'])) !== [] || in_array('to_check', $list, true);
         }
         $icon = $warn ? "<i class='ti ti-alert-triangle text-warning me-1'></i>" : "<i class='ti ti-info-circle text-info me-1'></i>";
         if ($inline) {

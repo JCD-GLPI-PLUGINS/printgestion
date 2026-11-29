@@ -157,6 +157,29 @@ class PluginPrintgestionPeriod {
     }
 
     /**
+     * Mois entamés d'une partie de période, sans prorata (réglage coupé) : chaque mois civil de la période est compté
+     * une fois, dans la partie qui contient son dernier jour (ou le dernier jour de la période, s'il vient avant). Une
+     * période coupée en deux le 16 compte son mois une fois, pas deux ; une période d'un seul tenant donne
+     * monthsCovered().
+     */
+    public static function monthsCoveredInPart(string $from, string $to, string $period_end): int {
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $to < $from) {
+            return 0;
+        }
+        $count  = 0;
+        $cursor = (new DateTimeImmutable($from))->modify('first day of this month');
+        $last   = new DateTimeImmutable($to);
+        while ($cursor <= $last) {
+            $closing = min($period_end, $cursor->modify('last day of this month')->format('Y-m-d'));
+            if ($closing >= $from && $closing <= $to) {
+                $count++;
+            }
+            $cursor = $cursor->modify('first day of next month');
+        }
+        return $count;
+    }
+
+    /**
      * Mois facturés d'un prix mensuel, au prorata : un mois civil entier compte 1, un mois entamé compte les jours
      * couverts sur les jours du mois (du 1er au 15 juin = 15/30) — un mois et un trimestre entiers donnent exactement 1
      * et 3. $intervals : jours où un contrat est en cours ([début, fin], fin vide = sans fin), null = toute la période.

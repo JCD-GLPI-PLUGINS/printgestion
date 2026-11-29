@@ -84,6 +84,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         'state_alerts'                      => [1, 0, 1],
         'install_resets'                    => [1, 0, 1],
         'suspect_no_auto'                   => [1, 0, 1],
+        'state_install_detect'              => [1, 0, 1],
         'default_color_pages_per_cartridge' => [0, 0, 1000000],
         'model_yield_min_cycles'            => [2, 0, 50],
         'readings_stale_days'               => [7, 0, 365],
@@ -137,11 +138,13 @@ class PluginPrintgestionConfig extends CommonDBTM {
             . $esc(__('Fiabilité des alertes et des envois', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<h5 class='mb-2'>" . $esc(__('Estimation', 'printgestion')) . "</h5><div class='row g-3 mb-3'>";
         $switch('state_alerts', __('Toner sans pourcentage', 'printgestion'),
-            __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : « presque vide » le met à surveiller, « vide » le met en critique — d\'après sa valeur et les alertes de l\'imprimante (toner vide, presque vide). Il se commande comme les autres.', 'printgestion'));
+            __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : son état vient de l\'inventaire (WARNING = presque vide) et des alertes de l\'imprimante (toner presque vide, toner vide). « Presque vide » le met à surveiller, « vide » le met en critique ; sans l\'un ni l\'autre, il n\'a pas d\'alerte. Il se commande comme les autres.', 'printgestion'));
         $switch('install_resets', __('Une pose remet le toner à zéro', 'printgestion'),
             __('Pose détectée ou confirmée (« Marquer posée ») : le cycle de la cartouche repart de la pose, même sans hausse de niveau (puce figée), et sa mise en veille « Ne plus alerter » est levée.', 'printgestion'));
-        $switch('suspect_no_auto', __('Niveau figé : ni mail ni proposition', 'printgestion'),
-            __('Un toner au niveau figé suspect reste visible dans les alertes, mais ne part ni dans le mail « toner bas » ni dans les demandes d\'envoi proposées automatiquement : quelqu\'un vérifie d\'abord.', 'printgestion'));
+        $switch('suspect_no_auto', __('Estimation douteuse : ni mail ni proposition', 'printgestion'),
+            __('Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, reste visible dans les alertes avec son marqueur, mais ne part ni dans le mail « toner bas » ni dans les demandes d\'envoi proposées automatiquement : quelqu\'un vérifie d\'abord.', 'printgestion'));
+        $switch('state_install_detect', __('Pose d\'un toner sans pourcentage', 'printgestion'),
+            __('Toner sans pourcentage, cartouche livrée : quand l\'imprimante ne le dit plus presque vide ni vide (inventaire ou relevé de la sonde après la livraison), la pose est constatée comme une hausse de niveau. Jamais avant la livraison.', 'printgestion'));
         $number('default_color_pages_per_cartridge', __('Rendement couleur par défaut', 'printgestion'),
             __('Pages couleur par cartouche cyan, magenta ou jaune, quand rien d\'autre n\'est connu. 0 = le rendement par défaut ci-dessus.', 'printgestion'));
         $number('model_yield_min_cycles', __('Rendement du modèle (cycles mini)', 'printgestion'),
@@ -154,7 +157,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         $switch('early_install_alert', __('Pose avant l\'envoi', 'printgestion'),
             __('Cartouche posée alors que la commande est encore en attente : la commande est gardée et une alerte « cartouche posée avant l\'envoi » laisse le technicien la garder ou l\'annuler. Éteint : la commande est close comme posée.', 'printgestion'));
         $switch('mute_guard', __('Masquage borné des commandes', 'printgestion'),
-            __('« Définitivement » refusé sur « Commande sans nouvelles » et « Livraison en retard », et tout masquage de ces cartes levé quand le toner devient critique.', 'printgestion'));
+            __('« Définitivement » refusé sur « Commande sans nouvelles », « Livraison en retard » et « Cartouche posée avant l\'envoi » ; le masquage de ces cartes tombe quand le toner devient critique (s\'il ne l\'était pas déjà au masquage).', 'printgestion'));
         $switch('mute_auto_clear', __('Masquage levé quand c\'est réglé', 'printgestion'),
             __('Une alerte masquée dont le problème est réglé perd son masquage : un nouveau problème sur la même expédition, imprimante ou sonde s\'affiche.', 'printgestion'));
         $switch('resend_followups', __('« Renvoyer aux Achats » complet', 'printgestion'),

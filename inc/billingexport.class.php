@@ -5,7 +5,7 @@
  * Un seul endroit le fabrique : l'export de l'écran Facturation (ajax/export_excel.php, tout ou lignes cochées) et
  * l'envoi programmé des compteurs au commercial (PluginPrintgestionBillingschedule) produisent le même fichier, cellule
  * pour cellule. Vue par imprimante : un tableau regroupé par client, prix du contrat sur sa ligne, coût de chaque ligne
- * et totaux en formules ; vue par client : une ligne par client.
+ * et totaux en formules (SOUS.TOTAL) ; vue par client : une ligne par client.
  *
  * Tout texte libre (nom d'imprimante, de client, de contrat, période) est écrit comme du texte : un nom qui commence
  * par « = » ne devient pas une formule, « 0012 » garde ses zéros, « TRUE » reste un mot.
@@ -208,8 +208,9 @@ class PluginPrintgestionBillingexport {
                     $last = $r - 1;
 
                     self::text($sheet, "A{$r}", sprintf(__('Total %s', 'printgestion'), $entity_name));
+                    // SOUS.TOTAL : le total de tous les clients l'ignore, une seule plage suffit (jamais une formule trop longue).
                     foreach (['C', 'D', 'G'] as $col) {
-                        $sheet->setCellValue("{$col}{$r}", "=SUM({$col}{$first}:{$col}{$last})");
+                        $sheet->setCellValue("{$col}{$r}", "=SUBTOTAL(9,{$col}{$first}:{$col}{$last})");
                     }
                     $sheet->getStyle("A{$r}:I{$r}")->applyFromArray($clientTotalStyle);
                     $sheet->getStyle("E{$first}:F{$last}")->getNumberFormat()->setFormatCode('0.000000');
@@ -222,8 +223,10 @@ class PluginPrintgestionBillingexport {
                 // Total de tous les clients, à partir de deux, après la ligne vide qui suit le dernier client.
                 if (count($totals) >= 2) {
                     $sheet->setCellValue("A{$r}", __('TOTAL DES CLIENTS', 'printgestion'));
+                    // Toute la colonne : les SOUS.TOTAL des clients n'y comptent pas deux fois (1 300 clients tiennent dans la
+                    // formule, une somme des totaux un par un dépassait la longueur permise par Excel).
                     foreach (['C', 'D', 'G'] as $col) {
-                        $sheet->setCellValue("{$col}{$r}", '=' . implode('+', array_map(static fn(int $row) => $col . $row, $totals)));
+                        $sheet->setCellValue("{$col}{$r}", "=SUBTOTAL(9,{$col}2:{$col}" . ($r - 1) . ')');
                     }
                     $sheet->getStyle("A{$r}:I{$r}")->applyFromArray($grandTotalStyle);
                     $sheet->getStyle("C{$r}:D{$r}")->getNumberFormat()->setFormatCode('#,##0');

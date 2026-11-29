@@ -1729,9 +1729,10 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             if (!empty($row['lock']) && $row['lock']['blocking']) {
                 continue; // envoi ou demande en cours, garde après pose, ticket récent
             }
-            if ($skip_suspect && !empty($row['level_suspect'])) {
-                // Niveau figé suspect (puce bloquée à 100 %, ou figée bas) : à vérifier d'abord, jamais commandé seul ;
-                // sans ce filtre, une puce figée relançait une commande à chaque fin de garde.
+            if ($skip_suspect && PluginPrintgestionAlert::isDoubtful($row)) {
+                // Niveau figé suspect (puce bloquée à 100 %, ou figée bas) ou relevés arrêtés (l'estimation ne fait que
+                // vieillir) : à vérifier d'abord, jamais commandé seul ; sans ce filtre, une puce figée relançait une
+                // commande à chaque fin de garde, et une imprimante muette devenait critique toute seule.
                 $stats['suspect']++;
                 continue;
             }

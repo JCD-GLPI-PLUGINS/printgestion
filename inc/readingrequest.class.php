@@ -620,8 +620,11 @@ class PluginPrintgestionReadingrequest extends CommonDBTM {
                 $id       = (int) $id;
                 $location = (int) $printer->fields['locations_id'] > 0 ? (string) Dropdown::getDropdownName('glpi_locations', (int) $printer->fields['locations_id']) : '';
                 $slots    = PluginPrintgestionManualreading::getSlots($printer);
-                $color    = !empty(array_filter($slots, static fn(array $slot) => in_array($slot['color'], ['cyan', 'magenta', 'yellow'], true)));
-                $required = $color && PluginPrintgestionBilling::getSettings()['require_color'] && PluginPrintgestionManualreading::isColorPrinter($printer);
+                // Champ couleur pour toute imprimante couleur : toners cyan, magenta ou jaune connus, ou pages couleur
+                // déjà relevées (toners pas inventoriés) — l'enregistrement l'exige alors, le client doit pouvoir le saisir.
+                $is_color = PluginPrintgestionManualreading::isColorPrinter($printer);
+                $color    = $is_color || !empty(array_filter($slots, static fn(array $slot) => in_array($slot['color'], ['cyan', 'magenta', 'yellow'], true)));
+                $required = $is_color && PluginPrintgestionBilling::getSettings()['require_color'];
 
                 $body .= "<section><p class='lead'>" . $esc(sprintf(__('Imprimante %s', 'printgestion'), (string) $printer->fields['name'])) . '</p>';
                 $body .= "<p class='muted'>" . $esc(implode(' · ', array_filter([
