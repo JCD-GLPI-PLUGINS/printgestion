@@ -618,13 +618,6 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             JS);
 
         // Délai avant de prévenir d'une sonde en erreur : une coupure de quelques minutes se referme seule.
-        $hours_value = self::getProbeErrorHours();
-        $hours_opts  = '';
-        foreach (self::PROBE_HOURS_CHOICES as $hours) {
-            $hours_opts .= "<option value='{$hours}'" . ($hours === $hours_value ? ' selected' : '') . ">" . $esc($hours === 0
-                ? __('tout de suite', 'printgestion')
-                : sprintf(_n('après %d heure', 'après %d heures', $hours, 'printgestion'), $hours)) . "</option>";
-        }
 
         return "<div class='d-flex flex-column gap-1'>"
             . "<span>" . $esc(sprintf(__('Sondes sans contact depuis %d jours', 'printgestion'), PluginPrintgestionCollect::getSilentDays())) . "</span>"
@@ -634,11 +627,23 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             . "<span class='mt-2'>" . $esc(__('Sondes en « Erreur rencontrée » (script, agent, mise à jour, relevé…)', 'printgestion')) . "</span>"
             . Dropdown::showYesNo(self::CONF_NOTIFY_PROBES, (int) ($config[self::CONF_NOTIFY_PROBES] ?? 0), -1, ['display' => false])
             . "<span class='mt-2'>" . $esc(__('Prévenir d\'une sonde en erreur', 'printgestion')) . "</span>"
-            . "<select class='form-select' name='" . self::CONF_PROBE_HOURS . "'>" . $hours_opts . "</select>"
+            // Liste native, comme les Oui/Non au-dessus.
+            . Dropdown::showFromArray(self::CONF_PROBE_HOURS, self::getProbeHoursChoices(), ['value' => self::getProbeErrorHours(), 'display' => false])
             . "<span class='text-muted small mt-2'>" . $esc(__('Sondes et imprimantes muettes : contrôle quotidien du plugin ; délai « Imprimante muette après (jours) » de Configuration > Print Gestion, indépendant du délai et des actions ci-dessus. Sondes en erreur : contrôle toutes les dix minutes, un mail par sonde. Modèles et destinataires : Configuration > Notifications.', 'printgestion')) . "</span>"
             . $warning
             . "</div>"
             . $script;
+    }
+
+    /** Délais proposés avant de prévenir d\'une sonde en erreur : heures => libellé. */
+    public static function getProbeHoursChoices(): array {
+        $out = [];
+        foreach (self::PROBE_HOURS_CHOICES as $hours) {
+            $out[$hours] = $hours === 0
+                ? __('tout de suite', 'printgestion')
+                : sprintf(_n('après %d heure', 'après %d heures', $hours, 'printgestion'), $hours);
+        }
+        return $out;
     }
 
     /**
