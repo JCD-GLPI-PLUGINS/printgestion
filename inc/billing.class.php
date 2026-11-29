@@ -805,7 +805,7 @@ class PluginPrintgestionBilling extends CommonDBTM {
         echo $switch('billing_skip_partial', __('Relevé sans compteur couleur : prendre le relevé complet le plus proche', 'printgestion'),
             __('Imprimante couleur : un relevé qui n\'a qu\'un total (page client incomplète, saisie partielle, inventaire partiel) ferait passer toutes ses pages en N&B, puis en couleur le mois suivant. Il est écarté, la ligne est signalée.', 'printgestion'));
         echo $switch('billing_reset_segments', __('Compteur remis à zéro : compter les pages de part et d\'autre', 'printgestion'),
-            __('Carte remplacée, compteur réinitialisé : les pages d\'avant et d\'après la chute sont additionnées au lieu de 0. Un relevé isolé incohérent est écarté. Toujours signalé.', 'printgestion'));
+            __('Carte remplacée, compteur réinitialisé : les pages d\'avant et d\'après la chute sont additionnées au lieu de 0. Jusqu\'à deux relevés incohérents de suite sont écartés (au-delà, c\'est une vraie chute). Toujours signalé.', 'printgestion'));
         echo $switch('billing_require_color', __('Compteur couleur obligatoire pour une imprimante couleur', 'printgestion'),
             __('Relevé manuel du technicien et page du client : un compteur total sans compteur couleur est refusé sur une imprimante couleur.', 'printgestion'));
         echo $switch('billing_split_entity', __('Imprimante changée de client : couper la période', 'printgestion'),
