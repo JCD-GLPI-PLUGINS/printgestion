@@ -294,6 +294,14 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
         return array_slice($out, 0, 2000, true);
     }
 
+    /** Commandes pas encore rendues (en attente du passage de la sonde, ou parties) : le nombre de l'onglet de la sonde. */
+    public static function countWaiting(int $agents_id): int {
+        if ($agents_id <= 0 || !PluginPrintgestionSchema::ensureLate()) {
+            return 0;
+        }
+        return countElementsInTable(self::TABLE, ['agents_id' => $agents_id, 'status' => [self::STATUS_PENDING, self::STATUS_SENT]]);
+    }
+
     /** Carte « Commandes à distance » de la page d'une sonde : demander une commande, voir les dernières. */
     public static function showForAgent(int $agents_id): void {
         global $DB;

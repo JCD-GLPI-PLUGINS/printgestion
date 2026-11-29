@@ -1271,10 +1271,23 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         return 'ti ti-plug-connected';
     }
 
+    /**
+     * Trois onglets dans la fiche native de l'agent : la sonde (version, mise à jour, imprimantes collectées), ses
+     * erreurs, ses commandes à distance — chacun à sa place, comme les onglets natifs. Les nombres (erreurs ouvertes,
+     * commandes pas encore rendues) seulement si GLPI affiche les nombres sur les onglets.
+     */
     function getTabNameForItem(CommonGLPI $item, $withtemplate = 0) {
         if ($item instanceof Agent && (int) $item->getID() > 0
             && PluginPrintgestionConfig::isFeatureEnabled('deploiement') && Session::haveRight(self::$rightname, READ)) {
-            return self::createTabEntry(__('Sonde Print Gestion', 'printgestion'));
+            $agents_id = (int) $item->getID();
+            $count     = !empty($_SESSION['glpishow_count_on_tabs']);
+            return [
+                1 => self::createTabEntry(__('Sonde Print Gestion', 'printgestion')),
+                2 => self::createTabEntry(__('Erreurs de la sonde', 'printgestion'),
+                    $count ? count(PluginPrintgestionProbeevent::getOpenByAgents([$agents_id])[$agents_id] ?? []) : 0, null, 'ti ti-alert-triangle'),
+                3 => self::createTabEntry(__('Commandes à distance', 'printgestion'),
+                    $count ? PluginPrintgestionProbecommand::countWaiting($agents_id) : 0, null, 'ti ti-terminal-2'),
+            ];
         }
         return '';
     }
@@ -1285,7 +1298,11 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             || !Session::haveRight(self::$rightname, READ) || !$item->canViewItem()) {
             return false;
         }
-        self::showForAgent($item);
+        match ((int) $tabnum) {
+            2       => PluginPrintgestionProbeevent::showForAgent((int) $item->getID()),
+            3       => PluginPrintgestionProbecommand::showForAgent((int) $item->getID()),
+            default => self::showForAgent($item, false),
+        };
         return true;
     }
 
@@ -1457,8 +1474,13 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         return "<div class='d-flex align-items-center gap-2 py-1 mb-2'><i class='ti {$icon} {$color} fs-2'></i><span class='fw-bold'>" . $esc($court) . "</span>{$bulle}</div>";
     }
 
-    /** Conformité, mise à jour automatique, imprimantes collectées : ce qui manque à la fiche Agent native. */
-    public static function showForAgent(Agent $agent): void {
+    /**
+     * Conformité, mise à jour automatique, imprimantes collectées : ce qui manque à la fiche Agent native.
+     *
+     * @param bool $with_probe_cards aussi les cartes « Erreurs de la sonde » et « Commandes à distance » (page Sondes
+     *                               du module) ; la fiche native les a dans leurs propres onglets
+     */
+    public static function showForAgent(Agent $agent, bool $with_probe_cards = true): void {
         global $DB;
 
         $esc        = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -1545,10 +1567,12 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         }
         echo "</div></div>";
 
-        // 1.0.3 : erreurs de la sonde (où, pourquoi, depuis quand) et leur historique — jamais celles des imprimantes.
-        PluginPrintgestionProbeevent::showForAgent($agents_id);
-        // Commandes lancées depuis GLPI sur le PC (test d'une imprimante, capture, journal, agent).
-        PluginPrintgestionProbecommand::showForAgent($agents_id);
+        if ($with_probe_cards) {
+            // 1.0.3 : erreurs de la sonde (où, pourquoi, depuis quand) et leur historique — jamais celles des imprimantes.
+            PluginPrintgestionProbeevent::showForAgent($agents_id);
+            // Commandes lancées depuis GLPI sur le PC (test d'une imprimante, capture, journal, agent).
+            PluginPrintgestionProbecommand::showForAgent($agents_id);
+        }
 
         // Couverture en cache : le calcul est global (toutes les sondes), un affichage n'a pas à le payer. Les
         // imprimantes mises à la corbeille depuis le calcul sont écartées, comme le calcul l'aurait fait.
