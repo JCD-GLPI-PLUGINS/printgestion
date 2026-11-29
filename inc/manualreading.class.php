@@ -884,11 +884,14 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         ];
         // Ce qu'on demande au client : le total, le noir et la couleur (couleur seulement pour une imprimante couleur).
         // Les autres compteurs, rarement connus, restent sous « Autres compteurs ».
-        $has_color = $current['color_pages'] > 0
+        // Imprimante couleur au sens de l'enregistrement (toner couleur relevé, ou pages couleur déjà comptées) : son
+        // compteur couleur est toujours proposé en premier, puisqu'il est exigé avec le total.
+        $is_color  = self::isColorPrinter($printer);
+        $has_color = $is_color || $current['color_pages'] > 0
             || !empty(array_filter(self::getSlots($printer), static fn(array $slot) => in_array($slot['color'], ['cyan', 'magenta', 'yellow'], true)));
         $main      = $has_color ? ['total_pages', 'bw_pages', 'color_pages'] : ['total_pages', 'bw_pages'];
         // Imprimante couleur : le compteur couleur va avec le total (contrôlé aussi à l'enregistrement).
-        $required  = $has_color && PluginPrintgestionBilling::getSettings()['require_color'] && self::isColorPrinter($printer);
+        $required  = $is_color && PluginPrintgestionBilling::getSettings()['require_color'];
         $counter   = static function (string $field) use ($uid, $esc, $icons, $current, $required): string {
             $id   = $uid . '-counter-' . $field;
             $mark = ($required && $field === 'color_pages')
