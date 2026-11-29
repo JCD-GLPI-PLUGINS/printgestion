@@ -103,19 +103,44 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
 
     /**
      * Date de l'envoi suivant : la date prévue avancée de N mois autant de fois qu'il faut pour dépasser aujourd'hui
-     * (un envoi resté en attente plusieurs périodes ne part qu'une fois, pour la dernière période entière). Le jour
-     * du mois est gardé, ramené au dernier jour quand le mois est plus court.
+     * (réglage « périodes rattrapées » à 0 : un envoi resté en attente plusieurs périodes ne part qu'une fois, pour la
+     * dernière période entière). Le jour du mois est gardé, ramené au dernier jour quand le mois est plus court.
      */
     public static function nextDate(string $date_next, int $months, string $today): string {
         $months = self::normalizeMonths($months);
-        $date   = new DateTimeImmutable($date_next);
-        $day    = (int) $date->format('j');
+        $date   = $date_next;
+        $day    = (int) substr($date_next, 8, 2);
         $guard  = 0;
         do {
-            $target = $date->modify('first day of this month')->modify('+' . $months . ' months');
-            $date   = $target->setDate((int) $target->format('Y'), (int) $target->format('n'), min($day, (int) $target->format('t')));
-        } while ($date->format('Y-m-d') <= $today && ++$guard < 600);
-        return $date->format('Y-m-d');
+            $date = self::stepDate($date, $months, $day);
+        } while ($date <= $today && ++$guard < 600);
+        return $date;
+    }
+
+    /** La date prévue avancée une fois de N mois, jour du mois gardé (ramené au dernier jour d'un mois plus court). */
+    public static function stepDate(string $date_next, int $months, ?int $day = null): string {
+        $months = self::normalizeMonths($months);
+        $date   = new DateTimeImmutable($date_next);
+        $day    = $day ?? (int) $date->format('j');
+        $target = $date->modify('first day of this month')->modify('+' . $months . ' months');
+        return $target->setDate((int) $target->format('Y'), (int) $target->format('n'), min($day, (int) $target->format('t')))->format('Y-m-d');
+    }
+
+    /**
+     * Envois en retard à rattraper, du plus ancien au plus récent : la date prévue, puis chaque échéance suivante
+     * jusqu'à aujourd'hui, $max au plus (une tâche arrêtée trois mois envoie octobre, novembre et décembre, pas
+     * seulement décembre). Chacune donne sa période (periodFor()).
+     */
+    public static function missedDates(string $date_next, int $months, string $today, int $max): array {
+        $out  = [];
+        $date = $date_next;
+        $day  = (int) substr($date_next, 8, 2);
+        while ($date <= $today && count($out) < max(1, $max)) {
+            $out[] = $date;
+            // Le jour prévu (le 31) est gardé d'une échéance à l'autre, même après un mois court.
+            $date  = self::stepDate($date, $months, $day);
+        }
+        return $out;
     }
 
     /**
@@ -183,6 +208,22 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
     /** Entités du client d'un envoi : la sienne et ses sous-entités. */
     public static function entitiesOf(int $entities_id): array {
         return array_values(array_map('intval', getSonsOf('glpi_entities', $entities_id)));
+    }
+
+    /**
+     * L'utilisateur voit-il le client ET toutes ses sous-entités ? L'envoi part avec les compteurs de toutes : un accès
+     * à la seule entité parente ne suffit pas pour le créer, le modifier ou l'envoyer.
+     */
+    public static function canAccessClient(int $entities_id): bool {
+        if ($entities_id < 0 || !Session::haveAccessToEntity($entities_id)) {
+            return false;
+        }
+        foreach (self::entitiesOf($entities_id) as $son) {
+            if (!Session::haveAccessToEntity($son)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -283,8 +324,11 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             return ['ok' => false, 'id' => 0, 'errors' => [__('Envoi programmé introuvable.', 'printgestion')], 'warnings' => []];
         }
         $entities_id = $id > 0 ? (int) $schedule->fields['entities_id'] : (int) ($input['entities_id'] ?? -1);
-        if ($entities_id < 0 || !Session::haveAccessToEntity($entities_id) || !(new Entity())->getFromDB($entities_id)) {
+        if ($entities_id < 0 || !(new Entity())->getFromDB($entities_id) || !Session::haveAccessToEntity($entities_id)) {
             return ['ok' => false, 'id' => 0, 'errors' => [__('Client hors de votre périmètre.', 'printgestion')], 'warnings' => []];
+        }
+        if (!self::canAccessClient($entities_id)) {
+            return ['ok' => false, 'id' => $id, 'errors' => [__('Client hors de votre périmètre : l\'envoi compte aussi ses sous-entités, qui doivent toutes être visibles pour vous (vue récursive de l\'entité).', 'printgestion')], 'warnings' => []];
         }
         $months = (int) ($input['months'] ?? 0);
         if (!in_array($months, self::MONTHS, true)) {
@@ -430,10 +474,13 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
     /**
      * Envoie le rapport d'un envoi programmé pour la période qui précède la date de référence.
      *
-     * @param bool $manual « Envoyer maintenant » : même rapport, la date du prochain envoi ne bouge pas
+     * @param ?string $today  date de référence de la période : aujourd'hui, ou l'échéance manquée qu'on rattrape
+     * @param bool    $manual « Envoyer maintenant » : même rapport, la date du prochain envoi ne bouge pas
+     * @param bool    $step   rattrapage : envoi parti, la date avance d'une échéance seulement (la suivante est peut-être
+     *                        en retard aussi) ; sinon elle saute après aujourd'hui
      * @return array ['ok' => bool, 'sent' => int, 'message' => string, 'period' => string]
      */
-    public static function send(int $id, ?string $today = null, bool $manual = false): array {
+    public static function send(int $id, ?string $today = null, bool $manual = false, bool $step = false): array {
         global $DB;
 
         $today    = $today ?? date('Y-m-d');
@@ -454,10 +501,12 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $client = (string) $entity->fields['completename'];
         $period = self::periodFor($months, $today);
         $label  = PluginPrintgestionPeriod::exportLabel(self::periodKey($period['start'], $period['end']), $period['start'], $period['end']);
-        $done   = static function (bool $ok, int $sent, string $message, bool $advance) use ($DB, $id, $fields, $months, $today, $manual, $label): array {
+        $done   = static function (bool $ok, int $sent, string $message, bool $advance) use ($DB, $id, $fields, $months, $today, $manual, $step, $label): array {
             $update = ['last_result' => mb_substr($message, 0, 250), 'date_last' => date('Y-m-d H:i:s')];
             if ($advance && !$manual) {
-                $update['date_next'] = self::nextDate((string) $fields['date_next'], $months, $today);
+                $update['date_next'] = $step
+                    ? self::stepDate((string) $fields['date_next'], $months)
+                    : self::nextDate((string) $fields['date_next'], $months, $today);
             }
             $DB->update(self::getTable(), $update, ['id' => $id]);
             return ['ok' => $ok, 'sent' => $sent, 'message' => $message, 'period' => $label];
@@ -523,7 +572,12 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         return [];
     }
 
-    /** Une fois par jour : les envois actifs dont la date est atteinte. Un envoi en échec garde sa date. */
+    /**
+     * Une fois par jour : les envois actifs dont la date est atteinte. Un envoi en retard de plusieurs échéances (tâche
+     * arrêtée, serveur de messagerie en panne) envoie chaque période manquée, de la plus ancienne à la plus récente,
+     * au plus « périodes rattrapées par passage » (réglage, 12 par défaut ; 0 : seulement la dernière, comme avant).
+     * Un envoi en échec garde sa date : il reprend là au passage suivant.
+     */
     static function cronPrintgestionBillingReports(?CronTask $task = null) {
         global $DB;
 
@@ -533,23 +587,32 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $today  = date('Y-m-d');
         $sent   = 0;
         $failed = 0;
+        $max    = (int) PluginPrintgestionBilling::getSettings()['catchup_max'];
         $due    = iterator_to_array($DB->request([
-            'SELECT' => ['id'],
+            'SELECT' => ['id', 'months', 'date_next'],
             'FROM'   => self::getTable(),
             'WHERE'  => ['is_active' => 1, 'date_next' => ['<=', $today]],
             'ORDER'  => ['id'],
         ]), false);
         foreach ($due as $row) {
-            try {
-                $result = self::send((int) $row['id'], $today);
-            } catch (Throwable $e) {
-                PluginPrintgestionLogger::error('compteurs', sprintf('Envoi programmé #%d interrompu.', (int) $row['id']), $e);
-                $result = ['ok' => false, 'sent' => 0];
-            }
-            if (!$result['ok']) {
-                $failed++;
-            } elseif ($result['sent'] > 0) {
-                $sent++;
+            $references = $max > 0
+                ? self::missedDates((string) $row['date_next'], (int) $row['months'], $today, $max)
+                : [$today];
+            foreach ($references as $reference) {
+                try {
+                    $result = self::send((int) $row['id'], $reference, false, $max > 0);
+                } catch (Throwable $e) {
+                    PluginPrintgestionLogger::error('compteurs', sprintf('Envoi programmé #%d interrompu.', (int) $row['id']), $e);
+                    $result = ['ok' => false, 'sent' => 0];
+                }
+                if (!$result['ok']) {
+                    // Les périodes suivantes attendent celle-ci : jamais un trou dans les envois.
+                    $failed++;
+                    break;
+                }
+                if ($result['sent'] > 0) {
+                    $sent++;
+                }
             }
         }
         if ($task !== null && $due !== []) {
@@ -734,7 +797,7 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             return;
         }
         foreach ($ids as $id) {
-            if (!self::canManage() || !$item->getFromDB($id) || !Session::haveAccessToEntity((int) $item->fields['entities_id'])) {
+            if (!self::canManage() || !$item->getFromDB($id) || !self::canAccessClient((int) $item->fields['entities_id'])) {
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
                 continue;
             }
