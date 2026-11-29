@@ -1337,9 +1337,12 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             $groups[$key]['printers'][] = $r;
         }
 
-        // Contacts déjà servis pour cette commande (passage interrompu, renvoi) : jamais deux fois. Par la file de
-        // GLPI (réglage courtesy_queued), chaque mail est mis en file et noté aussitôt : une grosse commande ne
-        // s'arrête pas à mi-chemin d'une page, la tâche queuednotification les envoie.
+        // Contacts déjà servis pour cette commande : jamais deux fois, si ces mails venaient à être relancés. Ils ne
+        // le sont pas d'eux-mêmes : la réservation de PluginPrintgestionPurchaseorder::sendFollowUps() n'en permet
+        // qu'un passage, et un mail en échec est signalé à l'auteur de la commande, pas refait plus tard (des heures
+        // après, à des contacts peut-être changés). Par la file de GLPI (réglage courtesy_queued, par défaut), chaque
+        // mail est mis en file et noté aussitôt : une grosse commande ne s'arrête pas à mi-chemin d'une page, la tâche
+        // queuednotification les envoie et refait elle-même les envois refusés par le serveur de mail.
         $tracked = $DB->fieldExists(PluginPrintgestionPurchaseorder::getTable(), 'courtesy_done');
         $done    = $tracked ? (json_decode((string) ($order->fields['courtesy_done'] ?? ''), true) ?: []) : [];
         $queued  = PluginPrintgestionConfig::getTonerSetting('courtesy_queued') === 1;
