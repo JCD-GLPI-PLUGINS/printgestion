@@ -635,7 +635,8 @@ Raccordement :
   planifiée) ou en administrateur élevé ; lancé à la main sans élévation, il ne les touche pas. Vérifier :
   `icacls C:\ProgramData\PrintGestion` → `NT AUTHORITY\SYSTEM:(OI)(CI)(F)`, `BUILTIN\Administrateurs:(OI)(CI)(F)`,
   `BUILTIN\Utilisateurs:(OI)(CI)(RX)`, rien d'autre.
-- **Réinstallation, agent supprimé, clé fantôme** : voir [Les sondes](administrateur/sondes.md#ce-que-fait-le-script-de-sonde).
+- **Réinstallation, agent supprimé, clé fantôme** : voir la page « Les sondes » du guide administrateur, partie « Ce que fait le script de sonde » (site de
+  documentation commun aux deux versions : dossier `docs/` de la branche GLPI_11).
   Une clé sans agent et muette 30 jours est retirée par la tâche des raccordements (« Clé de la sonde … retirée » dans
   `printgestion.log`) : le PC qui reviendrait se réinstalle avec le fichier de l'entité.
 - **Ne plus remonter une imprimante** : supprimer ne suffit pas (la sonde la retrouve). Carte « Sonde responsable »
@@ -705,7 +706,8 @@ Raccordement :
 - **Où** : Configuration → Print Gestion, carte « Fiabilité des alertes et des envois » (section Gestion toner &
   expéditions, quatorze réglages) et carte « Facturation à la page » (section Coût à la page, neuf réglages). Tous
   allumés, ou à leur valeur de correction, d'origine : chacun se coupe à part pour retrouver l'ancien comportement. Le
-  détail est dans le [guide administrateur](administrateur/configuration.md#fiabilité-des-alertes-et-des-envois).
+  détail est dans le guide administrateur, page « Configuration », partie « Fiabilité des alertes et des envois »
+  (dossier `docs/` de la branche GLPI_11).
 - **Plus d'alertes couleur après la mise à jour** : le rendement par défaut n'est plus triplé pour la couleur ; régler
   « Rendement couleur par défaut ».
 - **Un masquage disparu** : « Masquage levé quand c'est réglé » ou « Masquage borné des commandes » (journal de
