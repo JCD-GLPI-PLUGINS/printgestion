@@ -1421,38 +1421,65 @@ class PluginPrintgestionSchema {
         return self::$late_ok;
     }
 
+    /** Reprises de données déjà faites sur cette base (configuration du plugin) : identifiants séparés par des virgules. */
+    const LATE_DATA_KEY = 'late_data_done';
+
     /**
-     * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore, repris une fois avec ce schéma (même
-     * cache que ensureLate()) : gabarits de mail à jour (balise du niveau, textes par défaut changés et jamais
-     * modifiés), notification des sondes en erreur (inactive, comme les autres), tâche des tickets automatiques. Chaque
-     * reprise est à part : un échec est journalisé et n'empêche ni les autres ni le reste du plugin.
+     * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore : gabarits de mail à jour (balise du
+     * niveau, textes par défaut changés et jamais modifiés), notification des sondes en erreur (inactive, comme les
+     * autres), tâche des tickets automatiques. Chaque reprise est jouée une seule fois par base (repère dans la
+     * configuration du plugin, effacé à la désinstallation) et non à chaque fin du cache de ensureLate() : une
+     * notification que l'administrateur a supprimée ne revient pas. Une reprise en échec est journalisée et refaite au
+     * contrôle suivant, sans empêcher les autres ni le reste du plugin.
      */
     private static function lateData(): void {
+        $done  = array_values(array_filter(explode(',', (string) (Config::getConfigurationValue(self::CONFIG_CONTEXT, self::LATE_DATA_KEY) ?? ''))));
         $steps = [
-            'balise du niveau des gabarits' => static function (): void {
-                PluginPrintgestionNotify::upgradeLevelTag();
-            },
-            'textes par défaut des gabarits' => static function (): void {
-                if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
-                    include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
-                }
-                plugin_printgestion_upgrade_default_templates();
-            },
-            'notification des sondes en erreur' => static function (): void {
-                PluginPrintgestionNotificationTargetAgentalert::install();
-            },
-            'tâche des tickets automatiques' => static function (): void {
-                CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
-            },
+            'level_tag' => [
+                'balise du niveau des gabarits',
+                static function (): void {
+                    PluginPrintgestionNotify::upgradeLevelTag();
+                },
+            ],
+            'default_templates' => [
+                'textes par défaut des gabarits',
+                static function (): void {
+                    if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
+                        include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
+                    }
+                    plugin_printgestion_upgrade_default_templates();
+                },
+            ],
+            'probe_error_notification' => [
+                'notification des sondes en erreur',
+                static function (): void {
+                    PluginPrintgestionNotificationTargetAgentalert::install();
+                },
+            ],
+            'autotickets_task' => [
+                'tâche des tickets automatiques',
+                static function (): void {
+                    CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
+                },
+            ],
         ];
-        foreach ($steps as $label => $step) {
+        $changed = false;
+        foreach ($steps as $id => [$label, $step]) {
+            if (in_array($id, $done, true)) {
+                continue;
+            }
             try {
                 $step();
+                $done[]  = $id;
+                $changed = true;
             } catch (Throwable $e) {
                 if (class_exists('PluginPrintgestionLogger')) {
                     PluginPrintgestionLogger::error('schema', sprintf('Reprise de la 1.0.3 non faite (%s) : refaite au prochain contrôle du schéma.', $label), $e);
                 }
             }
+        }
+        if ($changed) {
+            Config::setConfigurationValues(self::CONFIG_CONTEXT, [self::LATE_DATA_KEY => implode(',', $done)]);
         }
     }
 

@@ -476,8 +476,9 @@ class PluginPrintgestionNotify {
     }
 
     /**
-     * Gabarits du plugin déjà en base (jamais réécrits) : « ##printgestion.level##% » devient
-     * « ##printgestion.levelpercent## », qui sait dire « niveau non chiffré ». Idempotent ; rien d'autre n'est touché.
+     * Gabarits du plugin déjà en base, y compris ceux que l'administrateur a modifiés : la seule balise
+     * « ##printgestion.level##% » y devient « ##printgestion.levelpercent## » (même sens, mais « niveau non chiffré »
+     * au lieu de « ?% »). Rien d'autre n'est touché ; idempotent, joué une fois par base (PluginPrintgestionSchema).
      *
      * @return int traductions de gabarits modifiées
      */
