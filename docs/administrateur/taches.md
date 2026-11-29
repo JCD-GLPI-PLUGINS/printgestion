@@ -17,7 +17,7 @@ en mode « GLPI », elles ne passent que lorsque quelqu'un navigue, et sans rég
 
 | Tâche | Fréquence | Ce qu'elle fait |
 |---|---|---|
-| `PrintgestionSnapshotReadings` | 1 fois par jour | Photographie les niveaux et compteurs de chaque imprimante, détecte les cartouches changées (et clôt les expéditions posées). Rattache un envoi en cours à l'emplacement qui a remplacé le sien, ou le clôt (*Emplacement disparu*). Donne aux nouveaux modèles d'imprimante les cartouches de leur famille. |
+| `PrintgestionSnapshotReadings` | 1 fois par jour | Photographie les niveaux et compteurs de chaque imprimante, détecte les cartouches changées (et clôt les expéditions posées), y compris la pose d'un toner sans pourcentage livré que l'imprimante ne dit plus bas. Rattache un envoi en cours à l'emplacement qui a remplacé le sien, ou le clôt (*Emplacement disparu*). Donne aux nouveaux modèles d'imprimante les cartouches de leur famille. |
 | `PrintgestionCheckAlerts` | Toutes les heures | Calcule les alertes toner, envoie le récapitulatif au rôle Commercial, met à jour l'écran Alertes toner. Retire le masquage des alertes réglées, remplacées ou dont le toner est devenu critique. |
 | `PrintgestionRebuildAlerts` | Toutes les minutes | Ne fait rien, sauf si quelqu'un a cliqué « Recalculer maintenant ». |
 | `PrintgestionTrackingUpdate` | Toutes les 12 heures | Suivi des colis (GLS, pages publiques : 150 colis au plus par passage) et rattrapage des bons de livraison signés. |

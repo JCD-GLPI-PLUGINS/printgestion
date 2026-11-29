@@ -45,6 +45,7 @@ Voir [Tests et CI](tests.md).
 - Numéro dans `setup.php` (`PLUGIN_PRINTGESTION_VERSION`) ; le **schéma** a sa propre version
   (`PluginPrintgestionSchema::VERSION`), inchangée pendant la bêta : les ajouts passent par `ensureColumn()` et
   `ensureIndexes()`, rejoués à chaque « Mettre à jour » ; ce qui arrive après la publication d'un numéro passe aussi
-  par `Schema::ensureLate()`, posé à la première requête.
+  par `Schema::ensureLate()`, posé à la première requête (ses reprises de données une fois par base, repère
+  `late_data_done`).
 - Chaque version a sa section dans `CHANGELOG.md` ; la release reprend cette section.
 - Étiquettes : `printgestion-<version>_glpi11` et `printgestion-<version>_glpi12`, même numéro sur les deux branches.

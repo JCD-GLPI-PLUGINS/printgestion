@@ -12,7 +12,9 @@ ajouts passent par `ensureColumn()` et `ensureIndexes()`, rejoués à chaque « 
 dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'est touché. Ce qui arrive après la
 publication d'un numéro (1.0.3) est aussi déclaré dans `Schema::LATE_TABLES`, `LATE_COLUMNS` et `LATE_ENUMS` :
 `Schema::ensureLate()`, appelée à chaque requête (une lecture de cache une fois tout posé), le pose sur une base déjà
-installée, sans « Mettre à jour ».
+installée, sans « Mettre à jour ». Ses reprises de données (gabarits, notification, tâche : `Schema::lateData()`) ne
+sont jouées qu'une fois par base : chacune est notée dans la clé `late_data_done` du même contexte, effacée à la
+désinstallation.
 
 ## Les tables
 
@@ -23,7 +25,7 @@ installée, sans « Mettre à jour ».
 | SNMP et cartouches | `snmp_mapping`, `cartridge_snmp`, `snmprules`, `cartridgecapacities` (capacité d'un consommable par modèle d'imprimante, importée ou corrigée à la main, `is_manual` ; beta4) |
 | Demandes et envois | `demandes`, `demandelines`, `expeditions` (statuts, transporteur, suivi, `group_id`, `active_lock`), `expedition_bls` (liaison aux BL du plugin Gestion), `purchaseorders` (transmission aux Achats) |
 | Sage | `sagedeliveries`, `sagearticles`, `sageimports` (type `compat` : import des consommables compatibles ; beta4) |
-| Contrats et coût | `contractrates` (dates d'application `date_start`, `date_end` ; 1.0.3), `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3 ; `date_start`, 1.0.3), `printerratehistories` (versions passées du tarif propre, du … au … ; 1.0.3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période ; `flags`, `flags_text`, `last_reading` : lignes à vérifier, 1.0.3) |
+| Contrats et coût | `contractrates` (dates d'application `date_start`, `date_end`, et `closed_by`, le tarif qui l'a terminé ; 1.0.3), `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3 ; `date_start`, 1.0.3), `printerratehistories` (versions passées du tarif propre, du … au … ; 1.0.3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période ; `flags`, `flags_text`, `last_reading` : lignes à vérifier, 1.0.3) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
 | Sondes et état des imprimantes (1.0.3) | `probekeys` (une par sonde : empreinte de sa clé, jamais la clé, version de l'agent, dernière vérification et son résultat, demande « maintenant », dernier relevé d'état), `printerstates` (une ligne par imprimante : dernier relevé, état, écran, empreinte des consommables lus), `printerevents` (situations signalées par l'imprimante : nature, code, début, fin, alerte ; une seule ouverte par imprimante et par situation, 12 mois), `cartridgefills` (lignes de l'onglet Cartouches ajoutées par le plugin, que l'inventaire ne doit pas effacer), `probeevents` (erreurs des sondes : où, code, message, détail, occurrences, début, fin ; 12 mois), `printerexclusions` (imprimantes que les sondes ne remontent plus : numéro de série ou MAC, règle d'import), `errorfrequencies` (rythme du relevé des erreurs par entité), `probecommands` (commandes à distance et leur résultat, 30 jours), `autotickets` (épisodes des tickets automatiques : sujet, ticket, problèmes, fin) |
 | Automatismes (beta5) | `alerttransfers` (alertes transférées par mail : rôles, message, auteur), `billingschedules` (envois programmés des compteurs : client, cadence, imprimantes décochées, destinataires, prochain envoi, dernier résultat), `readingrequests` (relevés demandés aux clients : empreinte de la clé du lien, envoi, expiration, réponse, alerte ; 1.0.3 : `batch_id` — un mail par contact —, anomalies et leur signalement) |

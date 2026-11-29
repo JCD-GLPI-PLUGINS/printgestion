@@ -83,24 +83,25 @@ l'ancien comportement. Chaque champ a sa bulle **i**.
 
 | Réglage | Effet | Défaut |
 |---|---|---|
-| **Toner sans pourcentage** | Un toner que l'imprimante ne chiffre pas (« WARNING », ou ses alertes « presque vide », « vide ») passe « à surveiller » ou « critique » et se commande comme les autres. Coupé : il est ignoré. | Activé |
-| **Une pose remet le toner à zéro** | Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de niveau, et lève son « Ne plus alerter ». | Activé |
-| **Niveau figé : ni mail ni proposition** | Un toner au niveau figé suspect reste dans les alertes, mais ne part ni dans le mail « toner bas » ni dans les demandes proposées : quelqu'un vérifie d'abord. | Activé |
+| **Toner sans pourcentage** | Un toner que l'imprimante ne chiffre pas (« WARNING », ou ses alertes « presque vide », « vide ») passe « à surveiller » ou « critique » et se commande comme les autres. Une alerte de l'imprimante ne compte pour un toner que si son code ou son libellé parle du toner : agrafes, kits ou bacs vides ne deviennent jamais un toner noir à commander. Coupé : il est ignoré. | Activé |
+| **Une pose remet le toner à zéro** | Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de niveau, et lève son « Ne plus alerter ». Confirmée le jour même d'une pose détectée, c'est la même cartouche : le cycle part de la plus ancienne des deux. | Activé |
+| **Estimation douteuse : ni mail ni proposition** | Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, reste dans les alertes avec son marqueur, mais ne part ni dans le mail « toner bas » ni dans les demandes proposées : quelqu'un vérifie d'abord. | Activé |
+| **Pose d'un toner sans pourcentage** | Toner que l'imprimante ne chiffre pas, cartouche livrée : quand l'imprimante ne le dit plus presque vide ni vide (inventaire ou relevé de la sonde fait après la livraison), la pose est constatée comme une hausse de niveau. Jamais avant la livraison. Sans effet si *Toner sans pourcentage* est coupé. | Activé |
 | **Rendement couleur par défaut** | Pages par cartouche cyan, magenta ou jaune, quand rien d'autre n'est connu. | 0 (= le rendement par défaut) |
 | **Rendement du modèle (cycles mini)** | Imprimante neuve, sans mesure ni historique : rendement moyen des imprimantes du même modèle, dès ce nombre de cartouches mesurées. 0 = jamais. | 2 |
-| **Relevés arrêtés après (jours)** | Sans inventaire depuis ce délai, l'alerte le dit (« relevés arrêtés depuis N j ») et l'estimation continue au dernier rythme connu. 0 = jamais signalé. | 7 |
+| **Relevés arrêtés après (jours)** | Sans inventaire depuis ce délai, l'alerte le dit (« relevés arrêtés depuis N j ») et l'estimation continue au dernier rythme connu, en retirant les jours écoulés. Tant qu'un inventaire passe, ce sont les pages imprimées depuis le relevé qui comptent. 0 = jamais signalé. | 7 |
 
 **Envois et suivi**
 
 | Réglage | Effet | Défaut |
 |---|---|---|
 | **Pose avant l'envoi** | Cartouche posée alors que la commande est encore « En attente » : la commande est gardée, une alerte « Cartouche posée avant l'envoi » laisse la garder ou l'annuler. Coupé : la commande est close comme posée. | Activé |
-| **Masquage borné des commandes** | « Ne plus alerter › Définitivement » refusé sur « Commande sans nouvelles », « Livraison en retard » et « Cartouche posée avant l'envoi » ; un masquage est levé si le toner devient critique. | Activé |
+| **Masquage borné des commandes** | « Ne plus alerter › Définitivement » refusé sur « Commande sans nouvelles », « Livraison en retard » et « Cartouche posée avant l'envoi » ; un masquage est levé si le toner devient critique (s'il ne l'était pas déjà au masquage). | Activé |
 | **Masquage levé quand c'est réglé** | Une alerte masquée dont le problème est réglé perd son masquage : un nouveau problème sur la même expédition, imprimante ou sonde s'affiche. | Activé |
 | **« Renvoyer aux Achats » complet** | Après un renvoi réussi, les mails cochés à la commande (planification, courtoisie) partent, une seule fois. | Activé |
 | **Courtoisie par la file de GLPI** | Les mails de courtoisie partent par la file des notifications (tâche `queuednotification`) et non pendant la page : une grosse commande ne s'arrête pas à mi-chemin. | Activé |
 | **Livraison avant départ (jours)** | Un transporteur qui annonce une livraison plus de N jours avant le départ enregistré (ancien numéro recopié) : rien n'est constaté, l'expédition est signalée. | 1 |
-| **Emplacement disparu (jours)** | Envoi en cours sur un emplacement que l'imprimante ne remonte plus depuis N jours : rattaché à l'emplacement de même couleur qui l'a remplacé, sinon clos. 0 = jamais. | 14 |
+| **Emplacement disparu (jours)** | Envoi en cours sur un emplacement absent de tous les inventaires de l'imprimante depuis N jours : rattaché à l'emplacement de même couleur qui l'a remplacé, sinon clos. L'emplacement qui reparaît remet le compte à zéro : un inventaire incomplet ne rattache ni ne clôt rien. 0 = jamais. | 14 |
 | **Suivi public : colis par passage** | Colis lus sur les pages de suivi d'UPS et de GLS à chaque passage (10 à 2 000), les moins lus d'abord ; un numéro inconnu est relu de moins en moins souvent. | 150 |
 
 ## Contrats consommables inclus
@@ -327,6 +328,9 @@ techniciens l'a avant que le client n'appelle, avec les délais (SLA, OLA) de sa
   l'ouvrir dans GLPI.
 - Un ticket résolu ou supprimé à la main pendant que le problème dure n'en fait pas naître un autre : l'épisode reste
   le même jusqu'à ce que le problème disparaisse.
+- Rien n'est mis au nom de l'utilisateur connecté, même quand la tâche tourne pendant sa page (mode GLPI) : ni
+  rédacteur, ni auteur des suivis et de la solution, ni assignation. Un champ obligatoire du gabarit de ticket ne
+  bloque pas la création.
 - Le contrôle passe toutes les cinq minutes (tâche `PrintgestionAutoTickets`, voir [Tâches automatiques](taches.md)).
 
 ### Une imprimante déjà saisie à la main
@@ -365,10 +369,10 @@ une facture. Ce que l'écran Facturation en montre est dans le [guide utilisateu
 | Réglage | Effet | Défaut |
 |---|---|---|
 | **Relevé sans compteur couleur : prendre le relevé complet le plus proche** | Imprimante couleur : un relevé qui n'a qu'un total ferait passer toutes ses pages en N&B, puis en couleur le mois suivant. Il est écarté, la ligne est signalée. | Activé |
-| **Compteur remis à zéro : compter les pages de part et d'autre** | Carte remplacée, compteur réinitialisé : les pages d'avant et d'après la chute s'additionnent au lieu de 0. Un relevé isolé incohérent est écarté. Toujours signalé. | Activé |
+| **Compteur remis à zéro : compter les pages de part et d'autre** | Carte remplacée, compteur réinitialisé : les pages d'avant et d'après la chute s'additionnent au lieu de 0. Un ou deux relevés incohérents d'affilée (faute de frappe) sont écartés, le dernier de la période jugé avec ceux du mois suivant ; au-delà de deux, c'est une vraie chute. Toujours signalé. | Activé |
 | **Compteur couleur obligatoire pour une imprimante couleur** | Relevé manuel et page du client : un total sans compteur couleur est refusé sur une imprimante couleur. | Activé |
 | **Imprimante changée de client : couper la période** | Chaque client reçoit les pages de ses jours, d'après l'historique de l'imprimante (transfert, changement d'entité). | Activé |
-| **Prix du contrat au prorata des jours** | Mois entier = 1 mois ; mois entamé = jours couverts / jours du mois, seulement les jours où un contrat est en cours. Coupé : chaque mois entamé compte pour un mois. | Activé |
+| **Prix du contrat au prorata des jours** | Mois entier = 1 mois ; mois entamé = jours couverts / jours du mois, seulement les jours où un contrat est en cours. Coupé : chaque mois entamé compte pour un mois, une seule fois même sur une période coupée en parties. | Activé |
 | **Montrer les imprimantes à vérifier, même sans page** | Le filtre « qui ont imprimé » ne cache plus une imprimante non relevée sur la période, ou dont le relevé a été écarté : elle reste, signalée, avec la date de son dernier relevé. | Activé |
 | **Saut anormal : fois le rythme habituel** | Pages de la période au-delà de ce nombre de fois le rythme des 90 jours d'avant : ligne signalée « saut anormal ». 0 = pas de détection. | 5 |
 | **Saut anormal : au moins (pages)** | En dessous, jamais de saut signalé : une petite imprimante qui double son volume n'est pas une erreur. | 1 000 |

@@ -120,8 +120,9 @@ Achats ne sont **pas prévenus** d'une annulation : si la commande leur a été 
 ## 6. La fin du circuit : la pose
 
 Quand la sonde voit le niveau du toner remonter, GLPI passe l'expédition à **Posée** tout seul : le circuit est fini
-et le toner redevient commandable. Pour une imprimante sans sonde, faites un [relevé manuel](releve-manuel.md) avec
-le nouveau niveau, ou **Marquer posée** dans Expéditions.
+et le toner redevient commandable. Un toner que l'imprimante ne chiffre pas est vu posé quand, la cartouche livrée,
+l'imprimante ne le dit plus presque vide ni vide. Pour une imprimante sans sonde, faites un
+[relevé manuel](releve-manuel.md) avec le nouveau niveau, ou **Marquer posée** dans Expéditions.
 
 Si la cartouche tarde, l'onglet [Alertes](alertes.md) vous le dit : **Livraison en retard** (colis parti mais pas
 livré) ou **Cartouche toujours pas posée** (livrée mais pas encore dans l'imprimante).

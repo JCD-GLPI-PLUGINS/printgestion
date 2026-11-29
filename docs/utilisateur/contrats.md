@@ -34,8 +34,14 @@ Pour ajouter un tarif : choisissez le type (*N&B*, *Couleur* ou *Les deux*), sai
 Un tarif a donc ses dates : la colonne **Applicable** dit « toujours », « depuis le … », « du … au … » (ou
 « remplacé avant d'avoir servi »), et le tarif en vigueur est en tête. Un nouveau tarif termine la veille de sa date
 celui du même type (*Les deux* termine les trois) : une période passée se recalcule aux tarifs de ses jours, et une
-hausse au 1er janvier ne touche pas décembre. Supprimer un tarif rouvre celui qu'il avait remplacé (« Supprimer ce
-tarif ? Les périodes qu'il couvrait seront recalculées avec le tarif d'avant. »).
+hausse au 1er janvier ne touche pas décembre. Saisi avant un tarif déjà prévu, il s'arrête la veille de celui qui le
+remplacera : *Les deux* seulement avant un *Les deux* à venir (un *N&B* à venir ne remplace pas la couleur), *N&B* ou
+*Couleur* avant un tarif à venir du même type ou *Les deux*. Supprimer un tarif rouvre ceux qu'il avait terminés, et
+eux seuls (« Supprimer ce tarif ? Les périodes qu'il couvrait seront recalculées avec le tarif d'avant. »).
+
+Un contrat renouvelé, saisi comme un nouveau contrat lié aux mêmes imprimantes, est facturé à partir de sa date de
+début, même en cours de mois, dès qu'il a ses tarifs. L'ancien terminé et le nouveau sans tarif : la Facturation le
+signale (« contrat sans tarif »), elle ne compte jamais 0 € en silence.
 
 ![Les tarifs datés d'un contrat et la date du formulaire d'ajout](../images/contrat_tarifs_dates.png)
 

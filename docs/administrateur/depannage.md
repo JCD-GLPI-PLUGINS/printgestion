@@ -50,7 +50,7 @@ nav_order: 7
 | Une imprimante supprimée revient | La sonde la retrouve à chaque passage | **Ne plus remonter** ([Les sondes](sondes.md#ne-plus-remonter-une-imprimante)) |
 | Onglet *Erreurs et alertes* vide, « État jamais relevé » | La sonde n'a pas encore relevé cette imprimante (toutes les heures par défaut, par roulement sur un gros site), ou l'imprimante n'est suivie par aucune sonde | Attendre le relevé suivant ; fiche de la sonde, ligne « Relevé d'état des imprimantes » ; **Tester une imprimante** dans ses commandes à distance |
 | Toners couleur plus souvent en alerte depuis la 1.0.3 | Le rendement par défaut n'est plus multiplié par trois pour la couleur | Configuration → *Fiabilité des alertes et des envois*, **Rendement couleur par défaut** |
-| Facturation : ligne « À vérifier » | Relevé écarté, compteur remis à zéro, saut anormal, aucun relevé, relevé manuel ou client douteux | Lire la colonne *À vérifier* ; [Le coût à la page](../utilisateur/cout-page.md#les-lignes-à-vérifier) |
+| Facturation : ligne « À vérifier » | Relevé écarté, compteur remis à zéro, saut anormal, dernier relevé à confirmer, aucun relevé, relevé manuel ou client douteux, contrat sans tarif ou d'une autre entité | Lire la colonne *À vérifier* ; [Le coût à la page](../utilisateur/cout-page.md#les-lignes-à-vérifier) |
 | Aucune demande proposée | Proposition automatique coupée (réglage par défaut) | [Configuration](configuration.md) → Proposition automatique |
 | Commande « non transmise aux Achats » | Le mail aux Achats n'est pas parti | Onglet Alertes : renvoyer le fichier d'origine, **ne pas recommander** |
 | Expédition GLS qui n'avance pas | Clés API GLS absentes ou expirées | Configuration → Transport → *Tester la connexion* |

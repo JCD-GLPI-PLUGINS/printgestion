@@ -72,4 +72,5 @@ Un même contact qui reçoit plusieurs cartouches en même temps reçoit **un se
 
 Le mail part par la file d'envoi de GLPI : il arrive quelques instants après la commande, même pour une grosse
 commande. Si la transmission aux Achats a échoué, il attend : il part au **Renvoyer aux Achats** réussi, une seule
-fois — le client n'est pas prévenu deux fois.
+fois — le client n'est pas prévenu deux fois. Un mail qui n'a pas pu partir est signalé dans le message de fin de
+commande (« Échec d'envoi de 1 mail(s) de courtoisie ») : il n'est pas refait de lui-même.

@@ -79,12 +79,18 @@ le vérifie à chaque passe.
   scénario « mise-a-jour » de la CI installe la version précédente, met à jour, et vérifie le résultat.
 - **Ajout après la publication d'un numéro** (1.0.3) : la table, la colonne ou la valeur d'énumération s'ajoute à
   `Schema::TABLES` **et** à `LATE_TABLES`, `LATE_COLUMNS` ou `LATE_ENUMS` ; une reprise de données (gabarit,
-  notification, tâche) à `lateData()`. `ensureLate()` les pose à la première requête (cache d'un jour, propre à la base
-  et au contenu des listes : une liste modifiée revérifie aussitôt) et à « Mettre à jour » sans cache. Une étape qui
-  échoue est journalisée (`printgestion.log`, contexte `schema` : « Tables ou colonnes de la 1.0.3 non posées : vérifier
-  les droits de la base », « Reprise de la 1.0.3 non faite (…) ») et reprise au contrôle suivant ; le code qui lit une
-  table ou une colonne nouvelle teste `ensureLate()` ou `fieldExists()` d'abord. Pour forcer un nouveau contrôle sans
-  attendre : vider le cache de GLPI (`php bin/console cache:clear`) ou « Mettre à jour ».
+  notification, tâche) à `lateData()`, sous un identifiant à elle. `ensureLate()` les pose à la première requête (cache
+  d'un jour, propre à la base et au contenu des listes : une liste modifiée revérifie aussitôt) et à « Mettre à jour »
+  sans cache. Chaque reprise de données n'est jouée **qu'une fois par base** : son identifiant s'ajoute au repère
+  `late_data_done` (`glpi_configs`, contexte `plugin:printgestion` ; `level_tag`, `default_templates`,
+  `probe_error_notification`, `autotickets_task`, séparés par des virgules), effacé à la désinstallation ; elle n'est
+  pas rejouée à chaque fin du cache, et une notification que l'administrateur a supprimée n'est pas recréée par ce
+  contrôle. Une étape qui échoue est journalisée (`printgestion.log`, contexte `schema` : « Tables ou colonnes de la
+  1.0.3 non posées : vérifier les droits de la base », « Reprise de la 1.0.3 non faite (…) ») et reprise au contrôle
+  suivant ; le code qui lit une table ou une colonne nouvelle teste `ensureLate()` ou `fieldExists()` d'abord. Pour
+  forcer un nouveau contrôle sans attendre : vider le cache de GLPI (`php bin/console cache:clear`) ou « Mettre à
+  jour » ; pour rejouer une reprise déjà faite, retirer son identifiant du repère `late_data_done`, puis forcer le
+  contrôle.
 - **Après la 1.0.0 définitive** : la première évolution réintroduira une étape de migration versionnée, avec sa preuve
   par comparaison. Jamais d'`ALTER TABLE` à la main sur une instance, jamais de désinstallation pour faire évoluer un
   schéma (destructif).
@@ -99,14 +105,16 @@ le vérifie à chaque passe.
   modifications faites dans l'interface GLPI (Configuration → Notifications → Modèles) survivent aux mises à jour.
 - Pour revenir au texte par défaut d'un gabarit : le supprimer dans GLPI, puis « Mettre à jour » le plugin,
   qui le recrée et reprend son identifiant dans la configuration.
-- **Deux reprises, en 1.0.3** (à « Mettre à jour », par `Schema::lateData()` et avant le premier envoi concerné) :
-  `plugin_printgestion_upgrade_default_templates()` donne le texte actuel aux gabarits « Relevé demandé au client » et
-  « Relevé client sans réponse » encore **exactement** dans un texte d'avant (`plugin_printgestion_template_previous_definitions()`,
-  traduction fr_FR) — un gabarit retouché garde le sien ; `Notify::upgradeLevelTag()` remplace
+- **Deux reprises, en 1.0.3** : `plugin_printgestion_upgrade_default_templates()` (à chaque « Mettre à jour », avant
+  chaque envoi des relevés demandés au client, et une fois par base par `Schema::lateData()`) donne le texte actuel aux
+  gabarits « Relevé demandé au client » et « Relevé client sans réponse » encore **exactement** dans un texte d'avant
+  (`plugin_printgestion_template_previous_definitions()`, traduction fr_FR) — un gabarit retouché garde le sien ;
+  `Notify::upgradeLevelTag()` (une fois par base, par `lateData()`, étape `level_tag`) remplace
   `##printgestion.level##%` par `##printgestion.levelpercent##` dans **tous** les gabarits du plugin, toutes langues,
-  retouchés compris (rejoué au contrôle quotidien du schéma : `##printgestion.level##%` ne se garde pas). Un gabarit
-  retouché qui écrivait « (##printgestion.location##) » dans le relevé demandé affiche désormais « () » quand le mail
-  liste plusieurs imprimantes.
+  retouchés compris. Elle n'est pas rejouée ensuite : un `##printgestion.level##%` remis à la main dans un gabarit
+  reste ; pour la rejouer, retirer `level_tag` du repère `late_data_done` (§2). Un gabarit retouché qui écrivait
+  « (##printgestion.location##) » dans le relevé demandé affiche désormais « () » quand le mail liste plusieurs
+  imprimantes.
 - Changer un texte par défaut : ajouter l'ancien texte exact à `plugin_printgestion_template_previous_definitions()`,
   sinon les bases déjà installées gardent l'ancien.
 - Après toute modification de gabarit, **régénérer l'aperçu** :
@@ -262,7 +270,10 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
    volumes « Alertes: X — Rappels: Y »). Vérifier que la feature `toner` est activée
    (cron sort en silence sinon).
 5. Anti-doublon : un mail déjà parti < 24 h pour le même item ne repart pas
-   (table `glpi_plugin_printgestion_alerts`).
+   (table `glpi_plugin_printgestion_alerts`). Un mail « toner bas » parti pour une partie seulement des destinataires
+   compte comme parti (« Alerte toner (…) partie pour N destinataire(s), pas pour les autres » dans
+   `printgestion.log`) : il n'est pas renvoyé chaque heure à ceux qui l'ont reçu ; seul un envoi entièrement manqué
+   repart au passage suivant.
 
 ### Les alertes toner sont vides / fausses
 
@@ -285,6 +296,8 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
 - Tâche `PrintgestionProposeDemandes` : installée **désactivée** (bandeau sur l'écran Demandes d'envoi).
 - Seuls les toners critiques ou à surveiller, non snoozés et sans verrou bloquant sont proposés : un envoi
   en cours, une ligne déjà ouverte, une garde après pose ou un ticket récent excluent l'emplacement.
+- Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, n'est jamais proposé seul (réglage « Estimation
+  douteuse : ni mail ni proposition ») : compteur « Écartés (niveau figé ou relevés arrêtés) » du journal de la tâche.
 - Une ligne annulée (à la main, avec sa demande ou avec son expédition) écarte l'emplacement pendant 30 jours,
   sauf pose détectée ou confirmée depuis : compteur « Écartés (annulés < 30 j) » du journal de la tâche. La
   commande directe depuis l'écran des alertes reste possible.
@@ -375,7 +388,9 @@ et rien n'est tracé.
   dernière période remplace le précédent).
 - **Tâche restée arrêtée** (1.0.3) : chaque échéance manquée part avec sa propre période, la plus ancienne d'abord,
   « Envois programmés en retard : périodes rattrapées par passage » au plus (12 par défaut, carte Facturation à la
-  page) ; un échec arrête cet envoi-là jusqu'au passage suivant, sans trou. 0 : seulement la dernière période.
+  page) ; un échec arrête cet envoi-là jusqu'au passage suivant, sans trou. Pendant ce rattrapage, chaque envoi range
+  comme date suivante l'échéance d'après de la même série (31/01, 28/02, 31/03…), pas la date d'avant avancée d'un
+  mois. 0 : seulement la dernière période.
 - **« Ce client a des sous-entités que vous ne voyez pas »** : créer, modifier, voir ou envoyer un envoi programmé
   demande l'accès au client et à toutes ses sous-entités (l'envoi compte leurs imprimantes).
 
@@ -398,7 +413,8 @@ et rien n'est tracé.
 - **Relevé reçu avec une anomalie** (compteur en baisse, par exemple) : ajouté une
   fois (`date_warned`) au mail « Relevés clients à suivre » (même notification que « sans réponse »).
 - **« Le compteur couleur est obligatoire »** sur la page du client : réglage « Compteur couleur obligatoire pour une
-  imprimante couleur » (carte Facturation à la page). Voir les limites connues, plus bas.
+  imprimante couleur » (carte Facturation à la page). Le champ couleur est proposé dès que l'imprimante est couleur
+  (toner couleur connu ou pages couleur déjà comptées), sur la page du client comme dans la fenêtre du technicien.
 - La page du client est `front/clientreading.php?t=…` : joignable sans compte, comme les pages du déploiement des
   sondes. Elle doit donc être joignable depuis Internet à l'« URL de l'application » de GLPI.
 
@@ -699,9 +715,11 @@ Raccordement :
 - **Délai d'une sonde sans contact** : l'alerte « muette » s'ouvre à la tâche quotidienne `PrintgestionSilentProbes` ;
   le ticket peut donc arriver jusqu'à un jour après le délai « Imprimante muette après (jours) ».
 - **Un ticket ne se résout pas** : un technicien y a écrit (suivi ou tâche signés) — le plugin ajoute un suivi et
-  laisse conclure ; ou « Résoudre quand la panne disparaît » est coupé. Les suivis du plugin sont sans auteur : la
-  tâche doit tourner en ligne de commande (en mode GLPI, la session d'un utilisateur connecté signerait ses suivis, qui
-  compteraient alors comme ceux d'un technicien).
+  laisse conclure ; ou « Résoudre quand la panne disparaît » est coupé. Les suivis et la solution du plugin sont sans
+  auteur, même quand la tâche tourne en mode GLPI pendant la page d'un utilisateur : ticket créé avec `_auto_import`
+  (ni rédacteur ni demandeur pris dans la session, champs obligatoires d'un gabarit de ticket sans effet), suivis et
+  solution à `users_id` = 0, solution sans assignation automatique (`_disable_auto_assign`). Un suivi signé vient
+  donc toujours d'un technicien.
 - **Imprimante ou agent supprimé** : l'épisode se termine (`deleted`), le ticket reste tel quel.
 - Une commande de toner retenue par un ticket automatique : réglage « Ces tickets bloquent les commandes de toner »
   allumé. Coupé (défaut), seuls les tickets ouverts par quelqu'un comptent pour « ticket récent ».
@@ -709,7 +727,7 @@ Raccordement :
 ### Toner → livraison et facturation : les réglages de fiabilité (1.0.3)
 
 - **Où** : Configuration → Print Gestion, carte « Fiabilité des alertes et des envois » (section Gestion toner &
-  expéditions, quatorze réglages) et carte « Facturation à la page » (section Coût à la page, neuf réglages). Tous
+  expéditions, quinze réglages) et carte « Facturation à la page » (section Coût à la page, neuf réglages). Tous
   allumés, ou à leur valeur de correction, d'origine : chacun se coupe à part pour retrouver l'ancien comportement. Le
   détail est dans le [guide administrateur](administrateur/configuration.md#fiabilité-des-alertes-et-des-envois).
 - **Plus d'alertes couleur après la mise à jour** : le rendement par défaut n'est plus triplé pour la couleur ; régler
@@ -718,7 +736,15 @@ Raccordement :
   `PrintgestionCheckAlerts` : « Alertes démasquées … »).
 - **Une ligne de Facturation « À vérifier »** : la colonne dit pourquoi (relevé sans couleur écarté, compteur remis à
   zéro, saut anormal, aucun relevé…) ; rien n'est retiré, rien n'est estimé. Un relevé manuel daté corrige un mois sans
-  relevé.
+  relevé. « Contrat sans tarif » : le contrat de ces jours-là (souvent un renouvellement saisi comme un nouveau
+  contrat) n'a aucun tarif, les pages valent 0 € tant que ses tarifs ne sont pas saisis ; « contrat d'une autre
+  entité » : aucun contrat de l'imprimante n'est visible depuis le client de ces jours-là (transférée avec son
+  contrat ?) ; « dernier relevé à confirmer » : le saut tient dans le dernier relevé, une nouvelle recherche tranche
+  quand le suivant arrive.
+- **« … alerte « posée avant l'envoi » non enregistrée, commande close comme posée »** (`printgestion.log`, contexte
+  `expedition`) : l'alerte n'a pas pu s'écrire, le plus souvent parce que la valeur `early_install` manque à
+  `alerts.alert_type` (droits de la base : voir §2) ; la pose est gardée et la commande close comme avant, la
+  détection des autres poses continue.
 - **Les chiffres ne bougent pas après une correction** : le calcul est gardé 10 minutes ; il se refait de lui-même
   après un changement de contrat, de tarif, de configuration, un transfert, une corbeille, une restauration ou un relevé
   manuel.
@@ -730,22 +756,23 @@ Raccordement :
   injoignable depuis perl comme « arrêté net (code 251) ».
 - **Adresse de GLPI** : une sonde n'apprend la nouvelle qu'en joignant l'ancienne.
 - **Mac** : pas de Mac au banc ; checklist en §8.
-- **Un contrat par période** : la Facturation retient le contrat en cours le dernier jour (sinon le dernier en cours) ;
-  une imprimante passée d'un client à l'autre dans la période voit la partie de l'ancien client facturée aux tarifs de
-  ce contrat-là.
-- **Page du client** : le champ couleur n'apparaît que si l'imprimante a des emplacements cyan, magenta ou jaune
-  connus, alors que le compteur couleur est exigé dès qu'un compteur couleur a déjà été relevé : une telle imprimante
-  ne peut pas être saisie par le client tant que « Compteur couleur obligatoire » est allumé.
+- **Mails de courtoisie** : un envoi interrompu n'est pas repris de lui-même (la réservation `followups_sent` n'en
+  permet qu'un passage) ; un mail en échec est signalé à l'auteur de la commande (« Échec d'envoi de N mail(s) de
+  courtoisie »), pas refait plus tard. Par la file de GLPI (réglage « Courtoisie par la file de GLPI »,
+  `courtesy_queued`, allumé par défaut), chaque mail est mis en file et noté aussitôt (`courtesy_done`) : une grosse
+  commande ne s'arrête pas à mi-chemin, et la tâche `queuednotification` refait elle-même les envois refusés par le
+  serveur de mail.
 - **Mesures** : les chiffres du banc grande échelle précèdent le relevé par roulement, les commandes et les tickets
   (DOC_TECHNIQUE).
 
 ### Fréquence des relevés d'imprimantes
 
-- **Où** : onglet « Déploiement Agent » de l'entité, bloc 2, chevron « Fréquence des relevés » — administrateur du
+- **Où** : onglet « Déploiement Agent » de l'entité, carte « 4. Fréquence des relevés » — administrateur du
   plugin seulement (droit de configuration en modification) : c'est une décision commerciale, pas une question de
   site, et le technicien ne la voit pas. Elle se change à tout moment, sans toucher à la sonde ; les sous-entités
-  sans réglage propre en héritent. La liste sous le réglage indique, tâche par tâche, le prochain relevé. Juste
-  dessous (1.0.3), la ligne « Erreurs des imprimantes » règle à part le relevé d'état fait par le script de sonde
+  sans réglage propre en héritent. Le chevron « Comment la fréquence s'applique », sous les réglages, dit comment
+  elle est appliquée et indique, tâche par tâche, le prochain relevé. Juste sous la ligne « Relevés des imprimantes »
+  (1.0.3), la ligne « Erreurs des imprimantes » règle à part le relevé d'état fait par le script de sonde
   (toutes les heures par défaut ; 1, 2, 3, 4, 6, 12 ou 24 heures, ou comme l'entité parente), avec son propre bouton
   « Enregistrer » ; trace dans l'historique de l'entité.
 - **« Fréquence des relevés hors service »** (onglet de l'entité, journal du plugin, tâche `PrintgestionCollectSchedule`

@@ -40,7 +40,9 @@ en reçoit la version nouvelle d'elle-même ; son lanceur, lui, se renouvelle av
 
 Sur un GLPI déjà en 1.0.3, des fichiers plus récents de la même version complètent la base d'eux-mêmes, à la première
 page ouverte : tables et colonnes nouvelles, notification des sondes en erreur, tâche des tickets automatiques,
-gabarits de mail. Le journal `printgestion.log` dit si quelque chose n'a pas pu être posé (droits de la base).
+gabarits de mail. Chacune de ces reprises n'est faite qu'une fois par base : une notification ou une tâche que vous
+supprimez ensuite n'est pas recréée chaque jour. Le journal `printgestion.log` dit si quelque chose n'a pas pu être
+posé (droits de la base) ; ce qui a échoué est refait au contrôle suivant.
 
 La 1.0.3 crée inactifs les réglages qui envoient quelque chose de nouveau : **tickets automatiques** (carte coupée) et
 mail des **sondes en erreur** (réglage à Non, notification inactive). Les réglages de la carte *Fiabilité des alertes
