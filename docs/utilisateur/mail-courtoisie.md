@@ -69,3 +69,7 @@ Si l'imprimante a des sous-lieux (étages, services), choisissez d'abord **où l
 c'est ce lieu qui donne l'adresse du mail de courtoisie. Il est repris automatiquement à la commande suivante.
 
 Un même contact qui reçoit plusieurs cartouches en même temps reçoit **un seul mail**, qui les liste toutes.
+
+Le mail part par la file d'envoi de GLPI : il arrive quelques instants après la commande, même pour une grosse
+commande. Si la transmission aux Achats a échoué, il attend : il part au **Renvoyer aux Achats** réussi, une seule
+fois — le client n'est pas prévenu deux fois.

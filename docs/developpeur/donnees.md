@@ -9,7 +9,10 @@ nav_order: 2
 Le schéma est **versionné** (`inc/schema.class.php`) : la version installée est rangée dans la configuration de GLPI
 (contexte `plugin:printgestion`, clé `schema_version`). Pendant la bêta, une seule version de schéma, 1.0.0 : les
 ajouts passent par `ensureColumn()` et `ensureIndexes()`, rejoués à chaque « Mettre à jour ». Une installation par
-dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'est touché.
+dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'est touché. Ce qui arrive après la
+publication d'un numéro (1.0.3) est aussi déclaré dans `Schema::LATE_TABLES`, `LATE_COLUMNS` et `LATE_ENUMS` :
+`Schema::ensureLate()`, appelée à chaque requête (une lecture de cache une fois tout posé), le pose sur une base déjà
+installée, sans « Mettre à jour ».
 
 ## Les tables
 
@@ -20,10 +23,10 @@ dessus une autre version de schéma est refusée (`Schema::refusal()`), rien n'e
 | SNMP et cartouches | `snmp_mapping`, `cartridge_snmp`, `snmprules`, `cartridgecapacities` (capacité d'un consommable par modèle d'imprimante, importée ou corrigée à la main, `is_manual` ; beta4) |
 | Demandes et envois | `demandes`, `demandelines`, `expeditions` (statuts, transporteur, suivi, `group_id`, `active_lock`), `expedition_bls` (liaison aux BL du plugin Gestion), `purchaseorders` (transmission aux Achats) |
 | Sage | `sagedeliveries`, `sagearticles`, `sageimports` (type `compat` : import des consommables compatibles ; beta4) |
-| Contrats et coût | `contractrates`, `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période) |
+| Contrats et coût | `contractrates` (dates d'application `date_start`, `date_end` ; 1.0.3), `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3 ; `date_start`, 1.0.3), `printerratehistories` (versions passées du tarif propre, du … au … ; 1.0.3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période ; `flags`, `flags_text`, `last_reading` : lignes à vérifier, 1.0.3) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
-| Sondes et état des imprimantes (1.0.3) | `probekeys` (une par sonde : empreinte de sa clé, jamais la clé, version de l'agent, dernière vérification et son résultat, demande « maintenant », dernier relevé d'état), `printerstates` (une ligne par imprimante : dernier relevé, état, écran), `printerevents` (situations signalées par l'imprimante : nature, code, début, fin, alerte ; une seule ouverte par imprimante et par situation, 12 mois), `cartridgefills` (lignes de l'onglet Cartouches ajoutées par le plugin, que l'inventaire ne doit pas effacer), `probeevents` (erreurs des sondes : où, code, message, détail, occurrences, début, fin ; 12 mois), `printerexclusions` (imprimantes que les sondes ne remontent plus : numéro de série ou MAC, règle d'import) |
-| Automatismes (beta5) | `alerttransfers` (alertes transférées par mail : rôles, message, auteur), `billingschedules` (envois programmés des compteurs : client, cadence, imprimantes décochées, destinataires, prochain envoi, dernier résultat), `readingrequests` (relevés demandés aux clients : empreinte de la clé du lien, envoi, expiration, réponse, alerte) |
+| Sondes et état des imprimantes (1.0.3) | `probekeys` (une par sonde : empreinte de sa clé, jamais la clé, version de l'agent, dernière vérification et son résultat, demande « maintenant », dernier relevé d'état), `printerstates` (une ligne par imprimante : dernier relevé, état, écran, empreinte des consommables lus), `printerevents` (situations signalées par l'imprimante : nature, code, début, fin, alerte ; une seule ouverte par imprimante et par situation, 12 mois), `cartridgefills` (lignes de l'onglet Cartouches ajoutées par le plugin, que l'inventaire ne doit pas effacer), `probeevents` (erreurs des sondes : où, code, message, détail, occurrences, début, fin ; 12 mois), `printerexclusions` (imprimantes que les sondes ne remontent plus : numéro de série ou MAC, règle d'import), `errorfrequencies` (rythme du relevé des erreurs par entité), `probecommands` (commandes à distance et leur résultat, 30 jours), `autotickets` (épisodes des tickets automatiques : sujet, ticket, problèmes, fin) |
+| Automatismes (beta5) | `alerttransfers` (alertes transférées par mail : rôles, message, auteur), `billingschedules` (envois programmés des compteurs : client, cadence, imprimantes décochées, destinataires, prochain envoi, dernier résultat), `readingrequests` (relevés demandés aux clients : empreinte de la clé du lien, envoi, expiration, réponse, alerte ; 1.0.3 : `batch_id` — un mail par contact —, anomalies et leur signalement) |
 
 Deux tables sont **matérialisées** pour le moteur de recherche natif : `alertview` (calcul coûteux, reconstruite par la
 tâche horaire ou un bouton) et `billing_view` (dépend de la période choisie, une copie par utilisateur, cache de calcul

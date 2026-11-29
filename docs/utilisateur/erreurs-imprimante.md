@@ -9,9 +9,10 @@ nav_order: 7
 **Où :** fiche de l'imprimante → onglet **Erreurs et alertes**. Il apparaît sur les imprimantes suivies par une sonde,
 avec le droit *Alertes toner → Voir*.
 
-La sonde du client interroge l'imprimante au rythme des relevés de son client (une fois par jour, d'habitude) et lui
-demande ce qu'elle signale : bourrage, capot ouvert, plus de papier, panne, entretien à faire. Chaque situation est
-gardée ici, avec son début, sa fin et sa durée.
+La sonde du client interroge l'imprimante toutes les heures (rythme réglé par l'administrateur, client par client) et
+lui demande ce qu'elle signale : bourrage, capot ouvert, plus de papier, panne, entretien à faire. Chaque situation
+est gardée ici, avec son début, sa fin et sa durée. Sur un gros site, la sonde lit ses imprimantes par roulement : une
+imprimante peut attendre un passage de plus.
 
 ![L'onglet Erreurs et alertes d'une imprimante](../images/imprimante_erreurs.png)
 
@@ -38,7 +39,13 @@ ou **Alertes seulement**, et une **nature**.
 | **Information** | Papier bientôt épuisé, bac de sortie presque plein… | Non |
 
 Un bourrage que quelqu'un dégage dans l'heure reste ainsi dans l'historique, sans déranger personne. Ce qui dure, ou ce
-qui demande un technicien, arrive dans l'onglet [Alertes](alertes.md).
+qui demande un technicien, arrive dans l'onglet [Alertes](alertes.md) — et, si l'administrateur l'a voulu, en ticket
+GLPI : un ticket par imprimante et par épisode, résolu de lui-même quand l'imprimante ne signale plus rien et
+qu'aucun technicien n'y a écrit.
+
+Besoin de savoir tout de suite ce que dit l'imprimante ? Page de sa sonde, carte *Commandes à distance* : **Tester une
+imprimante** (réservé au droit *Collecte SNMP / Déploiement Agent → Mettre à jour* ; résultat au passage suivant de la
+sonde, 30 minutes au plus).
 
 > **Ce qui se passe en coulisses**
 > Pour ses alertes, l'imprimante donne l'heure à laquelle elles ont commencé : le début est juste, même si la sonde ne

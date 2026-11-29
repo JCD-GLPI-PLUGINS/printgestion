@@ -25,12 +25,16 @@ Les compteurs en haut de l'écran donnent le nombre d'expéditions à chaque ét
 tableau, et **Toutes** les remontre toutes.
 
 Une expédition encore **En attente** après le délai de rappel (7 jours par défaut) est signalée dans l'onglet
-[Alertes](alertes.md) : **Commande sans nouvelles**.
+[Alertes](alertes.md) : **Commande sans nouvelles**. Si la sonde voit une cartouche posée alors que la commande est
+encore **En attente**, la commande n'est pas close : l'onglet Alertes montre **Cartouche posée avant l'envoi**, pour
+la garder ou l'annuler.
 
 > **Ce qui se passe en coulisses**
 > Tant qu'une expédition n'est ni **posée** ni **annulée**, le toner de cette imprimante est **pris en charge** : impossible
 > de recommander la même cartouche par erreur. Quand la sonde voit le niveau remonter, le plugin passe l'expédition
-> à « posée » tout seul et libère le toner.
+> à « posée » tout seul et libère le toner. Si l'imprimante change le nom d'un emplacement (mise à jour de son
+> logiciel), l'envoi passe sur l'emplacement de même couleur qui l'a remplacé, avec une note ; si l'emplacement a
+> disparu depuis 14 jours sans remplaçant, l'envoi parti est clos « posée ».
 
 ## Agir sur une expédition
 
@@ -44,7 +48,10 @@ Une expédition encore **En attente** après le délai de rappel (7 jours par d�
     collez le numéro de suivi ;
   - **Livrée en direct par le grossiste** : l'expédition passe « Expédiée », sans numéro de suivi ; GLPI attend la
     pose.
-- **Modifier expédition…** : transporteur, numéro de suivi, notes.
+- **Modifier expédition…** : transporteur, numéro de suivi, notes. Une expédition **Expédiée** ou **En transit**
+  demande un transporteur et un numéro de suivi (seul le transporteur « Autre » peut s'en passer). Changer de numéro
+  ou de transporteur reprend le suivi à zéro. Passer une expédition **En attente** à un statut de départ envoie le
+  mail « Suivi de colis » au commercial, comme **Expédiée depuis notre stock…**.
 - **Changer le statut ›** :
   - **Marquer livrée** et **Marquer posée** si le client vous l'a confirmé ;
   - **Colis revenu : réexpédier…** quand le transporteur a ramené le colis : l'expédition repart, avec un nouveau
@@ -59,3 +66,14 @@ Une expédition encore **En attente** après le délai de rappel (7 jours par d�
   une erreur, quel que soit le statut de l'expédition.
 
 Une expédition annulée par erreur se rouvre avec **Changer le statut › Rouvrir l'expédition annulée**.
+
+## Un suivi qui ne colle pas
+
+- Un transporteur annonce une livraison **avant** le départ enregistré (ancien numéro de suivi recopié, par exemple) :
+  GLPI ne la prend pas pour vraie. Une icône d'avertissement, près du numéro de suivi, le signale (« … annonce une
+  livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? ») ; corrigez le numéro
+  avec **Modifier expédition…**. Une vraie livraison ensuite efface l'avertissement.
+- GLS annonce un **retour à l'expéditeur** : l'expédition n'est pas livrée, et elle est signalée de la même façon.
+  **Colis revenu : réexpédier…** la fait repartir.
+
+<!-- IMAGE À FAIRE : expedition_avertissement.png — écran Expéditions, une ligne fictive (CABINETDEMO) avec l'icône d'avertissement près du numéro de suivi et sa bulle (« GLS annonce une livraison le …, avant le départ enregistré le … : numéro de suivi d'un autre colis ? Rien n'a été constaté. ») -->
