@@ -552,7 +552,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
 
         // ── Card : Rôles & notifications ──────────────────────────
         // Les mails du plugin sont des notifications natives (Configuration → Notifications) : gabarit, activation
-        // et destinataires s'y règlent. Les trois rôles sont proposés là-bas comme destinataires
+        // et destinataires s'y règlent. Les quatre rôles sont proposés là-bas comme destinataires
         // « Rôle … (Print Gestion) » ; c'est ici qu'on dit qui les compose.
         $roles = [
             'planif'     => __('Planification (expédition cartouche)', 'printgestion'),
@@ -570,10 +570,10 @@ class PluginPrintgestionConfig extends CommonDBTM {
 
         echo "<div class='alert alert-info py-2 mb-3'>"
             . "<i class='fa-solid fa-circle-info me-1'></i>"
-            . __("Les mails du plugin sont des notifications natives de GLPI : gabarit, activation et destinataires se règlent dans Configuration → Notifications, où les trois rôles ci-dessous sont proposés comme destinataires « Rôle … (Print Gestion) ». L'accès aux dashboards reste réglé par les droits de profil (Administration → Profils → Print Gestion).", 'printgestion')
+            . __("Les mails du plugin sont des notifications natives de GLPI : gabarit, activation et destinataires se règlent dans Configuration → Notifications, où les quatre rôles ci-dessous sont proposés comme destinataires « Rôle … (Print Gestion) ». L'accès aux dashboards reste réglé par les droits de profil (Administration → Profils → Print Gestion).", 'printgestion')
             . "</div>";
 
-        // 3 rôles : qui les compose (groupe GLPI ou utilisateurs directs), adresses résolues
+        // Les quatre rôles : qui les compose (groupe GLPI ou utilisateurs directs), adresses résolues
         foreach ($roles as $role => $label) {
             $mode        = (string)($config->fields['mode_' . $role] ?? 'group');
             $group_value = (int)($config->fields['group_' . $role] ?? 0);
