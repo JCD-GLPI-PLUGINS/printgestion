@@ -15,14 +15,18 @@ if (!isset($_POST['save_rate']) || !$printer->getFromDB((int) ($_POST['printers_
     throw new \Glpi\Exception\Http\AccessDeniedHttpException();
 }
 
-$errors = PluginPrintgestionPrinterrate::saveFor(
+$unchanged = false;
+$errors    = PluginPrintgestionPrinterrate::saveFor(
     $printer,
     (string) ($_POST['rate_nb'] ?? ''),
     (string) ($_POST['rate_color'] ?? ''),
     (string) ($_POST['contract_price'] ?? ''),
-    (string) ($_POST['date_start'] ?? '')
+    (string) ($_POST['date_start'] ?? ''),
+    $unchanged
 );
-if (empty($errors)) {
+if (empty($errors) && $unchanged) {
+    Session::addMessageAfterRedirect(htmlspecialchars(__('Tarif inchangé : mêmes montants que le tarif en vigueur, rien n\'a été enregistré (la date seule ne crée pas de nouveau tarif).', 'printgestion'), ENT_QUOTES, 'UTF-8'), false, INFO);
+} elseif (empty($errors)) {
     Session::addMessageAfterRedirect(htmlspecialchars(__('Tarif de l\'imprimante enregistré.', 'printgestion'), ENT_QUOTES, 'UTF-8'));
 } else {
     foreach ($errors as $error) {
