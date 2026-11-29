@@ -410,6 +410,10 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
             'urgency'           => (int) $s['urgency'],
             'itilcategories_id' => (int) $s['itilcategories_id'],
             '_disablenotif'     => false,
+            // Ticket créé par le plugin, comme les tickets récurrents de GLPI : ni rédacteur pris dans la session
+            // (la tâche tourne aussi pendant la page d'un utilisateur, en mode GLPI), ni champ obligatoire d'un gabarit
+            // de ticket qui le refuserait faute de saisie.
+            '_auto_import'      => true,
         ];
         if ($itemtype !== '' && $items_id > 0) {
             $input['items_id'] = [$itemtype => [$items_id]];
@@ -437,12 +441,15 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
         return (bool) $ok;
     }
 
-    /** Suivi public ajouté par le plugin (sans auteur). */
+    /**
+     * Suivi public ajouté par le plugin, sans auteur : sinon GLPI y mettrait l'utilisateur de la session (tâche jouée
+     * pendant sa page), et ce suivi compterait comme le travail d'un technicien (hasHumanWork()).
+     */
     private static function followup(int $tickets_id, string $html): void {
         if ($tickets_id <= 0 || countElementsInTable(Ticket::getTable(), ['id' => $tickets_id, 'is_deleted' => 0]) === 0) {
             return;
         }
-        (new ITILFollowup())->add(['itemtype' => Ticket::class, 'items_id' => $tickets_id, 'content' => $html, 'is_private' => 0]);
+        (new ITILFollowup())->add(['itemtype' => Ticket::class, 'items_id' => $tickets_id, 'content' => $html, 'is_private' => 0, 'users_id' => 0]);
     }
 
     /** Un technicien a-t-il travaillé sur ce ticket (suivi ou tâche signés) ? */
@@ -462,8 +469,10 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
             && !in_array((int) $ticket->fields['status'], [CommonITILObject::SOLVED, CommonITILObject::CLOSED], true)) {
             $text = '<p>' . self::esc(sprintf(__('Plus rien n\'est signalé depuis le %s : la panne a disparu.', 'printgestion'), Html::convDateTime(self::now()))) . '</p>';
             if ($s['solve'] && !self::hasHumanWork($tickets_id)) {
+                // Sans auteur ni assignation : l'utilisateur de la session (mode GLPI) ne devient pas celui qui a résolu.
                 (new ITILSolution())->add(['itemtype' => Ticket::class, 'items_id' => $tickets_id, 'content' => $text
-                    . '<p>' . self::esc(__('Résolu automatiquement par Print Gestion.', 'printgestion')) . '</p>']);
+                    . '<p>' . self::esc(__('Résolu automatiquement par Print Gestion.', 'printgestion')) . '</p>',
+                    'users_id' => 0, '_disable_auto_assign' => true]);
                 $action = 'solved';
             } else {
                 self::followup($tickets_id, $text);
