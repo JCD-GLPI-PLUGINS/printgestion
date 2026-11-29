@@ -16,8 +16,10 @@ Le plugin porte deux numéros :
 - la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.3`, le même sur GLPI 11
   et GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et depuis
-  (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 quatre tables — `probekeys`, `printerstates`,
-  `printerevents`, `cartridgefills` — et un réglage, `printer_block_hours` : tout est posé par « Mettre à jour »).
+  (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 dix tables — `probekeys`, `printerstates`,
+  `printerevents`, `cartridgefills`, `probeevents`, `printerexclusions`, `errorfrequencies`, `probecommands`,
+  `autotickets`, `printerratehistories` —, des colonnes et des réglages : tout est posé par « Mettre à jour », et, sur
+  une base déjà en 1.0.3, à la première requête par `Schema::ensureLate()`, §2).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
@@ -25,7 +27,8 @@ Le plugin porte deux numéros :
 
 **Base en schéma 1.0.0** (toute version bêta, la 1.0.1, la 1.0.2 ou la 1.0.3) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
-`ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits (§3). Aucune donnée n'est perdue.
+`ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits hors les deux reprises de la 1.0.3 (§3).
+Aucune donnée n'est perdue.
 
 **Même numéro, fichiers corrigés** : GLPI ne propose pas « Mettre à jour » ; rejouer l'installation en ligne de
 commande (`--force` repasse sur la base existante) :
@@ -68,6 +71,14 @@ le vérifie à chaque passe.
   `Schema::TABLES` (`CREATE TABLE` d'une installation neuve) et dans `plugin_printgestion_install()` par
   `Schema::ensureColumn()`, `Schema::createIfMissing()` ou la constante `Schema::INDEXES` (base déjà installée). Le
   scénario « mise-a-jour » de la CI installe la version précédente, met à jour, et vérifie le résultat.
+- **Ajout après la publication d'un numéro** (1.0.3) : la table, la colonne ou la valeur d'énumération s'ajoute à
+  `Schema::TABLES` **et** à `LATE_TABLES`, `LATE_COLUMNS` ou `LATE_ENUMS` ; une reprise de données (gabarit,
+  notification, tâche) à `lateData()`. `ensureLate()` les pose à la première requête (cache d'un jour, propre à la base
+  et au contenu des listes : une liste modifiée revérifie aussitôt) et à « Mettre à jour » sans cache. Une étape qui
+  échoue est journalisée (`printgestion.log`, contexte `schema` : « Tables ou colonnes de la 1.0.3 non posées : vérifier
+  les droits de la base », « Reprise de la 1.0.3 non faite (…) ») et reprise au contrôle suivant ; le code qui lit une
+  table ou une colonne nouvelle teste `ensureLate()` ou `fieldExists()` d'abord. Pour forcer un nouveau contrôle sans
+  attendre : vider le cache de GLPI (`php bin/console cache:clear`) ou « Mettre à jour ».
 - **Après la 1.0.0 définitive** : la première évolution réintroduira une étape de migration versionnée, avec sa preuve
   par comparaison. Jamais d'`ALTER TABLE` à la main sur une instance, jamais de désinstallation pour faire évoluer un
   schéma (destructif).
@@ -82,6 +93,16 @@ le vérifie à chaque passe.
   modifications faites dans l'interface GLPI (Configuration → Notifications → Modèles) survivent aux mises à jour.
 - Pour revenir au texte par défaut d'un gabarit : le supprimer dans GLPI, puis « Mettre à jour » le plugin,
   qui le recrée et reprend son identifiant dans la configuration.
+- **Deux reprises, en 1.0.3** (à « Mettre à jour », par `Schema::lateData()` et avant le premier envoi concerné) :
+  `plugin_printgestion_upgrade_default_templates()` donne le texte actuel aux gabarits « Relevé demandé au client » et
+  « Relevé client sans réponse » encore **exactement** dans un texte d'avant (`plugin_printgestion_template_previous_definitions()`,
+  traduction fr_FR) — un gabarit retouché garde le sien ; `Notify::upgradeLevelTag()` remplace
+  `##printgestion.level##%` par `##printgestion.levelpercent##` dans **tous** les gabarits du plugin, toutes langues,
+  retouchés compris (rejoué au contrôle quotidien du schéma : `##printgestion.level##%` ne se garde pas). Un gabarit
+  retouché qui écrivait « (##printgestion.location##) » dans le relevé demandé affiche désormais « () » quand le mail
+  liste plusieurs imprimantes.
+- Changer un texte par défaut : ajouter l'ancien texte exact à `plugin_printgestion_template_previous_definitions()`,
+  sinon les bases déjà installées gardent l'ancien.
 - Après toute modification de gabarit, **régénérer l'aperçu** :
 
   ```bash
@@ -346,6 +367,11 @@ et rien n'est tracé.
   décochée dans l'envoi.
 - Le fichier envoyé est gardé dans les Documents de GLPI, dans l'entité du client (un seul par envoi : celui de la
   dernière période remplace le précédent).
+- **Tâche restée arrêtée** (1.0.3) : chaque échéance manquée part avec sa propre période, la plus ancienne d'abord,
+  « Envois programmés en retard : périodes rattrapées par passage » au plus (12 par défaut, carte Facturation à la
+  page) ; un échec arrête cet envoi-là jusqu'au passage suivant, sans trou. 0 : seulement la dernière période.
+- **« Ce client a des sous-entités que vous ne voyez pas »** : créer, modifier, voir ou envoyer un envoi programmé
+  demande l'accès au client et à toutes ses sous-entités (l'envoi compte leurs imprimantes).
 
 ### Relevé demandé au client (beta5)
 
@@ -357,8 +383,16 @@ et rien n'est tracé.
   sans réponse » (« aucun contact connu »). Renseigner le lieu ou l'entité, la demande suivante lui écrira.
 - **Qui est prévenu sans réponse** : les destinataires de la notification « Print Gestion - Relevé client sans réponse »
   (rôle Commercial à la création ; ajouter qui l'on veut dans Configuration → Notifications).
-- **Le client dit que le lien ne marche plus** : il vaut une seule saisie et expire à la demande suivante. Saisir son
-  relevé par la fiche de l'imprimante (« Saisir un relevé manuel ») ferme la demande.
+- **Un mail par contact** (1.0.3) : toutes ses imprimantes dues ce jour-là, un seul lien (`batch_id`). La page liste
+  les imprimantes encore ouvertes du lot ; celles que le client laisse vides restent ouvertes sur le même lien.
+- **Le client dit que le lien ne marche plus** : il expire à la demande suivante ; une imprimante déjà saisie n'y
+  figure plus. Saisir son relevé par la fiche de l'imprimante (« Saisir un relevé manuel ») ferme la demande.
+- **Jour du mois des demandes** (même carte, 0 par défaut) : de 1 à 28, les demandes partent à partir de ce jour, une
+  fois par échéance, l'intervalle toléré à sept jours près. 0 : dès que l'intervalle est écoulé.
+- **Relevé reçu avec une anomalie** (compteur en baisse, par exemple) : ajouté une
+  fois (`date_warned`) au mail « Relevés clients à suivre » (même notification que « sans réponse »).
+- **« Le compteur couleur est obligatoire »** sur la page du client : réglage « Compteur couleur obligatoire pour une
+  imprimante couleur » (carte Facturation à la page). Voir les limites connues, plus bas.
 - La page du client est `front/clientreading.php?t=…` : joignable sans compte, comme les pages du déploiement des
   sondes. Elle doit donc être joignable depuis Internet à l'« URL de l'application » de GLPI.
 
@@ -427,8 +461,9 @@ Une fois pour tout le parc :
    mise à jour automatique, et le statut GLPI des PC sondes (à créer d'abord : Configuration → Intitulés → Statuts des
    éléments, à la racine, récursif).
 5. Notifications des sondes : Configuration → Inventaire → « Agent cleanup », réglages « Print Gestion » ; puis
-   Configuration → Notifications → « Print Gestion - Sonde GLPI Agent sans contact » et « Print Gestion - Imprimantes
-   qui ne remontent plus » : choisir les destinataires, activer. Ne pas choisir l'action native « Nettoyer les agents »
+   Configuration → Notifications → « Print Gestion - Sonde GLPI Agent sans contact », « Print Gestion - Imprimantes
+   qui ne remontent plus » et « Print Gestion - Erreur rencontrée sur une sonde » (1.0.3, avec le délai « Prévenir
+   d'une sonde en erreur », 2 heures par défaut) : choisir les destinataires, activer. Ne pas choisir l'action native « Nettoyer les agents »
    (action par défaut) avec un délai court, ce que l'écran affiche en rouge : elle supprime l'agent et son historique ;
    le PC revient comme un nouvel agent, hors des tâches GLPI Inventory de ses raccordements et sans ses réglages Print
    Gestion. Une sonde éteinte pendant des congés serait ainsi effacée.
@@ -512,11 +547,16 @@ Raccordement :
 
 - **Ce qui est posé** (fichier unique d'installation, ou « Poser le script de sonde » sur la fiche d'une sonde) :
   Windows, dossier `%ProgramData%\PrintGestion` (`printgestion-sonde.pl`, lancé par le perl de l'agent,
-  `printgestion-sonde.cmd`, `sonde.cfg`, `sonde.key` lisible par SYSTEM et les administrateurs, `sonde.log`) et tâche
+  `printgestion-sonde.cmd`, `sonde.cfg`, `sonde.key` lisible par SYSTEM et les administrateurs, `sonde.log` ; le
+  dossier en écriture pour SYSTEM et les Administrateurs seuls, en lecture pour les Utilisateurs) et tâche
   planifiée **Print Gestion - sonde** (SYSTEM, toutes les 30 minutes, 5 minutes après le démarrage, passage manqué
-  rattrapé) ; Linux, `/var/lib/printgestion/` (clé en 600), lanceur `/usr/local/sbin/printgestion-sonde`,
+  rattrapé) ; Linux, `/var/lib/printgestion/` (dossier en 700, clé en 600, lanceur `printgestion-sonde` en 700),
   `/etc/cron.d/printgestion-sonde`, journal `/var/log/printgestion-sonde.log` ; macOS, mêmes fichiers, service launchd
-  `com.printgestion.sonde`. L'ancienne tâche mensuelle (winget, `cron.monthly`, launchd mensuel) est retirée au passage.
+  `com.printgestion.sonde` (le lanceur en `ProgramArguments`, sans passage au démarrage, premier passage lancé à la
+  pose). L'ancienne tâche mensuelle (winget, `cron.monthly`, launchd mensuel) et l'ancien lanceur
+  `/usr/local/sbin/printgestion-sonde` sont retirés au passage. Fichiers de passage : `etat.json`, `erreurs.json`,
+  `sonde.err`, `sonde.lock` ; après une mise à jour du script, `printgestion-sonde.pl.old` (version d'avant, gardée
+  pour le retour en arrière) et, après un retour en arrière, `sonde.retour` le temps d'un passage.
 - **Chaque nuit à 3 h** (ou au premier passage suivant), la sonde demande la version du parc (page *Installeur GLPI
   Agent*). Agent en retard et mise à jour automatique posée : l'installeur est téléchargé depuis **le serveur GLPI**
   (`front/probe.php`, clé de la sonde), son empreinte SHA-256 contrôlée, puis installé quand l'agent est au repos
@@ -525,9 +565,12 @@ Raccordement :
   msiexec est `%ProgramData%\PrintGestion\maj\installeur.log` ; l'installeur d'un échec y reste
   pour une reprise à la main, il est effacé au téléchargement suivant.
 - **Où regarder** : page « Sondes » (colonnes **Dernière vérification** et **Erreurs de la sonde**), page de la sonde
-  (cartes **Version et mise à jour** et **Erreurs de la sonde**), santé de la configuration (sondes en erreur, sans
-  nouvelles, encore sur l'ancien mécanisme), onglet Alertes du module (carte « Sonde en difficulté » ; aucun mail). Sur le PC : `sonde.log`, une ligne par événement (« Vérification
-  de version : … rien a faire », « Mise a jour … en echec : … », « GLPI refuse cette sonde »).
+  (cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à distance**), santé de la configuration
+  (sondes en erreur, sans nouvelles, encore sur l'ancien mécanisme, pas encore rattachées à un agent), onglet Alertes
+  du module (carte « Sonde en difficulté »), et le mail « Erreur rencontrée sur une sonde » s'il est allumé. Sur le PC :
+  `sonde.log`, une ligne par événement (« Vérification de version : … rien a faire », « Mise a jour … en echec : … »,
+  « GLPI refuse cette sonde », « Adresse de GLPI changee : … (verifiee) », « Nom du PC change : … »), ou à distance
+  **Rapatrier le journal**.
 - **Mettre à jour maintenant** : la demande part au passage suivant (30 minutes au plus) ; agent occupé, elle reste
   posée et repart au passage d'après. **Couper / Poser la mise à jour automatique** : vaut tout de suite, rien à
   lancer sur le PC.
@@ -536,8 +579,13 @@ Raccordement :
   retire la tâche mensuelle, pose le script et enregistre la sonde. Le fichier porte une clé valable une fois et 24 h.
 - **Échecs courants** : « Error 1618 » (une autre installation Windows en cours : elle repassera), « Error 1603 »
   (erreur fatale : lire `installeur.log`), « téléchargement refusé » (clé de la sonde retirée, ou serveur GLPI
-  injoignable depuis le PC), « empreinte différente » (fichier abîmé en route : rien n'est installé). « GLPI refuse
-  cette sonde » dans `sonde.log` : la sonde a été retirée ou son agent supprimé dans GLPI ; reposer le script.
+  injoignable depuis le PC), « téléchargement incomplet » (coupure, disque plein sur le PC), « empreinte différente »
+  (fichier abîmé en route : rien n'est installé), « le PC n'a pas pu écrire la commande d'installation » (disque plein,
+  droits du dossier). « Une autre installation est en cours » (1618) et « Windows demande un redémarrage » (3010, 1641)
+  ne sont pas des échecs : la sonde reste « Reportée » et la version est revérifiée la nuit suivante. « GLPI refuse
+  cette sonde » dans `sonde.log` : la sonde a été retirée par le fichier de retrait, ou sa clé effacée (sans agent et
+  muette 30 jours) ; reposer le script. Un agent supprimé dans GLPI ne fait plus refuser la sonde : sa clé reste, et le
+  PC retrouve son nouvel agent au passage suivant.
 - **Sans nouvelles depuis trois jours** : PC éteint, script retiré, ou le PC ne joint plus GLPI ; sur le PC, tâche
   « Print Gestion - sonde » (Planificateur de tâches) et `sonde.log`.
 - **Linux sans cron** : l'installation l'annonce (« cron absent : installez cron (paquet cron ou cronie), puis
@@ -562,8 +610,34 @@ Raccordement :
   plus haut), « demandé, jamais reçu » (le relevé s'arrête sur le PC : `sonde.log`), « pas reçu par GLPI ».
   *Surveillance par GLPI* : sans nouvelles depuis trois jours. Une erreur se referme seule, au passage qui suit la
   réparation (30 minutes au plus). Sur le PC, la file en attente est `erreurs.json` (même dossier que `sonde.log`) ;
-  `sonde.err`, les dernières lignes d'erreur de perl. Lanceur : codes 0 (normal), 250 (erreur déjà en file), 10
-  (mise à jour prête) ; tout autre code est signalé par le lanceur lui-même (PowerShell, curl).
+  `sonde.err`, les dernières lignes d'erreur de perl. Lanceur : codes 0 (normal), 250 (erreur déjà en file), 251 (GLPI
+  injoignable depuis perl trois passages de suite : le lanceur le dit par PowerShell ou curl), 10 (mise à jour prête) ;
+  tout autre code est signalé par le lanceur lui-même, ou fait remettre l'ancien script juste après une mise à jour.
+- **Erreurs ajoutées par le script 3**, et leur remède :
+
+  | Erreur (où / code) | Ce qui se passe | Que faire |
+  |---|---|---|
+  | Script / `nouvelle_version`, `telechargement`, `empreinte` | Nouvelle version du script refusée : téléchargement refusé ou incomplet, fichier différent de celui de GLPI | Rien : l'ancienne tourne, nouvel essai au passage suivant. Si cela dure : accès du PC à `front/probe.php?a=sonde` (proxy qui coupe, antivirus) |
+  | Script / `compilation` | La nouvelle version ne démarre pas avec le perl de ce PC (module absent, perl trop ancien) ; le détail donne la sortie de `perl -c` | L'ancienne reste en place. Corriger le script (ou le PC), puis publier : le PC la redemande dès que l'empreinte change |
+  | Lanceur / `retour_arriere` | La nouvelle version s'est arrêtée net à son premier passage : le lanceur a remis `printgestion-sonde.pl.old` | Lire le détail (premières lignes d'erreur de perl). Cette version n'est plus redemandée par ce PC tant que le script du serveur ne change pas |
+  | Lanceur / `connexion_perl` | Le script ne joint plus GLPI depuis trois passages, alors que PowerShell ou curl y arrivent : proxy ou certificat que GLPI Agent ne connaît pas | Configuration de GLPI Agent (`proxy`, `ca-cert-file`, `no-ssl-check`) ; se referme au premier passage qui joint GLPI |
+  | Lanceur / `script_crash` « code 251 » | Script 3 avec un lanceur d'avant : même cause que `connexion_perl`, mal nommée | **Reposer le script de sonde** (lanceur à jour) |
+  | Relevé / `tronque` | GLPI a répondu, mais n'a pas reçu tout un morceau du relevé | Nouvel essai au relevé suivant ; si cela dure : `printgestion.log` (« relevé d'état illisible »), taille des requêtes acceptée par le serveur web |
+  | Connexion / `refus` | GLPI répond par un refus (404, 4xx) : module Collecte SNMP / Déploiement Agent coupé, plugin désactivé, adresse fausse | Rallumer le module ou le plugin ; l'erreur arrive au retour de la liaison |
+  | Script / `fichiers` | Le script n'écrit plus ses fichiers (disque plein, droits du dossier) | Place disque, droits de `%ProgramData%\PrintGestion` ; se referme au premier passage qui écrit `etat.json` |
+
+- **Adresse de GLPI changée** : le PC l'apprend à son passage suivant (`endpoint` de la réponse), essaie la nouvelle
+  adresse (`probe_only`) et ne l'écrit dans `sonde.cfg` qu'après un appel réussi ; un seul essai par jour pour une même
+  adresse. Le serveur doit donc répondre aux deux adresses le temps que les sondes passent (une redirection vers le
+  même serveur, http → https par exemple, est suivie). Une sonde qui ne joint plus l'ancienne adresse ne peut pas
+  apprendre la nouvelle : la reposer.
+- **Droits du dossier sous Windows** : reposés à chaque passage, seulement quand le script tourne en SYSTEM (tâche
+  planifiée) ou en administrateur élevé ; lancé à la main sans élévation, il ne les touche pas. Vérifier :
+  `icacls C:\ProgramData\PrintGestion` → `NT AUTHORITY\SYSTEM:(OI)(CI)(F)`, `BUILTIN\Administrateurs:(OI)(CI)(F)`,
+  `BUILTIN\Utilisateurs:(OI)(CI)(RX)`, rien d'autre.
+- **Réinstallation, agent supprimé, clé fantôme** : voir [Les sondes](administrateur/sondes.md#ce-que-fait-le-script-de-sonde).
+  Une clé sans agent et muette 30 jours est retirée par la tâche des raccordements (« Clé de la sonde … retirée » dans
+  `printgestion.log`) : le PC qui reviendrait se réinstalle avec le fichier de l'entité.
 - **Ne plus remonter une imprimante** : supprimer ne suffit pas (la sonde la retrouve). Carte « Sonde responsable »
   de sa fiche, clic droit d'« Imprimantes collectées » ou résultats d'un raccordement → **Ne plus remonter** : règle
   d'import « Print Gestion — ne plus remonter : … » en tête (Administration → Règles → Règles d'import et de liaison
@@ -576,19 +650,98 @@ Raccordement :
   l'agent), la ligne peut revenir à chaque relevé : elle ne vient pas du plugin.
 - **Retour à une version plus ancienne** : l'installeur Windows peut refuser de rétrograder ; désinstaller GLPI Agent
   sur le PC, réinstaller avec le paquet de l'entité (même TAG).
-- **Relevé d'état des imprimantes** : au rythme des relevés de l'entité, pour les imprimantes que la sonde suit déjà
-  (adresse et identifiants SNMP retenus par l'inventaire). Rien de relevé : la fiche de la sonde dit « pas encore
-  reçu » (la sonde ne suit aucune imprimante, ou le rythme n'est pas encore passé) ; une imprimante qui ne répond pas
-  reste « Ne répond pas au dernier relevé ». Seuil des blocages : Configuration → Print Gestion → Collecte SNMP,
+- **Relevé d'état des imprimantes** : au rythme des erreurs de l'entité (toutes les heures par défaut ; onglet
+  Déploiement Agent de l'entité, carte « 4. Fréquence des relevés », ligne « Erreurs des imprimantes »), pour les
+  imprimantes que la sonde suit déjà (adresse et identifiants SNMP retenus par l'inventaire), par roulement : 300 au
+  plus par passage, les jamais lues puis les moins récemment lues, envoyées par morceaux de 100. Rien de relevé : la
+  fiche de la sonde dit « pas encore reçu » (la sonde ne suit aucune imprimante, ou le rythme n'est pas encore passé) ;
+  une imprimante qui ne répond pas reste « Ne répond pas au dernier relevé ». Une sonde qui suit plus de 300
+  imprimantes n'en lit que 300 par passage (un passage toutes les 30 minutes) : au rythme d'une heure, une partie
+  attend ; élargir le rythme de l'entité si le relevé prend du retard. Seuil des blocages : Configuration → Print Gestion → Collecte SNMP,
   « Imprimante bloquée : alerte après (heures) » (4 par défaut). Historique : 12 mois, purgé par la tâche quotidienne
   `PrintgestionSilentProbes`.
+
+### Commandes à distance d'une sonde (1.0.3)
+
+- **Où** : page de la sonde, carte « Commandes à distance » (droit Déploiement en lecture pour voir, en modification
+  pour envoyer). La carte dit « Disponible une fois le script de sonde posé » sur une sonde sans script.
+- **Rien ne se passe** : le PC ne prend ses commandes qu'à son passage (30 minutes au plus). « Jamais reçue par le PC »
+  après deux jours : sonde éteinte ou script arrêté (voir sa carte des erreurs). « En échec — aucun résultat du PC »
+  une heure après la remise : passage interrompu, ou résultat refusé (plus de 2 Mo).
+- **« Déjà 5 commandes en attente »** : attendre leur résultat. **« Cette imprimante n'est pas suivie par cette
+  sonde »** : elle n'est pas dans sa couverture, ou n'a pas d'adresse IPv4 dans GLPI.
+- **Inventaire immédiat** en échec « GLPI Agent refuse la demande (403) » : `httpd-trust` de l'agent n'autorise pas
+  127.0.0.1 (ou l'adresse `httpd-ip` de sa configuration) ; « ne répond pas » : service arrêté, ou interface locale
+  coupée (`no-httpd`).
+- **Relancer GLPI Agent** : Windows, service `glpi-agent` (PowerShell `Restart-Service`) ; Linux, `systemctl restart
+  glpi-agent` ; macOS, `launchctl kickstart -k system/com.teclib.glpi-agent`. Le résultat dit si l'agent répond cinq
+  secondes après.
+- Une **capture** contient le nom, le lieu et le numéro de série de l'imprimante : à transmettre, jamais à publier.
+  Résultats effacés après 30 jours.
+- Journal : `printgestion.log`, contexte `probecommand` (« Commande « test » demandée à la sonde … par … », « … :
+  faite » ou « en échec — … ») ; sur le PC, `sonde.log` (« Commande test (#12) demandee par GLPI : faite. »).
+
+### Tickets automatiques (1.0.3)
+
+- **Où** : Configuration → Print Gestion, section Collecte SNMP, carte « Tickets automatiques » (module Déploiement
+  allumé). Coupée par défaut ; l'enregistrer allumée pose la tâche `PrintgestionAutoTickets` si elle manque.
+- **Aucun ticket** : carte ou sorte coupée ; délai pas écoulé (il compte depuis le passage en alerte pour une erreur
+  d'imprimante, depuis le début de l'erreur pour une sonde, depuis l'ouverture de l'alerte « muette ») ; tâche
+  arrêtée ou en mode GLPI (Configuration → Actions automatiques) ; « en attente du passage suivant » dans son journal :
+  plafond par passage atteint. « Ticket automatique refusé par GLPI » dans `printgestion.log` (contexte `autoticket`) :
+  GLPI n'a pas créé le ticket (règles métier des tickets, entité) ; `php-errors.log` en dit plus.
+- **Délai d'une sonde sans contact** : l'alerte « muette » s'ouvre à la tâche quotidienne `PrintgestionSilentProbes` ;
+  le ticket peut donc arriver jusqu'à un jour après le délai « Imprimante muette après (jours) ».
+- **Un ticket ne se résout pas** : un technicien y a écrit (suivi ou tâche signés) — le plugin ajoute un suivi et
+  laisse conclure ; ou « Résoudre quand la panne disparaît » est coupé. Les suivis du plugin sont sans auteur : la
+  tâche doit tourner en ligne de commande (en mode GLPI, la session d'un utilisateur connecté signerait ses suivis, qui
+  compteraient alors comme ceux d'un technicien).
+- **Imprimante ou agent supprimé** : l'épisode se termine (`deleted`), le ticket reste tel quel.
+- Une commande de toner retenue par un ticket automatique : réglage « Ces tickets bloquent les commandes de toner »
+  allumé. Coupé (défaut), seuls les tickets ouverts par quelqu'un comptent pour « ticket récent ».
+
+### Toner → livraison et facturation : les réglages de fiabilité (1.0.3)
+
+- **Où** : Configuration → Print Gestion, carte « Fiabilité des alertes et des envois » (section Gestion toner &
+  expéditions, quatorze réglages) et carte « Facturation à la page » (section Coût à la page, neuf réglages). Tous
+  allumés, ou à leur valeur de correction, d'origine : chacun se coupe à part pour retrouver l'ancien comportement. Le
+  détail est dans le [guide administrateur](administrateur/configuration.md#fiabilité-des-alertes-et-des-envois).
+- **Plus d'alertes couleur après la mise à jour** : le rendement par défaut n'est plus triplé pour la couleur ; régler
+  « Rendement couleur par défaut ».
+- **Un masquage disparu** : « Masquage levé quand c'est réglé » ou « Masquage borné des commandes » (journal de
+  `PrintgestionCheckAlerts` : « Alertes démasquées … »).
+- **Une ligne de Facturation « À vérifier »** : la colonne dit pourquoi (relevé sans couleur écarté, compteur remis à
+  zéro, saut anormal, aucun relevé…) ; rien n'est retiré, rien n'est estimé. Un relevé manuel daté corrige un mois sans
+  relevé.
+- **Les chiffres ne bougent pas après une correction** : le calcul est gardé 10 minutes ; il se refait de lui-même
+  après un changement de contrat, de tarif, de configuration, un transfert, une corbeille, une restauration ou un relevé
+  manuel.
+
+### Limites connues (1.0.3)
+
+- **Lanceur** : il n'arrive qu'avec une pose (fichier d'installation, « Reposer le script de sonde ») ; une sonde qui
+  a pris le script 3 d'elle-même garde le lanceur d'avant, sans retour en arrière automatique, et signale un GLPI
+  injoignable depuis perl comme « arrêté net (code 251) ».
+- **Adresse de GLPI** : une sonde n'apprend la nouvelle qu'en joignant l'ancienne.
+- **Mac** : pas de Mac au banc ; checklist en §8.
+- **Un contrat par période** : la Facturation retient le contrat en cours le dernier jour (sinon le dernier en cours) ;
+  une imprimante passée d'un client à l'autre dans la période voit la partie de l'ancien client facturée aux tarifs de
+  ce contrat-là.
+- **Page du client** : le champ couleur n'apparaît que si l'imprimante a des emplacements cyan, magenta ou jaune
+  connus, alors que le compteur couleur est exigé dès qu'un compteur couleur a déjà été relevé : une telle imprimante
+  ne peut pas être saisie par le client tant que « Compteur couleur obligatoire » est allumé.
+- **Mesures** : les chiffres du banc grande échelle précèdent le relevé par roulement, les commandes et les tickets
+  (DOC_TECHNIQUE).
 
 ### Fréquence des relevés d'imprimantes
 
 - **Où** : onglet « Déploiement Agent » de l'entité, bloc 2, chevron « Fréquence des relevés » — administrateur du
   plugin seulement (droit de configuration en modification) : c'est une décision commerciale, pas une question de
   site, et le technicien ne la voit pas. Elle se change à tout moment, sans toucher à la sonde ; les sous-entités
-  sans réglage propre en héritent. La liste sous le réglage indique, tâche par tâche, le prochain relevé.
+  sans réglage propre en héritent. La liste sous le réglage indique, tâche par tâche, le prochain relevé. Juste
+  dessous (1.0.3), la ligne « Erreurs des imprimantes » règle à part le relevé d'état fait par le script de sonde
+  (toutes les heures par défaut ; 1, 2, 3, 4, 6, 12 ou 24 heures, ou comme l'entité parente), avec son propre bouton
+  « Enregistrer » ; trace dans l'historique de l'entité.
 - **« Fréquence des relevés hors service »** (onglet de l'entité, journal du plugin, tâche `PrintgestionCollectSchedule`
   en erreur) : GLPI Inventory a changé la structure de sa table des tâches (`datetime_start`/`datetime_end`) —
   mettre à jour Print Gestion avant de compter sur des relevés périodiques ; le plugin écrit directement dans cette
@@ -606,7 +759,9 @@ Raccordement :
 - **Pas de notification** : réglages « Print Gestion » de Configuration → Inventaire → « Agent cleanup » ;
   notifications actives avec des destinataires (Configuration → Notifications) ; journal de la tâche
   `PrintgestionSilentProbes` (alertes ouvertes, fermées, notifiées). Une alerte n'est notifiée qu'une fois par
-  épisode ; celle qui n'a pas pu l'être l'est au passage suivant.
+  épisode ; celle qui n'a pas pu l'être l'est au passage suivant. Sondes en erreur (1.0.3) : réglage « Sondes en
+  « Erreur rencontrée » » et délai « Prévenir d'une sonde en erreur » (2 heures par défaut) ; contrôle par la tâche
+  `PrintgestionRaccordements` (journal : « Sondes en erreur : … alerte(s) ouverte(s), … fermée(s), … notifiée(s) »).
 - **Délai « sans contact »** : « Imprimante muette après (jours) » de Configuration → Print Gestion. Le délai natif
   « Agent cleanup » ne sert qu'aux actions natives.
 - **Imprimante qui ne remonte plus alors que la sonde contacte GLPI** : motif dans la notification et dans « Contrôle
@@ -806,13 +961,26 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 - [ ] Nouveau point d'entrée `front/` ou `ajax/` : garde « plugin actif ET module activé » en tête (même 404).
 - [ ] Écran du module Déploiement : le technicien (droit Déploiement seul) voit l'état et l'action ; commandes, propriétés, chemins de menu, noms de règles et versions seulement pour l'administrateur (`PluginPrintgestionUi::statusLine()`, `adminDetails()`, `infoButton()`, `data-pg-admin`).
 - [ ] Toute nouvelle table de données client porte `entities_id` / `is_recursive`, posés à l'écriture par `PluginPrintgestionEntityscope`.
-- [ ] Sonde macOS (pas de Mac au banc), environ 10 minutes : fiche de la sonde → « Poser le script de sonde et mettre à
-      jour » (macOS), `sudo sh <fichier>` sur le Mac → « OK » ; `sudo launchctl print system/com.printgestion.sonde` (état,
-      dernier code), `ls -l /var/lib/printgestion` (`sonde.key` en `-rw-------`), `tail /var/log/printgestion-sonde.log` ;
-      dans GLPI, colonne « Dernière vérification » à « À jour » ou « Mise à jour réussie » sous 5 minutes ; fichier de
-      retrait macOS : service et dossier partis, clé refusée. Erreurs de la sonde : `sudo launchctl bootout system
-      /Library/LaunchDaemons/com.printgestion.sonde.plist` puis `sudo mv /Applications/GLPI-Agent/bin/perl{,.cache}`,
-      `sudo /bin/sh /usr/local/sbin/printgestion-sonde` → carte « Erreurs de la sonde » : « GLPI Agent introuvable »
-      (curl) ; remettre perl, relancer le lanceur → l'erreur se referme ; recharger le service (`launchctl bootstrap`).
+- [ ] Sonde macOS (pas de Mac au banc), environ 20 minutes : fiche de la sonde → « Poser le script de sonde et mettre à
+      jour » (macOS), `sudo sh <fichier>` sur le Mac → « OK », sans « Bootstrap failed: 5 » ;
+      `sudo launchctl print system/com.printgestion.sonde` : `program` = `/var/lib/printgestion/printgestion-sonde`
+      (pas `/bin/sh`), `run interval = 1800 seconds`, pas de `RunAtLoad` dans la plist, un premier passage déjà fait (lancé par
+      `kickstart` à la pose) ; `ls -ld /var/lib/printgestion` (`drwx------ root`), `ls -l /var/lib/printgestion`
+      (`printgestion-sonde` en `-rwx------`, `sonde.key` en `-rw-------`) ; `/usr/local/sbin/printgestion-sonde` absent ;
+      Réglages → Général → Ouverture : l'élément montre `printgestion-sonde` ; `tail /var/log/printgestion-sonde.log` ;
+      dans GLPI, colonne « Dernière vérification » à « À jour » ou « Mise à jour réussie » sous 5 minutes. Redémarrer le
+      Mac : aucun passage au démarrage, donc aucune erreur « GLPI Agent ne répond pas » dans les cinq minutes ; le
+      passage suivant arrive dans les 30 minutes. Reposer le script une seconde fois (bootout → attente → bootstrap)
+      sans erreur. Commandes à distance : « Rapatrier le journal », « Inventaire immédiat », « Relancer GLPI Agent »
+      (`launchctl kickstart -k system/com.teclib.glpi-agent`) → « Faite » au passage suivant. Erreurs de la sonde :
+      `sudo launchctl bootout system /Library/LaunchDaemons/com.printgestion.sonde.plist` puis
+      `sudo mv /Applications/GLPI-Agent/bin/perl{,.cache}`, `sudo /var/lib/printgestion/printgestion-sonde` → carte
+      « Erreurs de la sonde » : « GLPI Agent introuvable » (curl) ; remettre perl, relancer le lanceur → l'erreur se
+      referme ; recharger le service (`launchctl bootstrap system /Library/LaunchDaemons/com.printgestion.sonde.plist`).
+      Fichier de retrait macOS : service, dossier et ancien lanceur partis, clé refusée.
+- [ ] Script de sonde, retour en arrière (Windows et Linux, une fois par changement du lanceur) : sur une sonde de
+      test, déposer à la main un `printgestion-sonde.pl.new` qui meurt (`die`), lancer le lanceur → `sonde.log` et
+      carte « Erreurs de la sonde » : « remise en arrière » ; `printgestion-sonde.pl` est l'ancien, `sonde.retour`
+      consommé au passage suivant.
 - [ ] Script de sonde modifié (`resources/sonde/`) : `SONDE_VERSION` augmentée (sinon les sondes posées ne le reprennent pas), fichier
       en ASCII, essai réel sur un PC Windows (tâche planifiée, compte SYSTEM) et un Linux (cron, root), journal `sonde.log` relu.

@@ -121,6 +121,11 @@ printgestion/
 | `Probeinstall` | 1.0.3 : pose et retrait du script de sonde (Windows, Linux, macOS), consigne d'une sonde déjà en place |
 | `Printerstatus` | 1.0.3 : relevé d'état des imprimantes (classement des alertes, historique, seuil de blocage), onglet « Erreurs et alertes », note de l'onglet Cartouches, purge |
 | `Cartridgefill` | 1.0.3 : consommables que l'agent ne range pas, ajoutés à l'onglet Cartouches et protégés de l'inventaire ; rapport « Ce que remonte chaque modèle » |
+| `Probeevent` | 1.0.3 : erreurs des sondes (signalées par le PC, constatées par GLPI), ouverture, fermeture, veilleurs, carte « Erreurs de la sonde » |
+| `Probecommand` | 1.0.3 : commandes à distance d'une sonde (test, capture, journal, inventaire immédiat, relance de l'agent), carte « Commandes à distance », `front/probecommand.php` |
+| `Autoticket` | 1.0.3 : tickets GLPI automatiques des imprimantes et des sondes en difficulté, carte de configuration, tâche `PrintgestionAutoTickets` |
+| `Printerexclusion` | 1.0.3 : « Ne plus remonter » (règle d'import par imprimante, liste des exclues, entretien) |
+| `Billingcounters` | 1.0.3 : pages d'une partie de période (remises à zéro, relevés écartés, sauts), sans table |
 
 ---
 
@@ -173,6 +178,10 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_printerstates` | 1.0.3 : état de chaque imprimante au dernier relevé de sa sonde (unique par imprimante) — réponse ou erreur, `hrPrinterStatus`, `hrDeviceStatus`, `hrPrinterDetectedErrorState`, écran |
 | `glpi_plugin_printgestion_printerevents` | 1.0.3 : situations signalées par une imprimante — signature, source (alerte, état), nature, code, groupe, sévérité, niveau de formation, libellé, écran, début, fin, dernier relevé qui l'a vue, alerte ; une seule ouverte par imprimante et par signature (colonne générée `open_lock`) ; 365 jours |
 | `glpi_plugin_printgestion_cartridgefills` | 1.0.3 : lignes de `glpi_printers_cartridgeinfos` ajoutées par le plugin (unique imprimante × propriété) et la description lue sur l'imprimante |
+| `glpi_plugin_printgestion_errorfrequencies` | 1.0.3 : rythme du relevé des erreurs des imprimantes par entité — entité (unique), heures (1, 2, 3, 4, 6, 12, 24), auteur, dates ; sans ligne, héritée de la parente, sinon toutes les heures |
+| `glpi_plugin_printgestion_probecommands` | 1.0.3 : commandes à distance — entité, clé et agent de la sonde, commande, imprimante, état (`pending`, `sent`, `done`, `failed`, `expired`), auteur, résultat (2 Mo au plus), erreur, dates de demande, de remise et de fin ; 30 jours |
+| `glpi_plugin_printgestion_autotickets` | 1.0.3 : épisodes des tickets automatiques — entité, sujet (`printer:<id>`, `probe:<agent>`, `probekey:<clé>`), objet, ticket, problèmes (JSON), début, fin et ce qui a été fait à la fin ; un seul ouvert par sujet (colonne générée `open_lock`) |
+| `glpi_plugin_printgestion_printerratehistories` | 1.0.3 : versions passées du tarif propre d'une imprimante — N&B, couleur, prix du contrat, du … au …, auteur, entité |
 | `glpi_plugin_printgestion_hubprefs` | Ordre des cartes « Modules » de l'accueil, par utilisateur : utilisateur (unique), clés des catégories en JSON (`card_order`), date ; sans ligne, l'ordre par défaut. Créée à la première lecture (`Schema::createIfMissing()`), effacée avec l'utilisateur (`item_purge` → `Cleanup::forUser()`) |
 | `glpi_plugin_printgestion_userprefs` | Préférences personnelles (beta6) : par utilisateur, ce qu'il masque pour lui-même (`hide_alerts`, `hide_demandes`, `hide_ordertoday`) |
 | `glpi_plugin_printgestion_table_prefs` | Préférences d'affichage des tableaux par utilisateur |
@@ -213,6 +222,17 @@ selon la nature de la donnée :
 Hors périmètre : tables globales (référentiel Sage, mappings et règles SNMP, liaisons cartouche) et tables déjà
 rattachées à une entité (raccordements et leurs adresses et journaux via le raccordement, fréquences, alertes de
 sondes, réglages de sonde via l'agent natif).
+
+**Colonnes et valeurs de la 1.0.3 (suite)**, posées par `Schema::ensureLate()` sur une base déjà en 1.0.3 (voir
+« 1.0.3 (suite) ») : `configs` (les quatorze réglages de `Config::TONER_SETTINGS`, les neuf `billing_*`,
+`clientreading_day`, `autoticket_settings`) ; `alertview` (`estimate_source`, `readings_age`) ; `historical_yields`
+(`counter`) ; `purchaseorders` (`send_planif`, `send_courtesy`, `followups_sent`, `courtesy_done`) ; `expeditions`
+(`tracking_warning`, `public_checked_at`, `public_misses`, `public_next_at`) ; `priority_mutes` (`toner_status`) ;
+`printerstates` (`supplies_hash`) ; `contractrates` (`date_start`, `date_end`) ; `printerrates` (`date_start`, vide =
+« toujours ») ; `billing_view` (`flags`, `flags_text`, `last_reading`) ; `manualreadings` (`source`, `warnings`) ;
+`readingrequests` (`batch_id` et son index, `warnings`, `date_warned`) ; `probekeys.status_asked`,
+`agentviews.probe_error` et `probe_error_label` ; valeurs `agentalerts.type` = `probe_error`, `alerts.alert_type` =
+`early_install`.
 
 ---
 
@@ -2122,14 +2142,16 @@ pas à jour un agent en retard), `run` (un passage, verrou `sonde.lock`), `resul
 `PG_SNMP_AUTHPASS`, `PG_SNMP_PRIVPROTO`, `PG_SNMP_PRIVPASS`) et `capture <ip> [communauté] [fichier]` (tables
 système, Host-Resources et Printer-MIB en `.snmprec`, types exacts lus par `var_bind_types()` de Net::SNMP). État
 local `etat.json` : `last_check`, `last_hello`, `run_start`, `run_end` (le passage précédent s'est-il terminé ?) ;
-rattrapage si la dernière vérification a plus de 26 h. Révision 2 du script (`SONDE_VERSION`). Lanceurs `resources/sonde/printgestion-sonde.cmd`
-et `.sh` : mise en place d'un `printgestion-sonde.pl.new` reçu au passage précédent, puis `run` ; code de sortie **10**
+rattrapage si la dernière vérification a plus de 26 h. Révision 3 du script (`SONDE_VERSION`), voir « 1.0.3 (suite) ». Lanceurs `resources/sonde/printgestion-sonde.cmd`
+et `.sh` : mise en place d'un `printgestion-sonde.pl.new` reçu au passage précédent (l'ancien gardé en `.pl.old`), puis `run` ; code de sortie **10**
 = installeur vérifié et prêt : le lanceur joue `maj/commande.cmd` (`start /wait msiexec /i … /qn /norestart ADDLOCAL=…
 /l*v installeur.log`, code écrit par `>"code.txt" echo %ERRORLEVEL%`) ou `maj/commande.sh` (`perl <installeur>
 --install --type=network --silent`, `installer -pkg` sous macOS) une fois perl terminé — plus rien n'utilise les
-fichiers de l'agent —, puis `result`. Codes de sortie du script : **0** passage normal, **250** erreur déjà confiée à la file, **10** installeur
+fichiers de l'agent —, puis `result`. Codes de sortie du script : **0** passage normal, **250** erreur déjà confiée à la file, **251** GLPI
+injoignable depuis perl trois passages de suite, **10** installeur
 prêt — et seulement si sa commande existe : perl qui s'arrête net sort avec le dernier code d'erreur du système (1,
-10, 25…). Tout autre code fait signaler `script_crash` (ou `result_crash`) par le lanceur. Les versions se comparent par leur numéro (`1.21-1`, version du paquet Linux,
+10, 25…). Tout autre code fait signaler `script_crash` (ou `result_crash`) par le lanceur, ou remettre l'ancien script
+juste après une mise en place (`retour_arriere`). Les versions se comparent par leur numéro (`1.21-1`, version du paquet Linux,
 vaut `1.21`). La cause d'un échec vient du journal de msiexec (UTF-16) : dernière ligne « Error NNNN. … », sinon la
 première action « Return value 3 », sinon (Linux, macOS) les dernières lignes d'erreur. Après une réussite,
 installeur et journal sont effacés ; après un échec, ils restent dans `maj/` jusqu'au téléchargement suivant. Les
@@ -2142,25 +2164,29 @@ n'installe pas.
 **Pose et retrait** (`Probeinstall`) : les mêmes lignes pour le fichier unique d'installation, la consigne d'une sonde
 (« Poser le script de sonde », `front/sonde.consigne.php`, droit Déploiement en modification) et le fichier de retrait.
 Windows : tâche planifiée en XML (`BootTrigger` PT5M, `CalendarTrigger` répété toutes les 30 minutes,
-`StartWhenAvailable`, `IgnoreNew`, SYSTEM `S-1-5-18`, limite 2 h) ; Linux : `/etc/cron.d/printgestion-sonde`
-(`7,37 * * * *`, `@reboot` après 300 s), refus annoncé sans démon cron ; macOS : `/Library/LaunchDaemons/
-com.printgestion.sonde.plist` (`StartInterval` 1800, `RunAtLoad`). L'ancienne tâche mensuelle et son script sont
-retirés. Premier passage lancé tout de suite.
+`StartWhenAvailable`, `IgnoreNew`, SYSTEM `S-1-5-18`, limite 2 h), droits du dossier posés (SYSTEM et Administrateurs
+en écriture, Utilisateurs en lecture) ; Linux : `/etc/cron.d/printgestion-sonde` (`7,37 * * * *`, `@reboot` après
+300 s, lanceur `/var/lib/printgestion/printgestion-sonde`), refus annoncé sans démon cron ; macOS :
+`/Library/LaunchDaemons/com.printgestion.sonde.plist` (`StartInterval` 1800, le lanceur en `ProgramArguments`, sans
+`RunAtLoad`). L'ancienne tâche mensuelle et son script sont retirés. Premier passage lancé tout de suite
+(`launchctl kickstart` sous macOS).
 
 **Le point d'entrée** `front/probe.php` est déclaré sans session (`SessionManager::registerPluginStatelessPath`, donc
 sans jeton CSRF) : `a=enroll` (en-tête `X-PrintGestion-Enroll`, `Agenttoken::USAGE_ENROLL`, une fois, 24 h), puis,
 avec l'en-tête `X-PrintGestion-Key` (cherchée par son empreinte SHA-256 dans `probekeys.key_hash` ; la clé, 32 octets
-aléatoires, n'est jamais stockée), `hello`, `status`, `result`, `report` (erreurs de la sonde), `installer` (le fichier de la version servie, pour le
-système de la sonde, en flux) et `sonde` (le script). Refus : 403 `{"ok":false,"error":"cle refusee"}`.
+aléatoires, n'est jamais stockée), `hello`, `status`, `result`, `cmdresult` (résultat d'une commande à distance), `report` (erreurs de la sonde), `installer` (le fichier de la version servie, pour le
+système de la sonde, en flux) et `sonde` (le script). Refus : 403 `{"ok":false,"error":"cle refusee"}`. Champs de
+chaque appel : « 1.0.3 (suite) ».
 `Probekey::hello()` : la nuit (ou sur « Mettre à jour maintenant », colonne `update_now`) la vérification — à jour,
 « à faire à la main » si l'automatique est coupé, installeur absent, ou consigne de mise à jour (version, SHA-256,
 taille, nom, `ADDLOCAL`) ; jamais deux téléchargements à moins de 2 h d'intervalle tant que le compte rendu n'est pas
 arrivé ; une sonde jamais vérifiée dont l'agent est déjà dans la version du parc est dite à jour dès son premier
-passage de jour. Rattachement à l'agent par le deviceid envoyé, exact, sinon par le nom du PC dans l'entité (Windows
-tronque `COMPUTERNAME` à 15 caractères). Relevé d'état dû quand le dernier date de la fréquence de l'entité moins
-15 minutes : imprimantes de la couverture en cache de la sonde (`Agentalert::getCachedCoverage()`), adresse IPv4 et
-identifiants SNMP natifs (`SNMPCredential`, v3 déchiffré par `GLPIKey`). Clé révoquée par le compte rendu de retrait
-(`front/agentreport.php`) et par la purge de l'agent (`Cleanup::forAgent()`).
+passage de jour. Rattachement à l'agent par le deviceid envoyé, exact, dans l'entité de la sonde et ses
+sous-entités, sinon par le nom du PC dans l'entité (Windows tronque `COMPUTERNAME` à 15 caractères). Relevé d'état :
+imprimantes de la couverture en cache de la sonde (`Agentalert::getCachedCoverage()`) dues au rythme des erreurs de
+l'entité moins 15 minutes, par roulement (« 1.0.3 (suite) »), adresse IPv4 et identifiants SNMP natifs
+(`SNMPCredential`, v3 déchiffré par `GLPIKey`). Clé révoquée par le compte rendu de retrait (`front/agentreport.php`) ;
+la purge de l'agent la détache seulement (`Cleanup::forAgent()` → `Probekey::detachAgent()`).
 
 **Le relevé** (script) lit, par imprimante : `prtAlertTable` (sévérité, niveau de formation, groupe, index, lieu,
 code, description, âge calculé sur `sysUpTime`), `hrPrinterDetectedErrorState`, `hrPrinterStatus`,
@@ -2207,12 +2233,13 @@ d'une heure, sans relevé depuis). Une seule erreur ouverte par sonde, source et
 occurrence de plus) ; fermeture par `onHello()` (`previous_ok` → `lanceur` et `script/exception|fichiers` ;
 `agent_up` → `agent` ; script à jour → `script/nouvelle_version` ; tout passage → `serveur`), `onStatus()`
 (`releve`), `recordResult()` (`maj`), `onEnroll()` (`installation`), `closeAll()` au retrait. Une erreur notée sur le
-seul nom du PC est rattachée à son agent dès qu'il est connu ; l'agent purgé emporte son historique. La vue des
+seul nom du PC est rattachée à son agent dès qu'il est connu ; l'agent purgé laisse son historique à sa clé
+(`Probeevent::detachAgent()`). La vue des
 sondes porte `probe_error` / `probe_error_label` (option de recherche 74008), mis à jour à chaque ouverture ou
-fermeture et au recalcul. Tables et colonnes créées à la première utilisation (`Probeevent::ensureSchema()`, gardé
+fermeture et au recalcul. Tables et colonnes créées à la première requête (`Schema::ensureLate()`, gardé
 en cache) : une base déjà en 1.0.3 n'a pas besoin d'être réinstallée. Rien ne remonte d'exception : `report` répond
-toujours en JSON (`ok` faux si rien n'a pu être écrit), et une erreur d'enregistrement ne fait jamais échouer
-`hello`, `status` ni `result`.
+toujours en JSON (`ok` faux si rien n'a pu être écrit, et le PC garde alors sa file), et une erreur d'enregistrement
+ne fait jamais échouer `hello`, `status` ni `result`. Fermetures et codes ajoutés : « 1.0.3 (suite) ».
 
 **Ne plus remonter** (`Printerexclusion`, table `printerexclusions`, `front/exclusion.php`). Une règle
 `RuleImportAsset` par imprimante (`uuid` `printgestion_exclusion_<id>`, en tête par `moveRule`) : critères `serial`
@@ -2256,6 +2283,238 @@ sous Windows en tâche planifiée, 255 sous Linux), GLPI coupé par le fichier `
 refermée une fois réparée ; sur le banc, veilleurs, module Perl absent, compte rendu d'installation, envois abîmés.
 Ne plus remonter : vrais inventaires réseau (`\Glpi\Inventory\Request`) refusés par numéro de série et par adresse
 MAC, imprimante purgée qui ne revient pas, restauration native, règle supprimée à la main puis reposée.
+
+### 1.0.3 (suite) : sondes sûres, relevé à l'heure, commandes à distance, tickets, envois et facturation
+
+**Schéma posé à la première requête** (`Schema::ensureLate()`). Ce qui est arrivé après la première publication du
+numéro est déclaré deux fois : dans `Schema::TABLES` (installation neuve) et dans `LATE_TABLES` (`probeevents`,
+`printerexclusions`, `errorfrequencies`, `probecommands`, `autotickets`, `printerratehistories`), `LATE_COLUMNS`
+(`[table, colonne, définition]`, `ensureColumn()`) et `LATE_ENUMS` (`agentalerts.type` reçoit `probe_error`,
+`alerts.alert_type` reçoit `early_install` ; `ensureEnumValue()` : `MODIFY COLUMN` avec la définition complète).
+`plugin_init_printgestion()` l'appelle à chaque requête : une lecture du cache de GLPI (`getLateCacheKey()` : nom de la
+base + md5 des trois listes, gardé un jour ; une liste qui change revérifie) une fois tout posé, sinon la base. Puis
+`ensureIndexes()` et `lateData()` : `Notify::upgradeLevelTag()`, `plugin_printgestion_upgrade_default_templates()`,
+`NotificationTargetAgentalert::install()` (notification `probe_error`, inactive), `CronTask::Register()` de
+`PrintgestionAutoTickets` ; chaque étape à part, un échec journalisé (contexte `schema`) et repris au contrôle suivant.
+Rend faux si quelque chose manque (droits de la base) : journalisé, le reste du plugin marche ; les classes testent
+`ensureLate()` ou `fieldExists()` avant de lire une table ou une colonne nouvelle. « Mettre à jour » (et
+`plugin:install --force`) l'appelle avec `$force = true`, sans lire le cache. `Probeevent::ensureSchema()` n'est plus
+qu'un appel à `ensureLate()`.
+
+**Protocole de `front/probe.php` (script 3).**
+
+| Appel | Le PC envoie | GLPI répond |
+|---|---|---|
+| `a=hello` | `computer` (nom lu à ce passage : `COMPUTERNAME`, `scutil --get ComputerName`, sinon `hostname` court), `platform`, `asset`, `agent`, `deviceid`, `sonde` (révision), `sonde_sha` (SHA-256 du script en place), `night`, `previous_ok`, `files_ok` (`etat.json` écrit à ce passage), `agent_up` ; `probe_only` = 1 pour vérifier une adresse | `ok`, `endpoint` (`getEndpointUrl()` : URL du serveur + `/plugins/printgestion/front/probe.php`), `target`, `check` ou `update` (version, `sha256`, `size`, `file`, `addlocal`), `status` (`due`, `printers` — id, ip, identifiants SNMP —, `interval`, `chunk` = 100), `sonde` (`version`, `sha256`, `size`) quand le script du PC diffère, `commands` (`id`, `cmd`, `printer`). Avec `probe_only` : `ok` et `endpoint` seulement, rien n'est écrit ni remis |
+| `a=status` | `readings` (un morceau), `part`, `parts` (1 à 100), `seconds` ; sur le dernier morceau : `total`, `read_total`, `modules` (module Perl absent → ses adresses, 20 au plus) | `ok`, `printers` (lectures reçues), `read`, `refused`. Corps vide, de plus de 4 Mo ou mal formé : `{"ok":false,"error":"releve illisible"}`, rien n'est rangé ni daté |
+| `a=cmdresult` | `id`, `ok`, `output` (2 Mo au plus), `error` | `ok` ; seulement une commande de cette clé, remise et sans résultat (un doublon ou un retard répond `ok` sans rien changer) |
+| `a=report` | `events` (file `erreurs.json`, ou signalement de secours du lanceur) | `ok`, `received` = lignes écrites ou ignorées (illisibles). Une ligne lisible que la base refuse lève une exception : `{"ok":false,"error":"enregistrement impossible"}`, et le PC garde toute sa file |
+
+Morceau intermédiaire : `Probekey::touch()` (dernier contact) seulement ; dernier morceau : `recordStatus()` avec
+`total` et `read_total`, puis `Probeevent::onStatus($probe, $readings, $modules)`. Le PC compare `printers` au nombre
+de lectures du morceau : différent → `releve/tronque` ; refus → `releve/envoi`. Le journal n'écrit l'action demandée
+que réduite à `[a-z_]` et 20 caractères.
+
+`Probekey::hello()` : `findAgent()` cherche le deviceid dans l'entité de la sonde et ses sous-entités seulement
+(`getSonsOf()`), puis le nom du PC ; agent trouvé → les autres clés du même agent (pose précédente sous un autre nom)
+sont supprimées et leurs erreurs passent à celle-ci (`Probeevent::moveToKey()`). `enroll` remplace les clés de même
+entité et même nom qui n'ont pas d'agent, ont le même agent ou se taisent depuis `STALE_DAYS` jours, et toutes celles
+du même agent ; un autre PC vivant du même nom garde la sienne. Sonde sans imprimante à relever (aucune dans sa
+couverture, ou sans agent) : `status_asked` remis à NULL, erreurs `releve` refermées. Script proposé quand la révision
+du serveur est plus haute ou que `sonde_sha` (64 hexadécimaux) diffère de `getScriptSha()`.
+
+**Relevé à l'heure.** `Collectfrequency::getErrorHoursForEntity()` : table `errorfrequencies` (entité unique,
+`hours` parmi 1, 2, 3, 4, 6, 12, 24, auteur, dates), sinon l'ancêtre le plus proche qui a une ligne, sinon 1 ;
+`saveErrorForEntity()` (bouton `save_error_frequency` de `front/collectfrequency.php`, droits Déploiement et
+configuration en modification ; trace dans l'historique de l'entité ; « Comme l'entité parente » = ligne supprimée).
+`Printerstatus::getPrintersForProbe($agents_id, $max_age, 300, &$none)` : couverture en cache, adresse IPv4,
+`printerstates.date_reading` plus vieille que le rythme moins 15 minutes (`STATUS_MARGIN`), jamais lues d'abord puis
+les plus anciennes, 300 au plus (`STATUS_MAX_PRINTERS`). `receive()` : états et lignes ouvertes de tout le morceau lus
+en une requête chacun ; une ligne toujours signalée et sans changement va dans `$seen`, puis `date_seen` en paquets de
+500 ; `supplies_hash` (sha1 de la table des consommables lue) : `Cartridgefill::apply()` seulement quand il change.
+Côté PC : 20 minutes de lecture au plus (`$STATUS_BUDGET`), envoi par morceaux de `chunk`.
+
+**Script 3** (`SONDE_VERSION` = 3).
+
+- `secure_dir()` : sous Windows, seulement si `whoami /user /groups` porte S-1-5-18 (SYSTEM), S-1-16-12288 ou
+  S-1-16-16384 (intégrité élevée ou système) — `can_secure()` — : `icacls /setowner *S-1-5-32-544`, puis
+  `/inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX`, à chaque passage ; une
+  fois par jour (`etat.json`, `secured_at`) et à l'enregistrement, chaque fichier : propriétaire Administrateurs et
+  `/reset` (héritage du dossier), sauf `sonde.key` (`protect()` : SYSTEM et Administrateurs, sans héritage, même
+  condition). Linux, macOS : `chmod 700` du dossier. Le lanceur `.cmd` repose les droits du dossier avant tout (même
+  test des SID) ; la pose (`Probeinstall`) aussi, et efface `.pl.new`, `.pl.old`, `sonde.retour`, `erreurs.json`,
+  `sonde.err` et `maj\`.
+- Début de `run` : `.pl.new` restant effacé ; `sonde.retour` présent → `sonde_refusee` = `sonde_new_sha`, marque
+  effacée.
+- `fetch_new_script()` : GET `a=sonde` vers `.pl.new` ; code ≠ 200 → `script/nouvelle_version` ; téléchargement
+  interrompu (en-têtes `X-Died`, `Client-Aborted`) ou taille ≠ `size` → `script/telechargement` ; SHA-256 ≠
+  `sha256` → `script/empreinte` ; `perl -c` (liste d'arguments, sans shell ; sortie dans `.pl.new.verif`) en échec →
+  `script/compilation`. Refusé : `.new` effacé. Accepté : `sonde_new_sha` noté dans `etat.json`. Une offre dont le
+  SHA vaut `sonde_refusee` n'est plus demandée.
+- `follow_endpoint()` : `endpoint` reçu différent de celui de `sonde.cfg` (http ou https, sans espace ni guillemet) ;
+  un essai par jour au plus pour une même adresse (`endpoint_try`, `endpoint_tried`) : `hello` avec `probe_only` vers
+  la nouvelle adresse ; réussi → écrite dans `sonde.cfg` (sinon `script/fichiers`), sinon l'ancienne reste. Nom du PC
+  changé → écrit dans `sonde.cfg`.
+- `request()` : une redirection 301, 302, 303, 307 ou 308 est suivie une fois, même méthode et même corps,
+  seulement vers le même hôte ; une réponse qui n'est pas du JSON est journalisée une fois (ses 200 premiers
+  caractères).
+- `hello` en échec : code 4xx autre que 403 → `connexion/refus`, sinon `connexion/injoignable` ;
+  `hello_failures` ≥ 3 (`$FAILURES_SIGNAL`) → code de sortie **251**. Horloge reculée : un écart absolu de plus de
+  26 h compte comme une nuit manquée.
+- Commandes (`run_commands()`, 5 minutes au plus par passage, `$COMMAND_BUDGET`) : `test` (`read_printer()`, rendu en
+  JSON), `capture` (`capture_text()`), `journal` (300 lignes de `sonde.log`, 40 de `sonde.err`), `agent_now` (GET
+  `http://<httpd-ip, sinon 127.0.0.1>:<httpd-port>/now` ; 403 → `httpd-trust`), `agent_restart` (Windows
+  `Restart-Service` du service `glpi-agent*`, macOS `launchctl kickstart -k system/com.teclib.glpi-agent`, Linux
+  `systemctl restart glpi-agent || service glpi-agent restart`, puis `agent_idle()` cinq secondes après). Résultat
+  par `a=cmdresult`, textes Windows ramenés de cp1252.
+- Mise à jour de l'agent : `maj/` supprimé puis recréé par le script (`File::Path::remove_tree`) ; `no-httpd` dans la
+  configuration de l'agent : état inconnu, installation faite quand même ; taille contrôlée (`incomplete`) ; commande
+  non écrite → `files` ; Windows 1618 → `msi_busy`, 3010 ou 1641 → `reboot` (résultat `busy`, version revérifiée la
+  nuit suivante) ; l'installeur n'est effacé que s'il est dans `maj/`. Interface locale de l'agent : `httpd-ip` (sauf
+  0.0.0.0) et `httpd-port` de sa configuration, sinon 127.0.0.1:62354.
+
+**Codes de sortie et lanceurs.** Script : **0** passage normal, **250** erreur déjà confiée à la file, **251** GLPI
+injoignable depuis perl trois passages de suite, **10** installeur vérifié et prêt (seulement si `maj/commande.cmd`
+ou `maj/commande.sh` existe). Lanceur (`printgestion-sonde.cmd`, `.sh`) : `.pl.new` présent → le `.pl` copié en
+`.pl.old`, le `.new` mis en place, drapeau « nouveau » ; puis `run`. Après une mise en place, un code hors 0, 250, 251
+et 10 → `lanceur/retour_arriere` signalé, `.pl.old` remis, `sonde.retour` posé, `run` rejoué aussitôt (une fois) ;
+sinon `lanceur/script_crash`. 251 → `lanceur/connexion_perl`. Signalement : PowerShell `Invoke-WebRequest` en
+cmdlets seulement (passe en mode de langage restreint ; plus de `-ExecutionPolicy Bypass`), curl avec `-K` sur un
+fichier `signal.curl` du dossier de la sonde, effacé ensuite (la clé jamais sur une ligne de commande), corps fait
+par `JSON::PP` en ASCII, sinon à la main ; transmis = réponse avec `received` ≥ 1. Linux : `umask 077`, `flock -n` sur
+`lanceur.lock`. Le lanceur Linux et macOS est `/var/lib/printgestion/printgestion-sonde` (700, root) : `cron.d`
+(`7,37 * * * * root …`, `@reboot root sleep 300; …`) et la plist (`ProgramArguments` = le lanceur seul,
+`StartInterval` 1800, pas de `RunAtLoad`) l'appellent. Pose macOS : `bootout`, attente de la fin
+(`launchctl print system/com.printgestion.sonde`, 20 × 0,5 s), `bootstrap` (second essai 2 s après, sinon `load`),
+puis `launchctl kickstart system/com.printgestion.sonde`. `/usr/local/sbin/printgestion-sonde` est retiré par la pose
+et par le retrait. Même attente dans `pg_relancer_agent()` (`Agentdeploy`, relance de GLPI Agent sous macOS). Le
+lanceur n'arrive qu'avec une pose : une sonde qui a pris le script 3 d'elle-même garde son lanceur d'avant (sans
+retour en arrière, et qui signale un code 251 comme `lanceur/script_crash`).
+
+**Erreurs des sondes (suite).** Codes nouveaux : `script/telechargement`, `script/empreinte`, `script/compilation`,
+`lanceur/retour_arriere`, `lanceur/connexion_perl`, `releve/tronque`, `connexion/refus`. `onHello()` referme :
+`serveur/*`, `installation/*` et `lanceur/connexion_perl` à tout passage ; `lanceur/*` (sauf retour en arrière) et
+`script/exception` par `previous_ok` ; `script/fichiers` par `files_ok` (à défaut, `previous_ok` d'un script d'avant) ;
+`lanceur/retour_arriere` et `script/nouvelle_version|telechargement|empreinte|compilation` seulement quand `sonde_sha`
+est celui du serveur (à défaut, la révision) ; `agent/*` par `agent_up`. `receive()` ignore un `releve/envoi` dont
+`last` est antérieur à `status_date` (relevé rangé, réponse perdue). `onStatus()` referme
+`releve/absent|envoi|exception|tronque`, et `releve/module` quand aucun module ne manque. `watch()` : erreurs notées sur le seul nom du PC
+rattachées par roulement (`date_mod`, 200 par passage) ; clé sans agent et `last_contact` de plus de 30 jours
+(`ORPHAN_KEY_DAYS`) : erreurs refermées, clé supprimée, journalisé. `Cleanup::forAgent()` : `Probekey::detachAgent()`,
+`Probeevent::detachAgent()`, `Autoticket::forgetItem()` — plus de révocation ; `onHello()` rattache les erreurs sans
+agent de la clé dès qu'il est retrouvé (`syncView()`). `Probekey::getProblems()` et `Priorityalert` lisent aussi
+`Probeevent::getOpenWithoutAgent()` : une entrée par clé, ou par nom de PC dans l'entité ; carte d'identifiant 0, sans
+menu (ni page de sonde ni masquage). `showForAgent()` : toutes les erreurs ouvertes (`getOpenByAgents()`), puis
+l'historique borné.
+
+**Sondes en erreur : alerte et mail.** `Agentalert::refreshProbeErrors()` (tâche `PrintgestionRaccordements`, dix
+minutes) : par agent (ou par clé sans agent), la plus ancienne erreur ouverte ; plus vieille que
+`_printgestion_probe_error_hours` (Configuration → Inventaire → Agent cleanup ; 0, 1, 2, 4, 8 ou 24 ; 2 par défaut) →
+alerte `agentalerts` de type `probe_error` (`printers_id` porte l'identifiant de la clé quand il n'y a pas d'agent),
+close quand plus rien n'est ouvert. Notifiée si `_printgestion_notify_probe_errors` (Non par défaut) : événement
+`probe_error` de `NotificationTargetAgentalert`, une notification par sonde ; balises `##agent.name##`,
+`##agent.url##` (page de la sonde, sinon l'onglet Alertes filtré sur les sondes), `##alert.entity##`,
+`##alert.datebegin##`, `##errors.count##` et la boucle `##FOREACHerrors##` (`##error.where##`, `##error.why##`,
+`##error.since##`, 20 au plus). Notification « Print Gestion - Erreur rencontrée sur une sonde » créée inactive,
+destinataire l'administrateur de GLPI (`install()`, au premier besoin aussi, et par `lateData()`).
+
+**Commandes à distance** (`Probecommand`, table `probecommands`, `front/probecommand.php`). `request()` : commande de
+`getCommands()` — `test` et `capture` avec une imprimante de la couverture de la sonde qui a une IPv4
+(`Printerstatus::getProbePrinter()`), `journal`, `agent_now`, `agent_restart` —, Déploiement en modification, entité
+de l'agent, clé de sonde existante, 5 au plus en `pending` ou `sent`. `takePending()` (dans `hello`) : `expire()`
+d'abord, puis au plus 5 `pending`, adresse et identifiants relus (imprimante plus suivie → `failed`), passées en
+`sent`. `recordResult()` : seulement une `sent` de cette clé ; texte ramené en UTF-8, 2 Mo au plus (`MAX_OUTPUT`).
+`expire()` (aussi par la tâche des raccordements) : `pending` de plus de 2 jours → `expired`, `sent` de plus d'une
+heure → `failed`, lignes de plus de 30 jours effacées. `?download=id` : Déploiement en lecture et entité ; fichier
+`sonde-<agent>-<commande>[-imprimante-<id>]-<date>.<json|snmprec|txt>`, `X-Content-Type-Options: nosniff`. Carte
+(`showForAgent()`, sous les erreurs de la sonde) : les 10 dernières.
+
+**Tickets automatiques** (`Autoticket`, table `autotickets`, réglages en JSON dans `configs.autoticket_settings`,
+`DEFAULTS`). `collect()` : `printerevents` ouverts passés en alerte (`date_alert`) de nature `service`,
+`maintenance`, `blocking`, plus vieux que le délai ; `agentalerts` ouverts `printer_silent` et `agent_silent` ;
+`probeevents` ouverts (`date_begin` avant le délai), par agent ou par clé. Sujets `printer:<id>`, `probe:<agent>`,
+`probekey:<clé>` (ticket sans élément lié). `run()` : un épisode ouvert par sujet (colonne générée `open_lock`) ;
+sujet nouveau → `Ticket::add()` (« [Print Gestion] … », type, urgence, catégorie, élément lié — l'imprimante, ou
+l'ordinateur de l'agent —, groupe attribué par `_actors`), dans la limite de `max_per_run` (le reste : « en attente du
+passage suivant ») ; problème nouveau → `ITILFollowup` sans auteur ; sujet disparu → `closeEpisode()` : ticket ni
+supprimé, ni résolu, ni clos → `ITILSolution` si `solve` et aucun suivi ni tâche d'un `users_id` > 0, sinon un suivi ;
+`end_action` (`solved`, `followup`, `none`, `deleted`). Un épisode ne se ferme que quand son sujet disparaît : un
+ticket résolu ou supprimé à la main n'en rouvre pas. `Guard` : avec `blocks_orders` = 0, les tickets d'`autotickets`
+ne comptent pas comme « ticket récent » (le plus récent d'un technicien compte encore). Tâche `PrintgestionAutoTickets`
+(5 minutes ; posée par `Reminder::install()`, `lateData()` et l'enregistrement de la carte allumée) ; journal
+« Tickets créés : … — problèmes ajoutés en suivi : … — épisodes terminés : … (résolus : …) — en attente du passage
+suivant : … — erreurs : … ».
+
+**Ne plus remonter (suite).** `isGenericSerial()` : moins de 5 caractères, un seul caractère répété, ou une valeur de
+remplissage (`unknown`, `none`, `tobefilledbyoem`, `123456789`…) → la MAC sert. `findTwin()` : autre imprimante hors
+corbeille, toutes entités, même `serial` ou même MAC de port → refus, qui la nomme. `Printer::delete()` refusé →
+règle et ligne retirées, rien n'est changé (une exclusion veut toujours dire « à la corbeille »). `maintain()` : une
+ligne dont l'imprimante n'est plus à la corbeille (restaurée hors du plugin) → `forget()` : règle et ligne retirées,
+historique de l'imprimante, avertissement journalisé.
+
+**Toner → livraison.** Réglages `Config::TONER_SETTINGS` (colonne → `[défaut, minimum, maximum]` ; colonne absente =
+défaut ; `readTonerSettings()` : un réglage absent du formulaire garde sa valeur), carte `showTonerSettingsCard()`.
+
+- `Alert` : le cycle part de la dernière hausse d'au moins `detection_delta` (20 % codés en dur avant) ou d'une pose
+  plus récente (`install_resets`, `loadInstalls()`) ; rendement : mesuré (3 points du cycle au moins) > `historical_yields`
+  du même toner sur le même `counter` (`bw`, `color`, `total` ; une ligne sans compteur ne sert jamais à un toner
+  C/M/Y) > moyenne du modèle (`model_yield_min_cycles`) > capacité > `default_color_pages_per_cartridge` (C/M/Y, s'il
+  n'est pas nul) ou `default_pages_per_cartridge` ; l'estimation vieillit (niveau en direct plus bas et plus récent, jours
+  écoulés retirés, dernier rythme gardé) ; `estimate_source` et `readings_age` dans `alertview` (âge du dernier
+  inventaire, ou du dernier relevé manuel pour une imprimante sans sonde, 35 jours au moins ; seuil
+  `readings_stale_days`). Niveau sans % (`state_alerts`) : WARNING de l'inventaire, et alertes « consommable » de
+  `printerevents` (12 et 1104-1106 presque vide, 13 et 1101-1103 vide, `B:noToner`, `B:lowToner`) rattachées à
+  l'emplacement (créé `tonerCOULEUR` s'il manque ; bac de récupération ignoré) ; `LEVEL_LOW_STATE`,
+  `LEVEL_EMPTY_STATE`, jamais de % ni de jours. `suspect_no_auto` : ni mail ni proposition. Anti-doublon des 24 heures
+  sur les alertes `mail_sent` = 1 seulement. Pose détectée : en une transaction (`Cartridgehistory`), veille et
+  « niveau figé » forcé levés (`onInstall()`).
+- Pose avant l'envoi (`early_install_alert`) : pose détectée sur une expédition `pending` → commande gardée, ligne
+  `alerts` de type `early_install` (une par commande) ; carte de code 7 (`Priorityalert`) à la place de « Commande sans
+  nouvelles » ; résolue au départ, à l'annulation, à la livraison directe, à la pose, ou par « Garder la commande ».
+- `Prioritymute` : `allowsForever()` faux pour `stale_order`, `late_delivery`, `early_install` (`mute_guard` ; menu et
+  `ajax/priority_action.php`) ; `cleanup()` après le recalcul horaire (`selectObsolete()`) : problème réglé
+  (`mute_auto_clear`), problème plus récent que le masquage, échéance, toner devenu critique alors qu'il ne l'était pas
+  au masquage (`toner_status`), ancien masquage définitif sur ces trois natures. Erreurs d'imprimante et sondes jugées
+  seulement module Déploiement allumé.
+- Expéditions : `Expedition::reconcileOrphanSlots()` (tâche quotidienne, `orphan_slot_days`) ; `Delivery` : livraison
+  annoncée plus de `delivery_date_tolerance_days` jours avant `date_shipped` → `tracking_warning`, aucun constat ;
+  `Publictracking` : `public_tracking_max` par passage, numéros connus puis les moins récemment lus
+  (`public_checked_at`), numéro inconnu relu après 1, 2, 4 puis 7 jours (`public_misses`, `public_next_at`) ; GLS
+  « retour à l'expéditeur » → avertissement, l'emporte sur « livré ». Fenêtre d'édition (`ajax/edit_expedition.php`) :
+  transporteur et numéro exigés au départ (sauf « Autre »), suivi remis à zéro au changement, mail « Suivi de colis » au
+  passage « En attente » → parti.
+- `Purchaseorder` : `send_planif`, `send_courtesy` gardés avec la commande ; `followups_sent` réservé une fois (après
+  un renvoi réussi aussi : `resend_followups`) ; `courtesy_queued` : courtoisie mise en file (`queuednotification`),
+  `courtesy_done` note les contacts servis.
+- `Notify` : balise `levelpercent` (« 45 % », « niveau non chiffré ») ; `level` vaut « ? » sans pourcentage ;
+  `upgradeLevelTag()` remplace `##printgestion.level##%` par `##printgestion.levelpercent##` dans tous les gabarits du
+  plugin (toutes langues, sujet, texte, HTML), retouchés compris.
+
+**Facturation.** `Billingcounters` (nouvelle) : pages d'une partie de période — total = le plus grand de
+`total_pages`, N&B + couleur, impressions + copies ; couleur = la plus grande des deux sources ; N&B = total −
+couleur —, début = dernier relevé avant la partie (première partie seulement : à défaut, premier relevé dedans), fin =
+dernier relevé jusqu'au dernier jour, 23:59:59 compris ; baisse tolérée 100 pages ou 2 % ; `runs()` (remises à zéro),
+relevé isolé incohérent écarté, relevé sans couleur écarté (`billing_skip_partial`), saut (`isJump()`, `dailyRate()`
+sur les 90 jours d'avant). `Billing` : parties coupées aux changements d'entité (historique `glpi_logs`, option 80 ;
+`billing_split_entity`) et de tarif, parties voisines d'un même client fusionnées ; contrat de la période
+(`Contractrate` : en cours le dernier jour, sinon le dernier en cours ; un contrat qui a des tarifs sur la période
+l'emporte) ; `Period::monthsInForce()` (prorata, intervalles de contrats fusionnés, 4 décimales ;
+`billing_prorate_price`) ; `flags`, `flags_text`, `last_reading` dans `billing_view` (`flagLabels()`), chaque ligne
+arrondie une fois ; filtre client = `getSonsOf()` dans les entités actives ; imprimante à la corbeille comptée si elle
+a été relevée. Cache invalidé par les crochets `Contract_Item` (ajout, purge), `Contract` (`pre_item_update` des dates
+et de la reconduction, corbeille, restauration), `Printer` (corbeille, restauration), transfert, `Entityscope`
+(changement d'entité), et par l'enregistrement de la configuration, d'un tarif ou d'un relevé manuel. `Contractrate` :
+`date_start`, `date_end` ; un ajout termine la veille le tarif du même type ; une suppression rouvre ce qu'elle avait
+terminé. `Printerrate` : `date_start` ; la version précédente part dans `printerratehistories` jusqu'à la veille ; une
+date antérieure à la version en cours la corrige. `Billingschedule` : `missedDates()`, `billing_catchup_max` périodes
+par passage, la plus ancienne d'abord, arrêt au premier échec ; accès au client et à toutes ses sous-entités.
+`Manualreading` : `reading_date`, `source` (`technician`, `client`), `warnings` ; `billing_require_color`.
+`Readingrequest` : `batch_id` (un mail par contact, adresses comparées sans casse), `warnings` et `date_warned`
+(anomalie signalée une fois), `clientreading_day` (0 à 28).
+
+**Mesures.** Le banc ci-dessus précède le relevé par roulement, les commandes à distance et les tickets automatiques :
+`hello` y ajoute la recherche des clés fantômes (agent trouvé), l'entretien et la remise des commandes et la lecture
+des imprimantes dues, et le relevé d'état gagne le préchargement par morceau. À remesurer avant de citer des chiffres.
 
 ### Simplifications pour remplacer FMAudit (08/11/2026)
 
@@ -2423,7 +2682,9 @@ et les critères imbriqués sans nom.
   des pages, propre à une imprimante (jamais sur le contrat). `Printerrate::getRatesForPrinter()` le rend (`price`) ;
   `parsePrice()` valide la saisie (positif, deux décimales) ; `contractPriceFor()` = prix × `Period::monthsCovered()`
   (mois calendaires entamés : 1 pour un mois même en cours, 3 pour un trimestre, 2 du 15/01 au 14/02), arrondi au
-  centime ; `describeContractPrice()` écrit « 15,00 €/mois × 3 mois = 45,00 € ». `saveFor()` supprime la ligne
+  centime ; `describeContractPrice()` écrit « 15,00 €/mois × 3 mois = 45,00 € ». Depuis la 1.0.3, ce calcul ne sert
+  plus que réglage `billing_prorate_price` coupé : par défaut, `Period::monthsInForce()` compte les jours où un
+  contrat est en cours (« × 0,5 mois »), voir « 1.0.3 (suite) ». `saveFor()` supprime la ligne
   seulement si les trois champs sont vides et invalide le cache de la Facturation (`Billing::invalidateCache()`).
 - **Calcul** (`Billing::computeForPeriod()`) : chaque ligne porte `pages_cost`, `contract_price` (mensuel), `months`,
   `contract_price_total` ; `total_cost` = pages + prix de la période. Une imprimante avec un prix reste malgré les
@@ -2532,7 +2793,11 @@ Page : troisième chemin sans session déclaré dans `plugin_printgestion_boot()
 empreinte, expiration, déjà répondu), `answer()` → `Manualreading::record()` avec les seuls compteurs `total_pages` et
 `color_pages` et les niveaux des emplacements connus, puis `date_answered`. Page HTML autonome (`renderPage()`), sans
 élément de GLPI, en-têtes `no-store` et `noindex`. Les requêtes sans session ne passent pas par le contrôle CSRF de
-GLPI (ressource sans état) : la clé est le contrôle d'accès.
+GLPI (ressource sans état) : la clé est le contrôle d'accès. Depuis la 1.0.3 : une demande par imprimante mais un mail
+et une clé par contact (`batch_id`, adresses comparées sans casse) ; la page liste les imprimantes encore ouvertes du
+lot, une date de relevé commune (pas après aujourd'hui), et laisse ouvertes celles laissées vides ; `clientreading_day`
+(0 à 28) ; anomalies de la réponse (`warnings`) ajoutées une fois (`date_warned`) au digest « Relevés clients à
+suivre » ; compteur couleur exigé selon `billing_require_color`.
 
 **Raccordement sans saisie** (`Raccordement::createAutomatic()`, `pickSubnet()`, `createPendingAutomatic()`). Au compte
 rendu d'installation (`front/agentreport.php`), sans adresse saisie, hors mode local, réglage allumé : adresses IPv4 de
@@ -2791,7 +3056,14 @@ adresse venue du formulaire) et `Notify::GIVEN_RECIPIENTS` (7317 : les destinata
 | Alerte transférée (beta5, active à la création) | `Alert` / `alert_transfer` | rôles choisis au transfert (Planification, Technicien) | — |
 | Compteurs programmés (beta5, active) | `Billingschedule` / `billing_report` | destinataires réglés sur l'envoi | fichier Excel de la période (document de l'envoi) |
 | Relevé demandé au client (beta5, active ; ne part que si le réglage est allumé) | `Readingrequest` / `clientreading_request` | contact de l'imprimante | — |
-| Relevé client sans réponse (beta5, digest) | `Readingrequest` / `clientreading_overdue` | rôle Commercial | — |
+| Relevé client sans réponse (beta5, digest ; 1.0.3 : relevés reçus avec une anomalie aussi, « Relevés clients à suivre ») | `Readingrequest` / `clientreading_overdue` | rôle Commercial | — |
+| Sonde sans contact, imprimantes qui ne remontent plus (créées inactives) | `Agentalert` / `agent_silent`, `printer_silent` | administrateur de GLPI | — |
+| Erreur rencontrée sur une sonde (1.0.3, créée inactive ; réglage Agent cleanup) | `Agentalert` / `probe_error` (une par sonde) | administrateur de GLPI | — |
+
+Le relevé demandé au client part par contact (1.0.3) : un événement par contact, toutes ses imprimantes dues ce
+jour-là (`##printgestion.printers_list##`, `##printgestion.count##`, `##printgestion.printer##` = « A, B et C » ;
+`location` seulement pour une imprimante seule). Les cartes « Cartouche posée avant l'envoi » et les tickets
+automatiques n'envoient aucun mail du plugin (un ticket suit les notifications natives de GLPI).
 
 - **Envoi immédiat et résultat connu** : les cibles déclarent leurs événements dans `getEventsToSendImmediately()`,
   GLPI envoie dès la mise en file ; `Notify::raise()` relit ensuite `glpi_queuednotifications` (lignes créées
@@ -2829,7 +3101,7 @@ adresse venue du formulaire) et `Notify::GIVEN_RECIPIENTS` (7317 : les destinata
 
 - **Source de vérité des textes par défaut : `hook.php` → `plugin_printgestion_template_definitions()`** (fonction
   pure, sept gabarits). À chaque install/« Mettre à jour », `plugin_printgestion_create_templates()` crée les
-  gabarits **manquants** (jamais réécrits : les modifications de l'administrateur survivent), avec pour type l'objet
+  gabarits **manquants** (jamais réécrits, à deux exceptions près de la 1.0.3 : voir plus bas), avec pour type l'objet
   de leur circuit (`Notify::getTemplateTypes()` ; les anciens types `Printer` puis `Ticket` sont corrigés) ; les
   identifiants restent stockés dans la configuration (`gabarit_*`, dont `gabarit_suivi`) et servent à `Notify::install()`.
 - **Notifications** (`Notify::install()`, idempotent, jamais modifiées ensuite ; appelé par « Mettre à jour », et à
@@ -2846,10 +3118,18 @@ adresse venue du formulaire) et `Notify::GIVEN_RECIPIENTS` (7317 : les destinata
   natif (« Généré automatiquement par GLPI », signature) s'ajoute au corps.
 - **Aperçu** : `docs/apercu_gabarits.html`, régénérable par `php tools/generate_apercu.php`
   (lit les vraies définitions, aucune BDD).
+- **Gabarits repris (1.0.3)** : `plugin_printgestion_upgrade_default_templates()` donne leur texte actuel aux
+  gabarits « Relevé demandé au client » et « Relevé client sans réponse » dont la traduction fr_FR est encore
+  exactement celle d'une version d'avant (`plugin_printgestion_template_previous_definitions()`) : un gabarit retouché
+  n'est pas touché. `Notify::upgradeLevelTag()` remplace `##printgestion.level##%` par `##printgestion.levelpercent##`
+  dans tous les gabarits du plugin, toutes langues, retouchés compris. Les deux passent à « Mettre à jour », par
+  `Schema::lateData()` et avant le premier envoi concerné.
 
 ### 6.4 Balises disponibles
 
-`##printgestion.printer##`, `client`, `toner`, `level`, `days`, `cartridge`, `contract`, `carrier`, `tracking`,
+`##printgestion.printer##`, `client`, `toner`, `level`, `levelpercent` (1.0.3 : « 45 % », ou « niveau non chiffré »
+quand l'imprimante ne chiffre pas ; `level` vaut alors « ? », et `toner` ajoute « , presque vide selon
+l'imprimante »), `days`, `cartridge`, `contract`, `carrier`, `tracking`,
 `cartridges_list` (liste HTML détaillée), `printers_list` (liste imprimantes, courtoisie), `count`, `glpi_url`,
 déclarées par `Notify::addTags()` (onglet « Balises disponibles » du gabarit) et posées à vide par
 `Notify::getDefaultTags()` : toute balise non fournie ressort vide. Les listes HTML sont reconnues comme telles par
@@ -2873,6 +3153,13 @@ tentatives, dernière erreur, URL).
 | `PrintgestionBillingReports` (classe `Billingschedule`, beta5) | quotidienne | Envois programmés des compteurs dont la date est atteinte ; un envoi en échec garde sa date |
 | `PrintgestionClientReadings` (classe `Readingrequest`, beta5) | quotidienne, plage 8 h – 18 h | Relevés demandés aux clients (imprimantes sans sonde), clôture des demandes devenues sans objet, mail « à appeler » ; rien tant que le réglage est coupé, rien le week-end |
 | `PrintgestionEntityScope` (classe `Entityscope`) | quotidienne | Entité des données techniques recalée sur celle de l'imprimante ou du contrat, chaque écart corrigé journalisé en erreur ; lignes orphelines signalées ; données commerciales jamais lues |
+| `PrintgestionRaccordements` (classe `Raccordement`) | 10 minutes | Raccordements en cours ; veilleurs des sondes (`Probeevent::watch()`), alertes et mails des sondes en erreur (`Agentalert::refreshProbeErrors()`), commandes à distance expirées (`Probecommand::expire()`), règles « Ne plus remonter » tenues (`Printerexclusion::maintain()`) |
+| `PrintgestionAutoTickets` (classe `Autoticket`, 1.0.3) | 5 minutes | Tickets automatiques : épisodes ouverts, complétés en suivi, refermés ; rien tant que la carte est coupée |
+
+1.0.3 : `PrintgestionSnapshotReadings` reprend aussi les envois sur un emplacement disparu
+(`Expedition::reconcileOrphanSlots()`) ; `PrintgestionCheckAlerts` fait les rappels et les demandes avant son unique
+calcul des alertes, puis retire les masquages devenus sans objet (`Prioritymute::cleanup()`) ;
+`PrintgestionBillingReports` rattrape les périodes manquées (`billing_catchup_max`).
 
 Les 4 premières tâches sortent immédiatement (`return 0`) si la feature `toner` est désactivée, les 3 du module
 Déploiement Agent si la feature `deploiement` l'est. Toutes sont enregistrées par `Reminder::install()`, sauf `PrintgestionEntityScope` (`Entityscope::install()`), qui
@@ -2895,10 +3182,10 @@ demandes validées est en service. Une mise à jour du plugin ne change pas l'é
 | `plugin_printgestion_dashboard` | Alertes toner (dashboard + actions) ; onglet « Seuils d'alerte » des imprimantes (UPDATE pour enregistrer) |
 | `plugin_printgestion_expedition` | Expéditions (UPDATE pour agir) |
 | `plugin_printgestion_validation` | Demandes d'envoi : READ voir, UPDATE modifier / valider / annuler (file aussi visible avec `dashboard` READ, sans agir) |
-| `plugin_printgestion_deploiement` | Collecte SNMP / Déploiement Agent : READ voir et télécharger l'installeur et les paquets de consigne, page « Sondes », onglet de la fiche Agent, cartes du tableau de bord ; UPDATE raccorder des imprimantes, régler la fréquence des relevés de l'entité, régler la mise à jour des sondes, marquer le PC sonde ; « Contrôle de la remontée » |
+| `plugin_printgestion_deploiement` | Collecte SNMP / Déploiement Agent : READ voir et télécharger l'installeur et les paquets de consigne, page « Sondes », onglet de la fiche Agent, cartes du tableau de bord, commandes à distance et leurs résultats ; UPDATE raccorder des imprimantes, régler la fréquence des relevés et le rythme des erreurs de l'entité (avec `config` UPDATE), régler la mise à jour des sondes, marquer le PC sonde, envoyer une commande à distance ; « Contrôle de la remontée » |
 | `plugin_printgestion_sage` | Référentiel Sage : UPDATE import des référentiels (adresses, articles) ; READ sans écran propre |
 | `plugin_printgestion_billing` | Coût à la page : écrans et onglet de la fiche imprimante (prix et coûts ; jamais le seul droit sur l'imprimante) |
-| `plugin_printgestion_config` | Configuration du plugin + mappings SNMP ; onglet « Print Gestion » des cartouches (liaisons SNMP) : READ voir, UPDATE enregistrer, toujours avec le droit natif sur la cartouche |
+| `plugin_printgestion_config` | Configuration du plugin (tickets automatiques compris) + mappings SNMP ; onglet « Print Gestion » des cartouches (liaisons SNMP) : READ voir, UPDATE enregistrer, toujours avec le droit natif sur la cartouche |
 
 À l'installation, seul le profil qui installe reçoit les droits du plugin (`Profile::createFirstAccess`) ; les autres
 profils partent à zéro et se règlent dans Administration → Profils → Print Gestion.
