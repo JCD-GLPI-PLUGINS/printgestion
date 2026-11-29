@@ -2856,8 +2856,8 @@ besoin), boutons natifs « Rechercher » et « + Ajouter » par les liens `searc
 ancien), action de masse « Envoyer maintenant », suppression native (`cleanDBonPurge()` retire le fichier archivé). Règles sans base : `periodFor($months, $reference)` (les N mois entiers avant le mois de
 la date), `periodKey()` (trimestre civil reconnu, pour le libellé « (T4 2026) »), `nextDate()` (date avancée de N mois
 jusqu'à dépasser aujourd'hui, jour ramené à la fin d'un mois court ; jour de la série `anchorDay()` : `anchor_day`,
-sinon celui de `date_next`, passé à `nextDate()`, `missedDates()` et `stepDate()`, posé à l'enregistrement si la
-colonne existe : le 31 revient le 31 après février), `parseEmails()`, `buildFilename()`. `send($id)` :
+sinon celui de `date_next`, passé à `nextDate()`, `missedDates()` et `stepDate()`, posé à l'enregistrement quand la date
+change, gardé sinon : le 31 revient le 31 après février), `parseEmails()`, `buildFilename()`. `send($id)` :
 destinataires (`recipientsOf()` : utilisateurs à leur adresse par défaut, adresses libres au type externe ; saisis dans un
 seul champ à saisie libre, `renderRecipientsField()` — liste select2 sur le point d'entrée natif `ajax/getDropdownUsers.php`
 avec son jeton, adresse tapée acceptée comme pour le demandeur d'un ticket — et séparés par `splitRecipients()`),

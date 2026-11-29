@@ -390,8 +390,11 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             'date_mod'          => $now,
         ];
         if ($DB->fieldExists(self::getTable(), 'anchor_day')) {
-            // Jour choisi pour la série : gardé après un mois plus court (le 31 redevient le 31 en mars).
-            $row['anchor_day'] = (int) substr($date_next, 8, 2);
+            // Jour choisi pour la série : gardé après un mois plus court (le 31 redevient le 31 en mars). Un envoi
+            // modifié sans toucher à sa date garde le sien (enregistré le 28/02 d'une série du 31, il reste du 31).
+            $row['anchor_day'] = $id > 0 && $date_next === (string) $schedule->fields['date_next']
+                ? self::anchorDay($schedule->fields)
+                : (int) substr($date_next, 8, 2);
         }
         if ($id > 0) {
             $DB->update(self::getTable(), $row, ['id' => $id]);
