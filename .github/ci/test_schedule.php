@@ -53,6 +53,11 @@ $check('envoi resté en attente quatre mois : une seule date, après aujourd\'hu
 $check('envoi suivant : trimestre et année', [$S::nextDate('2026-10-01', 3, '2026-10-01'), $S::nextDate('2026-12-15', 12, '2026-12-15')], ['2027-01-01', '2027-12-15']);
 $check('envoi suivant toujours après aujourd\'hui, même parti en avance', $S::nextDate('2026-12-01', 1, '2026-11-20'), '2027-01-01');
 $check('envoi suivant : le 31 gardé d\'un mois à l\'autre (31/01 → 31/03 après février)', $S::nextDate('2026-01-31', 1, '2026-03-01'), '2026-03-31');
+// Jour de la série gardé en base : après le 28/02 enregistré, le passage suivant revient au 31 (pas au 28).
+$check('série du 31 : après le 28/02 enregistré, le 31/03', [$S::nextDate('2026-02-28', 1, '2026-02-28', 31), $S::missedDates('2026-02-28', 1, '2026-04-02', 12, 31)],
+    ['2026-03-31', ['2026-02-28', '2026-03-31']]);
+$check('jour de la série : colonne, sinon la date prévue', [$S::anchorDay(['anchor_day' => 31, 'date_next' => '2026-02-28']), $S::anchorDay(['anchor_day' => 0, 'date_next' => '2026-02-28']),
+    $S::anchorDay(['date_next' => '2026-05-15'])], [31, 28, 15]);
 // Rattrapage : chaque échéance manquée envoie sa propre période.
 $check('tâche arrêtée trois mois : octobre, novembre et décembre, du plus ancien au plus récent', array_map(
     static fn(string $d) => $S::periodFor(1, $d)['start'],

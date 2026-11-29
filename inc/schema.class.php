@@ -164,6 +164,7 @@ class PluginPrintgestionSchema {
             `emails` text NULL DEFAULT NULL,
             `is_active` tinyint NOT NULL DEFAULT 1,
             `date_next` date NULL DEFAULT NULL,
+            `anchor_day` tinyint NOT NULL DEFAULT 0,
             `date_last` timestamp NULL DEFAULT NULL,
             `last_result` varchar(255) NULL DEFAULT NULL,
             `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
@@ -1330,6 +1331,8 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_configs', 'billing_show_unread', 'tinyint NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'billing_catchup_max', 'int NOT NULL DEFAULT 12'],
         ['glpi_plugin_printgestion_configs', 'clientreading_day', 'int NOT NULL DEFAULT 0'],
+        // Jour du mois d'une série d'envois programmés (le 31 reste le 31 après un mois court) ; 0 = celui de date_next.
+        ['glpi_plugin_printgestion_billingschedules', 'anchor_day', 'tinyint NOT NULL DEFAULT 0'],
         // Tarifs datés : contrat (du … au …) et imprimante (en vigueur depuis le …).
         ['glpi_plugin_printgestion_contractrates', 'date_start', 'date NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_contractrates', 'date_end', 'date NULL DEFAULT NULL'],
