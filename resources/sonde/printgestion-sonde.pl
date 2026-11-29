@@ -175,9 +175,10 @@ sub can_secure {
     return $can_secure;
 }
 
+# Vrai si les droits ont ete reposes (faux sans les droits du systeme ou d'un administrateur eleve).
 sub secure_dir {
     my ($full) = @_;
-    return unless can_secure();
+    return 0 unless can_secure();
     if ($WIN) {
         my $q = '"' . $DIR . '"';
         `icacls.exe $q /setowner *S-1-5-32-544 /C /Q 2>&1`;
@@ -202,7 +203,7 @@ sub secure_dir {
     } else {
         chmod 0700, $DIR;
     }
-    return;
+    return 1;
 }
 
 # ---------------------------------------------------------------- erreurs de la sonde
@@ -722,10 +723,16 @@ sub cmd_run {
         return 0;
     }
     my $state = read_json($STATE);
-    # Droits du dossier : reposes a chaque passage, chaque fichier repris une fois par jour.
-    my $full = !$state->{secured_at} || abs(time - $state->{secured_at}) > 86400 ? 1 : 0;
-    eval { secure_dir($full); 1 } or logline('Droits du dossier de la sonde non reposes : ' . ($@ // ''));
-    $state->{secured_at} = time if $full;
+    # Droits du dossier : reposes a chaque passage, chaque fichier repris une fois par jour, et au premier passage de
+    # chaque version de ce script (une version precedente a pu ne pas le faire). Note seulement quand c'est fait.
+    my $script_sha = sha_file($SCRIPT);
+    my $full = !$state->{secured_at} || abs(time - $state->{secured_at}) > 86400 || ($state->{secured_by} // '') ne $script_sha ? 1 : 0;
+    my $secured = eval { secure_dir($full) };
+    logline('Droits du dossier de la sonde non reposes : ' . ($@ // '')) if !defined $secured;
+    if ($full && $secured) {
+        $state->{secured_at} = time;
+        $state->{secured_by} = $script_sha;
+    }
     # Un nouveau script ne s'installe que par le lanceur, au debut du passage : un fichier .new encore la maintenant
     # vient d'un telechargement interrompu, ou d'ailleurs. Il s'en va.
     unlink $NEW if -e $NEW;
