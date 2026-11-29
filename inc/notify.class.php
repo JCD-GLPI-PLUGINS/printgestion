@@ -222,7 +222,7 @@ class PluginPrintgestionNotify {
 
     // ── Destinataires ─────────────────────────────────────────────────────────
 
-    /** Les trois rôles du plugin, proposés comme destinataires de la notification. */
+    /** Les quatre rôles du plugin, proposés comme destinataires de la notification. */
     public static function addRoleTargets(NotificationTarget $target): void {
         $target->addTarget(self::ROLE_PLANIF, __('Rôle Planification (Print Gestion)', 'printgestion'));
         $target->addTarget(self::ROLE_ACHAT, __('Rôle Achats (Print Gestion)', 'printgestion'));
