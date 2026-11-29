@@ -122,6 +122,42 @@ $check('seulement les jours où un contrat est en cours (fin le 15/06)', $P::mon
 $check('deux contrats qui se chevauchent : un jour ne compte qu\'une fois', $P::monthsInForce('2026-06-01', '2026-06-30', [['2026-01-01', '2026-06-20'], ['2026-06-10', null]]), 1.0);
 $check('aucun contrat en cours : 0 ; dates fausses : 0', [$P::monthsInForce('2026-06-01', '2026-06-30', []), $P::monthsInForce('x', '2026-06-30')], [0.0, 0.0]);
 $check('mois écrits comme facturés', [$P::formatMonths(3.0), $P::formatMonths(0.5), $P::formatMonths(0.9667)], ['3', '0,5', '0,9667']);
+$check('sans prorata, période coupée le 16 : le mois compté une fois, dans la partie qui contient sa fin', [
+    $P::monthsCoveredInPart('2026-10-01', '2026-10-15', '2026-10-31'), $P::monthsCoveredInPart('2026-10-16', '2026-10-31', '2026-10-31'),
+    $P::monthsCoveredInPart('2026-10-01', '2026-11-15', '2026-12-31'), $P::monthsCoveredInPart('2026-11-16', '2026-12-31', '2026-12-31'),
+], [0, 1, 1, 2]);
+$check('sans prorata, mois en cours : compté une fois (la période finit aujourd\'hui)', $P::monthsCoveredInPart('2026-11-01', '2026-11-29', '2026-11-29'), 1);
+
+// ── Ajout et suppression de tarifs datés ────────────────────────────────────────
+$row = static fn(int $id, string $type, ?string $from, ?string $to = null, int $closed_by = 0) => ['id' => $id, 'type_cout' => $type, 'rate' => '0.01', 'actif' => 1, 'date_start' => $from, 'date_end' => $to, 'closed_by' => $closed_by];
+$check('« Les deux » au 01/11 : un N&B déjà prévu au 01/12 ne l\'arrête pas (la couleur resterait à 0 €)', $K::planAdd([$row(1, 'nb', null), $row(2, 'nb', '2026-12-01')], 'both', '2026-11-01'), ['close' => [1], 'end' => null]);
+$check('« Les deux » au 01/11 : arrêté par un « Les deux » prévu au 01/12', $K::planAdd([$row(1, 'both', '2027-01-01'), $row(2, 'both', '2026-12-01')], 'both', '2026-11-01')['end'], '2026-11-30');
+$check('N&B au 01/11 : arrêté par un « Les deux » prévu au 01/12, un tarif couleur ne l\'arrête pas', [$K::planAdd([$row(1, 'both', '2026-12-01')], 'nb', '2026-11-01')['end'], $K::planAdd([$row(1, 'color', '2026-12-01')], 'nb', '2026-11-01')['end']], ['2026-11-30', null]);
+$check('N&B au 01/11 : ferme le N&B en vigueur, pas le « Les deux »', $K::planAdd([$row(1, 'nb', null), $row(2, 'both', null)], 'nb', '2026-11-01')['close'], [1]);
+// N&B 0,008 (1), « Les deux » 0,007 au 01/12 qui l'arrête (2), N&B 0,006 au 01/12 (3) ; supprimer 3 ne rouvre pas 1.
+$rates = [$row(1, 'nb', null, '2026-11-30', 2), $row(2, 'both', '2026-12-01')];
+$check('suppression : seuls les tarifs arrêtés par celui-là reprennent', [$K::planDelete($rates, $row(3, 'nb', '2026-12-01')), $K::planDelete($rates, $row(2, 'both', '2026-12-01'))], [
+    [], [1 => ['date_end' => null, 'closed_by' => 0]],
+]);
+$check('suppression d\'un tarif lui-même arrêté : le tarif rouvert s\'arrête là où il s\'arrêtait', $K::planDelete([$row(1, 'nb', null, '2026-10-31', 2)], $row(2, 'nb', '2026-11-01', '2026-11-30', 3)), [1 => ['date_end' => '2026-11-30', 'closed_by' => 3]]);
+
+// ── Contrat de chaque partie ────────────────────────────────────────────────────
+$cv = static fn(int $id, int $entity, int $recursive) => ['id' => $id, 'begin_date' => '2026-01-01', 'duration' => 12, 'renewal' => 0, 'entities_id' => $entity, 'is_recursive' => $recursive];
+$check('contrats visibles : ceux de l\'entité et ceux d\'une parente récursifs', array_column($K::visibleFrom([$cv(1, 1, 0), $cv(2, 2, 0), $cv(3, 0, 1), $cv(4, 0, 0)], 1, [0]), 'id'), [1, 3]);
+$check('début et fin d\'un contrat coupent la période', $K::contractBoundaries([$c(1, '2025-10-16', 12), $c(2, '2026-10-16', 12), $c(3, '2020-01-01', 12, 1)], '2026-10-01', '2026-10-31'), ['2026-10-16']);
+
+// ── Relevés : vraie chute, imprimante neuve, rythme après une remise à zéro ──────────
+$board = array_merge([30000, 31000], range(20000, 50000, 1500));
+$runs  = $C::runs($v($board));
+$check('carte d\'occasion à 20 000, vingt relevés ensuite : une remise à zéro, rien d\'écarté', [$runs['pages'], count($runs['resets']), $runs['anomalies']], [1000 + (end($board) - 20000), 1, []]);
+$m = $C::measure([$r('2026-10-20', 500), $r('2026-10-31', 800)], $C::split('2026-10-01', '2026-10-31', ['2026-10-16']));
+$check('imprimante neuve après une coupure : sa partie part de son premier relevé', [$m[0]['nb'], $m[1]['nb'], $m[1]['start']['date']], [0, 300, '2026-10-20']);
+$m = $C::measure([$r('2026-07-15', 150000), $r('2026-08-10', 200), $r('2026-09-30', 5300), $r('2026-10-31', 8300)], [['2026-10-01', '2026-10-31']]);
+$check('remise à zéro il y a deux mois : pas signalée, rythme mesuré depuis elle', [array_column($m[0]['flags'], 'code'), $m[0]['daily']], [[], 100.0]);
+$m = $C::measure([$r('2026-09-29', 150000), $r('2026-09-30', 300), $r('2026-10-31', 1300)], [['2026-10-01', '2026-10-31']]);
+$check('remise à zéro juste avant la période : signalée ce mois-ci', array_column($m[0]['flags'], 'code'), ['reset_before']);
+$m = $C::measure([$r('2026-09-30', 1000), $r('2026-10-15', 1200), $r('2026-10-31', 91400), $r('2026-11-05', 1500)], [['2026-10-01', '2026-10-31']]);
+$check('dernier relevé démenti par le suivant : écarté, la période finit au relevé juste', [$m[0]['nb'], $m[0]['end']['date'], $m[0]['confirmed']], [200, '2026-10-15', true]);
 
 echo $failures === 0 ? "Tous les tests passent.\n" : "$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

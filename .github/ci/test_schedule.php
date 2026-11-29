@@ -62,7 +62,11 @@ $check('rattrapage borné par passage', count($S::missedDates('2024-01-01', 1, '
 $check('rien de manqué : seulement l\'échéance du jour ; trimestriel', [$S::missedDates('2027-01-01', 1, '2027-01-01', 12), $S::missedDates('2026-07-01', 3, '2027-01-02', 12)], [
     ['2027-01-01'], ['2026-07-01', '2026-10-01', '2027-01-01'],
 ]);
-$check('une échéance avancée d\'un cran (jour gardé)', [$S::stepDate('2026-01-31', 1), $S::stepDate('2026-02-28', 1, 31), $S::stepDate('2026-11-15', 3)], ['2026-02-28', '2026-03-31', '2027-02-15']);
+$check('rattrapage d\'un envoi du 31 : échéances et dates suivantes gardent le 31 après février', array_map(
+    static fn(string $d) => [$d, $S::stepDate($d, 1, 31)],
+    $S::missedDates('2026-01-31', 1, '2026-04-02', 12)
+), [['2026-01-31', '2026-02-28'], ['2026-02-28', '2026-03-31'], ['2026-03-31', '2026-04-30']]);
+$check('une échéance avancée d\'un cran (jour gardé)',[$S::stepDate('2026-01-31', 1), $S::stepDate('2026-02-28', 1, 31), $S::stepDate('2026-11-15', 3)], ['2026-02-28', '2026-03-31', '2027-02-15']);
 $check('adresses : séparateurs mêlés, doublon retiré, refusée signalée', $S::parseEmails("a@exemple.fr, c@exemple.fr;  A@EXEMPLE.FR\npas-une-adresse"), [
     'valid' => ['a@exemple.fr', 'c@exemple.fr'], 'invalid' => ['pas-une-adresse'],
 ]);

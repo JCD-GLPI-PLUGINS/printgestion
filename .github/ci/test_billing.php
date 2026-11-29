@@ -14,6 +14,7 @@ function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : 
 function getEntitiesRestrictCriteria($table = '', $field = '', $value = '', $is_recursive = false) { return []; }
 // Arbre des entités : 0 racine, 1 MAIRIE (dont 11 MAIRIE > ÉCOLES), 2 ECOLE, 99 hors périmètre.
 function getSonsOf($table, $id) { return ['1' => [1, 11], '0' => [0, 1, 11, 2, 99]][(string) $id] ?? [$id]; }
+function getAncestorsOf($table, $id) { return ['11' => [0, 1], '0' => []][(string) $id] ?? [0]; }
 
 class CommonDBTM {}
 class Html { static function convDate($d) { return implode('/', array_reverse(explode('-', (string) $d))); } }
@@ -27,33 +28,33 @@ class FakeBillingDB {
     }
 }
 
-/** Relevés simulés : printers_id => [['date', 'total', 'color'], …] ; le vrai chargeur rend la même forme. */
+/**
+ * Relevés simulés : printers_id => [['date', 'total', 'color'], …]. Comme le vrai chargeur sur une période coupée :
+ * les relevés d'avant la période et ceux du mois qui la suit (pour juger le dernier relevé).
+ */
 class PluginPrintgestionPrinterCostsTab {
     public static array $readings = [];
+    public static array $calls    = [];
     static function getReadingsForPrinters(array $ids, string $start, string $end, array $split = [], bool $skip_partial = true): array {
-        $out      = [];
-        $lookback = date('Y-m-d', strtotime($start . ' -90 days'));
+        self::$calls[] = count($ids);
+        $out   = [];
+        $after = date('Y-m-d', strtotime($end . ' +31 days'));
         foreach ($ids as $id) {
             $list = [];
+            $last = null;
             foreach (self::$readings[$id] ?? [] as [$date, $total, $color]) {
-                if ($date <= $end) {
+                if ($date <= $after) {
                     $list[] = ['date' => $date, 'total' => $total, 'color' => $color, 'nb' => max(0, $total - $color)];
+                }
+                if ($date <= $end && ($last === null || $date > $last)) {
+                    $last = $date;
                 }
             }
             usort($list, static fn($a, $b) => strcmp($a['date'], $b['date']));
-            $look = null;
-            foreach ($list as $r) {
-                if ($r['date'] >= $lookback && $r['date'] < $start) {
-                    $look = $r;
-                    break;
-                }
-            }
-            $last = $list !== [] ? end($list) : null;
             $out[$id] = [
                 'readings'  => $list,
-                'lookback'  => $look,
-                'last'      => $last['date'] ?? null,
-                'in_period' => $last !== null && $last['date'] >= $start,
+                'last'      => $last,
+                'in_period' => $last !== null && $last >= $start,
                 'is_color'  => max(array_merge([0], array_column($list, 'color'))) > 0,
             ];
         }
@@ -189,7 +190,9 @@ $check('relevé sans couleur : novembre reprend au dernier relevé complet (page
 $check('compteur remis à zéro : pages de part et d\'autre (500 + 700), signalé', [$pages($oct[302]), $codes($oct[302])], [[1200, 0], ['reset']]);
 $check('faute de frappe vers le bas : relevé écarté, 1 000 pages', [$pages($oct[303]), $codes($oct[303])], [[1000, 0], ['anomaly']]);
 $check('faute de frappe vers le haut : relevé écarté, 400 pages', [$pages($oct[304]), $codes($oct[304])], [[400, 0], ['anomaly']]);
-$check('saut anormal : 21 000 pages pour une centaine par jour, signalé sans rien retirer', [$pages($oct[305]), $codes($oct[305])], [[21000, 0], ['jump']]);
+$check('saut anormal dans le dernier relevé, rien après : signalé « à confirmer », rien retiré', [$pages($oct[305]), $codes($oct[305])], [[21000, 0], ['jump', 'end_unconfirmed']]);
+PluginPrintgestionPrinterCostsTab::$readings[305][] = ['2026-11-05', 41000, 0];
+$check('même saut confirmé par le relevé suivant : saut seulement', $codes($by_id($B::computeForPeriod('2026-10-01', '2026-10-31'))[305]), ['jump']);
 $check('à la corbeille, relevée en octobre : comptée et signalée', [$pages($oct[306]), $codes($oct[306])], [[500, 0], ['deleted']]);
 $check('à la corbeille sans relevé sur la période : absente', isset($oct[307]), false);
 $check('aucun relevé sur la période : montrée malgré le critère d\'activité, dernier relevé daté', [isset($oct[308]), $codes($oct[308] ?? ['flags' => []]), $oct[308]['last_reading'] ?? null], [true, ['no_reading'], '2026-09-15']);
@@ -262,8 +265,92 @@ $GLOBALS['DB']->tables['glpi_printers'][] = ['printers_id' => 601, 'printer_name
 $GLOBALS['DB']->tables['glpi_contracts_items'][] = $link(601, $c4);
 $GLOBALS['DB']->tables['glpi_contracts_items'][] = $link(601, $c3);
 PluginPrintgestionPrinterCostsTab::$readings[601] = [['2026-08-31', 900, 0], ['2026-09-30', 1000, 0], ['2026-10-31', 1100, 0]];
-$check('contrat en cours le dernier jour retenu, même plus récent et sans tarif', $by_id($B::computeForPeriod('2026-10-01', '2026-10-31'))[601]['contract_name'], 'SANS TARIF');
+$oct601 = array_values(array_filter($B::computeForPeriod('2026-10-01', '2026-10-31', null, ['activity' => false]), static fn(array $r) => $r['printers_id'] === 601));
+$check('octobre : l\'ancien contrat (avec tarifs) jusqu\'à sa fin, le nouveau ensuite, signalé sans tarif', array_map(static fn(array $r) => [$r['contract_name'], $r['period_start'], in_array('no_rate', array_column($r['flags'], 'code'), true)], $oct601), [
+    ['ANCIEN', '2026-10-01', false], ['SANS TARIF', '2026-10-15', true],
+]);
 $check('septembre : le contrat en cours alors, pas celui d\'aujourd\'hui', [$by_id($B::computeForPeriod('2026-09-01', '2026-09-30'))[601]['contract_name'], $by_id($B::computeForPeriod('2026-09-01', '2026-09-30'))[601]['pages_cost']], ['ANCIEN', 5.0]);
+
+// ── Contrat de chaque partie ──────────────────────────────────────────────────────
+// 701 déménage le 16/10 de MAIRIE (contrat CA, 0,01 €) à ECOLE (contrat CB, 0,02 €), les deux contrats liés.
+$ca = $contract(7, 'CA', '2026-01-01', 24) + ['entities_id' => 1, 'is_recursive' => 0];
+$cb = $contract(8, 'CB', '2026-01-01', 24) + ['entities_id' => 2, 'is_recursive' => 0];
+// 702 : contrat renouvelé le 16/10 par un nouveau contrat au nouveau prix.
+$old = $contract(9, 'RENOUV 2025', '2025-10-16', 12) + ['entities_id' => 1, 'is_recursive' => 0];
+$new = $contract(10, 'RENOUV 2026', '2026-10-16', 12) + ['entities_id' => 0, 'is_recursive' => 1];
+foreach ([7 => 'CA', 8 => 'CB', 9 => 'RENOUV 2025', 10 => 'RENOUV 2026'] as $cid => $cname) {
+    $GLOBALS['DB']->tables['glpi_contracts'][] = ['id' => $cid, 'name' => $cname];
+}
+array_push($GLOBALS['DB']->tables['glpi_plugin_printgestion_contractrates'],
+    ['id' => 30, 'contracts_id' => 7, 'type_cout' => 'both', 'rate' => '0.01', 'actif' => 1],
+    ['id' => 31, 'contracts_id' => 8, 'type_cout' => 'both', 'rate' => '0.02', 'actif' => 1],
+    ['id' => 32, 'contracts_id' => 9, 'type_cout' => 'both', 'rate' => '0.01', 'actif' => 1],
+    ['id' => 33, 'contracts_id' => 10, 'type_cout' => 'both', 'rate' => '0.02', 'actif' => 1]);
+foreach ([[701, 2, [$ca, $cb]], [702, 1, [$new, $old]]] as [$id, $entity, $links]) {
+    $GLOBALS['DB']->tables['glpi_printers'][] = ['printers_id' => $id, 'printer_name' => 'P' . $id, 'entities_id' => $entity, 'entity_name' => $entity === 1 ? 'MAIRIE' : 'ECOLE', 'is_deleted' => 0];
+    foreach ($links as $c) {
+        $GLOBALS['DB']->tables['glpi_contracts_items'][] = $link($id, $c);
+    }
+    PluginPrintgestionPrinterCostsTab::$readings[$id] = [['2026-09-30', 1000, 0], ['2026-10-15', 2000, 0], ['2026-10-31', 4000, 0]];
+}
+$GLOBALS['DB']->tables['glpi_logs'] = [
+    ['items_id' => 701, 'itemtype' => 'Printer', 'id_search_option' => 80, 'date_mod' => '2026-10-16 09:00:00', 'old_value' => 'MAIRIE (1)', 'new_value' => 'ECOLE (2)', 'old_id' => 1, 'new_id' => 2],
+];
+$lines = static fn(int $id, array $rows) => array_map(static fn(array $r) => [$r['entity_name'], $r['contract_name'], $r['rate_nb'], $r['pages_nb'], $r['pages_cost']],
+    array_values(array_filter($rows, static fn(array $r) => $r['printers_id'] === $id)));
+$oct7 = $B::computeForPeriod('2026-10-01', '2026-10-31');
+$check('déménagée d\'un contrat à l\'autre : chaque partie au contrat et au tarif de son client', $lines(701, $oct7), [
+    ['ECOLE', 'CB', 0.02, 2000, 40.0], ['MAIRIE', 'CA', 0.01, 1000, 10.0],
+]);
+$check('renouvelée le 16/10 : l\'ancien prix jusqu\'au 15, le nouveau ensuite', $lines(702, $oct7), [
+    ['MAIRIE', 'RENOUV 2025', 0.01, 1000, 10.0], ['MAIRIE', 'RENOUV 2026', 0.02, 2000, 40.0],
+]);
+unset($GLOBALS['DB']->tables['glpi_logs']);
+
+// Prix du contrat sans prorata (réglage coupé) sur une période coupée : le mois compté une fois, pas une par partie.
+$GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates'][] = ['printers_id' => 702, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => '15.00'];
+$R::resetCache();
+$B::setSettings(['prorate_price' => false]);
+$check('sans prorata, période coupée : 15 € une fois', array_sum(array_column(array_filter($B::computeForPeriod('2026-10-01', '2026-10-31'), static fn(array $r) => $r['printers_id'] === 702), 'contract_price_total')), 15.0);
+$B::setSettings([]);
+$check('au prorata, période coupée : 15/31 + 16/31 du mois = 15 €', round(array_sum(array_column(array_filter($B::computeForPeriod('2026-10-01', '2026-10-31'), static fn(array $r) => $r['printers_id'] === 702), 'contract_price_total')), 2), 15.0);
+array_pop($GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates']);
+$R::resetCache();
+
+// ── Dernier relevé faux, remise à zéro ancienne ─────────────────────────────────────
+$add(801, 'FIN FAUSSE', 1, [['2026-09-30', 1000, 0], ['2026-10-15', 1200, 0], ['2026-10-31', 91400, 0], ['2026-11-05', 1500, 0]]);
+$add(802, 'REMISE ANCIENNE', 1, [['2026-07-15', 150000, 0], ['2026-08-10', 200, 0], ['2026-09-30', 5200, 0], ['2026-10-31', 8300, 0]]);
+$add(803, 'SAUT APRES REMISE', 1, [['2026-07-15', 150000, 0], ['2026-08-10', 200, 0], ['2026-09-30', 5200, 0], ['2026-10-31', 40000, 0], ['2026-11-04', 40400, 0]]);
+$oct8 = $by_id($B::computeForPeriod('2026-10-01', '2026-10-31'));
+$check('dernier relevé démenti par le suivant : écarté, la période s\'arrête au relevé juste', [$pages($oct8[801]), $codes($oct8[801])], [[200, 0], ['anomaly']]);
+$check('remise à zéro il y a deux mois : plus signalée ce mois-ci', [$pages($oct8[802]), $codes($oct8[802])], [[3100, 0], []]);
+$check('après une remise à zéro ancienne, la détection des sauts marche encore', $codes($oct8[803]), ['jump']);
+
+// ── Gros clients et lignes cochées ──────────────────────────────────────────────────
+$many = [];
+for ($i = 1; $i <= 25; $i++) {
+    $many[] = ['printers_id' => 9000 + $i, 'printer_name' => 'IMP' . $i, 'entities_id' => 1, 'entity_name' => 'MAIRIE', 'pages_nb' => 0, 'pages_color' => 0,
+        'contract_price_total' => 0.0, 'total_cost' => 0.0, 'to_check' => true, 'flags_codes' => 'no_reading'];
+}
+$big = $B::groupByClient($many)[0];
+$check('client de 25 imprimantes à vérifier : 20 nommées, les autres comptées', [$big['flagged'], substr_count($big['flags_text'], 'IMP'), str_ends_with($big['flags_text'], '… et 5 autres')], [25, 20, true]);
+require $inc . '/billingview.class.php';
+$V = 'PluginPrintgestionBillingview';
+$check('lignes cochées : la partie cochée d\'une imprimante déménagée, pas l\'autre', array_map(static fn(array $r) => $r['entity_name'],
+    $V::filterSelection(array_values(array_filter($oct7, static fn(array $r) => $r['printers_id'] === 701)), ['lines' => [$V::lineKey(701, '2026-10-16')]])), ['ECOLE']);
+$check('ancienne sélection (imprimantes seules) : toute l\'imprimante', count($V::filterSelection(array_values(array_filter($oct7, static fn(array $r) => $r['printers_id'] === 701)), ['printers' => [701]])), 2);
+
+// ── Mémoire : relevés lus et mesurés par paquets de 500 ─────────────────────────────
+PluginPrintgestionPrinterCostsTab::$calls = [];
+$GLOBALS['DB']->tables['glpi_plugin_printgestion_contractrates'][] = ['id' => 99, 'contracts_id' => 99, 'type_cout' => 'both', 'rate' => '0.01', 'actif' => 1];
+$c99 = $contract(99, 'PARC', '2026-01-01', 12);
+$GLOBALS['DB']->tables['glpi_contracts'][] = ['id' => 99, 'name' => 'PARC'];
+for ($i = 1; $i <= 1100; $i++) {
+    $GLOBALS['DB']->tables['glpi_printers'][] = ['printers_id' => 20000 + $i, 'printer_name' => 'PARC' . $i, 'entities_id' => 2, 'entity_name' => 'ECOLE', 'is_deleted' => 0];
+    $GLOBALS['DB']->tables['glpi_contracts_items'][] = $link(20000 + $i, $c99);
+}
+$B::computeForPeriod('2026-10-01', '2026-10-31', 2);
+$check('1 100 imprimantes : relevés lus en paquets de 500 au plus', max(PluginPrintgestionPrinterCostsTab::$calls) <= 500 && array_sum(PluginPrintgestionPrinterCostsTab::$calls) >= 1100, true);
 
 // ── Arrondis : chaque ligne arrondie une fois, le total est la somme des lignes ──────────
 $rows = $B::computeForPeriod('2026-10-01', '2026-10-31');
