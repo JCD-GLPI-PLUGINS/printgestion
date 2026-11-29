@@ -88,6 +88,23 @@ $late    = $compute(60, $stopped, 'black', ['seen_at' => $day(-40), 'stale_days'
 $check('relevés arrêtés depuis 40 jours : le dernier rythme connu reste (100 pages par jour)', round($late['pages_per_day']), 100.0);
 $check('… et l\'alerte le dit : relevés arrêtés depuis 40 j, estimation approximative', [$late['readings_age'], $late['is_estimate']], [40, true]);
 $check('inventaire récent : rien de signalé', $compute(60, $stopped, 'black', ['seen_at' => $day(-1), 'stale_days' => 7])['readings_age'], null);
+// Imprimante à l'arrêt trois semaines (vacances), inventoriée chaque jour au même niveau : aucun relevé gardé depuis.
+$idle = [$reading(-50, 80, 1000), $reading(-22, 60, 3800)];
+$fresh_idle = $compute(60, $idle, 'black', ['seen_at' => date('Y-m-d H:i:s', $NOW - 3600), 'live_counters' => ['total_pages' => 3800, 'bw_pages' => 3800, 'color_pages' => 0]]);
+$no_inventory = $compute(60, $idle, 'black');
+$check('arrêtée mais inventoriée (compteur inchangé) : aucun jour perdu', $fresh_idle['days_remaining'] - $no_inventory['days_remaining'], 22);
+$printed = $compute(60, $idle, 'black', ['seen_at' => date('Y-m-d H:i:s', $NOW - 3600), 'live_counters' => ['total_pages' => 4800, 'bw_pages' => 4800, 'color_pages' => 0]]);
+$check('inventoriée après 1 000 pages : ces pages-là sont retirées (10 jours à 100 pages par jour)', $fresh_idle['days_remaining'] - $printed['days_remaining'], 10);
+$check('sans inventaire depuis le relevé : les jours écoulés (22) sont retirés', $A::computeRemainingPagesBased(60, $idle, 'black', 5000, null, null, ['now' => strtotime($day(-22)) + 3600])['days_remaining'] - $no_inventory['days_remaining'], 22);
+$check('estimation douteuse (niveau figé, relevés arrêtés) : ni mail ni proposition ; sinon : oui',
+    [$A::isDoubtful(['level_suspect' => true, 'readings_age' => null]), $A::isDoubtful(['level_suspect' => false, 'readings_age' => 9]), $A::isDoubtful(['level_suspect' => false, 'readings_age' => null])],
+    [true, true, false]);
+$check('mail « toner bas » parti pour une partie des destinataires : noté parti (pas renvoyé chaque heure)',
+    [$A::isDigestSent(['ok' => false, 'sent' => 2, 'reason' => 'failed']), $A::isDigestSent(['ok' => false, 'sent' => 0, 'reason' => 'failed']), $A::isDigestSent(['ok' => true, 'sent' => 3])],
+    [true, false, true]);
+$check('« Marquer posée » le jour d\'une hausse détectée : la plus ancienne (le cycle ne repart pas deux fois) ; jours différents : la plus récente',
+    [$A::combineInstalls('2026-11-20 00:00:00', '2026-11-20 15:00:00'), $A::combineInstalls('2026-11-10 00:00:00', '2026-11-20 15:00:00'), $A::combineInstalls(null, '2026-11-20 15:00:00')],
+    ['2026-11-20 00:00:00', '2026-11-20 15:00:00', '2026-11-20 15:00:00']);
 $check('libellé de la bulle', PluginPrintgestionAlertview::describeEstimate('model:3', 40),
     'Rendement moyen du même modèle d\'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j');
 
@@ -109,6 +126,15 @@ $check('WARNING : presque vide ; alerte de l\'imprimante : par couleur ; un empl
 $check('« Toner vide » sans couleur : le toner noir, vide (il l\'emporte sur presque vide)',
     $A::slotStates($levels, [['code' => 0, 'signature' => 'B:noToner', 'label' => 'Toner vide', 'description' => null]]),
     ['tonerblack' => 'empty']);
+$check('cartouche d\'agrafes vide, bac plein, kit de fusion : jamais un toner noir',
+    $A::slotStates($levels, [
+        ['code' => 13, 'signature' => 'A:30:1:13:0', 'label' => 'Staple Cartridge : vide', 'description' => 'Staple Cartridge'],
+        ['code' => 12, 'signature' => 'A:11:7:12:0', 'label' => 'Fuser Kit : presque vide', 'description' => 'Fuser Kit'],
+        ['code' => 13, 'signature' => 'A:11:8:13:0', 'label' => 'Consommable : vide', 'description' => ''],
+    ]), ['tonerblack' => 'low']);
+$check('développeur : par sa couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Cyan Developer : vide', 'description' => ''], ['developerblack', 'developercyan']), 'developercyan');
+$check('développeur unique sans couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Developer : vide', 'description' => ''], ['developer', 'tonerblack']), 'developer');
+$check('« Toner presque vide » (code 1104), libellé muet : le toner noir', $A::matchEventSlot(['code' => 1104, 'label' => 'Consommable', 'description' => ''], ['tonerblack']), 'tonerblack');
 $check('toner que l\'inventaire ne remonte pas : son nom d\'inventaire, pour se commander',
     $A::slotStates([], [['code' => 1104, 'signature' => 'A:11:1:1104:0', 'label' => 'Toner presque vide', 'description' => 'Yellow Cartridge']]),
     ['toneryellow' => 'low']);
@@ -169,6 +195,16 @@ $check('GLS : « retour en agence » n\'est pas un retour à l\'expéditeur', $C
 $check('GLS : livré sans retour, toujours livré', $C::parseGls(['colis' => ['statutColis' => 'LIV'], 'evenements' => [['typeEvenement' => 'LIV', 'statutEvenement' => 'LIV', 'datereference' => '2026-11-22 10:00:00.0']]], 'ABCD1234')['status'], $C::STATUS_DELIVERED);
 $check('numéro inconnu relu de moins en moins souvent : 1, 2, 4 puis 7 jours au plus',
     array_map(['PluginPrintgestionPublictracking', 'backoffHours'], [0, 1, 2, 3, 4, 9]), [0, 24, 48, 96, 168, 168]);
+
+echo "── Pose d'un toner sans pourcentage ──\n";
+$H = 'PluginPrintgestionCartridgehistory';
+$cleared = static fn(string $read, ?string $state, ?array $parsed = null) => $H::isStateCleared($read, '2026-11-20 10:00:00', '2026-11-27 12:00:00', $state, $parsed);
+$H = 'PluginPrintgestionCartridgehistory';
+$check('livrée, lue depuis, plus d\'état bas : posée', $cleared('2026-11-28 08:00:00', null), true);
+$check('encore presque vide, ou lue avant la livraison, ou plus lue depuis deux jours : pas posée',
+    [$cleared('2026-11-28 08:00:00', 'low'), $cleared('2026-11-19 08:00:00', null), $cleared('2026-11-22 08:00:00', null)], [false, false, false]);
+$check('se chiffre maintenant : posée à 50 % ou plus seulement',
+    [$cleared('2026-11-28 08:00:00', null, ['usable' => true, 'value' => 95]), $cleared('2026-11-28 08:00:00', null, ['usable' => true, 'value' => 8])], [true, false]);
 
 echo "── Rendement d'un cycle, emplacement renommé ──\n";
 $H = 'PluginPrintgestionCartridgehistory';
