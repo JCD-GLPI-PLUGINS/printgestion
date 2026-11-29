@@ -212,9 +212,12 @@ class FakeDB {
 
     public function update(string $table, array $data, array $where): bool {
         $before = $this->tables[$table] ?? [];
+        // Lignes réellement modifiées, comme MariaDB (getAffectedRows) : une réservation atomique se teste ainsi.
+        $this->affected_rows = 0;
         foreach ($this->tables[$table] ?? [] as $i => $row) {
             if (self::matches($row, $where)) {
                 $this->tables[$table][$i] = array_merge($row, $data);
+                $this->affected_rows += $this->tables[$table][$i] != $row ? 1 : 0;
             }
         }
         try {
@@ -231,6 +234,12 @@ class FakeDB {
         return true;
     }
     public function tableExists(string $table): bool { return isset($this->tables[$table]); }
+    // Colonnes : celles du schéma, toutes présentes sur une table qui existe (ensureLate() les a posées).
+    public function fieldExists(string $table, string $field, bool $usecache = true): bool { return isset($this->tables[$table]); }
+    public int $affected_rows = 0;
+    public function getAffectedRows(): int { return $this->affected_rows; }
+    /** GLPI 11 : même chose, sous son ancien nom. */
+    public function affectedRows(): int { return $this->affected_rows; }
     public function beginTransaction(): void {
         if ($this->in_transaction) {
             throw new LogicException('Transaction déjà ouverte (pas d\'imbrication dans GLPI).');
@@ -328,7 +337,35 @@ class Html {
 }
 class Dropdown { static function getDropdownName($table, $id) { return "$table#$id"; } }
 class Location { static function getTable() { return 'glpi_locations'; } }
-class PluginPrintgestionSchema { static function createIfMissing(string $table): void { global $DB; $DB->tables[$table] ??= []; } }
+class PluginPrintgestionSchema {
+    static function createIfMissing(string $table): void { global $DB; $DB->tables[$table] ??= []; }
+    static function ensureEnumValue(string $table, string $column, string $value, string $definition): void {}
+}
+/**
+ * Configuration : valeurs posées par le test dans $values, sinon les défauts du code — ceux de TONER_SETTINGS lus dans
+ * le vrai config.class.php (jamais recopiés ici : un défaut changé là se teste tel quel).
+ */
+class PluginPrintgestionConfig {
+    public static array $values = [];
+    public array $fields = [];
+    private static ?array $defaults = null;
+    static function getInstance() { $c = new self(); $c->fields = self::$values; return $c; }
+    static function isInstallReminderEnabled(): bool { return (int) (self::$values['install_reminder'] ?? 1) === 1; }
+    static function isFeatureEnabled(string $feature): bool { return (int) (self::$values['enable_' . $feature] ?? 1) === 1; }
+    static function getTonerSetting(string $field): int {
+        if (self::$defaults === null) {
+            $src = (string) file_get_contents($GLOBALS['FAKE_INC'] . '/config.class.php');
+            $src = substr($src, (int) strpos($src, 'const TONER_SETTINGS'), 3000);
+            preg_match_all("/'(\w+)'\s*=>\s*\[(\d+),\s*(\d+),\s*(\d+)\]/", substr($src, 0, (int) strpos($src, '];')), $m, PREG_SET_ORDER);
+            self::$defaults = [];
+            foreach ($m as [, $name, $default, $min, $max]) {
+                self::$defaults[$name] = [(int) $default, (int) $min, (int) $max];
+            }
+        }
+        [$default, $min, $max] = self::$defaults[$field];
+        return array_key_exists($field, self::$values) ? max($min, min($max, (int) self::$values[$field])) : $default;
+    }
+}
 class NotificationEvent {
     public static array $raised = [];
     static function raiseEvent($event, $item) { self::$raised[] = [$event, $item->getID()]; return true; }
@@ -352,8 +389,15 @@ class PluginPrintgestionSecurity {
 }
 class PluginPrintgestionAlert {
     const STATUS_OK = 'ok';
+    const STATUS_WATCH = 'watch';
     const STATUS_CRITICAL = 'critical';
+    const STATE_LOW = 'low';
+    const STATE_EMPTY = 'empty';
+    const ALERT_EARLY_INSTALL = 'early_install';
+    /** Poses notées (Alert::onInstall()) : « imprimante|toner ». */
+    public static array $installs = [];
     static function invalidateCache(): void {}
+    static function onInstall(int $printers_id, string $property): void { self::$installs[] = $printers_id . '|' . $property; }
 }
 class PluginPrintgestionAlertview {
     public static array $rebuilt = [];
@@ -415,6 +459,7 @@ class PluginPrintgestionGuard {
 }
 
 function fake_load_plugin(string $inc): void {
+    $GLOBALS['FAKE_INC'] = $inc;
     foreach (['demandeline', 'demande', 'expedition', 'purchaseorder', 'delivery', 'prioritymute', 'priorityalert'] as $name) {
         require_once $inc . '/' . $name . '.class.php';
     }
@@ -445,6 +490,8 @@ function fake_reset(): void {
     PluginPrintgestionAlertview::$rebuilt = [];
     PluginPrintgestionLogger::$errors     = [];
     NotificationEvent::$raised            = [];
+    PluginPrintgestionConfig::$values     = [];
+    PluginPrintgestionAlert::$installs    = [];
 }
 
 /** Expédition de test : valeurs par défaut d'une commande en attente. */

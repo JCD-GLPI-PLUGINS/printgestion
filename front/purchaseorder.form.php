@@ -30,6 +30,10 @@ if ($id <= 0 || !in_array($id, array_map('intval', $visible), true)) {
 $sent = PluginPrintgestionPurchaseorder::send($id);
 if ($sent['ok']) {
     Session::addMessageAfterRedirect(__('Commande transmise aux Achats (fichier d\'origine renvoyé).', 'printgestion'), false, INFO);
+    // Les mails cochés à la commande (planification, courtoisie), restés en attente avec elle : une seule fois.
+    foreach (PluginPrintgestionPurchaseorder::sendFollowUps($id) as $warning) {
+        Session::addMessageAfterRedirect(htmlspecialchars($warning, ENT_QUOTES, 'UTF-8'), false, WARNING);
+    }
 } elseif ($sent['already']) {
     Session::addMessageAfterRedirect(htmlspecialchars($sent['error'], ENT_QUOTES, 'UTF-8'), false, WARNING);
 } else {

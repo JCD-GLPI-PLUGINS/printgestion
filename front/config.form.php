@@ -221,6 +221,9 @@ if (isset($_POST['activate_contract_alerts'])) {
         'enable_ordertoday'      => ((int)($_POST['enable_ordertoday'] ?? 1) === 1) ? 1 : 0,
     ];
 
+    // — toner → livraison — : réglages bornés par Config::TONER_SETTINGS, absents du formulaire = inchangés.
+    $values += PluginPrintgestionConfig::readTonerSettings($_POST);
+
     // Suivi GLS : identifiant en clair (ce n'est pas un secret), secret chiffré (GLPIKey), jamais réaffiché.
     // Secret vide = inchangé ; « Retirer les clés » est un bouton à part.
     $values['gls_client_id'] = mb_substr(trim((string) ($_POST['gls_client_id'] ?? '')), 0, 255);
@@ -314,7 +317,19 @@ if (isset($_POST['activate_contract_alerts'])) {
     }
     $probe_after = ((int) $values['enable_deploiement'] === 1) && PluginPrintgestionProbefilter::isSettingOn();
 
+    // Coût à la page : réglages de la carte « Facturation à la page », bornés ; seulement si la carte était affichée
+    // (témoin caché), pour qu'un écran rendu sans elle (module coupé) ne remette rien à zéro. Jour du mois des relevés
+    // demandés : seulement s'il a été envoyé (carte du module toner).
+    if (!empty($_POST['billing_posted'])) {
+        $values = array_merge($values, PluginPrintgestionBilling::settingsFromForm($_POST));
+    }
+    if (isset($_POST['clientreading_day'])) {
+        $values['clientreading_day'] = max(0, min(28, (int) $_POST['clientreading_day']));
+    }
+
     if ($config->update($values)) {
+        // Réglages du calcul changés : la Facturation et ses exports recalculent au prochain affichage.
+        PluginPrintgestionBilling::invalidateCache();
         Session::addMessageAfterRedirect(__('Configuration mise à jour', 'printgestion'), true, INFO);
     } else {
         Session::addMessageAfterRedirect(__('Erreur lors de la mise à jour', 'printgestion'), true, ERROR);
@@ -456,6 +471,11 @@ if (isset($_POST['activate_contract_alerts'])) {
                 true, INFO
             );
         }
+    }
+
+    // 1.0.3 : tickets automatiques (carte de la section Collecte SNMP), enregistrés à part dans leur colonne de réglages.
+    if (isset($_POST['autoticket']) && is_array($_POST['autoticket'])) {
+        PluginPrintgestionAutoticket::saveFromConfigForm($_POST['autoticket']);
     }
 }
 

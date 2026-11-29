@@ -88,9 +88,15 @@ jobs:
       - name: Périodes du coût à la page (tests sans base)
         run: php .github/ci/test_periods.php inc
       # Prix du contrat (forfait mensuel Easy Print) : prix × mois de la période, imprimante gardée par son forfait même
-      # sans page, filtre contrat toujours appliqué, total du client.
+      # sans page, filtre contrat toujours appliqué, total du client ; calcul de bout en bout (relevés difficiles,
+      # changement de client, corbeille, sans relevé, tarifs datés, contrat de la période, arrondis).
       - name: Coût à la page et prix du contrat (tests sans base)
         run: php .github/ci/test_billing.php inc
+      # Facturation juste : relevé sans compteur couleur écarté, remise à zéro comptée de part et d'autre, fautes de
+      # frappe écartées, saut anormal signalé, client de chaque jour, tarif à 0 € gardé, tarifs datés, contrat de la
+      # période, prix du contrat au prorata.
+      - name: Pages, tarifs et contrat de la période (tests sans base)
+        run: php .github/ci/test_billing_counters.php inc
       # Consommables compatibles (fichier fournisseur) : familles de modèles (E77822 = E778, Flow = MFP), emplacement
       # déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs
       # gardés quand l'inventaire reprend une imprimante saisie à la main.
@@ -108,6 +114,14 @@ jobs:
       # consommables que l'agent ne range pas).
       - name: Erreurs et alertes des imprimantes, consommables ajoutés (tests sans base)
         run: php .github/ci/test_printerstatus.php inc
+      # Toner → livraison : estimation (cycle depuis la pose, compteur, modèle, vieillissement), toner sans pourcentage,
+      # masquages, demande de recalcul servie, constats douteux des transporteurs, emplacement renommé.
+      - name: Toner → livraison, règles (tests sans base)
+        run: php .github/ci/test_toners.php inc
+      # Toner → livraison sur la base simulée : pose avant l'envoi, masquages levés, mails qui suivent une commande
+      # envoyés une seule fois, livraison avant le départ, emplacement renommé, rythme du suivi public.
+      - name: Toner → livraison, écritures (tests sans base)
+        run: php .github/ci/test_livraison.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

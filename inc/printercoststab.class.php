@@ -4,6 +4,10 @@
  * Lit glpi_printerlogs (itemtype='Printer', items_id=printer_id).
  * Prix et coûts : droit du module Coût à la page (facturation, commerciaux), jamais le seul droit
  * de lecture des imprimantes. Les seuils d'alerte ont leur propre onglet (PrinterThresholdsTab).
+ *
+ * L'onglet montre exactement la ligne de la Facturation (PluginPrintgestionBilling::computeForPeriod(), filtrée sur
+ * l'imprimante) : mêmes pages, mêmes tarifs, mêmes signalements. Une période coupée (changement de client, de tarif)
+ * y montre chacune de ses parties.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -54,7 +58,8 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
     /**
      * Tarif propre à l'imprimante (PluginPrintgestionPrinterrate) : prioritaire sur celui du contrat, type par type ;
      * un champ vide garde le tarif du contrat. Prix du contrat : forfait mensuel en plus des pages (Easy Print), vide
-     * s'il n'y en a pas. Formulaire pour qui peut modifier les tarifs et l'imprimante.
+     * s'il n'y en a pas. Applicable à partir d'une date (le 1er du mois en cours par défaut) : le tarif d'avant reste
+     * celui des jours d'avant. Formulaire pour qui peut modifier les tarifs et l'imprimante.
      */
     private static function showRateForm(Printer $printer): void {
         if (!PluginPrintgestionPrinterrate::canEditFor($printer)) {
@@ -66,26 +71,114 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
         $value    = static fn(?float $rate) => $rate === null ? '' : rtrim(rtrim(number_format($rate, 6, ',', ''), '0'), ',');
 
         echo "<form method='post' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/printerrate.form.php') . "' class='border-top pt-3 mt-3'>";
-        echo "<div class='fw-bold mb-1'><i class='ti ti-coin me-1'></i>" . $esc(__('Tarif propre à cette imprimante', 'printgestion')) . "</div>";
-        echo "<p class='text-muted small mb-2'>" . $esc(sprintf(
-            __('Prioritaire sur le tarif du contrat (N&B %1$s/page, couleur %2$s/page). Laisser un champ vide pour garder le tarif du contrat.', 'printgestion'),
-            PluginPrintgestionBilling::formatRate((float) $contract['nb']),
-            PluginPrintgestionBilling::formatRate((float) $contract['color'])
-        )) . ' ' . $esc(__('Prix du contrat : forfait mensuel facturé en plus des pages (Easy Print par exemple), vide s\'il n\'y en a pas.', 'printgestion'))
-            . "</p><div class='row g-2 align-items-end'>";
+        echo "<div class='fw-bold mb-1'><i class='ti ti-coin me-1'></i>" . $esc(__('Tarif propre à cette imprimante', 'printgestion'))
+            . PluginPrintgestionUi::hint(sprintf(
+                __('Prioritaire sur le tarif du contrat (N&B %1$s/page, couleur %2$s/page). Laisser un champ vide pour garder le tarif du contrat. Prix du contrat : forfait mensuel facturé en plus des pages (Easy Print par exemple), vide s\'il n\'y en a pas. Le nouveau tarif vaut à partir de la date choisie ; l\'ancien reste celui des jours d\'avant.', 'printgestion'),
+                PluginPrintgestionBilling::formatRate((float) $contract['nb']),
+                PluginPrintgestionBilling::formatRate((float) $contract['color'])
+            ))
+            . "</div><div class='row g-2 align-items-end'>";
         foreach (['rate_nb' => [__('Tarif N&B (€/page)', 'printgestion'), $own['nb']], 'rate_color' => [__('Tarif Couleur (€/page)', 'printgestion'), $own['color']]] as $name => [$label, $rate]) {
-            echo "<div class='col-md-3'><label class='form-label'>" . $esc($label) . "</label>"
+            echo "<div class='col-md-2'><label class='form-label'>" . $esc($label) . "</label>"
                 . "<input type='text' inputmode='decimal' class='form-control' name='{$name}' value='" . $esc($value($rate)) . "'"
                 . " placeholder='" . $esc(__('tarif du contrat', 'printgestion')) . "'></div>";
         }
-        echo "<div class='col-md-3'><label class='form-label'>" . $esc(__('Prix du contrat (€/mois)', 'printgestion')) . "</label>"
+        echo "<div class='col-md-2'><label class='form-label'>" . $esc(__('Prix du contrat (€/mois)', 'printgestion')) . "</label>"
             . "<input type='text' inputmode='decimal' class='form-control' name='contract_price' value='"
             . $esc($own['price'] === null ? '' : number_format($own['price'], 2, ',', '')) . "'"
             . " placeholder='" . $esc(__('aucun', 'printgestion')) . "'></div>";
+        echo "<div class='col-md-3'><label class='form-label'>" . $esc(__('Applicable à partir du', 'printgestion')) . "</label>"
+            . "<input type='date' class='form-control' name='date_start' value='" . $esc(date('Y-m-01')) . "'></div>";
         echo "<div class='col-md-3'>" . Html::hidden('printers_id', ['value' => (int) $printer->getID()])
             . "<button type='submit' name='save_rate' value='1' class='btn btn-primary'><i class='ti ti-device-floppy me-1'></i>"
             . $esc(__('Enregistrer', 'printgestion')) . "</button></div></div>";
+        // Versions d'avant : repliées, on les ouvre pour comprendre une ancienne facture.
+        $versions = PluginPrintgestionPrinterrate::getOverrideVersions((int) $printer->getID());
+        if (count($versions) > 1 || ($versions !== [] && $versions[0]['from'] !== null)) {
+            $show = static fn(?float $v, callable $format) => $v === null ? __('contrat', 'printgestion') : $format($v);
+            echo "<details class='mt-2'><summary class='small text-muted'>" . $esc(sprintf(__('Historique du tarif (%d)', 'printgestion'), count($versions))) . "</summary><ul class='small mb-0 mt-1'>";
+            foreach (array_reverse($versions) as $version) {
+                echo '<li>' . $esc(PluginPrintgestionContractrate::describeDates($version['from'], $version['to'])) . ' : '
+                    . $esc(sprintf(__('N&B %1$s, couleur %2$s, prix du contrat %3$s', 'printgestion'),
+                        $show($version['nb'], [PluginPrintgestionBilling::class, 'formatRate']),
+                        $show($version['color'], [PluginPrintgestionBilling::class, 'formatRate']),
+                        $version['price'] === null ? __('aucun', 'printgestion') : PluginPrintgestionBilling::formatMoney($version['price']))) . '</li>';
+            }
+            echo '</ul></details>';
+        }
         Html::closeForm();
+    }
+
+    /**
+     * Lignes de facturation de l'imprimante sur la période : celles de l'écran Facturation, critères décochés (une
+     * ligne même à zéro), dans le périmètre de l'utilisateur et l'entité de l'imprimante (imprimante récursive d'une
+     * entité parente comprise).
+     */
+    public static function computeRows(Printer $printer, string $start, string $end): array {
+        $scope = array_values(array_unique(array_merge(
+            array_map('intval', (array) ($_SESSION['glpiactiveentities'] ?? [])),
+            [(int) $printer->fields['entities_id']]
+        )));
+        return PluginPrintgestionBilling::computeForPeriod($start, $end, null, [
+            'contract' => false, 'counter' => false, 'activity' => false, 'printers' => [(int) $printer->getID()],
+        ], $scope);
+    }
+
+    /** Le tableau des coûts de la période (onglet et réponse de ajax/printer_costs.php) : HTML échappé ici. */
+    public static function renderResult(Printer $printer, string $start, string $end, string $uid, ?array $rows = null): string {
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $rows ??= self::computeRows($printer, $start, $end);
+        if ($rows === []) {
+            return "<div class='text-muted'>" . $esc(__('Rien à facturer sur la période pour cette imprimante.', 'printgestion')) . '</div>';
+        }
+        $line = static fn(string $label, string $html) => [
+            'label' => "<span class='fw-bold'>" . $esc($label) . "</span>",
+            'value' => $html,
+        ];
+        $num     = static fn($n) => number_format((int) $n, 0, '', ' ');
+        $entries = [];
+        $total   = 0.0;
+        foreach ($rows as $row) {
+            if ($row['segment_label'] !== '') {
+                $entries[] = $line(__('Partie de la période', 'printgestion'), "<strong>" . $esc($row['segment_label']) . "</strong> — " . $esc($row['entity_name']))
+                    + ['row_class' => 'tab_bg_2'];
+            }
+            $entries[] = $line(__('Contrat lié', 'printgestion'), $esc($row['contract_name']));
+            // D'où vient chaque tarif : celui de l'imprimante, sinon celui du contrat (PluginPrintgestionPrinterrate).
+            $entries[] = $line(!empty($row['nb_own']) ? __('Tarif N&B (propre à l\'imprimante)', 'printgestion') : __('Tarif N&B (contrat)', 'printgestion'),
+                $esc(PluginPrintgestionBilling::formatRate((float) $row['rate_nb']) . '/page'));
+            $entries[] = $line(!empty($row['color_own']) ? __('Tarif Couleur (propre à l\'imprimante)', 'printgestion') : __('Tarif Couleur (contrat)', 'printgestion'),
+                $esc(PluginPrintgestionBilling::formatRate((float) $row['rate_color']) . '/page'));
+            $entries[] = $line(__('Compteur N&B début → fin', 'printgestion'),
+                $num($row['start_nb']) . ' → ' . $num($row['end_nb']) . ' <strong>(+' . $num($row['pages_nb']) . ')</strong>');
+            $entries[] = $line(__('Compteur Couleur début → fin', 'printgestion'),
+                $num($row['start_color']) . ' → ' . $num($row['end_color']) . ' <strong>(+' . $num($row['pages_color']) . ')</strong>');
+            $entries[] = $line(__('Dernier relevé', 'printgestion'), $row['last_reading'] !== null ? $esc(Html::convDate($row['last_reading'])) : $esc(__('aucun', 'printgestion')));
+            // Ligne du prix du contrat seulement s'il y en a un : sans forfait, l'onglet ne change pas.
+            if ($row['contract_price'] !== null && $row['contract_price'] > 0) {
+                $entries[] = $line(__('Prix du contrat', 'printgestion'), $esc(PluginPrintgestionPrinterrate::describeContractPrice((float) $row['contract_price'], (float) $row['months'])));
+            }
+            if ($row['flags'] !== []) {
+                $entries[] = $line(__('À vérifier', 'printgestion'), PluginPrintgestionBillingview::renderFlags((string) $row['flags_codes'], (string) $row['flags_text'], true));
+            }
+            if (count($rows) > 1) {
+                $entries[] = $line(__('Coût de la partie', 'printgestion'), '<strong>' . $esc(PluginPrintgestionBilling::formatMoney((float) $row['total_cost'])) . '</strong>');
+            }
+            $total = round($total + (float) $row['total_cost'], 2);
+        }
+        $entries[] = $line(__('Coût total sur la période', 'printgestion'),
+            "<strong style='font-size:1.3em;color:#1F4E79'>" . $esc(PluginPrintgestionBilling::formatMoney($total)) . "</strong>")
+            + ['row_class' => 'tab_bg_2'];
+        // Fiche de valeurs rendue par le gabarit natif (components/datatable.html.twig) : deux colonnes, sans ligne
+        // d'en-tête. Aucun lien : la ligne ne s'ouvre pas d'un clic (comme avant).
+        return PluginPrintgestionUi::datatable(
+            ['label' => '', 'value' => ''],
+            $entries,
+            ['label' => 'raw_html', 'value' => 'raw_html'],
+            null,
+            false,
+            ['datatable_id' => "{$uid}-table", 'no_header' => true]
+        );
     }
 
     static function showCostTab(Printer $printer) {
@@ -98,27 +191,6 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             isset($_GET['start']) ? (string) $_GET['start'] : null,
             isset($_GET['end']) ? (string) $_GET['end'] : null
         );
-
-        // Contrat lié + tarifs
-        $contracts_id = PluginPrintgestionContractrate::getContractIdForPrinter($printers_id);
-        $rates        = PluginPrintgestionPrinterrate::getRatesForPrinter($printers_id, PluginPrintgestionContractrate::getRatesForContract($contracts_id));
-
-        $contract_name = '—';
-        if ($contracts_id > 0) {
-            $c = new Contract();
-            if ($c->getFromDB($contracts_id)) {
-                $contract_name = (string)$c->fields['name'];
-            }
-        }
-
-        $counters = self::getCountersForPeriod($printers_id, $start, $end);
-
-        $delta_nb    = max(0, $counters['end_nb']    - $counters['start_nb']);
-        $delta_color = max(0, $counters['end_color'] - $counters['start_color']);
-        // Prix du contrat (forfait mensuel) : × mois entamés de la période, compris dans le coût total.
-        $months      = PluginPrintgestionPeriod::monthsCovered($start, $end);
-        $price       = PluginPrintgestionPrinterrate::contractPriceFor($rates['price'], $months);
-        $cost        = $delta_nb * $rates['nb'] + $delta_color * $rates['color'] + $price;
 
         $ajax_url = PLUGIN_PRINTGESTION_WEBDIR . '/ajax/printer_costs.php';
         $uid = 'pc-cost-' . $printers_id;
@@ -150,48 +222,9 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             . _sx('button', 'Search') . "</button></div>";
         echo "</form>";
 
-        // Fiche de valeurs rendue par le gabarit natif (components/datatable.html.twig) : deux colonnes, sans ligne
-        // d'en-tête. Le script ci-dessous retrouve le tableau par son id ({$uid}-table) et réécrit chaque valeur par
-        // son data-pc-field : le gabarit ne pose aucun attribut sur les cellules, l'attribut est donc porté par un
-        // <span> qui enveloppe la valeur. Le libellé, ancien <th> de tête de ligne, reste en gras. Aucun lien : la
-        // ligne ne s'ouvre pas d'un clic (comme avant).
-        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $line = static fn(string $label, string $field, string $html) => [
-            'label' => "<span class='fw-bold'>" . $esc($label) . "</span>",
-            'value' => "<span data-pc-field='{$field}'>{$html}</span>",
-        ];
-        $entries = [
-            $line(__('Contrat lié', 'printgestion'), 'contract_name', $esc($contract_name)),
-            // D'où vient chaque tarif : celui de l'imprimante, sinon celui du contrat (PluginPrintgestionPrinterrate).
-            $line($rates['nb_own'] ? __('Tarif N&B (propre à l\'imprimante)', 'printgestion') : __('Tarif N&B (contrat)', 'printgestion'),
-                'rate_nb', PluginPrintgestionBilling::formatRate((float) $rates['nb']) . '/page'),
-            $line($rates['color_own'] ? __('Tarif Couleur (propre à l\'imprimante)', 'printgestion') : __('Tarif Couleur (contrat)', 'printgestion'),
-                'rate_color', PluginPrintgestionBilling::formatRate((float) $rates['color']) . '/page'),
-            $line(__('Compteur N&B début → fin', 'printgestion'), 'counter_nb',
-                number_format($counters['start_nb'], 0, '', ' ') . " → "
-                . number_format($counters['end_nb'], 0, '', ' ')
-                . " <strong>(+" . number_format($delta_nb, 0, '', ' ') . ")</strong>"),
-            $line(__('Compteur Couleur début → fin', 'printgestion'), 'counter_color',
-                number_format($counters['start_color'], 0, '', ' ') . " → "
-                . number_format($counters['end_color'], 0, '', ' ')
-                . " <strong>(+" . number_format($delta_color, 0, '', ' ') . ")</strong>"),
-        ];
-        // Ligne du prix du contrat seulement s'il y en a un : sans forfait, l'onglet ne change pas.
-        if ($rates['price'] !== null && $rates['price'] > 0) {
-            $entries[] = $line(__('Prix du contrat', 'printgestion'), 'contract_price',
-                $esc(PluginPrintgestionPrinterrate::describeContractPrice($rates['price'], $months)));
-        }
-        $entries[] = $line(__('Coût total sur la période', 'printgestion'), 'cost',
-            "<strong style='font-size:1.3em;color:#1F4E79'>" . number_format($cost, 2, ',', ' ') . " €</strong>")
-            + ['row_class' => 'tab_bg_2'];
-        echo PluginPrintgestionUi::datatable(
-            ['label' => '', 'value' => ''],
-            $entries,
-            ['label' => 'raw_html', 'value' => 'raw_html'],
-            null,
-            false,
-            ['datatable_id' => "{$uid}-table", 'no_header' => true]
-        );
+        // Le tableau vient du serveur, au premier affichage comme à chaque changement de période : une seule façon de
+        // le rendre, celle de la Facturation.
+        echo "<div id='{$uid}-result'>" . self::renderResult($printer, $start, $end, $uid) . "</div>";
         self::showRateForm($printer);
         echo "</div></div>";
 
@@ -220,7 +253,7 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
   const endEl    = form.querySelector('[name=end]');
   const colStart = document.getElementById(cfg.uid + '-col-start');
   const colEnd   = document.getElementById(cfg.uid + '-col-end');
-  const table    = document.getElementById(cfg.uid + '-table');
+  const result   = document.getElementById(cfg.uid + '-result');
 
   const STORAGE_KEY = 'pc_cost_filter_' + cfg.printers_id;
 
@@ -235,17 +268,6 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
   function computeBounds(period) {
     const b = cfg.bounds && cfg.bounds[period];
     return b ? { start: b.start, end: b.end } : { start: startEl.value, end: endEl.value };
-  }
-
-  function fmtInt(n)  { return Number(n || 0).toLocaleString('fr-FR'); }
-  function fmtCost(n) { return Number(n || 0).toLocaleString('fr-FR', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' €'; }
-  function fmtRate(n) { return Number(n || 0).toLocaleString('fr-FR', {minimumFractionDigits: 2, maximumFractionDigits: 6}) + ' €/page'; }
-  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-
-  // La valeur est le <span data-pc-field> posé dans sa cellule par showCostTab (gabarit natif).
-  function setField(name, html) {
-    const el = table.querySelector('[data-pc-field="' + name + '"]');
-    if (el) el.innerHTML = html;
   }
 
   function fetchAndRender() {
@@ -272,20 +294,12 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
     fetch(url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
       .then(r => r.json())
       .then(d => {
-        if (!d || !d.ok) return;
-        setField('contract_name', esc(d.contract_name));
-        setField('rate_nb',       esc(fmtRate(d.rate_nb)));
-        setField('rate_color',    esc(fmtRate(d.rate_color)));
-        // Prix du contrat : ligne présente seulement s'il y en a un (texte du serveur, mois de la période).
-        setField('contract_price', esc(d.contract_price_text));
-        setField('counter_nb',
-          fmtInt(d.start_nb) + ' → ' + fmtInt(d.end_nb)
-          + ' <strong>(+' + fmtInt(d.delta_nb) + ')</strong>');
-        setField('counter_color',
-          fmtInt(d.start_color) + ' → ' + fmtInt(d.end_color)
-          + ' <strong>(+' + fmtInt(d.delta_color) + ')</strong>');
-        setField('cost',
-          '<strong style="font-size:1.3em;color:#1F4E79">' + fmtCost(d.cost) + '</strong>');
+        if (!d || !d.ok || typeof d.html !== 'string') return;
+        // HTML rendu et échappé par le serveur (renderResult), comme au premier affichage.
+        result.innerHTML = d.html;
+        if (window.bootstrap && bootstrap.Tooltip) {
+          result.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(el => bootstrap.Tooltip.getOrCreateInstance(el));
+        }
       })
       .catch(() => {});
   }
@@ -334,16 +348,40 @@ HTML;
     }
 
     /**
-     * Compteurs de début et de fin de période de plusieurs imprimantes, en trois requêtes par paquet de 500 au lieu de
-     * deux ou trois par imprimante (écran Facturation : 2 500 imprimantes en moins d'une seconde). Même règle que pour
-     * une seule :
-     *   - début : dernier relevé strictement avant le début, sinon premier relevé à partir du début ;
-     *   - fin   : dernier relevé jusqu'à la fin de journée du dernier jour.
-     * Jointure sur la date extrême (clé unique itemtype, items_id, date de glpi_printerlogs).
+     * Compteurs de début et de fin de période de plusieurs imprimantes (relevés bruts, sans les règles de la
+     * facturation : getReadingsForPrinters() + PluginPrintgestionBillingcounters pour cela).
      *
      * @return array printers_id => ['start_nb', 'end_nb', 'start_color', 'end_color']
      */
     public static function getCountersForPrinters(array $printer_ids, string $start, string $end): array {
+        $out = [];
+        foreach (self::getReadingsForPrinters($printer_ids, $start, $end, [], false) as $printers_id => $data) {
+            $first = $data['readings'][0] ?? null;
+            $last  = $data['readings'] !== [] ? end($data['readings']) : null;
+            $out[$printers_id] = [
+                'start_nb'    => (int) ($first['nb'] ?? 0),
+                'end_nb'      => (int) ($last['nb'] ?? 0),
+                'start_color' => (int) ($first['color'] ?? 0),
+                'end_color'   => (int) ($last['color'] ?? 0),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Relevés utiles à la facturation d'un lot d'imprimantes, quatre requêtes par paquet de 500 dans le cas courant :
+     *   - départ : dernier relevé avant le début, sinon premier relevé de la période ;
+     *   - fin    : dernier relevé jusqu'à la fin de journée du dernier jour ;
+     *   - rythme : premier relevé des 90 jours d'avant (détection des sauts) ;
+     * puis, pour les seules imprimantes qui le demandent (période coupée, compteur en baisse, relevé sans couleur
+     * d'une imprimante couleur — PluginPrintgestionBillingcounters::needsDetail()), tous leurs relevés de la période et
+     * le dernier relevé complet d'avant. Jointure sur la date extrême (clé unique itemtype, items_id, date).
+     *
+     * @param array $split printers_id => true : période coupée en parties pour cette imprimante
+     * @return array printers_id => ['readings' => [relevés triés], 'lookback' => ?relevé, 'last' => ?date (dernier
+     *               relevé jusqu'à la fin, partiel compris), 'in_period' => bool, 'is_color' => bool]
+     */
+    public static function getReadingsForPrinters(array $printer_ids, string $start, string $end, array $split = [], bool $skip_partial = true): array {
         global $DB;
 
         $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids), static fn(int $id) => $id > 0)));
@@ -351,7 +389,7 @@ HTML;
         if (empty($ids)) {
             return $out;
         }
-        $columns = 'l.`items_id`, l.`total_pages`, l.`bw_pages`, l.`color_pages`, l.`bw_prints`, l.`color_prints`, l.`bw_copies`, l.`color_copies`';
+        $columns = 'l.`items_id`, l.`date`, l.`total_pages`, l.`bw_pages`, l.`color_pages`, l.`bw_prints`, l.`color_prints`, l.`bw_copies`, l.`color_copies`';
         $fetch   = static function (array $chunk, string $extreme, string $condition) use ($DB, $columns): array {
             $rows   = [];
             $result = $DB->doQuery(
@@ -362,13 +400,18 @@ HTML;
                 . " WHERE l.`itemtype` = 'Printer'"
             );
             while ($result && ($row = $DB->fetchAssoc($result))) {
-                $rows[(int) $row['items_id']] ??= $row;
+                $rows[(int) $row['items_id']] ??= PluginPrintgestionBillingcounters::extract($row);
             }
             return $rows;
         };
-        $before = '`date` < ' . $DB->quoteValue($start);
-        $from   = '`date` >= ' . $DB->quoteValue($start);
-        $until  = '`date` <= ' . $DB->quoteValue($end . ' 23:59:59');
+        $q        = static fn(string $date) => $DB->quoteValue($date);
+        $lookback = date('Y-m-d', strtotime($start . ' -' . PluginPrintgestionBillingcounters::LOOKBACK_DAYS . ' days'));
+        $before   = '`date` < ' . $q($start);
+        $from     = '`date` >= ' . $q($start) . ' AND `date` <= ' . $q($end . ' 23:59:59');
+        $until    = '`date` <= ' . $q($end . ' 23:59:59');
+        $rhythm   = '`date` >= ' . $q($lookback) . ' AND `date` < ' . $q($start);
+        // Relevé complet d'une imprimante couleur : un compteur couleur, sous l'une ou l'autre forme.
+        $complete = 'GREATEST(`color_pages`, `color_prints` + `color_copies`) > 0';
 
         foreach (array_chunk($ids, 500) as $chunk) {
             $starts  = $fetch($chunk, 'MAX', $before);
@@ -376,45 +419,68 @@ HTML;
             if (!empty($missing)) {
                 $starts += $fetch($missing, 'MIN', $from);
             }
-            $ends = $fetch($chunk, 'MAX', $until);
+            $ends   = $fetch($chunk, 'MAX', $until);
+            $looks  = $fetch($chunk, 'MIN', $rhythm);
+            $detail = [];
+            $redo   = [];
             foreach ($chunk as $printers_id) {
-                $s = self::extractCounters($starts[$printers_id] ?? null);
-                $e = self::extractCounters($ends[$printers_id] ?? null);
+                $s = $starts[$printers_id] ?? null;
+                $e = $ends[$printers_id] ?? null;
+                $l = $looks[$printers_id] ?? null;
+                $is_color = max($s['color'] ?? 0, $e['color'] ?? 0, $l['color'] ?? 0) > 0;
+                $readings = [];
+                foreach ([$s, $e] as $reading) {
+                    if ($reading !== null) {
+                        $readings[$reading['date']] = $reading;
+                    }
+                }
                 $out[$printers_id] = [
-                    'start_nb'    => $s['nb'],
-                    'end_nb'      => $e['nb'],
-                    'start_color' => $s['color'],
-                    'end_color'   => $e['color'],
+                    'readings'  => array_values($readings),
+                    'lookback'  => $l,
+                    'last'      => $e['date'] ?? null,
+                    'in_period' => $e !== null && $e['date'] >= $start,
+                    'is_color'  => $is_color,
                 ];
+                if (PluginPrintgestionBillingcounters::needsDetail($s, $e, $is_color, isset($split[$printers_id]), $skip_partial)) {
+                    $detail[] = $printers_id;
+                    if ($is_color && $skip_partial && $s !== null && $s['date'] < $start && PluginPrintgestionBillingcounters::isPartial($s)) {
+                        $redo[] = $printers_id;
+                    }
+                }
+            }
+            if ($detail === []) {
+                continue;
+            }
+            // Tous les relevés de la période, pour ces imprimantes seulement.
+            $period = [];
+            $result = $DB->doQuery(
+                "SELECT {$columns} FROM `glpi_printerlogs` l WHERE l.`itemtype` = 'Printer' AND l.`items_id` IN (" . implode(',', $detail) . ")"
+                . " AND l.`date` >= " . $q($start) . " AND l.`date` <= " . $q($end . ' 23:59:59') . " ORDER BY l.`items_id`, l.`date`"
+            );
+            while ($result && ($row = $DB->fetchAssoc($result))) {
+                $period[(int) $row['items_id']][] = PluginPrintgestionBillingcounters::extract($row);
+            }
+            // Départ sans compteur couleur : le dernier relevé complet d'avant la période prend sa place.
+            $complete_starts = $redo !== [] ? $fetch($redo, 'MAX', $before . ' AND ' . $complete) : [];
+            foreach ($detail as $printers_id) {
+                $readings = [];
+                foreach (array_merge(
+                    isset($complete_starts[$printers_id]) ? [$complete_starts[$printers_id]] : [],
+                    $out[$printers_id]['readings'],
+                    $period[$printers_id] ?? []
+                ) as $reading) {
+                    $readings[$reading['date']] = $reading;
+                }
+                ksort($readings);
+                $out[$printers_id]['readings'] = array_values($readings);
+                foreach ($readings as $reading) {
+                    if ($reading['color'] > 0) {
+                        $out[$printers_id]['is_color'] = true;
+                    }
+                }
             }
         }
         return $out;
-    }
-
-    /**
-     * Compteurs N&B et couleur d'un relevé natif — logique universelle pour toutes marques. GLPI stocke brut ce que
-     * remonte l'agent, sans fusion : selon la marque, bw_pages direct (Canon, certains Ricoh), sous-compteurs
-     * bw_prints + bw_copies (HP, Xerox) ou juste total_pages (inventaires partiels).
-     *
-     * 1. TOTAL : le plus grand des trois, pour ne rien rater — total_pages, bw_pages + color_pages, prints + copies ;
-     * 2. COULEUR : le plus grand de color_pages et color_prints + color_copies ;
-     * 3. N&B = TOTAL − COULEUR (toujours total = N&B + couleur, sans double comptage).
-     */
-    private static function extractCounters(?array $row): array {
-        if (!is_array($row)) {
-            return ['nb' => 0, 'color' => 0];
-        }
-        $total_pages  = (int) ($row['total_pages']  ?? 0);
-        $bw_pages     = (int) ($row['bw_pages']     ?? 0);
-        $color_pages  = (int) ($row['color_pages']  ?? 0);
-        $bw_prints    = (int) ($row['bw_prints']    ?? 0);
-        $color_prints = (int) ($row['color_prints'] ?? 0);
-        $bw_copies    = (int) ($row['bw_copies']    ?? 0);
-        $color_copies = (int) ($row['color_copies'] ?? 0);
-
-        $total = max($total_pages, $bw_pages + $color_pages, $bw_prints + $color_prints + $bw_copies + $color_copies);
-        $color = max($color_pages, $color_prints + $color_copies);
-        return ['nb' => max(0, $total - $color), 'color' => $color];
     }
 
     static function install(Migration $migration) { return true; }

@@ -77,6 +77,12 @@ class PluginPrintgestionPublicclient {
     const GLS_DELIVERED_CODES = ['LIV', 'LTV', 'LTL', 'LIL', 'LIT', 'LTT'];
     /** Codes GLS France d'anomalie, repris du hub JCD : comptés, jamais décisifs. */
     const GLS_EXCEPTION_CODES = ['PBP', 'PBA', 'SIN', 'NLI', 'NLK'];
+    /**
+     * Retour à l'expéditeur chez GLS France : statuts de retour (aucun relevé sur un envoi réel à ce jour — à confirmer
+     * le premier venu), ou un libellé qui le dit. Comme pour UPS, il passe avant la remise : un colis revenu puis
+     * « livré » l'a été chez nous, jamais chez le client.
+     */
+    const GLS_RETURN_CODES = ['RET', 'RTE', 'RTO', 'RTS', 'REX', 'RAE'];
 
     /** @var callable fn(string $method, string $url, array $headers, ?string $body): ['status' => int, 'body' => string, 'headers' => array] */
     private $transport;
@@ -285,13 +291,20 @@ class PluginPrintgestionPublicclient {
      * Un point relais sur le colis ou sur l'événement de remise en fait un dépôt, pas une livraison.
      */
     public static function parseGls(array $data, string $code): array {
-        $colis   = is_array($data['colis'] ?? null) ? $data['colis'] : [];
-        $summary = strtoupper(trim((string) ($colis['statutColis'] ?? '')));
-        $events  = [];
+        $colis    = is_array($data['colis'] ?? null) ? $data['colis'] : [];
+        $summary  = strtoupper(trim((string) ($colis['statutColis'] ?? '')));
+        $events   = [];
+        $returned = in_array($summary, self::GLS_RETURN_CODES, true) || self::saysReturnToSender($colis);
         foreach ((array) ($data['evenements'] ?? []) as $event) {
             if (!is_array($event)) {
                 continue;
             }
+            // Un retour se lit sur n'importe quel événement : une fois reparti vers l'expéditeur, le colis n'est plus
+            // pour le client, quoi qu'il arrive ensuite (y compris « livré » chez nous).
+            $returned = $returned
+                || in_array(strtoupper(trim((string) ($event['statutEvenement'] ?? ''))), self::GLS_RETURN_CODES, true)
+                || in_array(strtoupper(trim((string) ($event['typeEvenement'] ?? ''))), self::GLS_RETURN_CODES, true)
+                || self::saysReturnToSender($event);
             $events[] = [
                 'type'   => strtoupper(trim((string) ($event['typeEvenement'] ?? ''))),
                 'statut' => strtoupper(trim((string) ($event['statutEvenement'] ?? ''))),
@@ -318,6 +331,9 @@ class PluginPrintgestionPublicclient {
                 }
             }
         }
+        if ($returned) {
+            return self::verdict(self::STATUS_RETURNED, null, __('GLS (suivi public) : retour à l\'expéditeur.', 'printgestion'), 'GLS:RETOUR' . ($summary !== '' ? '/' . $summary : ''));
+        }
         $relay  = self::isGlsRelay($colis['relaisGlsColis'] ?? '') || ($remise['relay'] ?? false) === true;
         $status = match (true) {
             $delivered => $relay ? self::STATUS_RELAY : self::STATUS_DELIVERED,
@@ -342,6 +358,23 @@ class PluginPrintgestionPublicclient {
             $text . '.',
             'GLS:' . ($shown !== '' ? $shown : '?')
         );
+    }
+
+    /**
+     * Un champ texte de la réponse dit-il « retour à l'expéditeur » ? Les libellés seulement (jamais un code), en
+     * français ou en anglais ; « retour en agence » (après un passage raté, relivré ensuite) n'en est pas un.
+     */
+    private static function saysReturnToSender(array $fields): bool {
+        foreach ($fields as $key => $value) {
+            if (!is_string($value) || !preg_match('/libelle|label|descr|commentaire/i', (string) $key)) {
+                continue;
+            }
+            $text = mb_strtolower(self::text($value));
+            if (preg_match('/retour\S*\s+(?:à\s+|a\s+|vers\s+)?(?:l[\'’]\s*)?exp[ée]diteur|return(?:ed)?\s+to\s+(?:sender|shipper)/u', $text)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Point relais GLS : un identifiant de relais renseigné. « 0 » et vide disent qu'il n'y en a pas. */

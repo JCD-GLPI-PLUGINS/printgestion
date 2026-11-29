@@ -37,7 +37,13 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
     }
 
     public function getEventsToSendImmediately(): array {
-        return ['purchaseorder_sent', 'purchaseorder_planif', 'purchaseorder_planif_group', 'purchaseorder_courtesy'];
+        // Courtoisie par la file d'attente de GLPI (réglage courtesy_queued) : une commande de 150 cartouches ne
+        // s'envoie pas contact par contact pendant la page, la tâche queuednotification s'en charge.
+        $queued = PluginPrintgestionConfig::getTonerSetting('courtesy_queued') === 1;
+        return array_merge(
+            ['purchaseorder_sent', 'purchaseorder_planif', 'purchaseorder_planif_group'],
+            $queued ? [] : ['purchaseorder_courtesy']
+        );
     }
 
     /** Sujet tel que le gabarit l'écrit, sans préfixe [GLPI] (la relance « non transmise » garde celui de GLPI). */
@@ -109,8 +115,8 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
                     $tags = array_merge($tags, [
                         '##printgestion.printer##'   => (string) ($r['printer_name'] ?? ''),
                         '##printgestion.client##'    => (string) ($r['client'] ?? ''),
-                        '##printgestion.toner##'     => PluginPrintgestionManualreading::labelFor((string) ($r['property'] ?? '')),
-                        '##printgestion.level##'     => (string) (int) ($r['level'] ?? 0),
+                        '##printgestion.toner##'     => PluginPrintgestionNotify::tonerText((string) ($r['property'] ?? ''), $r['level_state'] ?? null),
+                        '##printgestion.level##'     => PluginPrintgestionNotify::levelText($r['level'] ?? null),
                         '##printgestion.days##'      => isset($r['days']) && $r['days'] !== null ? (string) (int) $r['days'] : 'N/A',
                         '##printgestion.cartridge##' => (string) ($r['cartridge_name'] ?? ''),
                         '##printgestion.contract##'  => $contract_name,
@@ -156,7 +162,7 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
                 ]);
                 break;
         }
-        $this->data = array_merge($this->data, $tags);
+        $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
 
         $this->getTags();
         foreach ($this->tag_descriptions[NotificationTarget::TAG_LANGUAGE] as $tag => $values) {

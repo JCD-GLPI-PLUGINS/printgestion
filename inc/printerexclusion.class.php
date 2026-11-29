@@ -384,6 +384,8 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
     public static function onPrinterRestore(CommonDBTM $printer): void {
         global $DB;
 
+        // Coût à la page : l'imprimante revient dans les calculs, les chiffres en cache se refont tout de suite.
+        PluginPrintgestionBilling::invalidateCache();
         try {
             $row = self::findForPrinter((int) $printer->getID());
             if ($row === null) {

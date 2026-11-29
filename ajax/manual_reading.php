@@ -4,7 +4,8 @@
  * l'inventaire les écrit (Printer_CartridgeInfo, PrinterLog, Printer), trace du plugin, alertes recalculées.
  *
  * POST attendu : printers_id, levels[<propriété>] (0-100 ou vide), counters[<compteur du journal natif>] (entier ou
- * vide), comment. Le relevé est daté de maintenant. Droit : Alertes toner en modification, imprimante du périmètre.
+ * vide), comment, reading_date (jour où le compteur a été lu ; vide = aujourd'hui). Droit : Alertes toner en
+ * modification, imprimante du périmètre.
  * Retourne : { ok: true, warnings: [] } ou { ok: false, errors: [] }.
  */
 include('../../../inc/includes.php');
@@ -38,7 +39,8 @@ if ($printers_id <= 0 || !$printer->getFromDB($printers_id) || !PluginPrintgesti
     exit;
 }
 
-$result = PluginPrintgestionManualreading::record($printer, $_POST);
+// Saisie du technicien : jamais présentée comme venant du client, quoi que dise le formulaire.
+$result = PluginPrintgestionManualreading::record($printer, array_merge($_POST, ['source' => 'technician']));
 if ($result['ok']) {
     // Message affiché par GLPI au rechargement de la page.
     Session::addMessageAfterRedirect(

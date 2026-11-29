@@ -59,7 +59,8 @@ $entries = [
     ['label' => $label(__('Imprimante', 'printgestion')),          'value' => (string)$printer->fields['name']],
     ['label' => $label(__('Client', 'printgestion')),              'value' => (string)$entity->fields['completename']],
     ['label' => $label(__('Toner', 'printgestion')),               'value' => (string)$exp['toner_property']],
-    ['label' => $label(__('Niveau à l\'alerte', 'printgestion')),  'value' => (int)$exp['level_at_alert'] . " %"],
+    // Commandé sur l'état de l'imprimante (toner sans pourcentage) : aucun niveau à montrer.
+    ['label' => $label(__('Niveau à l\'alerte', 'printgestion')),  'value' => $exp['level_at_alert'] !== null ? (int)$exp['level_at_alert'] . " %" : __('sans pourcentage (état de l\'imprimante)', 'printgestion')],
     ['label' => $label(__('Date alerte', 'printgestion')),         'value' => (string)Html::convDateTime((string)$exp['date_alert'])],
 ];
 echo "<div class='mb-3'>" . PluginPrintgestionUi::datatable(['label' => '', 'value' => ''], $entries, ['label' => 'raw_html'], null, false, ['no_header' => true]) . "</div>";

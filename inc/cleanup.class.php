@@ -75,6 +75,7 @@ class PluginPrintgestionCleanup
             PluginPrintgestionCartridgehistory::getTable(),
             'glpi_plugin_printgestion_historical_yields',
             'glpi_plugin_printgestion_printer_thresholds',
+            'glpi_plugin_printgestion_printerratehistories',
             PluginPrintgestionTonerreading::getTable(),
             // beta5 : transferts d'alertes et relevés demandés au client pour cette imprimante.
             'glpi_plugin_printgestion_alerttransfers',

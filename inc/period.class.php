@@ -156,6 +156,67 @@ class PluginPrintgestionPeriod {
         return ((int) $e[1] * 12 + (int) $e[2]) - ((int) $s[1] * 12 + (int) $s[2]) + 1;
     }
 
+    /**
+     * Mois facturés d'un prix mensuel, au prorata : un mois civil entier compte 1, un mois entamé compte les jours
+     * couverts sur les jours du mois (du 1er au 15 juin = 15/30) — un mois et un trimestre entiers donnent exactement 1
+     * et 3. $intervals : jours où un contrat est en cours ([début, fin], fin vide = sans fin), null = toute la période.
+     * Arrondi à 4 décimales : le montant affiché (prix × mois) retombe sur le montant facturé.
+     */
+    public static function monthsInForce(string $start, string $end, ?array $intervals = null): float {
+        $date = static fn(string $d): ?DateTimeImmutable => preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? new DateTimeImmutable($d) : null;
+        $from = $date($start);
+        $to   = $date($end);
+        if ($from === null || $to === null || $to < $from) {
+            return 0.0;
+        }
+        $total  = 0.0;
+        $cursor = $from->modify('first day of this month');
+        while ($cursor <= $to) {
+            $m_start = max($from, $cursor);
+            $m_end   = min($to, $cursor->modify('last day of this month'));
+            $days    = self::daysWithin($m_start, $m_end, $intervals);
+            $total  += $days / (int) $cursor->format('t');
+            $cursor  = $cursor->modify('first day of next month');
+        }
+        return round($total, 4);
+    }
+
+    /** Jours de [$from, $to] couverts par au moins un des intervalles (tous si $intervals est null). */
+    private static function daysWithin(DateTimeImmutable $from, DateTimeImmutable $to, ?array $intervals): int {
+        $span = static fn(DateTimeImmutable $a, DateTimeImmutable $b): int => $b < $a ? 0 : (int) $a->diff($b)->days + 1;
+        if ($intervals === null) {
+            return $span($from, $to);
+        }
+        // Intervalles bornés au mois puis fusionnés : deux contrats qui se chevauchent ne comptent pas deux fois un jour.
+        $clipped = [];
+        foreach ($intervals as [$a, $b]) {
+            $a = max($from, new DateTimeImmutable((string) $a));
+            $b = ($b === null || $b === '') ? $to : min($to, new DateTimeImmutable((string) $b));
+            if ($a <= $b) {
+                $clipped[] = [$a, $b];
+            }
+        }
+        usort($clipped, static fn(array $x, array $y) => $x[0] <=> $y[0]);
+        $days = 0;
+        $open = null;
+        foreach ($clipped as [$a, $b]) {
+            if ($open !== null && $a <= $open[1]->modify('+1 day')) {
+                $open[1] = max($open[1], $b);
+                continue;
+            }
+            if ($open !== null) {
+                $days += $span($open[0], $open[1]);
+            }
+            $open = [$a, $b];
+        }
+        return $days + ($open !== null ? $span($open[0], $open[1]) : 0);
+    }
+
+    /** « 3 », « 0,5 », « 0,9667 » : un nombre de mois tel qu'il est facturé (4 décimales au plus, sans zéros inutiles). */
+    public static function formatMonths(float $months): string {
+        return rtrim(rtrim(number_format($months, 4, ',', ' '), '0'), ',');
+    }
+
     /** « du 01/07/2026 au 30/09/2026 », dates au format de GLPI. */
     public static function describe(string $start, string $end): string {
         return sprintf(__('du %1$s au %2$s', 'printgestion'), Html::convDate($start), Html::convDate($end));

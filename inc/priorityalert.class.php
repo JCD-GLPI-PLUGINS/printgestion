@@ -27,7 +27,7 @@ if (!defined('GLPI_ROOT')) {
 
 class PluginPrintgestionPriorityalert {
 
-    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3, 'stale_order' => 4, 'printer_error' => 5, 'probe_update' => 6];
+    const KIND_CODES = ['wrong_printer' => 1, 'late_shipment' => 2, 'late_delivery' => 3, 'stale_order' => 4, 'printer_error' => 5, 'probe_update' => 6, 'early_install' => 7];
 
     /** 1.0.3 : natures qui ne portent pas sur une expédition — l'identifiant est l'imprimante ou l'agent. */
     const MACHINE_KINDS = ['printer_error' => PluginPrintgestionPrinterstatus::class, 'probe_update' => PluginPrintgestionProbekey::class];
@@ -190,6 +190,17 @@ class PluginPrintgestionPriorityalert {
                 self::esc(Html::convDateTime((string) $pa['date_detected']))
             )];
         }
+        if ($pa['kind'] === 'early_install') {
+            // Pose constatée alors que la commande attend encore (cartouche de secours du client, ou autre source) :
+            // la commande n'est pas close d'office, le technicien décide.
+            return ['ti ti-package-import text-warning', __('Cartouche posée avant l\'envoi', 'printgestion') . $entity, sprintf(
+                __('%1$s de %2$s : pose détectée le %3$s, alors que la commande du %4$s attend encore. Gardez-la (stock du client) ou annulez-la (bouton Actions).', 'printgestion'),
+                self::esc(PluginPrintgestionManualreading::labelFor((string) $pa['toner_property'])),
+                $printer((int) $pa['printers_id'], (string) $pa['printer_name']),
+                self::esc(Html::convDateTime((string) $pa['date_detected'])),
+                self::esc(Html::convDate(substr((string) ($pa['date_ordered'] ?? ''), 0, 10)))
+            )];
+        }
         if ($pa['kind'] === 'stale_order') {
             // Commandée, toujours « En attente » : personne n'a dit comment elle partait. La carte dit quoi faire.
             return ['fa-solid fa-hourglass-half text-warning', __('Commande sans nouvelles', 'printgestion') . $entity, sprintf(
@@ -222,12 +233,12 @@ class PluginPrintgestionPriorityalert {
     }
 
     /** Natures d'alerte du bandeau de filtres, dans l'ordre des vignettes. */
-    const KINDS = ['late_delivery', 'stale_order', 'late_shipment', 'wrong_printer', 'printer_error', 'probe_update'];
+    const KINDS = ['late_delivery', 'stale_order', 'early_install', 'late_shipment', 'wrong_printer', 'printer_error', 'probe_update'];
 
     /** Nature d'une alerte : retard de livraison, commande sans nouvelles, mauvaise imprimante, sinon cartouche pas posée. */
     public static function kindOf(array $pa): string {
         $kind = (string) ($pa['kind'] ?? '');
-        return in_array($kind, ['late_delivery', 'stale_order', 'wrong_printer', 'printer_error', 'probe_update'], true) ? $kind : 'late_shipment';
+        return in_array($kind, ['late_delivery', 'stale_order', 'early_install', 'wrong_printer', 'printer_error', 'probe_update'], true) ? $kind : 'late_shipment';
     }
 
     /** Peut masquer ou réactiver une alerte de cette nature. */
@@ -256,6 +267,7 @@ class PluginPrintgestionPriorityalert {
         $labels = [
             'late_delivery' => [__('Livraison en retard', 'printgestion'), __('Parties et toujours pas livrées au-delà du délai du transporteur', 'printgestion'), 'ti ti-truck-delivery', 'red'],
             'stale_order'   => [__('Commande sans nouvelles', 'printgestion'), __('Commandées et toujours « En attente » : demander aux Achats où elles en sont', 'printgestion'), 'ti ti-hourglass', 'orange'],
+            'early_install' => [__('Posée avant l\'envoi', 'printgestion'), __('Une cartouche a été posée alors que la commande attend encore : la garder ou l\'annuler', 'printgestion'), 'ti ti-package-import', 'orange'],
             'late_shipment' => [__('Cartouche toujours pas posée', 'printgestion'), __('Expédiées ou livrées depuis longtemps, pas encore posées sur l\'imprimante', 'printgestion'), 'ti ti-clock', 'orange'],
             'wrong_printer' => [__('Mauvaise imprimante', 'printgestion'), __('Cartouche posée sur une autre imprimante que celle prévue : à vérifier', 'printgestion'), 'ti ti-alert-triangle', 'red'],
             'printer_error' => [__('Erreur d\'imprimante', 'printgestion'), sprintf(__('Intervention demandée, entretien dû, ou imprimante bloquée depuis plus de %d h (relevé de la sonde)', 'printgestion'), PluginPrintgestionPrinterstatus::getBlockHours()), 'ti ti-alert-octagon', 'red'],
@@ -266,7 +278,7 @@ class PluginPrintgestionPriorityalert {
             'url' => $url, 'active' => $kind === '',
         ]];
         foreach ($labels as $key => [$label, $tooltip, $icon, $color]) {
-            if (in_array($key, ['wrong_printer', 'printer_error', 'probe_update'], true) && ($counts[$key] ?? 0) === 0 && $kind !== $key) {
+            if (in_array($key, ['wrong_printer', 'early_install', 'printer_error', 'probe_update'], true) && ($counts[$key] ?? 0) === 0 && $kind !== $key) {
                 continue;
             }
             $cards[] = [
@@ -351,6 +363,14 @@ class PluginPrintgestionPriorityalert {
                     . __('Ignorer', 'printgestion') . "</button>";
                 Html::closeForm();
                 echo "</div>";
+            }
+            if ($pa['kind'] === 'early_install' && $can_update) {
+                // « Garder la commande » : l'alerte se referme, la commande suit son cours. L'annulation est au menu.
+                echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/ajax/resolve_alert.php' class='ms-3 align-self-center'>";
+                echo Html::hidden('alert_id', ['value' => (int) $pa['alert_id']]);
+                echo "<button type='submit' class='btn btn-sm btn-outline-primary text-nowrap' data-pg-submit-once='1'><i class='ti ti-check me-1'></i>"
+                    . self::esc(__('Garder la commande', 'printgestion')) . "</button>";
+                Html::closeForm();
             }
             if ($machine_card || $can_update) {
                 // Bouton « Actions », centré dans la carte : le même menu que le clic droit.

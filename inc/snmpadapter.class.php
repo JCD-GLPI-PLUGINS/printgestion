@@ -6,7 +6,9 @@
  *
  * 1. Sentinelles de la Printer MIB (RFC 3805, prtMarkerSuppliesLevel) :
  *      -1 = autre / non mesurable, -2 = inconnu, -3 = « il en reste » (présent, niveau non
- *      chiffré). Aucune n'est un pourcentage : jamais lue comme 0 % ni comme 100 %.
+ *      chiffré). Aucune n'est un pourcentage : jamais lue comme 0 % ni comme 100 %. Comme
+ *      « OK » et « WARNING », elles restent non chiffrables (usable = false) : l'alerte juge alors
+ *      l'emplacement sur son état (PluginPrintgestionAlert::slotStates()), jamais sur un % inventé.
  * 2. États bruts : une propriété « …max », « …used » ou « …remaining » n'est pas un
  *    emplacement ; quand le pourcentage de l'emplacement manque (ou est une sentinelle),
  *    il est reconstitué : restant / max, ou (max − utilisé) / max.
@@ -30,6 +32,8 @@ class PluginPrintgestionSnmpadapter {
     private static array $raw = [];
     /** printers_id => manufacturers_id, mêmes imprimantes. */
     private static array $manufacturers = [];
+    /** printers_id => [property => date de la valeur (date_mod de l'inventaire)], mêmes imprimantes. */
+    private static array $dates = [];
     /** Imprimantes déjà lues : printers_id => true ; $all : tout le parc l'a été. */
     private static array $loaded = [];
     private static bool $all = false;
@@ -40,6 +44,7 @@ class PluginPrintgestionSnmpadapter {
     public static function resetCache(): void {
         self::$raw           = [];
         self::$manufacturers = [];
+        self::$dates         = [];
         self::$loaded        = [];
         self::$all           = false;
         self::$rules         = null;
@@ -148,6 +153,20 @@ class PluginPrintgestionSnmpadapter {
     }
 
     /**
+     * Date de chaque valeur lue (dernier changement écrit par l'inventaire, ou le relevé manuel) : un niveau en direct
+     * plus bas que le dernier relevé gardé n'en prend la place que s'il est plus récent. Lue avec les niveaux, sans
+     * requête de plus.
+     *
+     * @return array printers_id => [property => 'Y-m-d H:i:s' | null]
+     */
+    public static function getDates(?array $printer_ids = null): array {
+        $ids = $printer_ids === null ? null : array_values(array_unique(array_map('intval', $printer_ids)));
+        self::preload($ids);
+        $ids ??= array_keys(self::$dates);
+        return array_intersect_key(self::$dates, array_flip($ids));
+    }
+
+    /**
      * Niveau d'un seul emplacement (mêmes règles que getLevels()). Sans imprimante ni
      * propriété : lecture de la valeur brute seule.
      */
@@ -220,11 +239,13 @@ class PluginPrintgestionSnmpadapter {
         if ($ids === null) {
             self::$raw           = [];
             self::$manufacturers = [];
+            self::$dates         = [];
             foreach ($DB->request([
-                'SELECT' => ['printers_id', 'property', 'value'],
+                'SELECT' => ['printers_id', 'property', 'value', 'date_mod'],
                 'FROM'   => 'glpi_printers_cartridgeinfos',
             ]) as $row) {
-                self::$raw[(int) $row['printers_id']][(string) $row['property']] = (string) $row['value'];
+                self::$raw[(int) $row['printers_id']][(string) $row['property']]   = (string) $row['value'];
+                self::$dates[(int) $row['printers_id']][(string) $row['property']] = $row['date_mod'] ?? null;
             }
             foreach ($DB->request(['SELECT' => ['id', 'manufacturers_id'], 'FROM' => 'glpi_printers']) as $row) {
                 self::$manufacturers[(int) $row['id']] = (int) $row['manufacturers_id'];
@@ -235,11 +256,12 @@ class PluginPrintgestionSnmpadapter {
         $missing = array_values(array_filter($ids, static fn(int $id) => $id > 0 && !isset(self::$loaded[$id])));
         foreach (array_chunk($missing, 1000) as $chunk) {
             foreach ($DB->request([
-                'SELECT' => ['printers_id', 'property', 'value'],
+                'SELECT' => ['printers_id', 'property', 'value', 'date_mod'],
                 'FROM'   => 'glpi_printers_cartridgeinfos',
                 'WHERE'  => ['printers_id' => $chunk],
             ]) as $row) {
-                self::$raw[(int) $row['printers_id']][(string) $row['property']] = (string) $row['value'];
+                self::$raw[(int) $row['printers_id']][(string) $row['property']]   = (string) $row['value'];
+                self::$dates[(int) $row['printers_id']][(string) $row['property']] = $row['date_mod'] ?? null;
             }
             foreach ($DB->request(['SELECT' => ['id', 'manufacturers_id'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $chunk]]) as $row) {
                 self::$manufacturers[(int) $row['id']] = (int) $row['manufacturers_id'];

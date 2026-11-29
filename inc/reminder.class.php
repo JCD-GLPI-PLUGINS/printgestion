@@ -50,6 +50,14 @@ class PluginPrintgestionReminder extends CommonGLPI {
         $inserted   = PluginPrintgestionTonerreading::snapshotAllPrinters();
         $bootstrap  = PluginPrintgestionCartridgehistory::bootstrapNativeCartridges();
         $detected   = PluginPrintgestionCartridgehistory::detectChanges();
+        // Envois en cours sur un emplacement que l'imprimante ne remonte plus (renommé par l'inventaire) : rattachés
+        // à celui qui l'a remplacé, sinon clos (réglage orphan_slot_days).
+        $orphans = ['attached' => 0, 'closed' => 0];
+        try {
+            $orphans = PluginPrintgestionExpedition::reconcileOrphanSlots();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('expedition', 'Envois sur un emplacement disparu non repris.', $e);
+        }
         // Rattrapage : un modèle d'imprimante sans cartouche reprend celles de sa famille (créé pendant que le plugin
         // était désactivé, ou avant l'import des consommables). L'essentiel se fait à la création du modèle.
         $inherited = 0;
@@ -61,7 +69,8 @@ class PluginPrintgestionReminder extends CommonGLPI {
 
         if ($task !== null) {
             $task->addVolume($inserted + $bootstrap + $detected + $inherited);
-            $task->log("Snapshots: {$inserted} — Bootstrap natif: {$bootstrap} — Changements: {$detected} — Modèles complétés par leur famille: {$inherited}");
+            $task->log("Snapshots: {$inserted} — Bootstrap natif: {$bootstrap} — Changements: {$detected} — Modèles complétés par leur famille: {$inherited}"
+                . " — Envois rattachés à un emplacement renommé : {$orphans['attached']} — clos (emplacement disparu) : {$orphans['closed']}");
         }
 
         // Purge au-delà de Tonerreading::RETENTION_DAYS (400 j : graphique des cartouches sur l'année)
@@ -84,14 +93,9 @@ class PluginPrintgestionReminder extends CommonGLPI {
         // garantit une heure au pire, y compris là où personne n'ouvre d'écran.
         $delivered = PluginPrintgestionTracking::onGestionBlSigned();
 
-        // Un seul calcul des alertes pour tout le passage : mails « toner bas » puis vue des alertes. Entre les deux,
-        // rien de ce qui suit ne change ce qu'il calcule (niveaux, relevés, envois en cours, verrous). Un relevé
-        // manuel rendu caduc par l'inventaire est retiré avant, comme le fait le recalcul de la vue.
-        PluginPrintgestionManualreading::supersedeByInventory();
-        $rows_started   = microtime(true);
-        $alert_rows     = PluginPrintgestionAlert::listAll(null, false);
-        $rows_seconds   = microtime(true) - $rows_started;
-        $alerts_sent    = PluginPrintgestionAlert::sendPendingAlerts($alert_rows);
+        // Ce qui change les envois et les demandes d'abord (rappels, avancement des demandes, commandes non
+        // transmises) : le calcul des alertes qui suit le voit, et le recalcul complet de la vue sert toutes les
+        // demandes de recalcul faites avant lui — la tâche minute ne refait pas aussitôt le même calcul complet.
         $reminders_sent = PluginPrintgestionExpedition::sendInstallReminders();
         // Avancement des expéditions (poses détectées, réattributions) → demandes d'envoi.
         PluginPrintgestionDemande::syncFromExpeditions();
@@ -115,11 +119,29 @@ class PluginPrintgestionReminder extends CommonGLPI {
             $task->log("Relances de demandes d'envoi : {$demande_reminders}");
         }
 
-        // Invalide le cache dashboard alerts — force un recalcul frais au prochain fetch
-        PluginPrintgestionAlert::invalidateCache();
+        // Un seul calcul des alertes pour tout le passage : mails « toner bas » puis vue des alertes. Un relevé
+        // manuel rendu caduc par l'inventaire est retiré avant, comme le fait le recalcul de la vue. Plus de
+        // invalidateCache() ici : il posait une demande de recalcul que la tâche minute servait aussitôt, un second
+        // calcul complet à chaque heure ; le recalcul ci-dessous sert les demandes faites avant le calcul.
+        PluginPrintgestionManualreading::supersedeByInventory();
+        $rows_started = microtime(true);
+        $alert_rows   = PluginPrintgestionAlert::listAll(null, false);
+        $rows_seconds = microtime(true) - $rows_started;
+        $alerts_sent  = PluginPrintgestionAlert::sendPendingAlerts($alert_rows);
         // Matérialise les alertes pour le tableau Search natif (Phase 3).
         $materialized = PluginPrintgestionAlertview::rebuild(null, $alert_rows, $rows_seconds);
         unset($alert_rows);
+        // Alertes masquées devenues sans objet (problème réglé, plus récent, toner devenu critique) : démasquées,
+        // d'après la vue qui vient d'être recalculée.
+        $unmuted = 0;
+        try {
+            $unmuted = PluginPrintgestionPrioritymute::cleanup();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('alertes', 'Masquages des alertes non revus.', $e);
+        }
+        if ($task !== null && $unmuted > 0) {
+            $task->log(sprintf('Alertes démasquées (problème réglé ou changé, toner critique) : %d', $unmuted));
+        }
         // Vues « Sondes » et « Imprimantes collectées » (état de la collecte, sondes) : même cadence.
         if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
             PluginPrintgestionCollectview::rebuild();
@@ -237,12 +259,13 @@ class PluginPrintgestionReminder extends CommonGLPI {
         if ($task !== null) {
             $task->addVolume($stats['lines_added']);
             $task->log(sprintf(
-                'Demandes créées : %d — Lignes proposées : %d (dont référence non résolue : %d) — Écartés (annulés < %d j) : %d — À surveiller en attente : %d — Groupes en échec : %d',
+                'Demandes créées : %d — Lignes proposées : %d (dont référence non résolue : %d) — Écartés (annulés < %d j) : %d — Écartés (niveau figé suspect) : %d — À surveiller en attente : %d — Groupes en échec : %d',
                 $stats['demandes_created'],
                 $stats['lines_added'],
                 $stats['unresolved'],
                 PluginPrintgestionDemande::RECENT_CANCEL_DAYS,
                 $stats['recently_cancelled'],
+                $stats['suspect'] ?? 0,
                 $stats['deferred'],
                 $stats['failed_groups']
             ));
@@ -368,6 +391,14 @@ class PluginPrintgestionReminder extends CommonGLPI {
                 'itemtype'  => 'PluginPrintgestionEntityscope',
                 'name'      => 'PrintgestionEntityScope',
                 'frequency' => DAY_TIMESTAMP,
+                'options'   => ['state' => CronTask::STATE_WAITING],
+            ],
+            // 1.0.3 : tickets automatiques des imprimantes et des sondes en difficulté, toutes les cinq minutes ; ne fait
+            // rien tant que le réglage « Créer les tickets automatiquement » est coupé.
+            [
+                'itemtype'  => 'PluginPrintgestionAutoticket',
+                'name'      => 'PrintgestionAutoTickets',
+                'frequency' => 5 * MINUTE_TIMESTAMP,
                 'options'   => ['state' => CronTask::STATE_WAITING],
             ],
         ];

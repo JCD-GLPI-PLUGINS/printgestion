@@ -25,7 +25,8 @@ if ($expedition_id <= 0) {
 }
 
 // Cloisonnement client : l'expédition doit viser une imprimante du périmètre.
-if (PluginPrintgestionSecurity::getAccessibleExpedition($expedition_id) === null) {
+$before = PluginPrintgestionSecurity::getAccessibleExpedition($expedition_id);
+if ($before === null) {
     PluginPrintgestionSecurity::denyJson();
 }
 
@@ -33,12 +34,7 @@ $allowed_statuts  = ['pending', 'shipped', 'transit', 'delivered', 'installed', 
 $allowed_carriers = array_merge([''], PluginPrintgestionExpedition::CARRIERS_OFFERED);
 // Chronopost n'est plus proposé mais reste lisible : accepté seulement s'il était déjà là (l'historique ne se réécrit pas).
 $posted_carrier  = (string) ($_POST['carrier'] ?? '');
-$current_carrier = (string) ($DB->request([
-    'SELECT' => ['transport_carrier'],
-    'FROM'   => 'glpi_plugin_printgestion_expeditions',
-    'WHERE'  => ['id' => $expedition_id],
-    'LIMIT'  => 1,
-])->current()['transport_carrier'] ?? '');
+$current_carrier = (string) ($before['transport_carrier'] ?? '');
 if ($posted_carrier === 'chronopost' && $current_carrier === 'chronopost') {
     $allowed_carriers[] = 'chronopost';
 }
@@ -55,20 +51,29 @@ if ($carrier === null) {
     echo json_encode(['ok' => false, 'error' => __('Transporteur non proposé : GLS, UPS ou Autre.', 'printgestion')]);
     exit;
 }
+// Partie (expédiée, en transit) : le transporteur et le numéro de suivi, comme « Expédiée depuis notre stock » —
+// sans eux, ni suivi ni information au commercial. « Autre » (livraison directe du grossiste) peut rester sans numéro.
+if (in_array($statut, ['shipped', 'transit'], true) && ($carrier === '' || ($tracking === '' && $carrier !== 'other'))) {
+    echo json_encode([
+        'ok'    => false,
+        'error' => __('Expédiée ou en transit : choisissez le transporteur et saisissez le numéro de suivi (seul « Autre » peut rester sans numéro).', 'printgestion'),
+    ]);
+    exit;
+}
 
 $data = [
     'statut'            => $statut,
     'transport_carrier' => ($carrier === '' || $carrier === null) ? null : $carrier,
     'transport_number'  => $tracking !== '' ? $tracking : null,
 ];
+// Numéro ou transporteur changé (ancien numéro corrigé, nouveau colis) : ce que les suivis disaient de l'ancien ne
+// vaut plus, il est relu de zéro.
+if (trim((string) ($before['transport_number'] ?? '')) !== $tracking || $current_carrier !== $carrier) {
+    $data += PluginPrintgestionExpedition::trackingResetFields();
+}
 
 // Complétion automatique des dates selon le statut
-if ($statut === 'shipped' && empty($DB->request([
-    'SELECT' => ['date_shipped'],
-    'FROM'   => 'glpi_plugin_printgestion_expeditions',
-    'WHERE'  => ['id' => $expedition_id],
-    'LIMIT'  => 1,
-])->current()['date_shipped'] ?? null)) {
+if ($statut === 'shipped' && empty($before['date_shipped'])) {
     $data['date_shipped'] = date('Y-m-d H:i:s');
 }
 if ($statut === 'delivered') {
@@ -102,6 +107,15 @@ try {
 // proposait de le réattribuer n'a plus d'objet.
 if ($ok && in_array($statut, ['cancelled', 'installed'], true)) {
     PluginPrintgestionExpedition::resolveWrongPrinterAlerts($expedition_id);
+}
+// Pose confirmée : cartouche neuve, sa veille « Ne plus alerter » tombe et son cycle repart de la pose.
+if ($ok && $statut === 'installed' && (string) $before['statut'] !== 'installed') {
+    PluginPrintgestionAlert::onInstall((int) $before['printers_id'], (string) $before['toner_property']);
+}
+// Départ saisi ici plutôt que par « Expédiée depuis notre stock » : la même suite (suivi au commercial, écran des
+// alertes), une seule fois, au passage d'« en attente » à « partie ».
+if ($ok && in_array($statut, ['shipped', 'transit'], true) && (string) $before['statut'] === 'pending') {
+    PluginPrintgestionExpedition::onShipped($expedition_id);
 }
 // Avancement reporté aussitôt sur la demande d'envoi rattachée.
 if ($ok) {

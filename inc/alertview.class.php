@@ -103,6 +103,68 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         ];
     }
 
+    /**
+     * Niveau d'un toner que l'imprimante ne chiffre pas, rangé dans level_percent (colonne entière) : jamais un
+     * pourcentage, toujours affiché par son état (« Presque vide », « Vide »), et rendu null à tout ce qui commande.
+     */
+    const LEVEL_LOW_STATE   = -1;
+    const LEVEL_EMPTY_STATE = -2;
+
+    /** Valeur de level_percent pour une ligne de calcul : le pourcentage, ou la marque de l'état. */
+    public static function levelValueOf(array $row): int {
+        return match ($row['level_state'] ?? null) {
+            PluginPrintgestionAlert::STATE_EMPTY => self::LEVEL_EMPTY_STATE,
+            PluginPrintgestionAlert::STATE_LOW   => self::LEVEL_LOW_STATE,
+            default                              => (int) ($row['level'] ?? 0),
+        };
+    }
+
+    /** Niveau d'une ligne de la table pour une commande, une demande, un transfert : null pour un toner sans pourcentage. */
+    public static function levelOf(array $fields): ?int {
+        return $fields['level_percent'] === null || (int) $fields['level_percent'] < 0 ? null : (int) $fields['level_percent'];
+    }
+
+    /** État (presque vide, vide) d'une ligne de la table, null pour un toner chiffré. */
+    public static function levelStateOf(array $fields): ?string {
+        return match ((int) ($fields['level_percent'] ?? 0)) {
+            self::LEVEL_EMPTY_STATE => PluginPrintgestionAlert::STATE_EMPTY,
+            self::LEVEL_LOW_STATE   => PluginPrintgestionAlert::STATE_LOW,
+            default                 => null,
+        };
+    }
+
+    /** Niveau lisible : « 35 % », ou l'état de l'imprimante. */
+    public static function levelLabel(int $level_percent): string {
+        return match ($level_percent) {
+            self::LEVEL_EMPTY_STATE => __('Vide (sans %)', 'printgestion'),
+            self::LEVEL_LOW_STATE   => __('Presque vide (sans %)', 'printgestion'),
+            default                 => $level_percent . ' %',
+        };
+    }
+
+    /**
+     * Base de l'estimation, en clair : d'où vient le rendement qui fait les jours restants, et des relevés arrêtés.
+     *
+     * @param string $source  colonne estimate_source (« model:4 » : moyenne de 4 cartouches du même modèle)
+     * @param ?int   $age     jours sans inventaire, null s'il est récent
+     */
+    public static function describeEstimate(string $source, ?int $age): string {
+        [$kind, $cycles] = array_pad(explode(':', $source, 2), 2, '');
+        $text = match ($kind) {
+            'measured'   => __('Rendement mesuré sur la cartouche en place', 'printgestion'),
+            'historical' => __('Rendement des cartouches précédentes de ce toner', 'printgestion'),
+            'model'      => sprintf(_n('Rendement moyen du même modèle d\'imprimante (%d cartouche mesurée)', 'Rendement moyen du même modèle d\'imprimante (%d cartouches mesurées)', (int) $cycles, 'printgestion'), (int) $cycles),
+            'capacity'   => __('Capacité annoncée de la cartouche (fichier fournisseur)', 'printgestion'),
+            'state'      => __('Sans pourcentage : état signalé par l\'imprimante', 'printgestion'),
+            default      => __('Rendement par défaut de la configuration', 'printgestion'),
+        };
+        if ($age !== null) {
+            $text .= ' — ' . sprintf(_n('relevés arrêtés depuis %d j', 'relevés arrêtés depuis %d j', $age, 'printgestion'), $age);
+        }
+        return $text;
+    }
+
+
     /** Lignes de toners à l'alerte coupée (« Ne plus alerter »), lues une fois par affichage : id => true. */
     private static ?array $snoozed_rows = null;
 
@@ -150,6 +212,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 return 0;
             }
         }
+        // Début du calcul qui fonde la table : une demande de recalcul plus ancienne est servie par lui, une demande
+        // faite pendant, non (la tâche minute la refera). Calcul déjà fait par l'appelant : il a commencé avant.
+        $since = microtime(true) - ($ids === null && $rows !== null ? max(0.0, $rows_seconds) : 0.0);
         self::$last_skipped = !PluginPrintgestionLogger::lock(self::LOCK_NAME);
         if (self::$last_skipped) {
             if ($ids === null) {
@@ -163,7 +228,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         // Calcul déjà fait par l'appelant (tâche horaire) : sa durée compte, comme si le chrono était parti avec lui.
         $timer = microtime(true) - ($ids === null && $rows !== null ? max(0.0, $rows_seconds) : 0.0);
         try {
-            $count = self::doRebuild($ids, $ids === null ? $rows : null);
+            $count = self::doRebuild($ids, $ids === null ? $rows : null, $since);
         } finally {
             PluginPrintgestionLogger::releaseLock(self::LOCK_NAME);
         }
@@ -194,10 +259,11 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
     /** Verrou du calcul (Logger::lock()). */
     const LOCK_NAME = 'alertview';
 
-    private static function doRebuild(?array $ids, ?array $rows = null): int {
+    private static function doRebuild(?array $ids, ?array $rows = null, ?float $since = null): int {
         global $DB, $GLPI_CACHE;
 
-        $started = date('Y-m-d H:i:s');
+        $since ??= microtime(true);
+        $started = date('Y-m-d H:i:s', (int) floor($since));
         $table   = self::getTable();
 
         // Un inventaire reçu après un relevé manuel rend ce relevé caduc : la sonde a raison.
@@ -229,14 +295,46 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $GLPI_CACHE->set(self::COMPUTED_KEY, $now);
         }
 
-        // Recalcul complet postérieur à la dernière action : la vue n'est plus périmée.
+        // Recalcul complet postérieur à la dernière action : la vue n'est plus périmée, et une demande de recalcul
+        // faite avant lui est servie — la tâche minute ne refait pas aussitôt le même calcul complet.
         if ($ids === null && isset($GLPI_CACHE)) {
             $stale = self::getStaleSince();
             if ($stale !== null && $stale <= $started) {
                 $GLPI_CACHE->delete(self::STALE_KEY);
             }
+            if (self::isRequestServedBy($since, self::getRequestedAt(), self::getLastRequestAt())) {
+                $GLPI_CACHE->delete(self::REQUEST_KEY);
+                $GLPI_CACHE->delete(self::REQUEST_LAST_KEY);
+            }
         }
         return count($rows);
+    }
+
+    /**
+     * Une demande de recalcul est-elle servie par un calcul complet commencé à $started (microtime) ? Oui si elle
+     * existe et que la plus récente demande lui est antérieure — une demande faite pendant le calcul attend la tâche
+     * minute. Sans heure fine de la dernière demande (cache d'avant), la date de la demande, à la seconde, strictement.
+     */
+    public static function isRequestServedBy(float $started, ?string $requested, ?float $last): bool {
+        if ($requested === null) {
+            return false;
+        }
+        if ($last !== null) {
+            return $last < $started;
+        }
+        $stamp = strtotime($requested);
+        return $stamp !== false && $stamp < (int) floor($started);
+    }
+
+    /** Cache GLPI : heure fine (microtime) de la plus récente demande de recalcul (REQUEST_KEY garde la première). */
+    const REQUEST_LAST_KEY = 'plugin_printgestion_alertview_request_last';
+
+    /** Heure fine de la plus récente demande de recalcul, sinon null. */
+    public static function getLastRequestAt(): ?float {
+        global $GLPI_CACHE;
+
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::REQUEST_LAST_KEY) : null;
+        return is_numeric($value) ? (float) $value : null;
     }
 
     /**
@@ -266,6 +364,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         // Dernier transfert de chaque ligne (30 jours), relu de sa table : il survit au recalcul.
         $transfers = self::getTransferInfos(array_map(static fn(array $r) => (int) $r['printers_id'], $rows));
 
+        // Colonnes venues après (base pas encore complétée) : seulement si la table les porte.
+        $with_estimate = $DB->fieldExists(self::getTable(), 'estimate_source');
+
         $records = [];
         foreach ($rows as $i => $r) {
             $ref_error = null;
@@ -281,12 +382,13 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             }
             $lock = $r['lock'] ?? null;
 
-            $records[] = [
+            $record = [
                 'printers_id'       => (int) $r['printers_id'],
                 'entities_id'       => (int) $r['entities_id'],
                 'toner_property'    => $r['property'] ?? null,
                 'toner_color'       => $r['toner_color'] ?? null,
-                'level_percent'     => (int) ($r['level'] ?? 0),
+                // Toner sans pourcentage : la marque de son état, jamais un % inventé.
+                'level_percent'     => self::levelValueOf($r),
                 'days_remaining'    => $r['days_remaining'] !== null ? (int) $r['days_remaining'] : null,
                 'status'            => $r['status'] ?? 'ok',
                 'cartridge_label'   => $label !== '' ? $label : null,
@@ -302,6 +404,11 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 'transfer_info'     => $transfers[(int) $r['printers_id'] . '|' . (string) ($r['property'] ?? '')] ?? null,
                 'date_compute'      => $now,
             ];
+            if ($with_estimate) {
+                $record['estimate_source'] = (string) ($r['estimate_source'] ?? '') !== '' ? mb_substr((string) $r['estimate_source'], 0, 20) : null;
+                $record['readings_age']    = isset($r['readings_age']) ? (int) $r['readings_age'] : null;
+            }
+            $records[] = $record;
         }
         return $records;
     }
@@ -327,6 +434,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         if (self::getRequestedAt() === null) {
             $GLPI_CACHE->set(self::REQUEST_KEY, date('Y-m-d H:i:s'), DAY_TIMESTAMP);
         }
+        // La plus récente aussi : un calcul complet ne sert que les demandes faites avant lui.
+        $GLPI_CACHE->set(self::REQUEST_LAST_KEY, microtime(true), DAY_TIMESTAMP);
         // Cette tâche seulement : une autre tâche absente l'a peut-être été voulue (carte Santé pour celles-là).
         $task = new CronTask();
         if (!$task->getFromDBbyName(PluginPrintgestionReminder::class, 'PrintgestionRebuildAlerts')) {
@@ -956,7 +1065,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $items[]        = [
                 'printers_id' => (int) $item->fields['printers_id'],
                 'property'    => (string) $item->fields['toner_property'],
-                'level'       => $item->fields['level_percent'] !== null ? (int) $item->fields['level_percent'] : null,
+                'level'       => self::levelOf($item->fields),
                 'days'        => $item->fields['days_remaining'] !== null ? (int) $item->fields['days_remaining'] : null,
             ];
         }
@@ -1048,7 +1157,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
                 'entity_name'    => (string) Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']),
                 'location'       => (int) ($printer->fields['locations_id'] ?? 0) > 0 ? (string) Dropdown::getDropdownName('glpi_locations', (int) $printer->fields['locations_id']) : '',
                 'property'       => (string) $item->fields['toner_property'],
-                'level'          => (int) $item->fields['level_percent'],
+                'level'          => self::levelOf($item->fields),
+                'level_state'    => self::levelStateOf($item->fields),
                 'days_remaining' => $item->fields['days_remaining'] !== null ? (int) $item->fields['days_remaining'] : null,
                 'cartridge'      => (string) ($item->fields['cartridge_label'] ?? ''),
             ];
@@ -1171,7 +1281,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $items[] = [
                 'printers_id'  => (int) $item->fields['printers_id'],
                 'property'     => (string) $item->fields['toner_property'],
-                'level'        => (int) $item->fields['level_percent'],
+                'level'        => self::levelOf($item->fields),
+                'level_state'  => self::levelStateOf($item->fields),
                 'days'         => $item->fields['days_remaining'] !== null ? (int) $item->fields['days_remaining'] : null,
                 'locations_id' => max(0, $locations[(int) $item->fields['printers_id']] ?? 0),
             ];
@@ -1360,7 +1471,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             echo "<tr><td><input type='checkbox' class='form-check-input' name='ids[]' value='{$id}' id='pg-today-{$id}' checked></td>"
                 . '<td>' . $esc($row['client'] ?? '') . "</td><td><label class='mb-0' for='pg-today-{$id}'>" . $esc($row['printer']) . '</label></td>'
                 . '<td>' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['toner_property'])) . '</td>'
-                . '<td>' . (int) $row['level_percent'] . ' %</td>'
+                . '<td>' . $esc(self::levelLabel((int) $row['level_percent'])) . '</td>'
                 . '<td>' . ($row['days_remaining'] !== null ? (int) $row['days_remaining'] . ' j' : '—') . '</td>'
                 . "<td><span class='badge " . ($row['status'] === PluginPrintgestionAlert::STATUS_CRITICAL ? 'bg-danger-lt' : 'bg-warning-lt') . "'>" . $esc($labels[$row['status']] ?? $row['status']) . '</span></td>'
                 . '<td>' . ((string) ($row['cartridge_label'] ?? '') !== ''
@@ -1477,6 +1588,20 @@ HTML;
                 return $value === ''
                     ? "<span class='text-muted'>—</span>"
                     : PluginPrintgestionExpedition::getSpecificValueToDisplay('statut', ['statut' => $value]);
+
+            case 'is_estimate':
+                // Oui / Non, et d'où vient l'estimation en bulle (mesurée, modèle, défaut…) ; relevés arrêtés signalés.
+                // Base et âge lus avec la ligne (additionalfields), sans requête de plus.
+                $source = (string) ($values['estimate_source'] ?? '');
+                $age    = isset($values['readings_age']) && $values['readings_age'] !== '' ? (int) $values['readings_age'] : null;
+                $out = $esc((int) $value === 1 ? __('Oui') : __('Non'));
+                if ($source !== '' || $age !== null) {
+                    $out .= PluginPrintgestionUi::hint(self::describeEstimate($source, $age));
+                }
+                if ($age !== null) {
+                    $out .= " <i class='ti ti-clock-pause text-warning' title='" . $esc(sprintf(_n('relevés arrêtés depuis %d j', 'relevés arrêtés depuis %d j', $age, 'printgestion'), $age)) . "'></i>";
+                }
+                return $out;
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
     }
@@ -1494,6 +1619,8 @@ HTML;
                 return Dropdown::showFromArray($name, self::getLockLabels(), $options);
             case 'toner_property':
                 return Dropdown::showFromArray($name, self::getTonerChoices(), $options);
+            case 'is_estimate':
+                return Dropdown::showYesNo($name, $options['value'], -1, ['display' => false]);
         }
         return parent::getSpecificValueToSelect($field, $name, $values, $options);
     }
@@ -1513,6 +1640,8 @@ HTML;
     }
 
     public function rawSearchOptions() {
+        global $DB;
+
         $table = self::getTable();
         $tab   = [];
 
@@ -1527,8 +1656,10 @@ HTML;
                   'name' => __('Toner', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
         $tab[] = ['id' => '3', 'table' => $table, 'field' => 'cartridge_label',
                   'name' => __('Cartouche', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false];
+        // Toner sans pourcentage : son état à la place du nombre (marques négatives, jamais un %).
         $tab[] = ['id' => '4', 'table' => $table, 'field' => 'level_percent',
-                  'name' => __('Niveau', 'printgestion'), 'datatype' => 'number', 'unit' => '%', 'massiveaction' => false];
+                  'name' => __('Niveau', 'printgestion'), 'datatype' => 'number', 'unit' => '%', 'massiveaction' => false,
+                  'toadd' => [self::LEVEL_LOW_STATE => __('Presque vide (sans %)', 'printgestion'), self::LEVEL_EMPTY_STATE => __('Vide (sans %)', 'printgestion')]];
         $tab[] = ['id' => '5', 'table' => $table, 'field' => 'days_remaining',
                   'name' => __('Jours restants', 'printgestion'), 'datatype' => 'number', 'massiveaction' => false];
         $tab[] = ['id' => '6', 'table' => $table, 'field' => 'status',
@@ -1551,8 +1682,13 @@ HTML;
                   'name' => __('Niveau figé suspect', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
         $tab[] = ['id' => '16', 'table' => $table, 'field' => 'expedition_statut',
                   'name' => __('Envoi en cours', 'printgestion'), 'datatype' => 'specific', 'nosearch' => true, 'massiveaction' => false];
-        $tab[] = ['id' => '17', 'table' => $table, 'field' => 'is_estimate',
-                  'name' => __('Estimation approximative', 'printgestion'), 'datatype' => 'bool', 'massiveaction' => false];
+        // Oui / Non, et la base de l'estimation en bulle (Alertview::describeEstimate()), lue avec la ligne.
+        $estimate = ['id' => '17', 'table' => $table, 'field' => 'is_estimate',
+                     'name' => __('Estimation approximative', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
+        if ($DB->fieldExists($table, 'estimate_source')) {
+            $estimate['additionalfields'] = ['estimate_source', 'readings_age'];
+        }
+        $tab[] = $estimate;
         // Dernier transfert par mail (planification, technicien), 30 jours ; colonne montrée seulement s'il y en a.
         $tab[] = ['id' => '18', 'table' => $table, 'field' => 'transfer_info',
                   'name' => __('Transférée', 'printgestion'), 'datatype' => 'string', 'massiveaction' => false];

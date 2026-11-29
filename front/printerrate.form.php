@@ -21,7 +21,8 @@ $errors = PluginPrintgestionPrinterrate::saveFor(
     $printer,
     (string) ($_POST['rate_nb'] ?? ''),
     (string) ($_POST['rate_color'] ?? ''),
-    (string) ($_POST['contract_price'] ?? '')
+    (string) ($_POST['contract_price'] ?? ''),
+    (string) ($_POST['date_start'] ?? '')
 );
 if (empty($errors)) {
     Session::addMessageAfterRedirect(htmlspecialchars(__('Tarif de l\'imprimante enregistré.', 'printgestion'), ENT_QUOTES, 'UTF-8'));

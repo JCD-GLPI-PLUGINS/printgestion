@@ -212,6 +212,103 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         return $out;
     }
 
+    /**
+     * Aujourd'hui pour la personne qui saisit : dans le fuseau de l'utilisateur (Mes préférences), sinon celui de la
+     * configuration de GLPI, sinon celui du serveur. Sans fuseau réglé dans GLPI, un serveur en UTC propose encore la
+     * veille entre minuit et 2 h à Paris : la date du relevé reste modifiable dans le formulaire.
+     */
+    public static function localToday(): string {
+        global $CFG_GLPI;
+
+        foreach ([$_SESSION['glpitimezone'] ?? null, $CFG_GLPI['timezone'] ?? null] as $candidate) {
+            if (!is_string($candidate) || $candidate === '' || $candidate === '0' || strtolower($candidate) === 'null') {
+                continue;
+            }
+            try {
+                return (new DateTimeImmutable('now', new DateTimeZone($candidate)))->format('Y-m-d');
+            } catch (Throwable $e) {
+                // Fuseau inconnu de PHP : le suivant.
+            }
+        }
+        return date('Y-m-d');
+    }
+
+    /** Date du dernier relevé connu de l'imprimante (journal natif : sonde ou saisie), null s'il n'y en a pas. */
+    public static function getLastReadingDate(Printer $printer): ?string {
+        global $DB;
+
+        $row = $DB->request([
+            'SELECT' => ['date'],
+            'FROM'   => PrinterLog::getTable(),
+            'WHERE'  => ['itemtype' => Printer::class, 'items_id' => (int) $printer->getID()],
+            'ORDER'  => ['date DESC'],
+            'LIMIT'  => 1,
+        ])->current();
+        return is_array($row) && !empty($row['date']) ? substr((string) $row['date'], 0, 10) : null;
+    }
+
+    /**
+     * Imprimante couleur ? Un emplacement de toner couleur connu, ou un compteur couleur dans son journal : c'est elle
+     * qui exige le compteur couleur à la saisie (un total seul ferait tout passer en N&B sur la facture).
+     */
+    public static function isColorPrinter(Printer $printer): bool {
+        global $DB;
+
+        foreach (self::getSlots($printer) as $slot) {
+            if (in_array($slot['color'], ['cyan', 'magenta', 'yellow'], true) && $slot['current'] !== null) {
+                return true;
+            }
+        }
+        $row = $DB->request([
+            'SELECT' => [new \Glpi\DBAL\QueryExpression('MAX(GREATEST(`color_pages`, `color_prints` + `color_copies`)) AS `color`')],
+            'FROM'   => PrinterLog::getTable(),
+            'WHERE'  => ['itemtype' => Printer::class, 'items_id' => (int) $printer->getID()],
+        ])->current();
+        return (int) ($row['color'] ?? 0) > 0;
+    }
+
+    /**
+     * Relevés manuels signalés à la saisie (compteur plus bas qu'avant, total incohérent), pour la facturation :
+     * printers_id => [['date', 'source' (technician|client), 'text'], …], par paquets de 500.
+     */
+    public static function getWarningsForPrinters(array $printer_ids, string $from, string $to): array {
+        global $DB;
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $printer_ids), static fn(int $id) => $id > 0)));
+        $out = [];
+        if ($ids === []) {
+            return $out;
+        }
+        try {
+            self::ensureTable();
+            foreach (array_chunk($ids, 500) as $chunk) {
+                foreach ($DB->request([
+                    'SELECT' => ['printers_id', 'reading_date', 'source', 'warnings'],
+                    'FROM'   => self::getTable(),
+                    'WHERE'  => [
+                        'printers_id'  => $chunk,
+                        'reading_date' => ['>=', $from],
+                        ['reading_date' => ['<=', $to]],
+                        'NOT'          => ['warnings' => null],
+                    ],
+                ]) as $row) {
+                    if (trim((string) $row['warnings']) === '') {
+                        continue;
+                    }
+                    $out[(int) $row['printers_id']][] = [
+                        'date'   => (string) $row['reading_date'],
+                        'source' => (string) $row['source'],
+                        'text'   => (string) $row['warnings'],
+                    ];
+                }
+            }
+        } catch (Throwable $e) {
+            // Colonne pas encore posée : aucun relevé signalé, le reste du calcul ne change pas.
+            return [];
+        }
+        return $out;
+    }
+
     /** L'imprimante est-elle relevée par une sonde (un inventaire réseau connu, ou une date d'inventaire sur la fiche) ? */
     public static function hasInventory(Printer $printer): bool {
         $printers_id = (int) $printer->getID();
@@ -245,10 +342,12 @@ class PluginPrintgestionManualreading extends CommonDBTM {
 
     /**
      * Enregistre un relevé : contrôles, tables natives, trace du plugin, relevé du jour, alertes de l'imprimante.
-     * Le relevé est daté du jour, à l'heure de l'enregistrement — comme un passage de sonde, rien à saisir.
+     * Le relevé porte la date où il a été lu (reading_date : aujourd'hui par défaut, jamais après aujourd'hui ni avant
+     * le dernier relevé connu) — un compteur lu le 30 et saisi le 2 compte pour le mois où il a été lu.
      *
-     * @param array $input levels (property => '' | 0-100), counters (compteur du journal natif => '' | entier), comment
-     * @return array ['ok' => bool, 'errors' => string[], 'warnings' => string[]]
+     * @param array $input levels (property => '' | 0-100), counters (compteur du journal natif => '' | entier), comment,
+     *                     reading_date (Y-m-d, vide = aujourd'hui), source ('client' : page du client, sinon technicien)
+     * @return array ['ok' => bool, 'errors' => string[], 'warnings' => string[], 'counter_warnings' => string[]]
      */
     public static function record(Printer $printer, array $input): array {
         global $DB;
@@ -257,7 +356,25 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         $printers_id = (int) $printer->getID();
         $errors      = [];
         $warnings    = [];
-        $date        = date('Y-m-d');
+        // Ce qui touche aux compteurs (baisse, total incohérent) : gardé avec le relevé, la facturation le signale.
+        $counter_warnings = [];
+        $source      = (string) ($input['source'] ?? '') === 'client' ? 'client' : 'technician';
+        $today       = self::localToday();
+        $date        = trim((string) ($input['reading_date'] ?? ''));
+        if ($date === '') {
+            $date = $today;
+        }
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts) || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            $errors[] = __('Date du relevé : une date valide.', 'printgestion');
+            $date     = $today;
+        } elseif ($date > $today) {
+            $errors[] = __('Date du relevé : pas après aujourd\'hui.', 'printgestion');
+        } else {
+            $previous_date = self::getLastReadingDate($printer);
+            if ($previous_date !== null && $date < $previous_date) {
+                $errors[] = sprintf(__('Date du relevé : pas avant le dernier relevé de l\'imprimante (%s).', 'printgestion'), Html::convDate($previous_date));
+            }
+        }
 
         // Niveaux : propriétés connues ou standard, 0 à 100, vide = inchangé.
         $levels = [];
@@ -307,6 +424,11 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         if (empty($levels) && empty($counters)) {
             $errors[] = __('Rien à enregistrer : au moins un niveau ou un compteur.', 'printgestion');
         }
+        // Imprimante couleur : un total sans compteur couleur ferait passer toutes ses pages en N&B sur la facture.
+        if ((isset($counters['total_pages']) || isset($counters['bw_pages'])) && !isset($counters['color_pages']) && !isset($counters['color_prints'])
+            && PluginPrintgestionBilling::getSettings()['require_color'] && self::isColorPrinter($printer)) {
+            $errors[] = __('Imprimante couleur : le compteur couleur est obligatoire avec le compteur total.', 'printgestion');
+        }
         $comment = mb_substr(trim((string) ($input['comment'] ?? '')), 0, 1000);
         if (!empty($errors)) {
             return ['ok' => false, 'errors' => $errors, 'warnings' => $warnings];
@@ -317,18 +439,23 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         // Un compteur plus bas que le précédent : signalé, pas refusé (compteur remis à zéro, imprimante changée).
         $previous = (int) ($printer->fields['last_pages_counter'] ?? 0);
         if ($total_pages !== null && $previous > 0 && $total_pages < $previous) {
-            $warnings[] = sprintf(__('Compteur saisi (%1$d) inférieur au précédent (%2$d) : enregistré tel quel.', 'printgestion'), $total_pages, $previous);
+            $counter_warnings[] = sprintf(__('Compteur saisi (%1$d) inférieur au précédent (%2$d) : enregistré tel quel.', 'printgestion'), $total_pages, $previous);
+        }
+        $previous_color = self::getCurrentCounters($printer)['color_pages'];
+        if ($color_pages !== null && $previous_color > 0 && $color_pages < $previous_color) {
+            $counter_warnings[] = sprintf(__('Compteur couleur saisi (%1$d) inférieur au précédent (%2$d) : enregistré tel quel.', 'printgestion'), $color_pages, $previous_color);
         }
         // Noir + couleur différent du total : les trois viennent du client, on garde ce qu'il a dit et on le signale.
         if (isset($counters['total_pages'], $counters['bw_pages'], $counters['color_pages'])
             && $counters['bw_pages'] + $counters['color_pages'] !== $counters['total_pages']) {
-            $warnings[] = sprintf(
+            $counter_warnings[] = sprintf(
                 __('Noir & blanc (%1$d) + couleur (%2$d) ne font pas le total (%3$d) : enregistré tel quel.', 'printgestion'),
                 $counters['bw_pages'],
                 $counters['color_pages'],
                 $counters['total_pages']
             );
         }
+        $warnings = array_merge($warnings, $counter_warnings);
         // Une sonde relève déjà cette imprimante : elle reprendra la main à son prochain passage.
         if (self::hasInventory($printer)) {
             $warnings[] = __('Cette imprimante est relevée par une sonde : au prochain inventaire, ses valeurs remplaceront ce relevé.', 'printgestion');
@@ -381,6 +508,8 @@ class PluginPrintgestionManualreading extends CommonDBTM {
             'users_id'      => (int) Session::getLoginUserID(),
             'date_creation' => date('Y-m-d H:i:s'),
             'superseded'    => 0,
+            'source'        => $source,
+            'warnings'      => $counter_warnings === [] ? null : mb_substr(implode(' ', $counter_warnings), 0, 1000),
         ]);
 
         // 4. Le relevé du plugin à la date dite par le client, marqué manuel, pour les estimations et la détection
@@ -412,7 +541,7 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         PluginPrintgestionAlert::invalidateCache();
         PluginPrintgestionAlertview::rebuild([$printers_id]);
 
-        return ['ok' => true, 'errors' => [], 'warnings' => $warnings];
+        return ['ok' => true, 'errors' => [], 'warnings' => $warnings, 'counter_warnings' => $counter_warnings];
     }
 
     /**
@@ -629,7 +758,10 @@ class PluginPrintgestionManualreading extends CommonDBTM {
                 ? __('Aucun relevé manuel : cette imprimante est relevée par une sonde. Un relevé saisi ici vaudrait jusqu\'au prochain passage de la sonde.', 'printgestion')
                 : __('Aucun relevé manuel. Cette imprimante n\'est relevée par aucune sonde : ses niveaux et ses compteurs se saisissent ici, d\'après ce que le client envoie ou dit.', 'printgestion')) . "</div>";
         } else {
-            $field(__('Dernier relevé', 'printgestion'), "<span class='fw-bold'>" . $esc(Html::convDateTime((string) $last['date_creation'])) . "</span>");
+            // Le jour où le compteur a été lu ; la saisie (date et heure) en bulle.
+            $field(__('Dernier relevé', 'printgestion'), "<span class='fw-bold'>" . $esc(Html::convDate((string) $last['reading_date'])) . "</span>"
+                . PluginPrintgestionUi::hint(sprintf(__('Saisi le %1$s%2$s', 'printgestion'), Html::convDateTime((string) $last['date_creation']),
+                    (string) ($last['source'] ?? '') === 'client' ? ' ' . __('par le client (lien du mail)', 'printgestion') : '')));
             $field(__('Par', 'printgestion'), $esc(getUserName((int) $last['users_id'])));
             $field(__('Contenu', 'printgestion'), $esc(self::describe($last)));
             if ((string) $last['comment'] !== '') {
@@ -719,8 +851,14 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         echo "<div class='modal-header'><h5 class='modal-title'><i class='ti ti-pencil-plus me-2'></i>" . $esc(sprintf(__('Relevé manuel — %s', 'printgestion'), $printer->fields['name'])) . "</h5>"
             . "<button type='button' class='btn-close' data-bs-dismiss='modal'></button></div>";
         echo "<div class='modal-body'>";
-        echo "<p class='text-muted small'>" . $esc(__('Ce que le client a envoyé ou dit : GLPI le garde comme s\'il venait d\'une sonde, daté de maintenant. Vide = inchangé.', 'printgestion')) . "</p>";
+        echo "<p class='text-muted small'>" . $esc(__('Ce que le client a envoyé ou dit : GLPI le garde comme s\'il venait d\'une sonde, à la date où il a été lu. Vide = inchangé.', 'printgestion')) . "</p>";
         echo "<div id='" . $uid . "-errors' class='alert alert-danger py-2' style='display:none'></div>";
+        // Date de lecture du compteur, pas de la saisie : un relevé du 30 saisi le 2 compte pour le mois du 30.
+        $today = self::localToday();
+        echo "<div class='row g-2 mb-2'><div class='col-6 col-md-4'><label class='form-label small fw-normal mb-1' for='" . $uid . "-date'><i class='ti ti-calendar me-1 text-muted'></i>"
+            . $esc(__('Date du relevé', 'printgestion'))
+            . PluginPrintgestionUi::hint(__('Le jour où le compteur a été lu. Jamais après aujourd\'hui, ni avant le dernier relevé de l\'imprimante.', 'printgestion')) . "</label>"
+            . "<input type='date' class='form-control' id='" . $uid . "-date' value='" . $esc($today) . "' max='" . $esc($today) . "'></div></div>";
         foreach ($groups as [$icon, $title, $slots]) {
             if (empty($slots)) {
                 continue;
@@ -749,9 +887,14 @@ class PluginPrintgestionManualreading extends CommonDBTM {
         $has_color = $current['color_pages'] > 0
             || !empty(array_filter(self::getSlots($printer), static fn(array $slot) => in_array($slot['color'], ['cyan', 'magenta', 'yellow'], true)));
         $main      = $has_color ? ['total_pages', 'bw_pages', 'color_pages'] : ['total_pages', 'bw_pages'];
-        $counter   = static function (string $field) use ($uid, $esc, $icons, $current): string {
-            $id = $uid . '-counter-' . $field;
-            return "<div class='col-6 col-md-3'><label class='form-label small fw-normal mb-1' for='" . $esc($id) . "'><i class='" . $icons[$field] . " me-1 text-muted'></i>" . $esc(PrinterLog::getLabelFor($field)) . "</label>"
+        // Imprimante couleur : le compteur couleur va avec le total (contrôlé aussi à l'enregistrement).
+        $required  = $has_color && PluginPrintgestionBilling::getSettings()['require_color'] && self::isColorPrinter($printer);
+        $counter   = static function (string $field) use ($uid, $esc, $icons, $current, $required): string {
+            $id   = $uid . '-counter-' . $field;
+            $mark = ($required && $field === 'color_pages')
+                ? " <span class='text-danger'>*</span>" . PluginPrintgestionUi::hint(__('Imprimante couleur : obligatoire avec le compteur total.', 'printgestion'))
+                : '';
+            return "<div class='col-6 col-md-3'><label class='form-label small fw-normal mb-1' for='" . $esc($id) . "'><i class='" . $icons[$field] . " me-1 text-muted'></i>" . $esc(PrinterLog::getLabelFor($field)) . $mark . "</label>"
                 . "<input type='number' min='0' class='form-control' id='" . $esc($id) . "' data-pg-manual-counter='" . $field . "' placeholder='"
                 . $esc($current[$field] > 0 ? sprintf(__('actuel : %d', 'printgestion'), $current[$field]) : '—') . "'></div>";
         };
@@ -802,6 +945,7 @@ class PluginPrintgestionManualreading extends CommonDBTM {
             . "    var fd = new FormData();\n"
             . "    fd.append('printers_id', cfg.printers_id);\n"
             . "    fd.append('comment', byId('-comment').value);\n"
+            . "    fd.append('reading_date', byId('-date').value);\n"
             . "    var counters = byId('-modal').querySelectorAll('[data-pg-manual-counter]');\n"
             . "    for (var c = 0; c < counters.length; c++) { fd.append('counters[' + counters[c].getAttribute('data-pg-manual-counter') + ']', counters[c].value); }\n"
             . "    var levels = byId('-modal').querySelectorAll('[data-pg-manual-level]');\n"

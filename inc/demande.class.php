@@ -1567,7 +1567,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                 });
             } else {
                 $order_id = 0;
-                $out['documents_id'] = self::transactional(function () use ($file, $demandes, $data, $numbers, $author, $now, &$archive, &$order_id) {
+                $out['documents_id'] = self::transactional(function () use ($file, $demandes, $data, $numbers, $author, $now, &$archive, &$order_id, $send_planif, $send_courtesy) {
                     // UUID de 36 caractères (colonne group_id) : Rule::getUuid() en produit 41.
                     $group_id    = PluginPrintgestionExpedition::generateUuid();
                     $line_object = new PluginPrintgestionDemandeline();
@@ -1590,7 +1590,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                         $expeditions_id = PluginPrintgestionExpedition::createFromAlert(
                             (int) $line['printers_id'],
                             (string) $line['toner_property'],
-                            (int) ($line['level_at_proposal'] ?? 0),
+                            // Toner proposé sur l'état de l'imprimante, sans pourcentage : aucun niveau inventé.
+                            $line['level_at_proposal'] !== null ? (int) $line['level_at_proposal'] : null,
                             $line['estimated_days'] !== null ? (int) $line['estimated_days'] : null,
                             $group_id,
                             (int) $row['locations_id']
@@ -1601,7 +1602,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                         }
                         $expeditions[] = $expeditions_id;
 
-                        $row['level'] = (int) ($line['level_at_proposal'] ?? 0);
+                        $row['level'] = $line['level_at_proposal'] !== null ? (int) $line['level_at_proposal'] : null;
                         $row['days']  = $line['estimated_days'] !== null ? (int) $line['estimated_days'] : null;
                         $mail_rows[]  = $row;
                     }
@@ -1624,7 +1625,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                     $archive->getFromDB($documents_id);
 
                     // Enregistrer d'abord, envoyer ensuite : le mail part après la transaction.
-                    $order_id = PluginPrintgestionPurchaseorder::record($group_id, PluginPrintgestionPurchaseorder::SOURCE_EXPORT, $documents_id, $mail_rows);
+                    // Mails cochés à l'export, gardés avec la commande : « Renvoyer aux Achats » les reprend.
+                    $order_id = PluginPrintgestionPurchaseorder::record($group_id, PluginPrintgestionPurchaseorder::SOURCE_EXPORT, $documents_id, $mail_rows, $send_planif, $send_courtesy);
                     return $documents_id;
                 });
                 $archive = null; // archive validée en base : plus jamais retirée par le traitement d'erreur ci-dessous
@@ -1638,7 +1640,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
                 } else {
                     $out['warnings'] = array_merge(
                         $out['warnings'],
-                        PluginPrintgestionExpedition::sendFollowUpMails($order_id, $send_planif, $send_courtesy)
+                        PluginPrintgestionPurchaseorder::sendFollowUps($order_id, $send_planif, $send_courtesy)
                     );
                 }
             }
@@ -1714,16 +1716,24 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
             'recently_cancelled' => 0,
             'deferred'           => 0,
             'failed_groups'      => 0,
+            'suspect'            => 0,
         ];
 
         // Tâche automatique : toutes les entités.
-        $candidates = [];
+        $candidates   = [];
+        $skip_suspect = PluginPrintgestionConfig::getTonerSetting('suspect_no_auto') === 1;
         foreach (PluginPrintgestionAlert::listAll(null, false) as $row) {
             if ($row['status'] === PluginPrintgestionAlert::STATUS_OK) {
                 continue; // niveau correct, ou alerte snoozée
             }
             if (!empty($row['lock']) && $row['lock']['blocking']) {
                 continue; // envoi ou demande en cours, garde après pose, ticket récent
+            }
+            if ($skip_suspect && !empty($row['level_suspect'])) {
+                // Niveau figé suspect (puce bloquée à 100 %, ou figée bas) : à vérifier d'abord, jamais commandé seul ;
+                // sans ce filtre, une puce figée relançait une commande à chaque fin de garde.
+                $stats['suspect']++;
+                continue;
             }
             $candidates[] = $row;
         }

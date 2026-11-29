@@ -279,8 +279,10 @@ class PluginPrintgestionContextmenu {
                     }
                     $add(['key' => 'mute-custom', 'icon' => 'ti ti-calendar', 'label' => __('Autre durée…', 'printgestion'),
                           'kind' => 'plugin', 'event' => 'pa-mute-custom', 'require' => 'can_mute'], 'mute');
+                    // Jamais sur une commande en souffrance (sans nouvelles, en retard, posée avant l'envoi) : le toner
+                    // pourrait se vider sans carte ni mail. Le serveur le refuse aussi.
                     $add(['key' => 'mute-forever', 'icon' => 'ti ti-bell-off', 'label' => __('Définitivement', 'printgestion'),
-                          'kind' => 'plugin', 'event' => 'pa-mute-forever', 'require' => 'can_mute'], 'mute');
+                          'kind' => 'plugin', 'event' => 'pa-mute-forever', 'require' => 'can_mute_forever'], 'mute');
                 }
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
                     $add(['key' => 'reassign', 'icon' => 'ti ti-arrows-exchange', 'label' => __('Réattribuer à l\'imprimante détectée…', 'printgestion'),
@@ -1077,6 +1079,7 @@ JS;
                 'is_expedition'    => true,
                 'has_printer'      => true,
                 'can_mute'         => Session::haveRight('plugin_printgestion_expedition', UPDATE),
+                'can_mute_forever' => Session::haveRight('plugin_printgestion_expedition', UPDATE) && PluginPrintgestionPrioritymute::allowsForever($kind),
             ];
         }
         $agent = new Agent();
@@ -1091,6 +1094,7 @@ JS;
                     'has_printer'      => true,
                     'is_printer_error' => true,
                     'can_mute'         => Session::haveRight('plugin_printgestion_dashboard', UPDATE),
+                    'can_mute_forever' => Session::haveRight('plugin_printgestion_dashboard', UPDATE),
                 ];
             } elseif ($kind === 'probe_update' && Session::haveRight('plugin_printgestion_deploiement', READ)
                 && $agent->getFromDB($object_id) && Session::haveAccessToEntity((int) $agent->fields['entities_id'])) {
@@ -1100,6 +1104,7 @@ JS;
                     'probe_url'     => PluginPrintgestionAgentsetting::getPageURL($object_id),
                     'is_probe'      => true,
                     'can_mute'      => Session::haveRight('plugin_printgestion_deploiement', UPDATE),
+                    'can_mute_forever' => Session::haveRight('plugin_printgestion_deploiement', UPDATE),
                 ];
             }
         }

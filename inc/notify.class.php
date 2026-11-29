@@ -320,6 +320,7 @@ class PluginPrintgestionNotify {
             'printgestion.client'          => __('Client (entité)', 'printgestion'),
             'printgestion.toner'           => __('Toner', 'printgestion'),
             'printgestion.level'           => __('Niveau (%)', 'printgestion'),
+            'printgestion.levelpercent'    => __('Niveau avec son « % » (« niveau non chiffré » quand l\'imprimante ne donne qu\'un état)', 'printgestion'),
             'printgestion.days'            => __('Jours restants', 'printgestion'),
             'printgestion.cartridge'       => __('Cartouche', 'printgestion'),
             'printgestion.stock'           => __('Stock (toujours vide, gardé pour les gabarits existants)', 'printgestion'),
@@ -385,6 +386,9 @@ class PluginPrintgestionNotify {
 
         $out      = ['ok' => false, 'sent' => 0, 'error' => '', 'reason' => ''];
         $itemtype = $item::class;
+        // Événement envoyé par la file d'attente de GLPI (pas tout de suite) : ce qui est mis en file est parti pour
+        // nous, la tâche queuednotification l'envoie et le renvoie au besoin — rien n'est retiré de la file.
+        $queued = !empty($options['queued']);
         if ((int) ($CFG_GLPI['use_notifications'] ?? 0) !== 1 || (int) ($CFG_GLPI['notifications_mailing'] ?? 0) !== 1) {
             $out['reason'] = 'disabled';
             $out['error']  = __('notifications par mail désactivées dans GLPI (Configuration → Notifications)', 'printgestion');
@@ -406,11 +410,14 @@ class PluginPrintgestionNotify {
         }
         $errors  = self::takeErrorMessages($messages);
         $pending = [];
+        // Seulement les messages de CET objet : deux commandes émises en même temps (deux pages) ne relisent ni ne
+        // retirent jamais le message de l'autre, encore en cours d'envoi.
         foreach ($DB->request([
-            'FROM'  => 'glpi_queuednotifications',
-            'WHERE' => ['id' => ['>', $before], 'itemtype' => $itemtype, 'event' => $event],
+            'SELECT' => ['id', 'sent_time'],
+            'FROM'   => 'glpi_queuednotifications',
+            'WHERE'  => ['id' => ['>', $before], 'itemtype' => $itemtype, 'items_id' => max(0, (int) $item->getID()), 'event' => $event],
         ]) as $row) {
-            if ($row['sent_time'] !== null) {
+            if ($row['sent_time'] !== null || $queued) {
                 $out['sent']++;
             } else {
                 $pending[] = (int) $row['id'];
@@ -438,6 +445,78 @@ class PluginPrintgestionNotify {
         }
         $out['ok'] = true;
         return $out;
+    }
+
+    /**
+     * Balise « toner » d'un mail : son nom lisible, et pour un toner que l'imprimante ne chiffre pas, ce qu'elle en
+     * dit (« Toner noir, presque vide selon l'imprimante »).
+     */
+    public static function tonerText(string $property, ?string $state): string {
+        $label = PluginPrintgestionManualreading::labelFor($property);
+        return match ($state) {
+            PluginPrintgestionAlert::STATE_EMPTY => sprintf(__('%s, vide selon l\'imprimante', 'printgestion'), $label),
+            PluginPrintgestionAlert::STATE_LOW   => sprintf(__('%s, presque vide selon l\'imprimante', 'printgestion'), $label),
+            default                              => $label,
+        };
+    }
+
+    /**
+     * Balise « niveau avec son % » d'après la balise « niveau » déjà remplie : « 45 % », « niveau non chiffré » pour un
+     * toner qui ne donne qu'un état (« ? »), sinon la valeur telle quelle. Les gabarits du plugin l'emploient depuis la
+     * 1.0.3 : « ##printgestion.level##% » écrivait « ?% » pour un toner sans pourcentage.
+     */
+    public static function withLevelPercent(array $tags): array {
+        $level = (string) ($tags['##printgestion.level##'] ?? '');
+        $tags['##printgestion.levelpercent##'] = match (true) {
+            $level === '?'                       => __('niveau non chiffré', 'printgestion'),
+            preg_match('/^\d+$/', $level) === 1 => $level . ' %',
+            default                              => $level,
+        };
+        return $tags;
+    }
+
+    /**
+     * Gabarits du plugin déjà en base (jamais réécrits) : « ##printgestion.level##% » devient
+     * « ##printgestion.levelpercent## », qui sait dire « niveau non chiffré ». Idempotent ; rien d'autre n'est touché.
+     *
+     * @return int traductions de gabarits modifiées
+     */
+    public static function upgradeLevelTag(): int {
+        global $DB;
+
+        $templates = array_column(iterator_to_array($DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => 'glpi_notificationtemplates',
+            'WHERE'  => ['itemtype' => ['LIKE', 'PluginPrintgestion%']],
+        ]), false), 'id');
+        if ($templates === []) {
+            return 0;
+        }
+        $old  = '##printgestion.level##%';
+        $new  = '##printgestion.levelpercent##';
+        $done = 0;
+        foreach ($DB->request([
+            'SELECT' => ['id', 'subject', 'content_text', 'content_html'],
+            'FROM'   => 'glpi_notificationtemplatetranslations',
+            'WHERE'  => ['notificationtemplates_id' => $templates],
+        ]) as $row) {
+            $fields = [];
+            foreach (['subject', 'content_text', 'content_html'] as $field) {
+                $value = (string) ($row[$field] ?? '');
+                if (str_contains($value, $old)) {
+                    $fields[$field] = str_replace($old, $new, $value);
+                }
+            }
+            if ($fields !== [] && $DB->update('glpi_notificationtemplatetranslations', $fields, ['id' => (int) $row['id']])) {
+                $done++;
+            }
+        }
+        return $done;
+    }
+
+    /** Balise « niveau » d'un mail : le pourcentage, « ? » quand l'imprimante n'en donne pas (jamais vide, jamais 0 inventé). */
+    public static function levelText($level): string {
+        return $level === null || $level === '' || (int) $level < 0 ? '?' : (string) (int) $level;
     }
 
     /** Erreurs d'envoi que GLPI a posées en message de session pendant l'émission : reprises, retirées. */

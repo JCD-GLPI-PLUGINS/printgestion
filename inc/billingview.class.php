@@ -311,10 +311,15 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'rate_nb'        => 0,
                     'rate_color'     => 0,
                     'contract_price' => round((float) ($r['contract_price_total'] ?? 0), 2),
-                    'total_cost'     => (float) ($r['total_cost'] ?? 0),
+                    'total_cost'     => round((float) ($r['total_cost'] ?? 0), 2),
                     'period_start'   => $start,
                     'period_end'     => $end,
                     'date_compute'   => $now,
+                    // Imprimantes du client à vérifier : « ACCUEIL : saut anormal ; … ».
+                    // « ! » en tête : une ligne à regarder avant de facturer (compteur « À vérifier » de l'écran).
+                    'flags'          => !empty($r['to_check']) ? '!to_check' : null,
+                    'flags_text'     => ($r['flags_text'] ?? '') !== '' ? $r['flags_text'] : null,
+                    'last_reading'   => null,
                 ];
             }
         } else {
@@ -334,10 +339,14 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'rate_nb'        => (float) ($r['rate_nb'] ?? 0),
                     'rate_color'     => (float) ($r['rate_color'] ?? 0),
                     'contract_price' => round((float) ($r['contract_price_total'] ?? 0), 2),
-                    'total_cost'     => (float) ($r['total_cost'] ?? 0),
-                    'period_start'   => $start,
-                    'period_end'     => $end,
+                    'total_cost'     => round((float) ($r['total_cost'] ?? 0), 2),
+                    // Partie de période de la ligne (toute la période, sauf changement de client ou de tarif).
+                    'period_start'   => (string) ($r['period_start'] ?? $start),
+                    'period_end'     => (string) ($r['period_end'] ?? $end),
                     'date_compute'   => $now,
+                    'flags'          => ($r['flags_codes'] ?? '') !== '' ? mb_substr((!empty($r['to_check']) ? '!' : '') . $r['flags_codes'], 0, 255) : null,
+                    'flags_text'     => ($r['flags_text'] ?? '') !== '' ? $r['flags_text'] : null,
+                    'last_reading'   => $r['last_reading'] ?? null,
                 ];
             }
         }
@@ -361,6 +370,8 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                 new \QueryExpression('COALESCE(SUM(`contract_price`),0) AS total_price'),
                 new \QueryExpression('COALESCE(SUM(`printers_count`),0) AS sum_printers'),
                 new \QueryExpression('COUNT(DISTINCT `entities_id`) AS nb_entities'),
+                new \QueryExpression('COUNT(DISTINCT `printers_id`) AS nb_distinct_printers'),
+                new \QueryExpression("COALESCE(SUM(CASE WHEN `flags` LIKE '!%' THEN 1 ELSE 0 END),0) AS nb_flagged"),
             ],
             'FROM'  => $table,
             // Défense en profondeur : les lignes sont déjà calculées sur le périmètre
@@ -376,7 +387,8 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             $nb_clients  = (int) ($row['nb_rows'] ?? 0);
             $nb_printers = (int) ($row['sum_printers'] ?? 0);
         } else {
-            $nb_printers = (int) ($row['nb_rows'] ?? 0);
+            // Une imprimante coupée en deux parties (changement de client, de tarif) reste une imprimante.
+            $nb_printers = (int) ($row['nb_distinct_printers'] ?? 0);
             $nb_clients  = (int) ($row['nb_entities'] ?? 0);
         }
 
@@ -388,7 +400,40 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'total_cost'  => (float) ($row['total_cost'] ?? 0),
             // Prix du contrat de la période, compris dans total_cost (colonne affichée seulement s'il y en a un).
             'total_price' => (float) ($row['total_price'] ?? 0),
+            // Lignes à regarder avant de facturer (relevé partiel, remise à zéro, saut, relevé douteux, aucun relevé).
+            'nb_flagged'  => (int) ($row['nb_flagged'] ?? 0),
         ];
+    }
+
+    /**
+     * Colonne « À vérifier » : icône (attention ou information), libellés courts, la phrase complète en bulle. Une
+     * information seule (changement de client, corbeille) n'a pas l'icône d'attention. $inline : sous forme de liste
+     * (onglet de l'imprimante), la phrase complète visible.
+     */
+    public static function renderFlags(string $codes, string $text, bool $inline = false): string {
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $warn = str_starts_with($codes, '!');
+        $list = array_values(array_filter(explode(',', ltrim($codes, '!'))));
+        if ($list === [] && $text === '') {
+            return '';
+        }
+        $labels = PluginPrintgestionBilling::flagLabels();
+        if (!$warn) {
+            // Lignes arrivées des lignes calculées (onglet) : niveau déduit des codes.
+            $warn = array_diff($list, ['deleted', 'moved', 'rate_change', 'to_check']) !== [] || in_array('to_check', $list, true);
+        }
+        $icon = $warn ? "<i class='ti ti-alert-triangle text-warning me-1'></i>" : "<i class='ti ti-info-circle text-info me-1'></i>";
+        if ($inline) {
+            return $icon . implode('<br>', array_map($esc, array_filter(explode(' ; ', $text))));
+        }
+        $short = $list === ['to_check'] ? [__('à vérifier', 'printgestion')] : array_map(static fn(string $code) => $labels[$code] ?? $code, $list);
+        return "<span class='text-nowrap' data-bs-toggle='tooltip' data-bs-placement='left' title='" . $esc($text) . "' aria-label='" . $esc($text) . "'>"
+            . $icon . $esc(implode(', ', array_slice($short, 0, 2)) . (count($short) > 2 ? ' +' . (count($short) - 2) : '')) . '</span>';
+    }
+
+    /** Export natif (CSV, tableur) : un nombre brut, que le tableur lit comme un nombre ; PDF et écran : le texte. */
+    private static function isSpreadsheetExport(): bool {
+        return in_array((int) Search::$output_type, [Search::CSV_OUTPUT, Search::ODS_OUTPUT, Search::XLSX_OUTPUT], true);
     }
 
     // ── Affichage spécifique des tarifs (6 décimales + €) ─────────────────────
@@ -396,21 +441,44 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         if (!is_array($values)) {
             $values = [$field => $values];
         }
+        $spreadsheet = self::isSpreadsheetExport();
         switch ($field) {
             case 'rate_nb':
             case 'rate_color':
                 $v = (float) ($values[$field] ?? 0);
+                if ($spreadsheet) {
+                    return rtrim(rtrim(number_format($v, 6, '.', ''), '0'), '.');
+                }
                 if ($v <= 0) {
                     return '—';
                 }
                 return PluginPrintgestionBilling::formatRate($v);
 
             case 'total_cost':
-                return PluginPrintgestionBilling::formatMoney((float) ($values[$field] ?? 0));
+                // « 1 332,54 € » à l'écran, 1332.54 dans un export CSV / tableur : une somme se fait sans retouche.
+                return $spreadsheet
+                    ? number_format((float) ($values[$field] ?? 0), 2, '.', '')
+                    : PluginPrintgestionBilling::formatMoney((float) ($values[$field] ?? 0));
 
             case 'contract_price':
                 $v = (float) ($values[$field] ?? 0);
+                if ($spreadsheet) {
+                    return number_format($v, 2, '.', '');
+                }
                 return $v > 0 ? PluginPrintgestionBilling::formatMoney($v) : '—';
+
+            case 'flags':
+                // Codes dans « flags », phrase complète dans « flags_text » (champ additionnel de l'option 13).
+                $codes = (string) ($values[$field] ?? '');
+                $text  = (string) ($values['flags_text'] ?? '');
+                if ($codes === '' && $text === '') {
+                    return '';
+                }
+                if ((int) Search::$output_type !== Search::HTML_OUTPUT) {
+                    // Exports : la phrase, lisible sans l'écran.
+                    return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+                }
+                return self::renderFlags($codes, $text);
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
     }
@@ -520,6 +588,27 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'field'    => 'date_compute',
             'name'     => __('Calculé le', 'printgestion'),
             'datatype' => 'datetime',
+        ];
+        $tab[] = [
+            'id'               => '13',
+            'table'            => self::getTable(),
+            'field'            => 'flags',
+            // Relevé partiel, remise à zéro, saut anormal, relevé client douteux, aucun relevé… : l'icône dit s'il faut
+            // regarder la ligne avant de facturer, la bulle dit pourquoi.
+            'name'             => __('À vérifier', 'printgestion'),
+            'datatype'         => 'specific',
+            'additionalfields' => ['flags_text'],
+            'searchtype'       => ['contains'],
+            'massiveaction'    => false,
+        ];
+        $tab[] = [
+            'id'            => '14',
+            'table'         => self::getTable(),
+            'field'         => 'last_reading',
+            // Dernier relevé connu jusqu'à la fin de la période : une imprimante sans relevé récent se voit.
+            'name'          => __('Dernier relevé', 'printgestion'),
+            'datatype'      => 'date',
+            'massiveaction' => false,
         ];
 
         return $tab;

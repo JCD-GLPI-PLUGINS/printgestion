@@ -92,7 +92,7 @@ class PluginPrintgestionSchema {
             `toner_property` varchar(255) NULL DEFAULT NULL,
             `level_percent` int NULL DEFAULT NULL,
             `estimated_days` int NULL DEFAULT NULL,
-            `alert_type` enum(\'low_toner\',\'no_install_reminder\',\'contract_expiry\',\'wrong_printer\') NOT NULL,
+            `alert_type` enum(\'low_toner\',\'no_install_reminder\',\'contract_expiry\',\'wrong_printer\',\'early_install\') NOT NULL,
             `date_alert` timestamp NOT NULL DEFAULT current_timestamp(),
             `mail_sent` tinyint NOT NULL DEFAULT 0,
             `is_resolved` tinyint NOT NULL DEFAULT 0,
@@ -131,6 +131,8 @@ class PluginPrintgestionSchema {
             `level_suspect` tinyint NOT NULL DEFAULT 0,
             `expedition_statut` varchar(20) NULL DEFAULT NULL,
             `transfer_info` varchar(255) NULL DEFAULT NULL,
+            `estimate_source` varchar(20) NULL DEFAULT NULL,
+            `readings_age` int NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `printers_id` (`printers_id`),
@@ -182,10 +184,14 @@ class PluginPrintgestionSchema {
             `date_expire` timestamp NULL DEFAULT NULL,
             `date_answered` timestamp NULL DEFAULT NULL,
             `date_alerted` timestamp NULL DEFAULT NULL,
+            `batch_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `warnings` text NULL DEFAULT NULL,
+            `date_warned` timestamp NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             UNIQUE KEY `token_hash` (`token_hash`),
             KEY `printers_id` (`printers_id`, `date_sent`),
-            KEY `date_answered` (`date_answered`, `date_alerted`)
+            KEY `date_answered` (`date_answered`, `date_alerted`),
+            KEY `batch_id` (`batch_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         // Vue « état de la collecte » : une ligne par imprimante (Collectview::rebuild), lue par le moteur natif.
         'glpi_plugin_printgestion_collectviews' => 'CREATE TABLE `glpi_plugin_printgestion_collectviews` (
@@ -242,6 +248,8 @@ class PluginPrintgestionSchema {
             `date_creation` timestamp NULL DEFAULT NULL,
             `superseded` tinyint NOT NULL DEFAULT 0,
             `superseded_date` timestamp NULL DEFAULT NULL,
+            `source` varchar(10) NOT NULL DEFAULT \'technician\',
+            `warnings` text NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `printers_id` (`printers_id`),
             KEY `reading_date` (`reading_date`),
@@ -319,6 +327,9 @@ class PluginPrintgestionSchema {
             `period_start` date NULL DEFAULT NULL,
             `period_end` date NULL DEFAULT NULL,
             `date_compute` timestamp NULL DEFAULT NULL,
+            `flags` varchar(255) NULL DEFAULT NULL,
+            `flags_text` text NULL DEFAULT NULL,
+            `last_reading` date NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `printers_id` (`printers_id`),
@@ -440,6 +451,20 @@ class PluginPrintgestionSchema {
             `enable_miseenservice` tinyint NOT NULL DEFAULT 1,
             `install_reminder` tinyint NOT NULL DEFAULT 1,
             `threshold_days_critical` int NOT NULL DEFAULT 7,
+            `state_alerts` tinyint NOT NULL DEFAULT 1,
+            `install_resets` tinyint NOT NULL DEFAULT 1,
+            `suspect_no_auto` tinyint NOT NULL DEFAULT 1,
+            `default_color_pages_per_cartridge` int NOT NULL DEFAULT 0,
+            `model_yield_min_cycles` int NOT NULL DEFAULT 2,
+            `readings_stale_days` int NOT NULL DEFAULT 7,
+            `early_install_alert` tinyint NOT NULL DEFAULT 1,
+            `mute_guard` tinyint NOT NULL DEFAULT 1,
+            `mute_auto_clear` tinyint NOT NULL DEFAULT 1,
+            `resend_followups` tinyint NOT NULL DEFAULT 1,
+            `courtesy_queued` tinyint NOT NULL DEFAULT 1,
+            `delivery_date_tolerance_days` int NOT NULL DEFAULT 1,
+            `orphan_slot_days` int NOT NULL DEFAULT 14,
+            `public_tracking_max` int NOT NULL DEFAULT 150,
             `group_technicien` int __KEY_SIGN__ NULL DEFAULT NULL,
             `mode_technicien` enum(\'group\',\'emails\') NOT NULL DEFAULT \'group\',
             `emails_technicien` text NULL DEFAULT NULL,
@@ -455,6 +480,16 @@ class PluginPrintgestionSchema {
             `enable_prioalerts` tinyint NOT NULL DEFAULT 1,
             `enable_ordertoday` tinyint NOT NULL DEFAULT 1,
             `printer_block_hours` int NOT NULL DEFAULT 4,
+            `billing_skip_partial` tinyint NOT NULL DEFAULT 1,
+            `billing_reset_segments` tinyint NOT NULL DEFAULT 1,
+            `billing_jump_factor` int NOT NULL DEFAULT 5,
+            `billing_jump_min_pages` int NOT NULL DEFAULT 1000,
+            `billing_require_color` tinyint NOT NULL DEFAULT 1,
+            `billing_split_entity` tinyint NOT NULL DEFAULT 1,
+            `billing_prorate_price` tinyint NOT NULL DEFAULT 1,
+            `billing_show_unread` tinyint NOT NULL DEFAULT 1,
+            `billing_catchup_max` int NOT NULL DEFAULT 12,
+            `clientreading_day` int NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_contractrates' => 'CREATE TABLE `glpi_plugin_printgestion_contractrates` (
@@ -466,6 +501,8 @@ class PluginPrintgestionSchema {
             `date_creation` timestamp NULL DEFAULT NULL,
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `date_start` date NULL DEFAULT NULL,
+            `date_end` date NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `contracts_id` (`contracts_id`),
             KEY `entities_id` (`entities_id`),
@@ -581,6 +618,10 @@ class PluginPrintgestionSchema {
             `tracking_failures` int NOT NULL DEFAULT 0,
             `tracking_state` varchar(16) NOT NULL DEFAULT \'\',
             `tracking_parcels` text NULL DEFAULT NULL,
+            `tracking_warning` varchar(255) NULL DEFAULT NULL,
+            `public_checked_at` timestamp NULL DEFAULT NULL,
+            `public_misses` int NOT NULL DEFAULT 0,
+            `public_next_at` timestamp NULL DEFAULT NULL,
             `mbe_master_tracking` varchar(32) NULL DEFAULT NULL,
             `locations_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
@@ -601,6 +642,7 @@ class PluginPrintgestionSchema {
             `cycle_pages` int NOT NULL DEFAULT 0,
             `cycle_start_date` timestamp NULL DEFAULT NULL,
             `cycle_end_date` timestamp NULL DEFAULT NULL,
+            `counter` varchar(10) NULL DEFAULT NULL,
             `date_creation` timestamp NOT NULL DEFAULT current_timestamp(),
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
@@ -633,6 +675,7 @@ class PluginPrintgestionSchema {
             `date_creation` timestamp NULL DEFAULT NULL,
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `toner_status` varchar(10) NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             UNIQUE KEY `uniq_alert` (`kind`, `expeditions_id`),
             KEY `entities_id` (`entities_id`),
@@ -650,10 +693,29 @@ class PluginPrintgestionSchema {
             `date_mod` timestamp NULL DEFAULT NULL,
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `date_start` date NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `is_recursive` (`is_recursive`),
             UNIQUE KEY `printers_id` (`printers_id`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // Tarifs propres d'une imprimante qui ne sont plus en vigueur : du … au …, pour refacturer une période passée
+        // aux tarifs de l'époque (le tarif en vigueur reste dans printerrates).
+        'glpi_plugin_printgestion_printerratehistories' => 'CREATE TABLE `glpi_plugin_printgestion_printerratehistories` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `printers_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `rate_nb` decimal(10,6) NULL DEFAULT NULL,
+            `rate_color` decimal(10,6) NULL DEFAULT NULL,
+            `contract_price` decimal(10,2) NULL DEFAULT NULL,
+            `date_start` date NULL DEFAULT NULL,
+            `date_end` date NULL DEFAULT NULL,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `is_recursive` tinyint NOT NULL DEFAULT 0,
+            PRIMARY KEY (`id`),
+            KEY `printers_id` (`printers_id`, `date_start`),
+            KEY `entities_id` (`entities_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
         'glpi_plugin_printgestion_purchaseorders' => 'CREATE TABLE `glpi_plugin_printgestion_purchaseorders` (
             `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
@@ -670,6 +732,10 @@ class PluginPrintgestionSchema {
             `date_last_attempt` timestamp NULL DEFAULT NULL,
             `date_sent` timestamp NULL DEFAULT NULL,
             `date_notified` timestamp NULL DEFAULT NULL,
+            `send_planif` tinyint NOT NULL DEFAULT 0,
+            `send_courtesy` tinyint NOT NULL DEFAULT 0,
+            `followups_sent` timestamp NULL DEFAULT NULL,
+            `courtesy_done` text NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `date_creation` (`date_creation`),
             KEY `documents_id` (`documents_id`),
@@ -1195,6 +1261,7 @@ class PluginPrintgestionSchema {
         // — toner → livraison —
 
         // — facturation —
+        'glpi_plugin_printgestion_printerratehistories',
 
     ];
 
@@ -1212,8 +1279,67 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_configs', 'autoticket_settings', 'text NULL DEFAULT NULL'],
 
         // — toner → livraison —
+        // Réglages de l'audit toner → livraison (chacun son interrupteur ou son seuil, valeur par défaut corrigée).
+        ['glpi_plugin_printgestion_configs', 'state_alerts', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'install_resets', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'suspect_no_auto', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'default_color_pages_per_cartridge', 'int NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_configs', 'model_yield_min_cycles', 'int NOT NULL DEFAULT 2'],
+        ['glpi_plugin_printgestion_configs', 'readings_stale_days', 'int NOT NULL DEFAULT 7'],
+        ['glpi_plugin_printgestion_configs', 'early_install_alert', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'mute_guard', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'mute_auto_clear', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'resend_followups', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'courtesy_queued', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'delivery_date_tolerance_days', 'int NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'orphan_slot_days', 'int NOT NULL DEFAULT 14'],
+        ['glpi_plugin_printgestion_configs', 'public_tracking_max', 'int NOT NULL DEFAULT 150'],
+        // Base de l'estimation (mesurée, cycle précédent, modèle, capacité, défaut, état) et relevés arrêtés.
+        ['glpi_plugin_printgestion_alertview', 'estimate_source', 'varchar(20) NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_alertview', 'readings_age', 'int NULL DEFAULT NULL'],
+        // Compteur sur lequel le rendement d'un cycle a été mesuré (bw, color, total).
+        ['glpi_plugin_printgestion_historical_yields', 'counter', 'varchar(10) NULL DEFAULT NULL'],
+        // Mails qui suivent une commande : choix cochés à la commande, envoyés une seule fois, contacts servis.
+        ['glpi_plugin_printgestion_purchaseorders', 'send_planif', 'tinyint NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_purchaseorders', 'send_courtesy', 'tinyint NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_purchaseorders', 'followups_sent', 'timestamp NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_purchaseorders', 'courtesy_done', 'text NULL DEFAULT NULL'],
+        // Suivi : constat douteux d'un transporteur, et rythme des pages de suivi publiques par colis.
+        ['glpi_plugin_printgestion_expeditions', 'tracking_warning', 'varchar(255) NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_expeditions', 'public_checked_at', 'timestamp NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_expeditions', 'public_misses', 'int NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_expeditions', 'public_next_at', 'timestamp NULL DEFAULT NULL'],
+        // Masquage d'une alerte : état du toner au moment du masquage (levé s'il devient critique).
+        ['glpi_plugin_printgestion_priority_mutes', 'toner_status', 'varchar(10) NULL DEFAULT NULL'],
 
         // — facturation —
+        // Réglages du coût à la page (relevés partiels, remises à zéro, sauts, prorata, rattrapage des envois).
+        ['glpi_plugin_printgestion_configs', 'billing_skip_partial', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'billing_reset_segments', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'billing_jump_factor', 'int NOT NULL DEFAULT 5'],
+        ['glpi_plugin_printgestion_configs', 'billing_jump_min_pages', 'int NOT NULL DEFAULT 1000'],
+        ['glpi_plugin_printgestion_configs', 'billing_require_color', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'billing_split_entity', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'billing_prorate_price', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'billing_show_unread', 'tinyint NOT NULL DEFAULT 1'],
+        ['glpi_plugin_printgestion_configs', 'billing_catchup_max', 'int NOT NULL DEFAULT 12'],
+        ['glpi_plugin_printgestion_configs', 'clientreading_day', 'int NOT NULL DEFAULT 0'],
+        // Tarifs datés : contrat (du … au …) et imprimante (en vigueur depuis le …).
+        ['glpi_plugin_printgestion_contractrates', 'date_start', 'date NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_contractrates', 'date_end', 'date NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_printerrates', 'date_start', 'date NULL DEFAULT NULL'],
+        // Lignes à vérifier et dernier relevé, sur l'écran Facturation.
+        ['glpi_plugin_printgestion_billing_view', 'flags', 'varchar(255) NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_billing_view', 'flags_text', 'text NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_billing_view', 'last_reading', 'date NULL DEFAULT NULL'],
+        // Relevés manuels : origine (technicien, client) et anomalies signalées à la saisie.
+        ['glpi_plugin_printgestion_manualreadings', 'source', "varchar(10) NOT NULL DEFAULT 'technician'"],
+        ['glpi_plugin_printgestion_manualreadings', 'warnings', 'text NULL DEFAULT NULL'],
+        // Relevés demandés : un mail par contact (lot), anomalies de la réponse et leur signalement.
+        // Clé d'une autre ligne de la table : non signée, comme les clés que GLPI 11 et 12 créent.
+        ['glpi_plugin_printgestion_readingrequests', 'batch_id', 'int unsigned NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_readingrequests', 'warnings', 'text NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_readingrequests', 'date_warned', 'timestamp NULL DEFAULT NULL'],
 
     ];
 
@@ -1223,6 +1349,7 @@ class PluginPrintgestionSchema {
      */
     const LATE_ENUMS = [
         ['glpi_plugin_printgestion_agentalerts', 'type', 'probe_error', "enum('agent_silent','printer_silent','probe_error') NOT NULL"],
+        ['glpi_plugin_printgestion_alerts', 'alert_type', 'early_install', "enum('low_toner','no_install_reminder','contract_expiry','wrong_printer','early_install') NOT NULL"],
     ];
 
     /** Clé du cache de ensureLate() : propre à la base et au contenu des deux listes (une liste qui change revérifie). */
@@ -1267,6 +1394,8 @@ class PluginPrintgestionSchema {
             foreach (self::LATE_ENUMS as [$table, $column, $value, $definition]) {
                 self::ensureEnumValue($table, $column, $value, $definition);
             }
+            self::ensureIndexes();
+            self::lateData();
             self::$late_ok = true;
             try {
                 if (isset($GLPI_CACHE)) {
@@ -1285,6 +1414,41 @@ class PluginPrintgestionSchema {
     }
 
     /**
+     * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore, repris une fois avec ce schéma (même
+     * cache que ensureLate()) : gabarits de mail à jour (balise du niveau, textes par défaut changés et jamais
+     * modifiés), notification des sondes en erreur (inactive, comme les autres), tâche des tickets automatiques. Chaque
+     * reprise est à part : un échec est journalisé et n'empêche ni les autres ni le reste du plugin.
+     */
+    private static function lateData(): void {
+        $steps = [
+            'balise du niveau des gabarits' => static function (): void {
+                PluginPrintgestionNotify::upgradeLevelTag();
+            },
+            'textes par défaut des gabarits' => static function (): void {
+                if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
+                    include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
+                }
+                plugin_printgestion_upgrade_default_templates();
+            },
+            'notification des sondes en erreur' => static function (): void {
+                PluginPrintgestionNotificationTargetAgentalert::install();
+            },
+            'tâche des tickets automatiques' => static function (): void {
+                CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
+            },
+        ];
+        foreach ($steps as $label => $step) {
+            try {
+                $step();
+            } catch (Throwable $e) {
+                if (class_exists('PluginPrintgestionLogger')) {
+                    PluginPrintgestionLogger::error('schema', sprintf('Reprise de la 1.0.3 non faite (%s) : refaite au prochain contrôle du schéma.', $label), $e);
+                }
+            }
+        }
+    }
+
+    /**
      * Index à ajouter sur une base déjà installée : nom => [table, colonnes]. Ils figurent aussi dans les CREATE TABLE
      * (installation neuve) ; ensureIndexes() les pose ailleurs, à « Mettre à jour » (ou plugin:install --force).
      * Chacun sert une requête fréquente sur un gros parc (2 500 imprimantes) : voir DOC_TECHNIQUE, « Performances ».
@@ -1298,6 +1462,8 @@ class PluginPrintgestionSchema {
         'type_resolved'       => ['glpi_plugin_printgestion_alerts', ['alert_type', 'is_resolved']],
         'type_date'           => ['glpi_plugin_printgestion_alerts', ['alert_type', 'date_alert']],
         'expeditions_id'      => ['glpi_plugin_printgestion_alerts', ['expeditions_id']],
+        // Demandes de relevé d'un même envoi (un mail par contact, 1.0.3).
+        'batch_id'            => ['glpi_plugin_printgestion_readingrequests', ['batch_id']],
     ];
 
     /** Pose les index de INDEXES qui manquent (sans effet sur ceux déjà là). */

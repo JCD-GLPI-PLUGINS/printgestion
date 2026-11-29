@@ -37,9 +37,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Retour à la fiche, pour corriger.
         Html::redirect($form . ($id > 0 ? '?id=' . $id : '?entities_id=' . (int) ($_POST['entities_id'] ?? -1)));
     }
-    // Un envoi hors du périmètre de l'utilisateur n'existe pas pour lui.
+    // Un envoi hors du périmètre de l'utilisateur (le client ou l'une de ses sous-entités) n'existe pas pour lui.
     $schedule = new PluginPrintgestionBillingschedule();
-    if (!$schedule->getFromDB($id) || !Session::haveAccessToEntity((int) $schedule->fields['entities_id'])) {
+    if (!$schedule->getFromDB($id) || !PluginPrintgestionBillingschedule::canAccessClient((int) $schedule->fields['entities_id'])) {
         throw new \Glpi\Exception\Http\AccessDeniedHttpException();
     }
     if (isset($_POST['send_now'])) {
@@ -69,13 +69,17 @@ PluginPrintgestionMenu::showTabBar('co_sched');
 $id       = (int) ($_GET['id'] ?? 0);
 $schedule = new PluginPrintgestionBillingschedule();
 if ($id > 0) {
-    if (!$schedule->getFromDB($id) || !Session::haveAccessToEntity((int) $schedule->fields['entities_id'])) {
+    if (!$schedule->getFromDB($id) || !PluginPrintgestionBillingschedule::canAccessClient((int) $schedule->fields['entities_id'])) {
         throw new \Glpi\Exception\Http\NotFoundHttpException();
     }
     PluginPrintgestionBillingschedule::showScheduleForm($schedule->fields);
 } else {
     $entities_id = isset($_GET['entities_id']) && $_GET['entities_id'] !== '' ? (int) $_GET['entities_id'] : -1;
-    if ($entities_id >= 0 && (!Session::haveAccessToEntity($entities_id) || !(new Entity())->getFromDB($entities_id))) {
+    if ($entities_id >= 0 && (!(new Entity())->getFromDB($entities_id) || !PluginPrintgestionBillingschedule::canAccessClient($entities_id))) {
+        // Une sous-entité hors périmètre : ses imprimantes ne s'affichent pas ; on dit pourquoi le client n'est pas pris.
+        if (Session::haveAccessToEntity($entities_id)) {
+            echo "<div class='alert alert-warning'><i class='ti ti-alert-triangle me-1'></i>" . $esc(__('Ce client a des sous-entités que vous ne voyez pas : l\'envoi les compterait. Passer en vue récursive de l\'entité, ou choisir une sous-entité.', 'printgestion')) . '</div>';
+        }
         $entities_id = -1;
     }
     PluginPrintgestionBillingschedule::showScheduleForm(PluginPrintgestionBillingschedule::blank($entities_id));
