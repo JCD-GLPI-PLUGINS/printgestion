@@ -35,7 +35,17 @@ Le plugin reste désactivé entre la copie des fichiers et « Mettre à jour ».
 
 Après le passage en **1.0.3**, les sondes déjà installées gardent leur ancienne mise à jour mensuelle : leur ligne dit
 « Ancien mécanisme ». Le script de sonde se pose depuis la fiche de chacune, une fois : voir
-[Les sondes installées avant la 1.0.3](sondes.md#les-sondes-installées-avant-la-103).
+[Les sondes installées avant la 1.0.3](sondes.md#les-sondes-installées-avant-la-103). Une sonde qui a déjà le script
+en reçoit la version nouvelle d'elle-même ; son lanceur, lui, se renouvelle avec **Reposer le script de sonde**.
+
+Sur un GLPI déjà en 1.0.3, des fichiers plus récents de la même version complètent la base d'eux-mêmes, à la première
+page ouverte : tables et colonnes nouvelles, notification des sondes en erreur, tâche des tickets automatiques,
+gabarits de mail. Le journal `printgestion.log` dit si quelque chose n'a pas pu être posé (droits de la base).
+
+La 1.0.3 crée inactifs les réglages qui envoient quelque chose de nouveau : **tickets automatiques** (carte coupée) et
+mail des **sondes en erreur** (réglage à Non, notification inactive). Les réglages de la carte *Fiabilité des alertes
+et des envois* et de la carte *Facturation à la page* sont, eux, allumés d'origine : ils corrigent des comportements
+(voir [Configuration](configuration.md)).
 
 ### Réappliquer une version sans changer de numéro
 

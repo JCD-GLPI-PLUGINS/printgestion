@@ -21,8 +21,8 @@ Certains points se corrigent **d'un clic**, sans quitter la carte : enregistrer 
 d'affectation par TAG, **activer l'inventaire** de GLPI, **autoriser les fichiers xlsx**. Deux lignes suivent les
 envois automatiques : les **envois programmés des compteurs** qui ne sont pas partis, et le **relevé demandé au
 client** (demandes en attente, imprimantes sans contact). Une autre suit les **sondes** : mises à jour en échec,
-sondes sans nouvelles depuis trois jours, sondes encore sur l'ancien mécanisme de mise à jour (voir
-[Les sondes](sondes.md)).
+sondes en erreur, sondes sans nouvelles depuis trois jours, sondes encore sur l'ancien mécanisme de mise à jour (voir
+[Les sondes](sondes.md)). Une sonde que GLPI n'a pas encore reliée à son agent y figure sous le nom de son PC.
 
 ## Modules
 
@@ -50,8 +50,8 @@ N'allumez que ce que vous utilisez : un module éteint n'a ni menu, ni onglet, n
 | Critique sous (jours restants) | … ou s'il lui reste moins de ces jours | 7 jours |
 | Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel). Une commande toujours « En attente » après ce délai est signalée « Commande sans nouvelles » (onglet Alertes, toujours actif) | 7 jours |
 | Alerte « toujours pas changée » | Active ou coupe ce signalement | Activée |
-| Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » | 20 % |
-| Rendement par défaut (pages/cartouche) | Utilisé tant que le rendement réel n'est pas mesuré | 5 000 |
+| Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » ; l'estimation des jours restants repart de cette hausse | 20 % |
+| Rendement par défaut (pages/cartouche) | Utilisé tant que le rendement réel n'est pas mesuré, tel quel pour un toner couleur (sauf *Rendement couleur par défaut*, plus bas) | 5 000 |
 
 Ce sont des valeurs **globales**. Chaque imprimante peut avoir les siennes : onglet **Seuils d'alerte** de sa fiche,
 ou action *Seuils d'alerte de l'imprimante…* dans Alertes toner.
@@ -67,6 +67,41 @@ l'annulation. Deux verrous temporaires s'y ajoutent :
 - **Ticket récent** : un ticket ouvert récemment sur la machine bloque la commande (0 = désactivé).
 
 Ces deux verrous sautent si le niveau mesuré passe sous le **seuil de contournement** (consommation anormale).
+
+Un ticket ouvert par Print Gestion lui-même ([tickets automatiques](#tickets-automatiques)) ne compte pas comme
+« ticket récent », sauf réglage contraire dans sa carte.
+
+## Fiabilité des alertes et des envois
+
+Carte de la section *Gestion toner & expéditions*, juste après l'anti-double-envoi. Chaque réglage corrige un
+comportement : ils sont tous allumés, ou à leur valeur de correction, d'origine. Coupez-en un seulement pour retrouver
+l'ancien comportement. Chaque champ a sa bulle **i**.
+
+<!-- IMAGE À FAIRE : config_fiabilite.png — Configuration > Print Gestion, carte « Fiabilité des alertes et des envois » : les deux blocs « Estimation » et « Envois et suivi », valeurs par défaut -->
+
+**Estimation**
+
+| Réglage | Effet | Défaut |
+|---|---|---|
+| **Toner sans pourcentage** | Un toner que l'imprimante ne chiffre pas (« WARNING », ou ses alertes « presque vide », « vide ») passe « à surveiller » ou « critique » et se commande comme les autres. Coupé : il est ignoré. | Activé |
+| **Une pose remet le toner à zéro** | Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de niveau, et lève son « Ne plus alerter ». | Activé |
+| **Niveau figé : ni mail ni proposition** | Un toner au niveau figé suspect reste dans les alertes, mais ne part ni dans le mail « toner bas » ni dans les demandes proposées : quelqu'un vérifie d'abord. | Activé |
+| **Rendement couleur par défaut** | Pages par cartouche cyan, magenta ou jaune, quand rien d'autre n'est connu. | 0 (= le rendement par défaut) |
+| **Rendement du modèle (cycles mini)** | Imprimante neuve, sans mesure ni historique : rendement moyen des imprimantes du même modèle, dès ce nombre de cartouches mesurées. 0 = jamais. | 2 |
+| **Relevés arrêtés après (jours)** | Sans inventaire depuis ce délai, l'alerte le dit (« relevés arrêtés depuis N j ») et l'estimation continue au dernier rythme connu. 0 = jamais signalé. | 7 |
+
+**Envois et suivi**
+
+| Réglage | Effet | Défaut |
+|---|---|---|
+| **Pose avant l'envoi** | Cartouche posée alors que la commande est encore « En attente » : la commande est gardée, une alerte « Cartouche posée avant l'envoi » laisse la garder ou l'annuler. Coupé : la commande est close comme posée. | Activé |
+| **Masquage borné des commandes** | « Ne plus alerter › Définitivement » refusé sur « Commande sans nouvelles », « Livraison en retard » et « Cartouche posée avant l'envoi » ; un masquage est levé si le toner devient critique. | Activé |
+| **Masquage levé quand c'est réglé** | Une alerte masquée dont le problème est réglé perd son masquage : un nouveau problème sur la même expédition, imprimante ou sonde s'affiche. | Activé |
+| **« Renvoyer aux Achats » complet** | Après un renvoi réussi, les mails cochés à la commande (planification, courtoisie) partent, une seule fois. | Activé |
+| **Courtoisie par la file de GLPI** | Les mails de courtoisie partent par la file des notifications (tâche `queuednotification`) et non pendant la page : une grosse commande ne s'arrête pas à mi-chemin. | Activé |
+| **Livraison avant départ (jours)** | Un transporteur qui annonce une livraison plus de N jours avant le départ enregistré (ancien numéro recopié) : rien n'est constaté, l'expédition est signalée. | 1 |
+| **Emplacement disparu (jours)** | Envoi en cours sur un emplacement que l'imprimante ne remonte plus depuis N jours : rattaché à l'emplacement de même couleur qui l'a remplacé, sinon clos. 0 = jamais. | 14 |
+| **Suivi public : colis par passage** | Colis lus sur les pages de suivi d'UPS et de GLS à chaque passage (10 à 2 000), les moins lus d'abord ; un numéro inconnu est relu de moins en moins souvent. | 150 |
 
 ## Contrats consommables inclus
 
@@ -98,7 +133,9 @@ envoi avec son état et ses destinataires : un clic sur son nom ouvre la notific
 Le **mail de courtoisie** au client n'a pas de rôle : il part au contact de chaque imprimante, trouvé dans le
 commentaire de son lieu (voir [Clients, lieux et cartouches](referentiel.md#les-lieux)). Planification et
 courtoisie partent de la même façon par les deux chemins de commande (envoi des demandes, « Commander »), cases
-cochées d'avance.
+cochées d'avance. Les choix cochés sont gardés avec la commande : si sa transmission aux Achats a échoué, ces mails
+partent au « Renvoyer aux Achats » réussi, une seule fois. La courtoisie passe par la file des notifications de GLPI
+(quelques instants après la commande).
 
 ### Les mails d'une commande : qui reçoit quoi
 
@@ -175,8 +212,11 @@ situation reste dans l'historique de l'imprimante (onglet *Erreurs et alertes*).
 l'imprimante, ou un entretien dû, alertent tout de suite.
 
 Les réglages des sondes elles-mêmes (version servie, mise à jour automatique des nouvelles sondes) sont sur la page
-**Installeur GLPI Agent** du module ; le suivi de chacune, sur la page [Les sondes](sondes.md). Le déploiement des
-sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
+**Installeur GLPI Agent** du module ; le suivi de chacune, sur la page [Les sondes](sondes.md). Le rythme du relevé
+des erreurs des imprimantes (toutes les heures par défaut) se règle par client, dans l'onglet *Déploiement Agent* de
+l'entité ([Les sondes](sondes.md#le-relevé-des-erreurs-des-imprimantes)) ; le mail des sondes en erreur, dans
+*Configuration → Inventaire → Agent cleanup* ([Être prévenu](sondes.md#être-prévenu-dune-sonde-en-erreur)). Le
+déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
 
 ### Raccordement sans saisie
 
@@ -235,14 +275,59 @@ voulu.
 | **Activé** | Le plugin écrit au contact de chaque imprimante sous contrat que ni une sonde ni personne ne relève. |
 | **Demander un relevé tous les (jours)** | Délai depuis le dernier relevé (ou la dernière demande) avant un nouveau mail. 30 par défaut. |
 | **Sans réponse après (jours) : prévenir** | Passé ce délai, la notification « Relevé client sans réponse » part, avec la liste des clients à appeler. 7 par défaut. |
+| **Jour du mois des demandes** | 0 (par défaut) : la demande part dès que l'intervalle est écoulé. De 1 à 28 : elle part à partir de ce jour du mois, une fois par échéance, au premier passage de la tâche en semaine — le 25, les compteurs arrivent avant la facturation. |
 
 - Le contact est celui du mail de courtoisie : adresses du commentaire du lieu, sinon utilisateur de la fiche
   imprimante, sinon messagerie de l'entité. Sans contact, l'imprimante est signalée tout de suite « à appeler ».
 - Les personnes prévenues sont les destinataires de la notification **Print Gestion - Relevé client sans réponse**
   (rôle Commercial à la création) : ajoutez qui vous voulez dans *Configuration → Notifications*.
-- Les mails partent en journée, du lundi au vendredi, 100 au plus par jour.
+- Les mails partent en journée, du lundi au vendredi, 100 au plus par jour. **Un seul mail par contact** : toutes
+  ses imprimantes à relever ce jour-là, avec un seul lien.
 - La page de saisie du client s'ouvre **sans compte GLPI** : GLPI doit être joignable depuis Internet à son « URL de
-  l'application ». Le lien ne vaut que pour une imprimante et une seule saisie.
+  l'application ». Elle liste les imprimantes du mail : celles que le client laisse vides restent à saisir, sur le même
+  lien, jusqu'à la demande suivante.
+- Un relevé reçu avec une anomalie (compteur en baisse, couleur sans total…) part dans le mail « Relevés clients à
+  suivre », une fois : à vérifier avant de facturer.
+
+### Tickets automatiques
+
+Carte **Tickets automatiques** de la section *Collecte SNMP* (module Collecte SNMP / Déploiement Agent allumé),
+**coupée par défaut**. Allumée, elle ouvre d'elle-même un ticket GLPI pour ce qui demande quelqu'un : la file des
+techniciens l'a avant que le client n'appelle, avec les délais (SLA, OLA) de sa catégorie.
+
+<!-- IMAGE À FAIRE : config_tickets_auto.png — Configuration > Print Gestion, section Collecte SNMP, carte « Tickets automatiques » : interrupteur « Créer les tickets automatiquement », tableau des six sortes avec leurs interrupteurs et délais par défaut, puis Type, Catégorie, Urgence, Groupe chargé et les trois derniers réglages -->
+
+1. Allumez **Créer les tickets automatiquement**.
+2. Pour chaque sorte de problème, choisissez s'il fait un ticket (colonne *Ticket*) et au bout de combien de temps
+   (colonne *Créé* : tout de suite, après 15 ou 30 minutes, après 1, 2, 4, 8, 24 ou 48 heures).
+3. Choisissez le **Type**, la **Catégorie**, l'**Urgence** et le **Groupe chargé** des tickets.
+4. **Sauvegarder** en bas de la page.
+
+| Sorte | Ce que c'est | Ticket | Créé |
+|---|---|---|---|
+| **Imprimante : intervention demandée** | Panne ou appel au technicien signalé par l'imprimante | Oui | tout de suite |
+| **Imprimante : entretien dû** | Kit, unité de fusion, tambour ou bac de récupération à changer, quand son niveau n'est pas suivi par les alertes toner | Non | après 24 heures |
+| **Imprimante bloquée** | Bourrage, capot ouvert, plus de papier, bac de sortie plein, au-delà du seuil « Imprimante bloquée » ; le délai s'y ajoute | Oui | tout de suite |
+| **Imprimante qui ne remonte plus** | Plus d'inventaire réseau alors que sa sonde contacte GLPI | Non | tout de suite |
+| **Sonde en erreur** | « Erreur rencontrée » : installation, script, GLPI Agent, mise à jour, relevé | Oui | après 2 heures |
+| **Sonde sans contact** | GLPI Agent de la sonde ne contacte plus GLPI depuis le délai « muette » | Oui | tout de suite |
+
+| Réglage | Effet | Défaut |
+|---|---|---|
+| **Type** | Incident ou Demande | Incident |
+| **Catégorie** | Catégorie ITIL du ticket : ses délais et sa file s'appliquent comme à un ticket saisi à la main | aucune |
+| **Urgence** | Urgence du ticket | Moyenne |
+| **Groupe chargé** | Groupe attribué au ticket | aucun |
+| **Résoudre quand la panne disparaît** | Plus rien de signalé : le ticket est résolu (« Résolu automatiquement par Print Gestion ») s'il n'a reçu ni suivi ni tâche d'un technicien ; sinon un suivi le dit, et le technicien conclut | Activé |
+| **Ces tickets bloquent les commandes de toner** | Allumé, un ticket ouvert par Print Gestion compte comme « ticket récent » et retient la commande d'une cartouche | Coupé |
+| **Tickets créés par passage, au plus** | Une coupure qui touche tout un site ne fait pas cent tickets d'un coup : les suivants partent aux passages suivants | 20 (1 à 200) |
+
+- **Un ticket par imprimante ou par sonde, et par épisode.** Un problème de plus pendant l'épisode s'ajoute en suivi,
+  jamais un second ticket. Le ticket est lié à l'imprimante (ou à l'ordinateur de la sonde) et donne le lien pour
+  l'ouvrir dans GLPI.
+- Un ticket résolu ou supprimé à la main pendant que le problème dure n'en fait pas naître un autre : l'épisode reste
+  le même jusqu'à ce que le problème disparaisse.
+- Le contrôle passe toutes les cinq minutes (tâche `PrintgestionAutoTickets`, voir [Tâches automatiques](taches.md)).
 
 ### Une imprimante déjà saisie à la main
 
@@ -269,3 +354,25 @@ Ce que fait la sonde selon la fiche qu'elle trouve :
 | Même numéro, à la corbeille | Fiche reprise mais toujours à la corbeille, donc sans relevé ; le raccordement la restaure si on la ramène |
 | Sans numéro de série, ou un numéro différent (faute de frappe) | Pas reconnue : **seconde fiche créée**, le seul cas de doublon |
 | Deux fiches avec ce numéro | Une seule est reprise ; *Imprimantes collectées → Numéros de série en double* les liste, à corriger |
+
+## Coût à la page : facturation à la page
+
+Section **Coût à la page** du sommaire (module Coût à la page allumé), carte **Facturation à la page** : ce qui protège
+une facture. Ce que l'écran Facturation en montre est dans le [guide utilisateur](../utilisateur/cout-page.md).
+
+<!-- IMAGE À FAIRE : config_facturation.png — Configuration > Print Gestion, section « Coût à la page », carte « Facturation à la page » : les six interrupteurs et les trois nombres à leurs valeurs par défaut -->
+
+| Réglage | Effet | Défaut |
+|---|---|---|
+| **Relevé sans compteur couleur : prendre le relevé complet le plus proche** | Imprimante couleur : un relevé qui n'a qu'un total ferait passer toutes ses pages en N&B, puis en couleur le mois suivant. Il est écarté, la ligne est signalée. | Activé |
+| **Compteur remis à zéro : compter les pages de part et d'autre** | Carte remplacée, compteur réinitialisé : les pages d'avant et d'après la chute s'additionnent au lieu de 0. Un relevé isolé incohérent est écarté. Toujours signalé. | Activé |
+| **Compteur couleur obligatoire pour une imprimante couleur** | Relevé manuel et page du client : un total sans compteur couleur est refusé sur une imprimante couleur. | Activé |
+| **Imprimante changée de client : couper la période** | Chaque client reçoit les pages de ses jours, d'après l'historique de l'imprimante (transfert, changement d'entité). | Activé |
+| **Prix du contrat au prorata des jours** | Mois entier = 1 mois ; mois entamé = jours couverts / jours du mois, seulement les jours où un contrat est en cours. Coupé : chaque mois entamé compte pour un mois. | Activé |
+| **Montrer les imprimantes à vérifier, même sans page** | Le filtre « qui ont imprimé » ne cache plus une imprimante non relevée sur la période, ou dont le relevé a été écarté : elle reste, signalée, avec la date de son dernier relevé. | Activé |
+| **Saut anormal : fois le rythme habituel** | Pages de la période au-delà de ce nombre de fois le rythme des 90 jours d'avant : ligne signalée « saut anormal ». 0 = pas de détection. | 5 |
+| **Saut anormal : au moins (pages)** | En dessous, jamais de saut signalé : une petite imprimante qui double son volume n'est pas une erreur. | 1 000 |
+| **Envois programmés en retard : périodes rattrapées par passage** | Une tâche arrêtée plusieurs mois envoie ensuite chaque période manquée, la plus ancienne d'abord. 0 = seulement la dernière période. | 12 (0 à 60) |
+
+Enregistrer ces réglages refait les chiffres de la Facturation au prochain affichage. Le module Coût à la page coupé,
+la carte disparaît et ses réglages restent tels quels.

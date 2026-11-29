@@ -16,11 +16,19 @@ Fiche de l'imprimante → onglet **Coût à la page**. Choisissez la période, p
 
 ![L'onglet Coût à la page d'une imprimante](../images/cout_onglet_imprimante.png)
 
-Vous voyez le contrat utilisé, ses tarifs, les compteurs **au début et à la fin** de la période (avec le nombre de
-pages imprimées entre les deux) et le **coût total**.
+Vous voyez exactement ce que l'écran Facturation compte pour elle : le contrat utilisé, ses tarifs, les compteurs **au
+début et à la fin** de la période (avec le nombre de pages imprimées entre les deux), la date du **dernier relevé**,
+ce qui est **à vérifier** et le **coût**. Une imprimante qui a changé de client ou de tarif pendant la période a une
+ligne par partie (« Partie de la période : du … au … »), chacune avec son coût. Rien de compté : « Rien à facturer sur
+la période pour cette imprimante. »
 
-**Tarif propre à cette imprimante** : si une imprimante a un prix différent de son contrat, saisissez-le ici. Il
-passe avant le tarif du contrat. Laissez vide pour garder celui du contrat.
+**Tarif propre à cette imprimante** : si une imprimante a un prix différent de son contrat, saisissez-le ici, avec la
+date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Enregistrer**. Il passe avant le tarif du
+contrat à partir de cette date ; les périodes d'avant gardent le tarif d'avant. Laissez vide pour garder celui du
+contrat. **Historique du tarif** (replié) liste les tarifs précédents, avec leurs dates. Une date plus ancienne que
+celle du tarif en cours corrige celui-ci au lieu d'en ajouter un.
+
+<!-- IMAGE À FAIRE : tarif_imprimante_date.png — onglet Coût à la page d'une imprimante fictive (MAIRIEEXEMPLE) : tarif propre avec « Applicable à partir du », et « Historique du tarif (1) » déplié -->
 
 ### Le prix du contrat (forfait Easy Print)
 
@@ -28,16 +36,19 @@ Le forfait Easy Print est en général compris dans la vente ou la location. Sur
 encore chaque mois, saisissez-le dans **Prix du contrat (€/mois)**, à côté des tarifs, puis **Enregistrer**. Sans
 forfait, laissez le champ vide : rien ne change, ni dans l'onglet, ni dans la Facturation, ni dans l'Excel.
 
-C'est un prix **par mois**, recalculé sur la période choisie :
+C'est un prix **par mois**, compté au **prorata des jours** de la période où un contrat est en cours sur l'imprimante :
+un mois entier compte 1, un mois entamé compte ses jours sur les jours du mois.
 
 | Période | Prix compté pour 15 €/mois |
 |---|---|
-| Un mois (même le mois en cours) | 15 € × 1 = 15 € |
-| Un trimestre | 15 € × 3 = 45 € |
-| Période libre du 15/01 au 14/02 | 15 € × 2 = 30 € (chaque mois entamé compte) |
+| Un mois entier (le mois précédent) | 15 € × 1 = 15 € |
+| Un trimestre entier | 15 € × 3 = 45 € |
+| Le mois en cours, le 15 juin | 15 € × 0,5 = 7,50 € (15 jours sur 30) |
+| Période libre du 15/01 au 14/02 | 15 € × 1,0484 = 15,73 € (17 jours sur 31, puis 14 sur 28) |
+| Juin, contrat commencé le 16 juin | 15 € × 0,5 = 7,50 € (15 jours en contrat sur 30) |
 
-L'onglet affiche alors une ligne **Prix du contrat** (« 15,00 €/mois × 3 mois = 45,00 € ») et le **coût total** la
-comprend.
+L'onglet affiche alors une ligne **Prix du contrat** (« 15,00 €/mois × 0,5 mois = 7,50 € ») et le **coût total** la
+comprend. Votre administrateur peut revenir au calcul d'avant, où chaque mois entamé compte pour un mois entier.
 
 ## Pour tout le parc : l'écran Facturation
 
@@ -50,19 +61,55 @@ comprend.
 
    ![Les périodes proposées](../images/facturation_periodes.png)
 
-2. **Client** : *Tous*, ou un client précis.
+2. **Client** : *Tous*, ou un client précis — ses sous-entités comprises (sites, services).
 3. **Vue** : *Par imprimante* (une ligne par imprimante) ou *Par client* (une ligne par client, imprimantes
    additionnées).
 4. Cliquez sur la **loupe** jaune.
 
 Trois interrupteurs affinent la liste. Par défaut, ne sont gardées que les imprimantes **liées à un contrat**,
-**avec un compteur de pages** et **qui ont imprimé** sur la période.
+**avec un compteur de pages** et **qui ont imprimé** sur la période. Une imprimante **à vérifier** reste dans la
+liste même sans page imprimée (aucun relevé, relevé écarté) : c'est justement celle qu'il faut regarder.
 
-En haut, le résumé : nombre d'imprimantes, de clients, de pages et le **coût total**.
+En haut, le résumé : nombre d'imprimantes, de clients, de pages et le **coût total**. Une vignette orange **À
+vérifier** apparaît dès qu'une ligne l'est ; un clic dessus ne garde que ces lignes.
 
 Dès qu'une imprimante de la liste a un prix du contrat, une colonne **Prix du contrat** apparaît (montant de la
 période) et le coût total le comprend. Une imprimante avec un forfait reste dans la liste même si elle n'a rien
 imprimé : le forfait est dû.
+
+Deux colonnes aident à contrôler : **Dernier relevé** (date du dernier compteur connu) et **À vérifier** (ce qui
+cloche, en clair). Chaque ligne est arrondie au centime ; les totaux additionnent ces lignes arrondies.
+
+<!-- IMAGE À FAIRE : facturation_a_verifier.png — écran Facturation d'un parc fictif : vignette orange « À vérifier » dans le résumé, colonnes « Dernier relevé » et « À vérifier » remplies sur deux lignes (« compteur remis à zéro », « aucun relevé sur la période »), et une imprimante coupée en deux parties « du … au … » -->
+
+### Les lignes à vérifier
+
+Le plugin ne retire jamais rien d'une facture tout seul, et n'invente aucun compteur : quand un relevé paraît faux, il
+compte ce qui est sûr et vous le dit.
+
+| Ce qui s'affiche | Ce que ça veut dire | Pages comptées |
+|---|---|---|
+| **relevé sans couleur écarté** | Imprimante couleur : un relevé n'avait qu'un total (saisie partielle, inventaire incomplet). | Le relevé complet le plus proche sert à sa place. Si c'est le dernier du mois, ses pages passent au mois suivant. |
+| **compteur remis à zéro** | Le compteur est retombé (carte remplacée, remise à zéro). | Les pages d'avant et d'après la chute, additionnées. |
+| **relevé incohérent écarté** | Un relevé isolé trop haut ou trop bas, que les suivants démentent (faute de frappe). | Sans lui. |
+| **compteur en baisse** | Petite baisse jamais rattrapée. Une baisse de 100 pages ou de 2 % au plus n'est que du bruit, jamais signalée. | 0 pour la baisse. |
+| **compteur en baisse avant la période** | Le compteur de début est plus bas que ceux des 90 jours d'avant. | Normalement. |
+| **couleur supérieure au total** | Le compteur couleur dépasse le total. | N&B à 0. |
+| **saut anormal** | Bien plus de pages que d'habitude (5 fois le rythme des 90 jours d'avant, et au moins 1 000 pages). | Toutes : à vérifier avant d'envoyer. |
+| **aucun relevé sur la période** | Ni sonde, ni relevé manuel, ni réponse du client. | 0. Un relevé manuel, puis une nouvelle recherche, corrige. |
+| **relevé manuel à vérifier** / **relevé client à vérifier** | Un relevé saisi à la main ou par le client a été signalé douteux à la saisie. | Normalement. |
+| **imprimante à la corbeille** | Imprimante mise à la corbeille (ou « Ne plus remonter ») mais relevée pendant la période. | Normalement : ses pages sont dues. |
+| **changement de client** / **changement de tarif** | Pour information : la période est coupée (voir ci-dessous). | Chaque partie à part. |
+
+### Une imprimante qui change de client ou de tarif
+
+- **Changement de client** (transfert d'entité en cours de période) : chaque client reçoit les pages de ses jours,
+  d'après l'historique de l'imprimante. L'ancien client voit encore sa partie, même si l'imprimante est partie.
+- **Changement de tarif** (contrat ou tarif propre) : une ligne par tarif, chacune à son tarif.
+- Chaque partie a sa ligne : « Imprimante — du … au … ». En vue par client, elle compte chez son client.
+- Le **contrat** de la période est celui qui est en cours le dernier jour (à défaut, le dernier en cours pendant la
+  période) : une période recalculée plus tard garde son contrat. Un changement de contrat en cours de période ne
+  coupe pas la période.
 
 ## Exporter en Excel
 
@@ -70,14 +117,17 @@ Bouton vert **Exporter Excel**, en haut à droite. Le fichier reprend exactement
 
 - **par imprimante** : un bloc par client, avec le nom du client et la **période** sur la première ligne, ses
   imprimantes, puis le **total du client**. Une ligne vide sépare les clients, et une ligne **TOTAL DES CLIENTS**
-  termine le fichier dès qu'il y a au moins deux clients ;
-- **par client** : une ligne par client, avec la période.
+  termine le fichier dès qu'il y a au moins deux clients. Colonnes **Dernier relevé** (une vraie date) et **À
+  vérifier** (en orange quand il y a quelque chose) ;
+- **par client** : une ligne par client, avec la période, et une dernière colonne **À vérifier** (imprimante : ce qui
+  cloche).
 
 Une imprimante qui a un prix du contrat a **une ligne de plus, juste en dessous** : « Prix du contrat : 15,00 €/mois ×
 3 mois », avec son montant dans *Coût total*. Elle compte dans le total du client. En vue par client, une colonne
 **Prix du contrat (€)** s'ajoute, seulement si un client en a un.
 
-Les totaux sont des formules Excel : si vous corrigez une valeur dans le fichier, les totaux suivent.
+Les coûts et les totaux sont des formules Excel : si vous corrigez une valeur dans le fichier, les totaux suivent. Les
+textes restent tels quels (un numéro de série qui commence par des zéros, par exemple).
 
 ### Exporter seulement quelques lignes
 
@@ -105,7 +155,9 @@ Facturation. C'est un tableau GLPI comme les autres (recherche, tri, colonnes).
 5. **Enregistrer**.
 
 À la date prévue, chaque destinataire reçoit un mail avec le fichier Excel : le même que le bouton vert *Exporter
-Excel* pour ce client, plus une feuille **Compteurs** (relevés de début et de fin de période, numéro de série).
+Excel* pour ce client, plus une feuille **Compteurs** (relevés de début et de fin de période, numéro de série, dernier
+relevé, à vérifier). Le mail liste chaque imprimante, avec ses dates si elle est coupée en parties, et « — à
+vérifier » quand c'est le cas.
 
 Un clic sur le client ouvre la fiche de l'envoi :
 
@@ -118,17 +170,20 @@ Un clic sur le client ouvre la fiche de l'envoi :
 Pour plusieurs envois à la fois, cochez-les dans le tableau puis bouton **Actions** : **Modifier** change d'un coup
 l'état (*Actif* oui ou non), la cadence ou la date du prochain envoi ; **Envoyer maintenant** et **Supprimer
 définitivement** s'y trouvent aussi. Les colonnes
-**Dernier envoi** et **Résultat du dernier envoi** disent ce qui s'est passé. Un envoi qui n'a pas pu partir garde sa date et repart le
-lendemain.
+**Dernier envoi** et **Résultat du dernier envoi** disent ce qui s'est passé. Un envoi qui n'a pas pu partir garde sa
+date et repart le lendemain. Si les envois ont été arrêtés plusieurs mois, chaque période manquée part ensuite, la
+plus ancienne d'abord (12 au plus par jour) : il ne manque jamais un mois.
 
 **Il vous faut :** le droit *Coût à la page → Créer* (celui de l'export Excel) pour créer et modifier ; *Lecture* suffit
-pour voir la liste.
+pour voir la liste. Un client dont vous ne voyez pas toutes les sous-entités ne peut pas recevoir d'envoi programmé
+de votre part : l'envoi compterait des imprimantes hors de votre périmètre (le message le dit).
 
 > **Ce qui se passe en coulisses**
 > Les compteurs viennent des relevés quotidiens des sondes (ou de vos [relevés manuels](releve-manuel.md)). Le plugin
 > prend le dernier compteur connu avant la période et le dernier de la période : la différence donne les pages
-> imprimées, en noir et en couleur. Il multiplie par les tarifs du contrat en cours, sauf si l'imprimante a son
-> propre tarif, puis ajoute le prix du contrat de l'imprimante s'il y en a un (prix mensuel × mois de la période).
+> imprimées, en noir et en couleur, après les contrôles décrits plus haut. Il multiplie par les tarifs en vigueur ces
+> jours-là — ceux du contrat de la période, sauf si l'imprimante a son propre tarif —, puis ajoute le prix du contrat
+> s'il y en a un (prix mensuel au prorata des jours).
 
 > **Une imprimante manque ?**
 > Elle n'a peut-être pas de contrat en cours, pas de compteur, ou n'a rien imprimé sur la période : décochez

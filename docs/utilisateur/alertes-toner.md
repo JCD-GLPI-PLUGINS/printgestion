@@ -32,7 +32,7 @@ nombre (en gras s'il y a quelque chose ; survolez une icône pour voir son nom) 
 
 | Compteur | Ce que cela veut dire |
 |---|---|
-| **Verrouillés** | Les toners dont vous avez coupé l'alerte avec **Ne plus alerter pendant…** : plus d'alerte jusqu'à la date choisie. |
+| **Verrouillés** | Les toners dont vous avez coupé l'alerte avec **Ne plus alerter pendant…** : plus d'alerte jusqu'à la date choisie, ou jusqu'à la pose d'une cartouche neuve. |
 | **Sans référence** | Le plugin ne sait pas quelle cartouche commander pour ce toner : à signaler à l'administrateur. |
 | **Niveaux figés suspects** | Le niveau ne bouge plus alors que l'imprimante imprime : l'estimation est approximative. |
 | **Sans relevé** | Imprimante qui ne donne plus de nouvelles : sans relevé, pas d'alerte possible. Une imprimante suivie à la main n'y entre qu'après 35 jours sans relevé. |
@@ -41,8 +41,14 @@ Dans le tableau, une ligne par toner en alerte :
 
 - **Toner** : l'emplacement, en clair (*Toner noir*, *Toner cyan*…).
 - **Cartouche** : la cartouche qui sera commandée, avec sa référence.
-- **Niveau** : le dernier niveau connu, en %.
+- **Niveau** : le dernier niveau connu, en %. Certaines imprimantes ne chiffrent pas leur toner : elles disent
+  seulement qu'il est bas ou vide. La colonne affiche alors **Presque vide (sans %)** (le toner est *À surveiller*)
+  ou **Vide (sans %)** (*Critique*), sans jours restants : le plugin n'invente aucun chiffre. Ces toners se commandent
+  comme les autres.
 - **Jours restants** : l'estimation du plugin, d'après ce que l'imprimante consomme d'habitude.
+- **Estimation approximative** : une horloge quand l'imprimante ne donne plus de relevé depuis plusieurs jours
+  (l'estimation continue au dernier rythme connu) ; la bulle dit sur quoi repose l'estimation (« Rendement moyen du
+  même modèle d'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j »).
 - **Statut** : *Critique* (rouge) ou *À surveiller* (orange).
 - **Pris en charge** : qui s'en occupe déjà, une couleur par cas : *Envoi en cours* en bleu (une cartouche est
   partie), *Demande en cours* en violet (elle est déjà dans une demande d'envoi), *Garde après pose* en turquoise (une
@@ -53,8 +59,9 @@ Le tableau est un tableau GLPI classique : tri en cliquant sur un titre de colon
 
 > **Ce qui se passe en coulisses**
 > Chaque jour, les sondes relèvent le niveau des toners et les compteurs de pages. Le plugin compare ces relevés,
-> calcule la consommation de chaque imprimante et en déduit les jours restants. Les alertes sont recalculées toutes
-> les heures. Le bouton **Recalculer maintenant** force ce calcul tout de suite, par exemple juste après un relevé.
+> calcule la consommation de chaque imprimante et en déduit les jours restants : d'après ce que la cartouche en place
+> a déjà imprimé, sinon les cartouches précédentes du même toner, sinon les imprimantes du même modèle, sinon la
+> capacité de la cartouche, sinon un rendement par défaut. Les alertes sont recalculées toutes les heures. Le bouton **Recalculer maintenant** force ce calcul tout de suite, par exemple juste après un relevé.
 > Il tourne en arrière-plan : l'écran se met à jour tout seul quand il est fini. Passez la souris sur « Alertes
 > calculées le … » : la bulle donne la durée du dernier calcul et le nombre de toners.
 
@@ -109,10 +116,13 @@ cartouche reste à commander normalement.
 ## Une alerte qui n'a pas lieu d'être ?
 
 - Le client a déjà une cartouche d'avance : **Alerte › Ne plus alerter pendant…**, et choisissez une durée. Le toner
-  passe dans **Verrouillés** (statut *Verrouillé*) ; clic droit → **Réactiver les alertes** pour le faire revenir.
+  passe dans **Verrouillés** (statut *Verrouillé*) ; clic droit → **Réactiver les alertes** pour le faire revenir. La
+  pose d'une cartouche neuve (vue par la sonde, ou **Marquer posée**) le réactive d'elle-même.
 
   ![La vue Verrouillés](../images/alertes_verrouilles.png)
 
 - Cette imprimante imprime peu et alerte trop tôt : **Alerte › Seuils d'alerte de l'imprimante…**, puis baissez
   le seuil (en % ou en jours restants) pour elle seule.
 - Le niveau affiché est faux, parce que l'imprimante ne remonte plus rien : faites un [relevé manuel](releve-manuel.md).
+- Un toner au niveau figé suspect reste dans le tableau, mais ne part ni dans le mail « toner bas » ni dans les
+  demandes d'envoi proposées : vérifiez-le avant de commander.

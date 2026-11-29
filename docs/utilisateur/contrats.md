@@ -28,7 +28,16 @@ sont eux qui servent au [coût à la page](cout-page.md).
 ![Les tarifs d'un contrat](../images/contrat_tarifs.png)
 
 Pour ajouter un tarif : choisissez le type (*N&B*, *Couleur* ou *Les deux*), saisissez le prix par page (par exemple
-`0,008`), puis **Ajouter**. Il faut le droit *Contrats → Éditer les tarifs*.
+`0,008`), la date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Ajouter**. Il faut le droit
+*Contrats → Éditer les tarifs*.
+
+Un tarif a donc ses dates : la colonne **Applicable** dit « toujours », « depuis le … », « du … au … » (ou
+« remplacé avant d'avoir servi »), et le tarif en vigueur est en tête. Un nouveau tarif termine la veille de sa date
+celui du même type (*Les deux* termine les trois) : une période passée se recalcule aux tarifs de ses jours, et une
+hausse au 1er janvier ne touche pas décembre. Supprimer un tarif rouvre celui qu'il avait remplacé (« Supprimer ce
+tarif ? Les périodes qu'il couvrait seront recalculées avec le tarif d'avant. »).
+
+<!-- IMAGE À FAIRE : contrat_tarifs_dates.png — onglet « Tarifs Print Gestion » d'un contrat fictif : deux tarifs N&B (« du … au … » et « depuis le … »), la colonne « Applicable », et le champ « Applicable à partir du » du formulaire d'ajout -->
 
 > **À savoir**
 > Le **type** du contrat compte aussi pour les cartouches. Si votre administrateur l'a déclaré « consommables

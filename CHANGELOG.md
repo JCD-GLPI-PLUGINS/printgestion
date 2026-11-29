@@ -1,31 +1,40 @@
 # Journal des changements
 
-## 1.0.3 — 2026-11-28
+## 1.0.3 — 2026-11-29
 
-La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.3_glpi11` et `printgestion-1.0.3_glpi12`. Six
+La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.3_glpi11` et `printgestion-1.0.3_glpi12`. Dix
 tables nouvelles (clés et erreurs des sondes, état et historique des imprimantes, consommables complétés, imprimantes
-exclues) et un réglage (`printer_block_hours`) : remplacer le dossier du plugin, puis « Mettre à jour » dans
-Configuration → Plugins, puis « Activer ». Les tables des erreurs des sondes et des imprimantes exclues se créent
-aussi d'elles-mêmes à leur première utilisation. Aucun mail nouveau : ce qui demande une action arrive dans l'onglet Alertes, le reste dans l'historique
-de chaque imprimante.
+exclues, rythme du relevé des erreurs par entité, commandes à distance, tickets automatiques, historique des tarifs
+propres des imprimantes), des colonnes nouvelles (dates d'application des tarifs, lignes à vérifier de la
+Facturation, origine et anomalies des relevés manuels, relevés demandés groupés par contact, mails d'une commande,
+suivi public des colis, base de l'estimation des toners) et des réglages nouveaux : `printer_block_hours`, cartes
+« Fiabilité des alertes et des envois », « Facturation à la page » et « Tickets automatiques », jour du mois des
+relevés demandés, mail des sondes en erreur. Depuis la 1.0.2 : remplacer le dossier du plugin, puis « Mettre à jour »
+dans Configuration → Plugins, puis « Activer ». Sur une base déjà en 1.0.3, ce qui manque (tables, colonnes, valeurs,
+notification des sondes en erreur, tâche des tickets automatiques, gabarits) se crée de lui-même à la première
+requête : ni « Mettre à jour » ni réinstallation.
 
 ### Sondes : la mise à jour de GLPI Agent pilotée par GLPI
 
 - Un script de sonde, posé par le fichier unique d'installation (ou, sur une sonde déjà en place, par « Poser le
-  script de sonde » depuis sa fiche), passe toutes les 30 minutes et au démarrage du PC : tâche planifiée « Print
-  Gestion - sonde » sous Windows (compte SYSTEM, passage manqué rattrapé), `/etc/cron.d/printgestion-sonde` sous
-  Linux, service launchd `com.printgestion.sonde` sous macOS. Il remplace la tâche mensuelle (winget, `cron.monthly`,
-  launchd mensuel), retirée au passage : une seule mise à jour, celle que pilote GLPI.
+  script de sonde » depuis sa fiche), passe toutes les 30 minutes : tâche planifiée « Print Gestion - sonde » sous
+  Windows (compte SYSTEM, 5 minutes après le démarrage, passage manqué rattrapé), `/etc/cron.d/printgestion-sonde` sous
+  Linux (et au démarrage), service launchd `com.printgestion.sonde` sous macOS (premier passage lancé à la pose). Il
+  remplace la tâche mensuelle (winget, `cron.monthly`, launchd mensuel), retirée au passage : une seule mise à jour,
+  celle que pilote GLPI.
 - Chaque nuit à 3 h (ou au premier passage suivant si le PC était éteint), il demande à GLPI la version du parc.
   Agent en retard et mise à jour automatique posée : l'installeur officiel est téléchargé **depuis le serveur GLPI**,
-  jamais depuis Internet, son empreinte SHA-256 contrôlée, l'installation lancée quand l'agent est au repos (sinon
-  reportée au passage suivant), puis le résultat rendu à GLPI : version constatée, code de l'installeur et cause lue
-  dans son journal (« Error 1618. Une autre installation est déjà en cours. »). La configuration de l'agent est
-  gardée.
+  jamais depuis Internet, sa taille et son empreinte SHA-256 contrôlées, l'installation lancée quand l'agent est au
+  repos (sinon reportée au passage suivant), puis le résultat rendu à GLPI : version constatée, code de l'installeur
+  et cause lue dans son journal (« Error 1603. … »). La configuration de l'agent est gardée.
+- Ce qui n'est pas un échec n'en est pas un : Windows Installer occupé par une autre installation (1618) ou
+  redémarrage demandé pour finir (3010, 1641) sont dits tels quels, et la version est revérifiée la nuit suivante.
+  Téléchargement incomplet (coupure, disque plein) et commande d'installation impossible à écrire sur le PC ont leur
+  propre cause.
 - Chaque sonde a sa propre clé, remise à l'enregistrement contre la clé à usage unique du fichier, lisible seulement
   par SYSTEM et les administrateurs (Windows) ou root (Linux, macOS). Elle ne vaut plus rien une fois la sonde retirée
-  (fichier de retrait, suppression de l'agent dans GLPI). La sonde est rattachée à son agent par l'identifiant de
-  celui-ci, même quand Windows tronque le nom du PC.
+  par le fichier de retrait. La sonde est rattachée à son agent par l'identifiant de celui-ci, même quand Windows
+  tronque le nom du PC.
 - Fiche de la sonde, carte « Version et mise à jour » : versions, dernier résultat, **Mettre à jour maintenant** (au
   prochain passage, 30 minutes au plus), **Couper** ou **Poser la mise à jour automatique** (rien à lancer sur le
   PC), **Reposer le script de sonde**. Page « Sondes » : colonne **Dernière vérification** (À jour, Mise à jour
@@ -51,37 +60,97 @@ de chaque imprimante.
   `libcrypt-rijndael-perl` (Debian, Ubuntu) ou `perl-Crypt-Rijndael` (Red Hat et dérivés). Sans lui, la sonde dit
   « Crypt::Rijndael perl module needs to be installed ».
 
+### Sondes : un script qui se protège et se répare (révision 3)
+
+- Script de sonde révision 3 : les PC qui ont une révision plus ancienne se mettent à jour seuls. Le lanceur nouveau
+  (retour en arrière, GLPI injoignable dit par le lanceur, emplacement sous Linux et macOS) arrive avec le fichier
+  d'installation ou « Reposer le script de sonde ».
+- Dossier `%ProgramData%\PrintGestion` (Windows) : SYSTEM et les administrateurs seuls y écrivent, les utilisateurs
+  lisent. Les droits sont posés à l'installation et repris à chaque passage, seulement quand le script tourne en
+  SYSTEM ou en administrateur élevé ; la clé reste à SYSTEM et aux administrateurs seuls. Un utilisateur du PC ne peut
+  plus y déposer un script ou une commande d'installation que la sonde lancerait avec les droits du système. Un
+  nouveau script resté en attente (`.new`) au début d'un passage est effacé.
+- Linux et macOS : le lanceur passe dans `/var/lib/printgestion/printgestion-sonde` (dossier et lanceur à root seul) ;
+  l'ancien, dans `/usr/local/sbin` (laissé à l'utilisateur par Homebrew sur un Mac Intel), est retiré. Sous Linux, un
+  seul lanceur à la fois (`flock`) : un passage long ne se double pas.
+- macOS : le service lance le lanceur lui-même (c'est son nom que montre Réglages → Ouverture), sans passage au
+  démarrage du Mac (réseau et agent pas encore prêts : fausses erreurs) ; le premier passage est lancé à la pose. Le
+  rechargement du service attend la fin de l'arrêt avant de le relancer (« Bootstrap failed: 5 » évité), y compris
+  quand l'installation relance GLPI Agent.
+- Mise à jour du script : comparée par son empreinte SHA-256, si bien qu'un script retouché sous le même numéro
+  arrive aussi sur les PC ; taille et empreinte contrôlées, puis compilation essayée avec le perl de l'agent avant
+  d'être confiée au lanceur. Le lanceur garde l'ancienne version (`printgestion-sonde.pl.old`) et la remet en place si
+  la nouvelle s'arrête net à son premier passage ; cette version-là n'est plus proposée au PC tant que le script du
+  serveur ne change pas.
+- Agent rattaché par son identifiant seulement dans l'entité de la sonde et ses sous-entités : la clé d'une sonde ne
+  donne jamais les imprimantes (adresses, identifiants SNMP) d'un agent d'un autre client.
+- Réinstallation sur un PC : sa clé est remplacée (même agent, ou même nom dans l'entité quand l'ancienne clé n'a pas
+  d'agent ou se tait depuis trois jours) ; un autre PC vivant du même nom garde la sienne ; une clé fantôme du même
+  agent part dès que la nouvelle le retrouve. Les erreurs passent à la nouvelle clé.
+- Agent supprimé dans GLPI (nettoyage natif des agents anciens compris) : la clé de la sonde et ses erreurs restent,
+  détachées ; le PC qui revient retrouve son nouvel agent au passage suivant, sans réinstallation. Une clé sans agent
+  et sans nouvelles depuis 30 jours est retirée.
+- Adresse de GLPI envoyée à chaque passage : un serveur renommé ou déplacé se dit tout seul. Le PC vérifie la nouvelle
+  adresse par un appel réussi avant de l'écrire dans `sonde.cfg`, une fois par jour au plus ; une adresse fausse
+  n'est pas adoptée. Une redirection vers le même serveur (http → https) est suivie. Le nom du PC est envoyé tel
+  qu'il est maintenant : un PC renommé se fait reconnaître.
+
 ### Sondes : erreurs rencontrées
 
 - Ce qui empêche une sonde de faire son travail devient une **erreur rencontrée**, distincte des erreurs
   d'imprimantes : où (installation, lanceur du script, script de sonde, GLPI Agent, mise à jour de l'agent, relevé
   d'état, connexion à GLPI), pourquoi, depuis quand, combien de fois.
 - Rien ne se perd : le script garde chaque erreur sur le PC (`erreurs.json`) et l'envoie au passage suivant, jusqu'à
-  ce que GLPI l'ait reçue — coupure réseau comprise (« GLPI injoignable depuis ce PC : 4 passages manqués »). Ce que le
-  script ne peut pas dire (GLPI Agent ou script introuvable, script arrêté net), le lanceur le signale lui-même —
-  PowerShell sous Windows, curl sous Linux et macOS —, avec les premières lignes d'erreur de perl. Signaler ne fait
-  jamais échouer le passage, et GLPI répond toujours, même s'il n'a rien pu écrire (le PC renvoie alors sa file).
+  ce que GLPI l'ait enregistrée — coupure réseau comprise (« GLPI injoignable depuis ce PC : 4 passages manqués »).
+  Une erreur n'est comptée reçue que si GLPI l'a écrite ; sinon le PC garde toute sa file. Ce que le script ne peut
+  pas dire (GLPI Agent ou script introuvable, script arrêté net), le lanceur le signale lui-même — PowerShell sous
+  Windows, curl sous Linux et macOS —, avec les premières lignes d'erreur de perl. Signaler ne fait jamais échouer le
+  passage.
+- Causes nouvelles : nouvelle version du script incomplète, d'une autre empreinte, ou qui ne démarre pas sur ce PC
+  (l'ancienne reste en place) ; nouvelle version remise en arrière par le lanceur ; script qui ne joint plus GLPI
+  alors que le PC y arrive (proxy, certificat : dit par le lanceur au troisième passage manqué) ; relevé d'état reçu
+  incomplet ; GLPI qui refuse les appels de la sonde (module coupé, plugin désactivé).
 - GLPI constate ce que le PC ne peut pas dire : sans nouvelles depuis trois jours, installeur envoyé et toujours sans
   compte rendu deux heures après, relevé demandé et jamais reçu. Une mise à jour en échec, un installeur absent du
   serveur, un module Perl absent du PC (SNMP v3 sous Linux) ou un script de sonde que le fichier d'installation n'a
   pas pu poser en sont aussi.
-- Chaque erreur se referme d'elle-même quand sa cause disparaît : passage suivant terminé, agent qui répond, relevé
-  reçu, mise à jour réussie, script enregistré. La même erreur qui revient compte ses occurrences ; historique gardé
-  douze mois.
+- Chaque erreur se referme d'elle-même quand sa cause disparaît : passage suivant terminé (une erreur d'installation
+  se referme au premier passage), agent qui répond, relevé reçu, mise à jour réussie, script enregistré, fichiers du PC
+  de nouveau écrits. Une sonde qui ne suit plus aucune imprimante n'attend plus de relevé ; un « relevé non reçu »
+  arrivé après que GLPI l'a bien rangé est ignoré. La même erreur qui revient compte ses occurrences ; historique
+  gardé douze mois.
 - Page « Sondes » : vignette et colonne **Erreurs de la sonde** (« Erreur rencontrée », où et pourquoi en bulle), à
-  côté de la conformité de version. Page de la sonde : carte **Erreurs de la sonde** (ce qui ne va pas, puis
-  l'historique replié). Fiche du client, onglet Déploiement Agent : « Erreur rencontrée » sur la ligne de la sonde ;
-  assistant de raccordement : l'erreur dans les conditions de la sonde. Onglet Alertes : carte « Erreur rencontrée sur
-  la sonde ». Santé de la configuration : sondes en erreur.
-- Script de sonde révision 2 (les PC qui ont la révision 1 se mettent à jour seuls) ; le nouveau lanceur arrive avec
-  le fichier d'installation ou « Reposer le script de sonde ».
+  côté de la conformité de version. Page de la sonde : carte **Erreurs de la sonde** (toutes les erreurs en cours,
+  puis l'historique replié). Fiche du client, onglet Déploiement Agent : « Erreur rencontrée » sur la ligne de la
+  sonde ; assistant de raccordement : l'erreur dans les conditions de la sonde. Onglet Alertes : carte « Erreur
+  rencontrée sur la sonde ». Santé de la configuration : sondes en erreur. Une sonde que GLPI n'a pas encore
+  rattachée à son agent (agent jamais inventorié, nom qui ne correspond pas) paraît aussi, sous le nom du PC, dans
+  l'onglet Alertes (carte sans menu) et dans la santé de la configuration.
+
+### Sondes : mail des sondes en erreur
+
+- Notification nouvelle « Print Gestion - Erreur rencontrée sur une sonde » : un mail par sonde, avec ses erreurs en
+  cours (où, pourquoi, depuis quand) et le lien de la sonde. Créée inactive, comme les autres : destinataires et
+  activation dans Configuration → Notifications.
+- Réglages dans Configuration → Inventaire → Agent cleanup, carte Print Gestion : **Sondes en « Erreur rencontrée »**
+  (Oui / Non, Non par défaut) et **Prévenir d'une sonde en erreur** (tout de suite, après 1, 2, 4, 8 ou 24 heures ;
+  2 heures par défaut : une coupure passagère se referme seule). Contrôle toutes les dix minutes, par la tâche des
+  raccordements.
 
 ### Imprimantes : erreurs et alertes
 
-- Au rythme des relevés de son entité, la sonde lit l'état de chaque imprimante qu'elle suit : alertes de
-  l'imprimante (table d'alertes Printer-MIB), état d'erreur, écran, consommables — en SNMP v1, v2c ou v3, avec les
-  identifiants retenus par l'inventaire. Le relevé d'une imprimante dont le numéro de série a changé (adresse IP réattribuée)
-  est écarté.
+- Toutes les heures par défaut, la sonde lit l'état de chaque imprimante qu'elle suit : alertes de l'imprimante
+  (table d'alertes Printer-MIB), état d'erreur, écran, consommables — en SNMP v1, v2c ou v3, avec les identifiants
+  retenus par l'inventaire. Le relevé d'une imprimante dont le numéro de série a changé (adresse IP réattribuée) est
+  écarté.
+- Rythme réglable par entité, indépendant de l'inventaire : onglet « Déploiement Agent » de l'entité, carte « 4.
+  Fréquence des relevés », ligne **Erreurs des imprimantes**, juste sous la fréquence des relevés (toutes les 1, 2,
+  3, 4, 6, 12 ou 24 heures, ou comme l'entité parente ; administrateur du plugin). Pris en compte au passage suivant
+  de chaque sonde.
+- Par roulement : à chaque passage, les imprimantes dues, jamais lues d'abord puis les moins récemment lues, 300 au
+  plus, envoyées à GLPI par morceaux de 100. Un gros site ne dépasse jamais le temps d'un passage, aucune imprimante
+  n'attend plus que les autres. Un relevé vide, coupé ou mal formé n'est plus rangé : GLPI répond « relevé illisible »
+  et la sonde le refait.
 - Onglet **Erreurs et alertes** de la fiche imprimante : état actuel (en panne, bloquée, entretien dû…), situations
   en cours avec leur durée, écran de l'imprimante, dernier relevé, sonde ; historique de 12 mois (début, fin, durée,
   nature, code, écran), filtré par période et par nature.
@@ -90,9 +159,42 @@ de chaque imprimante.
   toner ; **blocage** (bourrage, papier, capot ouvert, bac de sortie plein) au-delà de 4 heures, réglable
   (Configuration → Print Gestion → Collecte SNMP, « Imprimante bloquée : alerte après (heures) »). Une imprimante qui
   ne répond plus relève de l'alerte « Muette », pas d'un doublon. Carte « Sonde en difficulté » : erreur rencontrée sur
-  la sonde (installation, script, agent, mise à jour, relevé), sonde sans nouvelles. **Ne plus alerter** et **Ouvrir** comme sur les autres cartes.
+  la sonde (installation, script, agent, mise à jour, relevé), sonde sans nouvelles. **Ne plus alerter** et
+  **Ouvrir** comme sur les autres cartes.
 - Droits : erreurs d'imprimante avec **Alertes toner → Lecture**, sondes avec **Collecte SNMP / Déploiement Agent →
   Lecture** ; l'onglet Alertes s'ouvre avec l'un des deux, ou avec Expéditions → Lecture comme avant.
+
+### Sondes : commandes à distance
+
+- Page de la sonde, carte **Commandes à distance** : **Tester une imprimante** (lecture immédiate, comme le relevé
+  d'état), **Capturer une imprimante** (relevé brut `.snmprec`, en lecture seule), **Rapatrier le journal** (fin de
+  `sonde.log` et dernières erreurs de perl), **Inventaire immédiat** (GLPI Agent contacte GLPI tout de suite),
+  **Relancer GLPI Agent**. Rien à demander au client : le PC prend la commande à son passage suivant (30 minutes au
+  plus), la joue, puis rend son résultat, à lire sur la carte ou à télécharger.
+- Liste fermée : le PC ne joue que ces commandes, avec les adresses et identifiants SNMP que GLPI connaît pour les
+  imprimantes de cette sonde. Cinq commandes en attente au plus par sonde ; une commande jamais prise expire après
+  deux jours, une commande prise et sans résultat passe en échec après une heure ; résultats gardés 30 jours.
+- Droits : voir la carte avec **Collecte SNMP / Déploiement Agent → Lecture**, envoyer une commande avec **Mettre à
+  jour**.
+
+### Tickets automatiques
+
+- Configuration → Print Gestion, section Collecte SNMP, carte **Tickets automatiques**, **coupée par défaut** : un
+  ticket GLPI part tout seul pour ce qui demande quelqu'un, avant que le client n'appelle, avec les délais (SLA) de sa
+  catégorie.
+- Pour chaque sorte, un interrupteur et un délai (tout de suite, 15 ou 30 minutes, 1, 2, 4, 8, 24 ou 48 heures) :
+  intervention demandée par l'imprimante (oui, tout de suite), entretien dû (non, 24 h), imprimante bloquée (oui, tout
+  de suite après le seuil « Imprimante bloquée »), imprimante qui ne remonte plus (non), sonde en erreur (oui, 2 h),
+  sonde sans contact (oui). Puis le type (Incident), la catégorie, l'urgence (Moyenne) et le groupe chargé.
+- Un ticket par imprimante ou par sonde et par épisode : un problème de plus s'y ajoute en suivi. Quand plus rien
+  n'est signalé, le ticket est résolu (« Résoudre quand la panne disparaît », allumé) s'il n'a reçu ni suivi ni tâche
+  d'un technicien ; sinon un suivi le dit, et le technicien conclut. Un ticket résolu ou supprimé à la main pendant que
+  le problème dure n'en fait pas naître un autre.
+- **Tickets créés par passage, au plus** : 20 par défaut (1 à 200) ; une coupure qui touche tout un site ne fait pas
+  cent tickets d'un coup. Ces tickets ne bloquent pas la commande d'une cartouche (verrou « ticket récent »), sauf si
+  **Ces tickets bloquent les commandes de toner** est allumé.
+- Tâche automatique nouvelle `PrintgestionAutoTickets`, toutes les cinq minutes ; elle ne fait rien tant que la carte
+  est coupée.
 
 ### Imprimantes : « Ne plus remonter »
 
@@ -101,10 +203,14 @@ de chaque imprimante.
   fiche imprimante, clic droit d'« Imprimantes collectées », résultats d'un raccordement) pose une règle d'import
   native de GLPI, en tête : imprimante de ce numéro de série (ou, sans numéro, de cette adresse MAC) → import refusé,
   quelle que soit la sonde. L'imprimante passe à la corbeille : historique gardé, plus de relevé, plus d'alerte.
+- Un numéro de série générique (trop court, un seul caractère répété, « unknown », « 123456789 »…) n'est pas retenu :
+  l'adresse MAC sert à sa place. Le geste est refusé quand une autre imprimante hors corbeille, de n'importe quel
+  client, porte le même numéro de série ou la même adresse MAC : la règle la bloquerait aussi. Si GLPI refuse la mise
+  à la corbeille, rien n'est changé.
 - **Imprimantes exclues** (page Imprimantes collectées) : la liste, qui et quand, **Remonter à nouveau** (règle
-  retirée, imprimante sortie de la corbeille). La restaurer depuis la corbeille de GLPI fait de même ; la purger garde
-  la règle. Une règle supprimée ou modifiée à la main est reposée ; les refus répétés sont élagués (Équipements
-  refusés).
+  retirée, imprimante sortie de la corbeille). La restaurer depuis la corbeille de GLPI fait de même, même quand la
+  restauration s'est faite hors du plugin (l'entretien la rattrape) ; la purger garde la règle. Une règle supprimée ou
+  modifiée à la main est reposée ; les refus répétés sont élagués (Équipements refusés).
 - Droits : Collecte SNMP / Déploiement Agent en modification, et le droit natif de mettre cette imprimante à la
   corbeille. Sans numéro de série ni adresse MAC, le geste est impossible (GLPI n'a rien pour la reconnaître) : le
   bouton le dit.
@@ -113,10 +219,105 @@ de chaque imprimante.
 
 - Ce que l'agent ne range pas (bac de récupération ou tambour que l'imprimante déclare « autre », développeur, kit
   de fusion…) est ajouté aux lignes natives de l'onglet Cartouches, avec la valeur que l'agent aurait écrite ; le
-  prochain inventaire ne l'efface plus. Si l'agent se met à le remonter, sa valeur reprend la main.
+  prochain inventaire ne l'efface plus. Si l'agent se met à le remonter, sa valeur reprend la main. Ces lignes ne sont
+  réécrites que quand la table des consommables de l'imprimante a changé.
 - Sous le tableau : ce que le plugin a ajouté, et ce que veut dire « WARNING » (l'imprimante ne donne pas de niveau
   chiffré), avec ce qu'elle signale en même temps.
 - Imprimantes collectées : rapport **Ce que remonte chaque modèle** (toner, tambour, bac de récupération, kits).
+
+### Toners : des alertes plus justes
+
+- Toner que l'imprimante ne chiffre pas (« WARNING », alertes « presque vide » ou « vide » de l'imprimante) : colonne
+  Niveau **Presque vide (sans %)** (à surveiller) ou **Vide (sans %)** (critique), et il se commande comme les autres.
+  Aucun pourcentage ni nombre de jours n'est inventé. Réglage **Toner sans pourcentage**.
+- Couleur : le rendement par défaut n'est plus multiplié par trois pour un toner cyan, magenta ou jaune. Il prend
+  **Rendement couleur par défaut** (0 par défaut : le rendement par défaut tel quel). Sans historique, les jours
+  restants d'un toner couleur sont donc plus courts qu'avant : plus d'alertes couleur après la mise à jour.
+- Rendement, dans l'ordre : mesuré sur le cycle en cours, puis cycle précédent du même toner sur le même compteur,
+  puis moyenne du même modèle d'imprimante (**Rendement du modèle (cycles mini)**, 2), puis capacité de la cartouche,
+  puis rendement par défaut. Un rendement mesuré sur le compteur total ne sert plus à un toner couleur.
+- Relevés arrêtés depuis 7 jours (**Relevés arrêtés après (jours)**) : l'estimation continue au dernier rythme connu,
+  devient approximative et le dit (horloge et bulle de la colonne « Estimation approximative » : « Rendement moyen du
+  même modèle d'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j »).
+- Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de
+  niveau (puce figée), et lève le « Ne plus alerter » de ce toner (**Une pose remet le toner à zéro**). La hausse qui
+  marque une cartouche changée suit « Delta détection cartouche (%) » (20 % par défaut), pour l'estimation aussi.
+- Niveau figé suspect : visible dans les alertes, mais ni mail « toner bas » ni demande d'envoi proposée (**Niveau
+  figé : ni mail ni proposition**) ; journal de la proposition : « Écartés (niveau figé suspect) ».
+- Mail « toner bas » : l'anti-doublon de 24 heures ne compte plus que les alertes vraiment parties ; un envoi en échec
+  repart au passage horaire suivant. Un recalcul demandé est servi par le calcul complet qui le suit ; la tâche
+  horaire n'en relance plus un second.
+- Balise nouvelle `##printgestion.levelpercent##` : « 45 % », ou « niveau non chiffré ». Elle remplace
+  `##printgestion.level##%` dans tous les gabarits du plugin, toutes langues ; `##printgestion.toner##` ajoute « ,
+  presque vide selon l'imprimante » quand c'est le cas.
+
+### Commandes et livraisons : des envois fiables
+
+- Cartouche posée alors que sa commande est encore « En attente » : la commande est gardée, et l'onglet Alertes
+  montre **Cartouche posée avant l'envoi** (à la place de « Commande sans nouvelles ») : **Garder la commande**, ou
+  l'annuler par le menu ⋯ Actions. Aucun mail. Réglage **Pose avant l'envoi** ; coupé, la commande est close comme
+  posée.
+- Fenêtre « Modifier l'expédition » : « Expédiée » ou « En transit » demande un transporteur et un numéro de suivi
+  (seul « Autre » peut s'en passer) ; changer de numéro ou de transporteur remet le suivi à zéro ; passer d'« En
+  attente » à parti envoie le mail « Suivi de colis » au commercial ; « Posée » lève le « Ne plus alerter » du toner.
+- Envoi en cours sur un emplacement que l'imprimante ne remonte plus depuis 14 jours (**Emplacement disparu
+  (jours)**) : rattaché à l'emplacement de même nature et de même couleur qui l'a remplacé, avec une note ; sinon clos
+  « posée » s'il était parti. Une commande en attente ne bouge pas.
+- Transporteur qui annonce une livraison plus d'un jour avant le départ enregistré (**Livraison avant départ
+  (jours)**, ancien numéro recopié) : rien n'est constaté, l'expédition est signalée (icône près du numéro de suivi).
+- Pages de suivi publiques d'UPS et de GLS : 150 colis au plus par passage (**Suivi public : colis par passage**), les
+  jamais lus et les moins récemment lus d'abord ; un numéro inconnu est relu après 1, 2, 4 puis 7 jours. Un « retour
+  à l'expéditeur » GLS l'emporte sur « livré » et signale l'expédition.
+- Mails d'une commande : les choix planification et courtoisie sont gardés avec la commande ; après un « Renvoyer aux
+  Achats » réussi, ils partent, une seule fois (**« Renvoyer aux Achats » complet**). La courtoisie part par la file
+  des notifications de GLPI, plus pendant la page (**Courtoisie par la file de GLPI**).
+- « Ne plus alerter › Définitivement » n'est plus proposé (ni accepté) sur « Commande sans nouvelles », « Livraison en
+  retard » et « Cartouche posée avant l'envoi » ; un ancien masquage définitif sur ces cartes est retiré, et un
+  masquage est levé si le toner devient critique (**Masquage borné des commandes**). Une alerte masquée dont le
+  problème est réglé, ou remplacé par un plus récent, perd son masquage (**Masquage levé quand c'est réglé**), à chaque
+  passage horaire.
+- Ces quatorze réglages sont dans Configuration → Print Gestion, section Gestion toner & expéditions, carte nouvelle
+  **Fiabilité des alertes et des envois** ; tous allumés, ou à leur valeur de correction, par défaut.
+
+### Coût à la page : des factures justes
+
+- Configuration → Print Gestion, section nouvelle **Coût à la page**, carte **Facturation à la page** (module Coût à
+  la page allumé) : neuf réglages, tous allumés par défaut ou à leur valeur de correction.
+- Compteurs de la période : un relevé sans compteur couleur sur une imprimante couleur est écarté (le relevé complet
+  le plus proche sert) ; un compteur remis à zéro compte les pages de part et d'autre ; un relevé isolé incohérent est
+  écarté ; une baisse de 100 pages ou de 2 % au plus est du bruit ; couleur supérieure au total : N&B à 0. Saut
+  anormal : au-delà de 5 fois le rythme des 90 jours d'avant et d'au moins 1 000 pages. Aucun relevé sur la période :
+  0 page, jamais d'estimation.
+- Chaque ligne en doute porte ce qu'il faut vérifier (« relevé sans couleur écarté », « compteur remis à zéro »,
+  « saut anormal », « aucun relevé sur la période », « relevé client à vérifier »…) : colonnes **À vérifier** et
+  **Dernier relevé** de l'écran Facturation, vignette orange « À vérifier » qui filtre ces lignes. Rien n'est jamais
+  retiré d'une facture par un signalement. Une imprimante à vérifier reste dans la liste même sans page.
+- Imprimante changée de client en cours de période : chaque client reçoit les pages de ses jours (historique de
+  l'imprimante) ; un changement de tarif coupe aussi la période. Chaque partie a sa ligne, « du … au … ». Le contrat
+  de la période est celui en cours le dernier jour (sinon le dernier en cours pendant la période) : une période
+  recalculée plus tard garde son contrat.
+- Prix du contrat (forfait mensuel) au prorata des jours où un contrat est en cours (« × 0,5 mois ») ; coupé, chaque
+  mois entamé compte pour un mois. Chaque ligne est arrondie au centime une fois ; les totaux additionnent ces lignes.
+- Tarifs datés : onglet Tarifs Print Gestion du contrat, champ **Applicable à partir du** (le 1er du mois par défaut)
+  et colonne **Applicable** ; un tarif nouveau termine la veille celui du même type ; en supprimer un rouvre celui
+  qu'il avait remplacé. Tarif propre d'une imprimante : **Applicable à partir du**, et **Historique du tarif**. Une
+  période passée se recalcule aux tarifs de ses jours.
+- Filtre **Client** de la Facturation : le client et ses sous-entités. Une imprimante à la corbeille, ou exclue par
+  « Ne plus remonter », est facturée si elle a été relevée pendant la période (« imprimante à la corbeille »).
+  L'onglet « Coût à la page » d'une imprimante montre exactement ses lignes de la Facturation.
+- Exports Excel : colonnes « Dernier relevé » et « À vérifier » (en orange), coûts en formules, feuille Compteurs
+  complétée ; texte gardé tel quel (zéros de tête, « = »).
+- Envois programmés en retard : chaque période manquée part, la plus ancienne d'abord, 12 au plus par passage ;
+  le mail liste chaque partie avec ses dates. Créer, voir ou envoyer un envoi demande l'accès au client et à toutes
+  ses sous-entités.
+- Relevé manuel : **Date du relevé** (pas après aujourd'hui, pas avant le dernier relevé) ; sur une imprimante
+  couleur, le compteur couleur est obligatoire avec le total ; un compteur couleur en baisse est signalé. Origine
+  gardée (technicien ou client).
+- Relevé demandé au client : un seul mail par contact, pour toutes ses imprimantes à relever, avec un seul lien ; la
+  page lui demande une date commune et garde ouvertes, sur le même lien, les imprimantes laissées vides. **Jour du
+  mois des demandes** (0 par défaut : dès que l'intervalle est écoulé ; 1 à 28 : à partir de ce jour). Un relevé reçu
+  avec une anomalie part dans le mail « Relevés clients à suivre », une fois. Les gabarits « Relevé demandé au
+  client » et « Relevé client sans réponse » prennent leur texte nouveau s'ils n'ont jamais été modifiés.
 
 ### Onglet Alertes
 
@@ -128,12 +329,13 @@ de chaque imprimante.
 Vérifiée sur un banc de 2 500 imprimantes, 300 clients, 300 sondes, 2 000 postes, 600 tâches de collecte et 50 000
 situations historisées :
 
-- passage d'une sonde : 4 à 5 requêtes, plus une pour ses erreurs en cours ; relevé d'état d'une sonde (8 à 9 imprimantes) : 54 à 93 requêtes, quelques
-  centièmes de seconde ;
-- onglet Alertes, tout le parc : 7 requêtes — les noms des entités sont lus en une fois (194 requêtes avant, pour
-  193 imprimantes en alerte) ;
+- onglet Alertes, tout le parc : les noms des entités sont lus en une fois (194 requêtes avant, pour 193 imprimantes
+  en alerte) ;
 - onglet « Erreurs et alertes » d'une imprimante (13 mois d'historique) : 3 requêtes ; purge quotidienne : 2 ;
-- réinventaire d'une imprimante : 302 requêtes avec le plugin, 295 sans ; les lignes ajoutées par le plugin restent.
+- réinventaire d'une imprimante : 302 requêtes avec le plugin, 295 sans ; les lignes ajoutées par le plugin restent ;
+- relevé d'état : état et lignes ouvertes de tout un morceau lus en une requête chacun, lignes inchangées confirmées
+  en une requête, consommables réécrits seulement quand ils ont changé ; tickets automatiques et alertes des sondes en
+  erreur : quelques requêtes pour tout le parc, aucune par objet.
 
 Essais réels : vraie montée de GLPI Agent 1.20 → 1.21 par la sonde, sous Windows (Windows Sandbox, compte SYSTEM) et
 sous Linux (Ubuntu 24.04), configuration de l'agent gardée ; fichiers d'installation et de retrait pilotés par leur
