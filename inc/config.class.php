@@ -208,8 +208,12 @@ class PluginPrintgestionConfig extends CommonDBTM {
             'toner'       => __('Gestion toner & expéditions', 'printgestion'),
             'transport'   => __('Transport', 'printgestion'),
             'collecte'    => __('Collecte SNMP / Déploiement Agent', 'printgestion'),
+            'facturation' => __('Coût à la page', 'printgestion'),
             'maintenance' => __('Maintenance', 'printgestion'),
         ];
+        if (!self::isFeatureEnabled('cout')) {
+            unset($sections['facturation']);
+        }
         echo "<div class='card mb-3'><div class='card-body d-flex flex-wrap align-items-center gap-2'>"
             . "<span class='fw-bold me-1'><i class='ti ti-list me-1'></i>" . $escape(__('Sommaire', 'printgestion')) . "</span>";
         foreach ($sections as $anchor => $title) {
@@ -860,8 +864,18 @@ HTML;
                 . "<input type='number' min='7' max='365' class='form-control' name='clientreading_days' value='" . (int) ($config->fields['clientreading_days'] ?? 30) . "'></div>";
             echo "<div class='col-md-4'>"
                 . $label_with_tip(__('Sans réponse après (jours) : prévenir', 'printgestion'), __('Un relevé demandé et toujours pas reçu après ce délai est signalé une fois, par mail, aux destinataires de la notification « Relevé client sans réponse » (rôle Commercial par défaut, à changer dans Configuration → Notifications).', 'printgestion'))
-                . "<input type='number' min='1' max='90' class='form-control' name='clientreading_alert_days' value='" . (int) ($config->fields['clientreading_alert_days'] ?? 7) . "'></div></div>";
+                . "<input type='number' min='1' max='90' class='form-control' name='clientreading_alert_days' value='" . (int) ($config->fields['clientreading_alert_days'] ?? 7) . "'></div>";
+            // Coût à la page : un jour fixe fait arriver les compteurs avant la facturation du mois.
+            echo "<div class='col-md-4'>"
+                . $label_with_tip(__('Jour du mois des demandes', 'printgestion'), __('Les demandes partent à partir de ce jour du mois (1 à 28), une fois par échéance, au premier passage de la tâche en semaine : le 25, les compteurs arrivent avant la facturation. 0 : dès que l\'intervalle est écoulé.', 'printgestion'))
+                . "<input type='number' min='0' max='28' class='form-control' name='clientreading_day' value='" . (int) ($config->fields['clientreading_day'] ?? 0) . "'></div></div>";
             echo "</div></div>";
+        }
+
+        // Coût à la page : ce qui protège une facture.
+        if (isset($sections['facturation'])) {
+            $section('facturation', __('Ce qui protège une facture : relevés incomplets, compteurs remis à zéro, sauts anormaux, changement de client, prix du contrat, envois programmés en retard.', 'printgestion'));
+            PluginPrintgestionBilling::showConfigCard((array) $config->fields);
         }
 
         $section('maintenance', __('Lignes sans rattachement et correspondances de secours : à regarder quand quelque chose ne colle pas, pas au quotidien.', 'printgestion'));
