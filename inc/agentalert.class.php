@@ -457,10 +457,8 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 $stats['closed'] += self::close($row, $stats);
             }
         }
-        if ($stats['opened'] > 0) {
-            // Notification et gabarit posés au premier besoin (base déjà en 1.0.3 : ni « Mettre à jour » ni réinstallation).
-            PluginPrintgestionNotificationTargetAgentalert::install();
-        }
+        // Notification et gabarit : posés une fois par la reprise de la 1.0.3 (PluginPrintgestionSchema::lateData()) ;
+        // supprimés par l'administrateur, ils ne reviennent pas ici.
         self::notifyPending($stats);
         return $stats;
     }
