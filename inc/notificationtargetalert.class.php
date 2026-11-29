@@ -43,6 +43,19 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
         $pending = array_values((array) ($options['pending'] ?? []));
         $tags    = PluginPrintgestionNotify::getDefaultTags();
         $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        // Niveau d'une ligne de liste : « 35% », ou l'état dit par l'imprimante pour un toner sans pourcentage.
+        $level_cell = static fn(array $row): string => ($row['level'] ?? null) === null
+            ? match ($row['level_state'] ?? null) {
+                PluginPrintgestionAlert::STATE_EMPTY => __('vide selon l\'imprimante', 'printgestion'),
+                PluginPrintgestionAlert::STATE_LOW   => __('presque vide selon l\'imprimante', 'printgestion'),
+                default                              => '?',
+            }
+            : (int) $row['level'] . '%';
+        // Plus bas niveau chiffré d'une liste, « ? » s'il n'y en a aucun (que des toners sans pourcentage).
+        $level_min = static function (array $rows): string {
+            $levels = array_filter(array_map(static fn(array $row) => $row['level'] ?? null, $rows), static fn($l) => $l !== null);
+            return empty($levels) ? '?' : (string) min(array_map('intval', $levels));
+        };
 
         if ($event === 'alert_transfer') {
             // Lignes cochées dans Alertes toner : mêmes balises, plus le lieu, l'auteur et son message.
@@ -58,8 +71,8 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 $tags['##printgestion.printer##']   = (string) $row['printer_name'];
                 $tags['##printgestion.client##']    = (string) $row['entity_name'];
                 $tags['##printgestion.location##']  = (string) $row['location'] !== '' ? (string) $row['location'] : '—';
-                $tags['##printgestion.toner##']     = $label($row);
-                $tags['##printgestion.level##']     = (string) $row['level'];
+                $tags['##printgestion.toner##']     = PluginPrintgestionNotify::tonerText((string) $row['property'], $row['level_state'] ?? null);
+                $tags['##printgestion.level##']     = PluginPrintgestionNotify::levelText($row['level'] ?? null);
                 $tags['##printgestion.days##']      = $days($row);
                 $tags['##printgestion.cartridge##'] = (string) $row['cartridge'] !== '' ? (string) $row['cartridge'] : '—';
             } elseif (count($rows) > 1) {
@@ -68,7 +81,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 foreach (array_slice($rows, 0, $max) as $row) {
                     $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
                         . ((string) $row['location'] !== '' ? ' — ' . $esc($row['location']) : '')
-                        . ' — ' . $esc($label($row)) . ' — ' . (int) $row['level'] . '% — ' . $esc($days($row) . ' j')
+                        . ' — ' . $esc($label($row)) . ' — ' . $esc($level_cell($row)) . ' — ' . $esc($days($row) . ' j')
                         . ((string) $row['cartridge'] !== '' ? ' — ' . $esc($row['cartridge']) : '');
                 }
                 $clients  = array_values(array_unique(array_map(static fn(array $row) => (string) $row['entity_name'], $rows)));
@@ -77,7 +90,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 $tags['##printgestion.client##']    = count($clients) > 1 ? sprintf(__('%d clients', 'printgestion'), count($clients)) : (string) ($clients[0] ?? '');
                 $tags['##printgestion.location##']  = '—';
                 $tags['##printgestion.toner##']     = sprintf(__('%d consommables', 'printgestion'), count($rows));
-                $tags['##printgestion.level##']     = (string) min(array_map(static fn(array $row) => (int) $row['level'], $rows));
+                $tags['##printgestion.level##']     = $level_min($rows);
                 $tags['##printgestion.days##']      = '—';
                 $tags['##printgestion.cartridge##'] = '—';
                 $tags['##printgestion.cartridges_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($rows) - $max));
@@ -91,8 +104,8 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
             $row = $pending[0]['row'];
             $tags['##printgestion.printer##']   = (string) $row['printer_name'];
             $tags['##printgestion.client##']    = (string) $row['entity_name'];
-            $tags['##printgestion.toner##']     = PluginPrintgestionManualreading::labelFor((string) $row['property']);
-            $tags['##printgestion.level##']     = (string) $row['level'];
+            $tags['##printgestion.toner##']     = PluginPrintgestionNotify::tonerText((string) $row['property'], $row['level_state'] ?? null);
+            $tags['##printgestion.level##']     = PluginPrintgestionNotify::levelText($row['level'] ?? null);
             $tags['##printgestion.days##']      = $row['days_remaining'] !== null ? (string) $row['days_remaining'] : 'N/A';
             $tags['##printgestion.cartridge##'] = (string) ($row['cartridge_type'] ?? PluginPrintgestionManualreading::labelFor((string) $row['property']));
         } elseif (count($pending) > 1) {
@@ -103,17 +116,17 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 $row      = $p['row'];
                 $days_txt = $row['days_remaining'] !== null ? ($row['days_remaining'] . ' j') : 'N/A';
                 $lines[]  = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
-                    . ' — ' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['property'])) . ' — ' . (int) $row['level'] . '% — ' . $esc($days_txt);
+                    . ' — ' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['property'])) . ' — ' . $esc($level_cell($row)) . ' — ' . $esc($days_txt);
             }
             $clients   = array_values(array_unique(array_map(static fn($p) => (string) $p['row']['entity_name'], $pending)));
             $printers  = array_values(array_unique(array_map(static fn($p) => (string) $p['row']['printer_name'], $pending)));
-            $level_min = min(array_map(static fn($p) => (int) $p['row']['level'], $pending));
+            $lowest    = $level_min(array_map(static fn($p) => $p['row'], $pending));
             $days_vals = array_filter(array_map(static fn($p) => $p['row']['days_remaining'], $pending), static fn($d) => $d !== null);
 
             $tags['##printgestion.printer##']         = count($printers) > 1 ? sprintf(__('%d imprimantes', 'printgestion'), count($printers)) : (string) ($printers[0] ?? '');
             $tags['##printgestion.client##']          = count($clients) > 1 ? sprintf(__('%d clients', 'printgestion'), count($clients)) : (string) ($clients[0] ?? '');
             $tags['##printgestion.toner##']           = sprintf(__('%d toners bas', 'printgestion'), count($pending));
-            $tags['##printgestion.level##']           = (string) $level_min;
+            $tags['##printgestion.level##']           = $lowest;
             $tags['##printgestion.days##']            = !empty($days_vals) ? (string) min($days_vals) : 'N/A';
             $tags['##printgestion.cartridges_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($pending) - $max));
             $tags['##printgestion.count##']           = (string) count($pending);
