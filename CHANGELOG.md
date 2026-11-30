@@ -98,6 +98,12 @@ est journalisée et refaite au contrôle suivant.
   n'est pas adoptée. Une redirection vers le même serveur (http → https) est suivie. Le nom du PC est envoyé tel
   qu'il est maintenant : un PC renommé se fait reconnaître.
 
+- Fichier de sonde ou d'installation lancé deux fois : pendant la mise à jour de l'agent, il s'arrête sans rien toucher
+  (l'effacer annulait l'installation, code 1603) ; une fois fini, il dit que la sonde est déjà enregistrée. Clé périmée
+  ou déjà utilisée ailleurs : le message dit quoi faire, et la sonde en place garde son adresse et sa clé.
+- Compte rendu de mise à jour perdu en route : dès que le PC repasse avec la version envoyée, la sonde est « Mise à jour
+  réussie » ; sinon l'installeur repart après deux heures, ou au passage suivant avec « Mettre à jour maintenant ».
+
 ### Sondes : erreurs rencontrées
 
 - Ce qui empêche une sonde de faire son travail devient une **erreur rencontrée**, distincte des erreurs

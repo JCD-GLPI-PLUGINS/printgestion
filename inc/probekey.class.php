@@ -282,7 +282,13 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         $now_asked = (int) $row['update_now'] === 1;
         $pending   = (string) ($row['update_state'] ?? '') === self::STATE_SENT
             && !empty($row['update_date']) && (int) strtotime((string) $row['update_date']) > time() - 2 * HOUR_TIMESTAMP;
-        if (($night || $now_asked) && !$pending) {
+        $sent_to   = (string) ($row['update_to'] ?? '');
+        if ((string) ($row['update_state'] ?? '') === self::STATE_SENT && $agent !== null && $sent_to !== '' && version_compare($agent, $sent_to, '==')) {
+            // Le PC repasse et son agent est dans la version envoyée : la mise à jour a réussi, seul son compte rendu
+            // s'est perdu en route (PC éteint, dossier effacé). Le dire maintenant, pas dans deux heures.
+            $fields += ['update_state' => self::STATE_DONE, 'update_message' => null, 'update_date' => $now, 'update_now' => 0, 'check_date' => $now];
+            $response['check'] = self::STATE_UPTODATE;
+        } elseif (($night || $now_asked) && !$pending) {
             $fields['check_date'] = $now;
             if ($agent !== null && $target !== '' && version_compare($agent, $target, '==')) {
                 $fields += ['update_state' => self::STATE_UPTODATE, 'update_message' => null, 'update_date' => $now, 'update_now' => 0];
@@ -709,7 +715,13 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         if ($row === null) {
             return false;
         }
-        return (bool) $DB->update(self::getTable(), ['update_now' => 1, 'date_mod' => self::now()], ['id' => (int) $row['id']]);
+        $fields = ['update_now' => 1, 'date_mod' => self::now()];
+        if ((string) ($row['update_state'] ?? '') === self::STATE_SENT) {
+            // Installeur déjà envoyé, sans compte rendu : redemandé exprès, il repart au passage suivant au lieu
+            // d'attendre deux heures. Pendant une installation le PC n'appelle pas : jamais deux à la fois.
+            $fields += ['update_state' => '', 'update_message' => null];
+        }
+        return (bool) $DB->update(self::getTable(), $fields, ['id' => (int) $row['id']]);
     }
 
     /** Mise à jour automatique allumée ou coupée pour une sonde, sans rien relancer sur le PC. */

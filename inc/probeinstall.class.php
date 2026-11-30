@@ -113,9 +113,30 @@ class PluginPrintgestionProbeinstall {
                 'Etape "maj" "encours" ""',
                 'Avancement ' . self::psq(__('Script de sonde : mise à jour et relevé d\'état...', 'printgestion')) . ' (-1) ""',
                 '$script:sonde_ok = $false',
+                '$script:sonde_deja = $false',
+                '$script:sonde_encours = $false',
                 '$script:sonde_note = ""',
+                '$pgAncienneCfg = $null',
+                '$pgAncienPath = $env:PATH',
                 'try {',
                 '  $pgDir = Join-Path $env:ProgramData "PrintGestion"',
+                '  # Mise a jour de l agent en cours sur ce PC (fichier relance trop vite) : son installeur et son compte rendu',
+                '  # sont dans le dossier maj, l effacer annulerait l installation. Rien n est touche, rien n est consomme.',
+                '  $pgPasse = $false',
+                '  for ($pgI = 0; $pgI -lt 15; $pgI++) {',
+                '    $pgPasse = $false',
+                '    try { $pgPasse = ((Get-ScheduledTask -TaskName ' . self::psq(self::WINDOWS_TASK) . ' -ErrorAction Stop).State -eq "Running") } catch { }',
+                '    if (-not $pgPasse) { break }',
+                '    if (Test-Path -LiteralPath (Join-Path $pgDir "maj\maj.json")) { break }',
+                '    Start-Sleep -Seconds 2',
+                '  }',
+                '  if ($pgPasse -and (Test-Path -LiteralPath (Join-Path $pgDir "maj"))) {',
+                '    $script:sonde_encours = $true',
+                '    throw ' . self::psq(self::updatingText()),
+                '  }',
+                '  if ((Test-Path -LiteralPath (Join-Path $pgDir "sonde.key")) -and (Test-Path -LiteralPath (Join-Path $pgDir "sonde.cfg"))) {',
+                '    try { $pgAncienneCfg = [IO.File]::ReadAllBytes((Join-Path $pgDir "sonde.cfg")) } catch { }',
+                '  }',
                 '  if (-not (Test-Path -LiteralPath $pgDir)) { New-Item -ItemType Directory -Path $pgDir | Out-Null }',
                 '  # Droits du dossier : systeme et administrateurs en ecriture, utilisateurs en lecture (SID, pas les noms traduits).',
                 '  # ProgramData laisserait tout utilisateur y deposer un fichier que la sonde lancerait avec les droits du systeme.',
@@ -161,9 +182,11 @@ class PluginPrintgestionProbeinstall {
                 '  $env:PATH = (Join-Path $pgAgDir "perl\\bin") + ";" + $env:PATH',
                 '  Push-Location $pgAgDir',
                 '  $pgSortie = ""',
-                '  try { $pgSortie = (& $pgPerl (Join-Path $pgDir "printgestion-sonde.pl") enroll 2>&1 | Out-String).Trim() } finally { Pop-Location; Remove-Item Env:PG_ENROLL -ErrorAction SilentlyContinue }',
+                '  try { $pgSortie = (& $pgPerl (Join-Path $pgDir "printgestion-sonde.pl") enroll 2>&1 | Out-String).Trim() } finally { Pop-Location; Remove-Item Env:PG_ENROLL -ErrorAction SilentlyContinue; $env:PATH = $pgAncienPath }',
                 '  Journal ("        script de sonde : " + $pgSortie)',
-                '  if ($pgSortie -notmatch "^OK") { throw ("enregistrement refuse par GLPI : " + $pgSortie) }',
+                '  if ($pgSortie -match "ERREUR cle refusee") { throw ' . self::psq(self::usedKeyText()) . ' }',
+                '  if ($pgSortie -notmatch "(?m)^OK") { throw ("enregistrement refuse par GLPI : " + $pgSortie) }',
+                '  if ($pgSortie -match "(?m)^OK deja") { $script:sonde_deja = $true }',
                 '  # La tache : toutes les 30 minutes, au demarrage, et rattrapage d un passage manque (PC eteint).',
                 '  $pgXml = Join-Path $env:TEMP ("printgestion-tache-" + [guid]::NewGuid().ToString("N") + ".xml")',
                 '  $pgTache = ' . self::psq(self::buildWindowsTaskXml()) . '.Replace("@CMD@", (Join-Path $pgDir "printgestion-sonde.cmd"))',
@@ -178,14 +201,33 @@ class PluginPrintgestionProbeinstall {
                 '} catch {',
                 '  $script:sonde_note = $_.Exception.Message',
                 '  Journal ("        script de sonde non pose : " + $script:sonde_note)',
+                '  # La sonde deja posee garde son adresse de GLPI et sa cle : un fichier refuse ne doit rien lui changer.',
+                '  if ($pgAncienneCfg) { try { [IO.File]::WriteAllBytes((Join-Path $pgDir "sonde.cfg"), $pgAncienneCfg) } catch { } }',
                 '}',
                 'if ($script:sonde_ok) {',
                 '  if (' . $auto_expr . ') { Etape "maj" "ok" ' . self::psq(__('mise à jour chaque nuit à 3 h', 'printgestion')) . ' } else { Etape "maj" "ok" ' . self::psq(__('mise à jour laissée au technicien', 'printgestion')) . ' }',
+                '} elseif ($script:sonde_encours) {',
+                '  if (-not $script:consigne) { Etape "maj" "echec" ' . self::psq(__('mise à jour de l\'agent en cours, rien n\'a été changé', 'printgestion')) . ' }',
                 '} else {',
                 '  Etape "maj" "echec" ' . self::psq(__('script de sonde non posé, voir le journal', 'printgestion')),
                 '}',
             ]
         );
+    }
+
+    /** Fichier relancé pendant que l'agent se met à jour : rien à refaire, attendre la fin. */
+    private static function updatingText(): string {
+        return __('la mise à jour de l\'agent est en cours sur ce PC. Rien n\'a été changé : laissez-la finir (quelques minutes), son résultat s\'affiche dans GLPI, sur la fiche de la sonde. Il n\'y a rien à relancer.', 'printgestion');
+    }
+
+    /** Clé du fichier déjà utilisée ou périmée : que faire. */
+    private static function usedKeyText(): string {
+        return __('la clé de ce fichier a déjà servi ou a plus de 24 heures. Refaire un fichier depuis la fiche de la sonde dans GLPI, puis le lancer une seule fois.', 'printgestion');
+    }
+
+    /** Le même fichier relancé sur le PC qu'il a déjà enregistré. */
+    private static function alreadyText(): string {
+        return __('Ce fichier a déjà servi sur ce PC : la sonde est enregistrée auprès de GLPI, il n\'y a rien à refaire.', 'printgestion');
     }
 
     /** Lignes PowerShell du fichier de retrait : la tâche, le script, sa clé. Le dossier lui-même est retiré ensuite. */
@@ -234,6 +276,18 @@ class PluginPrintgestionProbeinstall {
                 '  # ── Script de sonde : mise a jour pilotee par GLPI, releve d etat des imprimantes ──',
                 '  pg_etape maj encours ""',
                 '  pg_sonde=echec',
+                '  pg_deja=non',
+                '  # Mise a jour de l agent en cours sur ce poste (fichier relance trop vite) : son installeur et son compte',
+                '  # rendu sont dans le dossier maj, l effacer annulerait l installation. Rien n est touche, rien n est consomme.',
+                '  pg_i=0',
+                '  while [ $pg_i -lt 15 ] && [ ! -f ' . $dir . '/maj/maj.json ] && ps -A -o args= 2>/dev/null | grep -F ' . self::UNIX_LAUNCHER . ' | grep -qv grep; do sleep 2; pg_i=$((pg_i+1)); done',
+                '  if [ -d ' . $dir . '/maj ] && ps -A -o args= 2>/dev/null | grep -F ' . self::UNIX_LAUNCHER . ' | grep -qv grep; then',
+                '    pg_sonde=encours',
+                '    pg_sortie=' . self::shq(self::updatingText()),
+                '    pg_journal "        $pg_sortie"',
+                '  else',
+                '  pg_cfg_avant=',
+                '  if [ -f ' . $dir . '/sonde.key ] && [ -f ' . $dir . '/sonde.cfg ]; then pg_cfg_avant=$(cat ' . $dir . '/sonde.cfg); fi',
                 '  mkdir -p ' . $dir,
                 '  chown root ' . $dir . ' 2>/dev/null',
                 '  chmod 700 ' . $dir,
@@ -264,7 +318,9 @@ class PluginPrintgestionProbeinstall {
                 '  # Enregistrement aupres de GLPI : la cle a usage unique de ce fichier contre la cle de la sonde.',
                 '  pg_sortie=$(cd ' . $dir . ' && PG_ENROLL=' . self::shq($enroll) . ' PG_AUTO=$pg_auto ' . $perl . ' ' . $dir . '/printgestion-sonde.pl enroll 2>&1)',
                 '  pg_journal "        script de sonde : $pg_sortie"',
-                '  case "$pg_sortie" in',
+                '  pg_rendu_enr=$(printf "%s\n" "$pg_sortie" | grep "^OK" | head -n 1)',
+                '  case "$pg_rendu_enr" in "OK deja"*) pg_deja=oui ;; esac',
+                '  case "$pg_rendu_enr" in',
                 '    OK*)',
             ],
             $macos
@@ -300,8 +356,16 @@ class PluginPrintgestionProbeinstall {
                 ),
             [
                 '      ;;',
+                '    *)',
+                '      # La sonde deja posee garde son adresse de GLPI et sa cle : un fichier refuse ne doit rien lui changer.',
+                '      if [ -n "$pg_cfg_avant" ]; then printf "%s\n" "$pg_cfg_avant" > ' . $dir . '/sonde.cfg; fi',
+                '      case "$pg_sortie" in *"ERREUR cle refusee"*) pg_sortie=' . self::shq(self::usedKeyText()) . ' ;; esac',
+                '      ;;',
                 '  esac',
-                '  if [ "$pg_sonde" = ok ]; then',
+                '  fi',
+                '  if [ "$pg_sonde" = encours ]; then',
+                '    if [ "${pg_consigne:-}" != oui ]; then pg_etape maj echec ' . self::shq(__('mise à jour de l\'agent en cours, rien n\'a été changé', 'printgestion')) . '; fi',
+                '  elif [ "$pg_sonde" = ok ]; then',
                 '    if [ "$pg_maj" = oui ]; then pg_etape maj ok ' . self::shq(__('mise à jour chaque nuit à 3 h', 'printgestion')) . '; else pg_etape maj ok ' . self::shq(__('mise à jour laissée au technicien', 'printgestion')) . '; fi',
                 '  elif [ "$pg_sonde" = sanscron ]; then',
                 '    pg_etape maj echec ' . self::shq(__('cron absent : installez cron (paquet cron ou cronie), puis relancez ce fichier', 'printgestion')),
@@ -386,11 +450,15 @@ class PluginPrintgestionProbeinstall {
                     'try { if ($PSCommandPath) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } } catch { }',
                     'Journal ' . self::psq('Consigne de la sonde ' . $name . ', generee le ' . $date),
                     '$avec_maj = $' . ($auto ? 'true' : 'false'),
+                    '$script:consigne = $true',
                 ],
                 self::buildWindowsPoseLines($token, '$avec_maj'),
                 [
                     'Write-Host ""',
-                    'if ($script:sonde_ok) { Write-Host ' . self::psq($ok_msg) . ' -ForegroundColor Green } else { Write-Host (' . self::psq($ko_msg) . ' + " " + $script:sonde_note) -ForegroundColor Red }',
+                    'if ($script:sonde_ok -and $script:sonde_deja) { Write-Host ' . self::psq(self::alreadyText()) . ' -ForegroundColor Green }',
+                    'elseif ($script:sonde_ok) { Write-Host ' . self::psq($ok_msg) . ' -ForegroundColor Green }',
+                    'elseif ($script:sonde_encours) { Write-Host (' . self::psq(__('Attendez :', 'printgestion')) . ' + " " + $script:sonde_note) -ForegroundColor Yellow }',
+                    'else { Write-Host (' . self::psq($ko_msg) . ' + " " + $script:sonde_note) -ForegroundColor Red }',
                     'Write-Host ("Journal : " + $script:Journal)',
                     '[void](Read-Host ' . self::psq(__('Entrée pour fermer', 'printgestion')) . ')',
                     '',
@@ -428,6 +496,7 @@ class PluginPrintgestionProbeinstall {
             [
                 'pg_journal ' . self::shq('Consigne de la sonde ' . $name . ', generee le ' . $date),
                 'pg_maj=' . ($auto ? 'oui' : 'non'),
+                'pg_consigne=oui',
                 'pg_travail() {',
             ],
             self::buildShellPoseLines($token, $macos),
@@ -435,7 +504,10 @@ class PluginPrintgestionProbeinstall {
                 '}',
                 'pg_travail',
                 'echo',
-                'if [ "$pg_sonde" = ok ]; then echo ' . self::shq($ok_msg) . '; else echo ' . self::shq($ko_msg) . ' "voir $PG_JOURNAL"; fi',
+                'if [ "$pg_sonde" = ok ] && [ "$pg_deja" = oui ]; then echo ' . self::shq(self::alreadyText()),
+                'elif [ "$pg_sonde" = ok ]; then echo ' . self::shq($ok_msg),
+                'elif [ "$pg_sonde" = encours ]; then echo ' . self::shq(__('Attendez :', 'printgestion')) . ' "$pg_sortie"',
+                'else echo ' . self::shq($ko_msg) . ' "$pg_sortie (journal : $PG_JOURNAL)"; fi',
                 '',
             ]
         );

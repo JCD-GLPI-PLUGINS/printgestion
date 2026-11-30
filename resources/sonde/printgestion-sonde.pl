@@ -693,6 +693,18 @@ sub cmd_enroll {
         return 1;
     }
     secure_dir(1);
+    # Le meme fichier relance sur ce PC : sa cle a deja servi, ici meme, et la sonde repond avec la sienne. Rien a
+    # refaire, et surtout pas une erreur : la cle a usage unique serait refusee.
+    my $token_sha = Digest::SHA::sha256_hex($token);
+    my (undef, $known) = load_identity();
+    if ((read_json($STATE)->{enroll_sha} // '') eq $token_sha && $known =~ /^[0-9a-f]{64}$/) {
+        my (undef, $answer) = api('hello', hello_payload($cfg, probe_only => 1), cfg => $cfg, key => $known);
+        if ($answer && $answer->{ok}) {
+            logline('Fichier deja utilise sur ce PC : sonde deja enregistree, rien a refaire.');
+            print "OK deja enregistree avec ce fichier\n";
+            return 0;
+        }
+    }
     my ($code, $data, $status) = api('enroll', hello_payload($cfg, auto => ($ENV{PG_AUTO} // '1') eq '1' ? 1 : 0), cfg => $cfg, enroll => $token);
     if (!$data || !$data->{ok} || ($data->{key} // '') !~ /^[0-9a-f]{64}$/) {
         my $why = $data && $data->{error} ? $data->{error} : $status;
@@ -710,6 +722,7 @@ sub cmd_enroll {
     # nuit, ou tout de suite si GLPI le demande (bouton "Mettre a jour maintenant", consigne "et mettre a jour").
     my $state = read_json($STATE);
     $state->{last_check} = time;
+    $state->{enroll_sha} = $token_sha;
     write_json($STATE, $state);
     logline('Sonde enregistree aupres de GLPI (' . $cfg->{endpoint} . ').');
     print "OK\n";
