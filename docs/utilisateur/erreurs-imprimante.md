@@ -28,7 +28,7 @@ imprimante peut attendre un passage de plus.
 
 Une ligne par situation : début, fin (*en cours* tant qu'elle dure), durée, nature, ce que dit l'imprimante, son code
 et son écran. La cloche 🔔 marque une situation qui a donné une alerte. Deux listes filtrent le tableau : **En cours**,
-**Alertes seulement** ou **Solutionnées**, et une **nature**.
+**Sauf solutionnées**, **Alertes seulement** ou **Solutionnées**, et une **nature**.
 
 **Solutionné** (droit *Alertes toner → Mettre à jour*) : au bout d'une ligne en cours, ou **Tout solutionner** pour toutes.
 La situation n'est plus affichée ni alertée, même si l'imprimante la signale encore (un bac vide qu'on n'utilise pas, par

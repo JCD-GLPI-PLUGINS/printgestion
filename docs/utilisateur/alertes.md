@@ -62,7 +62,8 @@ Chaque carte a un bouton **⋯ Actions** (ou clic droit sur la carte) :
   imprimante** et **Ses erreurs et alertes** ; pour une sonde, **La sonde**.
 
 Sur une carte d'imprimante ou de sonde, le menu n'a que **Ne plus alerter** et **Ouvrir** : la situation se règle sur
-place, pas dans GLPI.
+place. Une erreur d'imprimante peut aussi être classée **Solutionné** dans l'onglet *Erreurs et alertes* de
+l'imprimante (menu **Ouvrir › Ses erreurs et alertes**, voir [Les erreurs d'une imprimante](erreurs-imprimante.md)).
 
 ![Le menu d'une carte, sous-menu « Ne plus alerter »](../images/alertes_menu.png)
 
