@@ -128,6 +128,34 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     }
 
     /**
+     * Le PC qui s'enregistre est-il celui de la sonde pour laquelle le fichier a été fait ? Vrai pour un fichier
+     * d'installation (aucune sonde désignée) ou une sonde supprimée depuis. Reconnu par son deviceid, sinon par son nom
+     * (celui de l'agent, de son deviceid ou de son ordinateur ; nom court, 15 caractères : COMPUTERNAME est tronqué).
+     */
+    public static function isExpectedPc(array $token, array $payload): bool {
+        $agents_id = (int) ($token['agents_id'] ?? 0);
+        $agent     = new Agent();
+        if ($agents_id <= 0 || !$agent->getFromDB($agents_id)) {
+            return true;
+        }
+        $deviceid = trim((string) ($payload['deviceid'] ?? ''));
+        $computer = self::normalizeComputer((string) ($payload['computer'] ?? ''));
+        if ($deviceid !== '' && strcasecmp($deviceid, (string) $agent->fields['deviceid']) === 0) {
+            return true;
+        }
+        if ($computer === '') {
+            return true; // l'enregistrement le refusera lui-même (nom du PC absent)
+        }
+        $short = static fn(string $name): string => mb_substr(mb_strtolower(explode('.', (string) preg_replace('/-\d{4}(-\d{2}){5}$/', '', trim($name)))[0]), 0, 15);
+        foreach ([(string) $agent->fields['name'], (string) $agent->fields['deviceid'], PluginPrintgestionAgentsetting::getHostName($agent->fields)] as $name) {
+            if ($name !== '' && $short($name) === $short($computer)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Enregistre une sonde contre une clé à usage unique déjà consommée : la clé de la sonde est tirée ici et rendue une
      * fois. Une sonde déjà enregistrée pour ce PC dans cette entité est remplacée : une réinstallation n'en laisse pas
      * deux.
@@ -282,7 +310,13 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         $now_asked = (int) $row['update_now'] === 1;
         $pending   = (string) ($row['update_state'] ?? '') === self::STATE_SENT
             && !empty($row['update_date']) && (int) strtotime((string) $row['update_date']) > time() - 2 * HOUR_TIMESTAMP;
-        if (($night || $now_asked) && !$pending) {
+        $sent_to   = (string) ($row['update_to'] ?? '');
+        if ((string) ($row['update_state'] ?? '') === self::STATE_SENT && $agent !== null && $sent_to !== '' && version_compare($agent, $sent_to, '==')) {
+            // Le PC repasse et son agent est dans la version envoyée : la mise à jour a réussi, seul son compte rendu
+            // s'est perdu en route (PC éteint, dossier effacé). Le dire maintenant, pas dans deux heures.
+            $fields += ['update_state' => self::STATE_DONE, 'update_message' => null, 'update_date' => $now, 'update_now' => 0, 'check_date' => $now];
+            $response['check'] = self::STATE_UPTODATE;
+        } elseif (($night || $now_asked) && !$pending) {
             $fields['check_date'] = $now;
             if ($agent !== null && $target !== '' && version_compare($agent, $target, '==')) {
                 $fields += ['update_state' => self::STATE_UPTODATE, 'update_message' => null, 'update_date' => $now, 'update_now' => 0];
@@ -461,6 +495,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             'unreachable' => __('agent injoignable sur son interface locale : nouvel essai la nuit suivante', 'printgestion'),
             'busy'        => __('agent en plein travail : nouvel essai la nuit suivante', 'printgestion'),
             'msi_busy'    => __('une autre installation est en cours sur ce PC (Windows Installer occupé) : nouvel essai la nuit suivante', 'printgestion'),
+            'interrupted' => __('installation interrompue (PC redémarré ou éteint pendant qu\'elle se faisait) : elle est retentée d\'elle-même, trois fois au plus', 'printgestion'),
             'reboot'      => __('installeur passé, Windows demande un redémarrage du PC pour finir : la version est revérifiée la nuit suivante', 'printgestion'),
             'download'    => sprintf(__('téléchargement de l\'installeur refusé ou interrompu (%s)', 'printgestion'), (string) ($payload['status'] ?? '?')),
             'incomplete'  => sprintf(__('téléchargement de l\'installeur incomplet (%s) : coupure du réseau ou disque plein sur le PC, nouvel essai la nuit suivante', 'printgestion'), (string) ($payload['status'] ?? '?')),
@@ -709,7 +744,13 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         if ($row === null) {
             return false;
         }
-        return (bool) $DB->update(self::getTable(), ['update_now' => 1, 'date_mod' => self::now()], ['id' => (int) $row['id']]);
+        $fields = ['update_now' => 1, 'date_mod' => self::now()];
+        if ((string) ($row['update_state'] ?? '') === self::STATE_SENT) {
+            // Installeur déjà envoyé, sans compte rendu : redemandé exprès, il repart au passage suivant au lieu
+            // d'attendre deux heures. Pendant une installation le PC n'appelle pas : jamais deux à la fois.
+            $fields += ['update_state' => '', 'update_message' => null];
+        }
+        return (bool) $DB->update(self::getTable(), $fields, ['id' => (int) $row['id']]);
     }
 
     /** Mise à jour automatique allumée ou coupée pour une sonde, sans rien relancer sur le PC. */

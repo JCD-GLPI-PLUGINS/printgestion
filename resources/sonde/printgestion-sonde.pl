@@ -693,7 +693,21 @@ sub cmd_enroll {
         return 1;
     }
     secure_dir(1);
-    my ($code, $data, $status) = api('enroll', hello_payload($cfg, auto => ($ENV{PG_AUTO} // '1') eq '1' ? 1 : 0), cfg => $cfg, enroll => $token);
+    # Le meme fichier relance sur ce PC : sa cle a deja servi, ici meme, et la sonde repond avec la sienne. Rien a
+    # refaire, et surtout pas une erreur : la cle a usage unique serait refusee.
+    my $token_sha = Digest::SHA::sha256_hex($token);
+    my (undef, $known) = load_identity();
+    if ((read_json($STATE)->{enroll_sha} // '') eq $token_sha && $known =~ /^[0-9a-f]{64}$/) {
+        my (undef, $answer) = api('hello', hello_payload($cfg, probe_only => 1), cfg => $cfg, key => $known);
+        if ($answer && $answer->{ok}) {
+            logline('Fichier deja utilise sur ce PC : sonde deja enregistree, rien a refaire.');
+            print "OK deja enregistree avec ce fichier\n";
+            return 0;
+        }
+    }
+    my ($code, $data, $status) = api('enroll', hello_payload($cfg, auto => ($ENV{PG_AUTO} // '1') eq '1' ? 1 : 0), cfg => $cfg, enroll => $token,
+        # Sonde deja en place : sa cle prouve que c'est le meme PC, meme renomme depuis son dernier inventaire.
+        $known =~ /^[0-9a-f]{64}$/ ? (key => $known) : ());
     if (!$data || !$data->{ok} || ($data->{key} // '') !~ /^[0-9a-f]{64}$/) {
         my $why = $data && $data->{error} ? $data->{error} : $status;
         logline("Enregistrement refuse par GLPI : $why");
@@ -710,6 +724,7 @@ sub cmd_enroll {
     # nuit, ou tout de suite si GLPI le demande (bouton "Mettre a jour maintenant", consigne "et mettre a jour").
     my $state = read_json($STATE);
     $state->{last_check} = time;
+    $state->{enroll_sha} = $token_sha;
     write_json($STATE, $state);
     logline('Sonde enregistree aupres de GLPI (' . $cfg->{endpoint} . ').');
     print "OK\n";
@@ -790,6 +805,11 @@ sub run_pass {
     if (-f File::Spec->catfile($WORK, 'maj.json')) {
         logline('Compte rendu d une mise a jour precedente, interrompue avant la fin.');
         cmd_result();
+        # Ce que le compte rendu vient d'ecrire dans l'etat : repris ici, sinon la copie de ce passage l'effacerait.
+        my $after = read_json($STATE);
+        foreach my $k (qw(maj_cut maj_cut_to last_check)) {
+            if (exists $after->{$k}) { $state->{$k} = $after->{$k} } else { delete $state->{$k} }
+        }
     }
 
     # GLPI Agent repond-il ? Sinon, plus d'inventaire ni de decouverte sur ce PC : a dire a GLPI.
@@ -1080,7 +1100,19 @@ sub cmd_result {
     # Windows Installer occupe par une autre installation (1618), ou redemarrage demande pour finir (3010, 1641) : ce
     # n'est pas un echec, l'essai suivant (ou le redemarrage) finira le travail.
     my $busy = !$ok && $WIN ? ($rc == 1618 ? 'msi_busy' : ($rc == 3010 || $rc == 1641 ? 'reboot' : '')) : '';
-    if (!$ok && $busy eq '') {
+    # Aucun code : l'installeur n'a pas pu finir (PC redemarre, eteint, lanceur arrete). Nouvel essai de lui-meme, trois
+    # fois de suite au plus pour une meme version : au-dela, c'est un echec a regarder.
+    my $state = read_json($STATE);
+    my $cut   = !$ok && $rc == -1 ? 1 : 0;
+    if ($cut) {
+        $state->{maj_cut} = 0 if ($state->{maj_cut_to} // '') ne $plan->{to};
+        $state->{maj_cut_to} = $plan->{to};
+        $state->{maj_cut}    = ($state->{maj_cut} // 0) + 1;
+        $busy = 'interrupted' if $state->{maj_cut} < 3;
+        $message = 'installation interrompue (PC redemarre ou eteint)';
+        write_json($STATE, $state);
+    }
+    if (!$ok && $busy eq '' && !$cut) {
         # La cause d'apres le journal de l'installeur (celui de msiexec est en UTF-16) : sa derniere erreur numerotee
         # ("Error 1316. ...", mot anglais quelle que soit la langue de Windows), sinon la premiere action en echec
         # ("Return value 3"), sinon - installeurs Linux et macOS - ses dernieres lignes d'erreur.
@@ -1107,7 +1139,7 @@ sub cmd_result {
     if ($cfg->{endpoint} && $key =~ /^[0-9a-f]{64}$/) {
         my $payload = $busy ne ''
             ? { from => $plan->{from}, to => $plan->{to}, outcome => 'busy', reason => $busy, code => $rc, found => $now_version, message => "code $rc" }
-            : { from => $plan->{from}, to => $plan->{to}, outcome => $ok ? 'done' : 'failed', reason => $ok ? '' : 'install',
+            : { from => $plan->{from}, to => $plan->{to}, outcome => $ok ? 'done' : 'failed', reason => $ok ? '' : $cut ? 'interrupted' : 'install',
                 code => $rc, found => $now_version, details => $details, message => $message };
         my (undef, $answer) = eval { api('result', $payload, cfg => $cfg, key => $key) };
         # GLPI injoignable a cet instant : le compte rendu part dans la file, il arrivera au passage suivant.
@@ -1120,8 +1152,8 @@ sub cmd_result {
         }
     }
     if ($ok) {
-        my $state = read_json($STATE);
         $state->{last_check} = time;
+        delete @$state{qw(maj_cut maj_cut_to)};
         write_json($STATE, $state);
     }
     # L'installeur et son journal sont gardes apres un echec (reinstallation a la main, diagnostic) ; effaces sinon.

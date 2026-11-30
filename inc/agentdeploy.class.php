@@ -1743,7 +1743,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      *
      * @param string[] $gui_lines lignes qui montrent le message dans une fenêtre, en plus de la console
      */
-    private static function buildShellLockLines(array $gui_lines): array {
+    public static function buildShellLockLines(array $gui_lines): array {
         return array_merge([
             '# ── Une seule execution a la fois sur ce poste, installation et retrait confondus ──',
             'PG_VERROU=/var/run/printgestion-glpi-agent.lock',
@@ -2996,13 +2996,23 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# bouge plus inquiete davantage qu une barre qui defile.',
                 'Avancement ' . self::psQuote(sprintf(__('Installation de GLPI Agent %s...', 'printgestion'), $version)) . ' (-1) ' . self::psQuote(__('Environ une minute. Aucune question ne sera posée.', 'printgestion')),
                 '# Sans -Wait : on interroge le processus, ce qui laisse la fenetre se redessiner pendant ce temps.',
-                '$p = Start-Process -FilePath "msiexec.exe" -ArgumentList $arguments -PassThru',
-                'while (-not $p.HasExited) {',
-                '  [System.Windows.Forms.Application]::DoEvents()',
-                '  Start-Sleep -Milliseconds 150',
+                '# 1618 : Windows Installer deja pris (mise a jour de l agent par la sonde, Windows Update) : on attend, cinq minutes au plus.',
+                '$essais = 0',
+                'while ($true) {',
+                '  $p = Start-Process -FilePath "msiexec.exe" -ArgumentList $arguments -PassThru',
+                '  while (-not $p.HasExited) {',
+                '    [System.Windows.Forms.Application]::DoEvents()',
+                '    Start-Sleep -Milliseconds 150',
+                '  }',
+                '  if ($p.ExitCode -ne 1618 -or $essais -ge 30) { break }',
+                '  $essais++',
+                '  Journal ("        Windows Installer occupe (1618), nouvel essai " + $essais)',
+                '  Avancement ' . self::psQuote(self::busyInstallerText()) . ' (-1) ' . self::psQuote(__('Rien à faire : l\'installation reprend toute seule.', 'printgestion')),
+                '  for ($i = 0; $i -lt 66; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150 }',
                 '}',
                 'Journal ("        code de retour : " + $p.ExitCode + "   journal du MSI : " + (Join-Path $env:TEMP "GLPI-Agent-install.log"))',
                 '# 0 installe, 3010 redemarrage demande, 1641 redemarrage lance : les trois sont des succes.',
+                'if ($p.ExitCode -eq 1618) { Echec(' . self::psQuote(__('Une autre installation occupe Windows Installer sur ce PC depuis cinq minutes. Attendre qu\'elle finisse (ou redémarrer le PC), puis refaire ce fichier dans GLPI.', 'printgestion')) . ') }',
                 'if (@(0, 3010, 1641) -notcontains $p.ExitCode) {',
                 '  Echec(' . self::psQuote(sprintf(__('Installation non terminée (code @CODE@). Journal : %s', 'printgestion'), '@LOG@'))
                     . '.Replace("@CODE@", [string]$p.ExitCode).Replace("@LOG@", (Join-Path $env:TEMP "GLPI-Agent-install.log")))',
@@ -4039,6 +4049,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ));
     }
 
+    /** Attente de Windows Installer, dite dans la fenêtre (installation et retrait). */
+    private static function busyInstallerText(): string {
+        return __('Windows Installer est occupé par une autre installation (mise à jour de l\'agent ou de Windows) : attente...', 'printgestion');
+    }
+
     /**
      * Fichier de retrait Windows : la même fenêtre que l'installation.
      *
@@ -4126,25 +4141,53 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# un agent installe par le MSI. Les deux ruches sont regardees (64 et 32 bits).',
                 'Etape "desinstallation" "encours" ""',
                 'Avancement ' . self::psQuote(__('Désinstallation de GLPI Agent...', 'printgestion')) . ' (-1) ' . self::psQuote(__('Environ une minute.', 'printgestion')),
+                '# La sonde est peut-etre en train de mettre l agent a jour : la laisser finir, cinq minutes au plus, sinon la version',
+                '# relevee ici ne serait plus celle du PC au moment de la desinstaller.',
+                'for ($attente = 0; $attente -lt 30; $attente++) {',
+                '  $lanceur = $null',
+                '  try { $lanceur = Get-WmiObject Win32_Process -Filter "Name = \'cmd.exe\'" -ErrorAction Stop | Where-Object { $_.CommandLine -match "PrintGestion\\\\printgestion-sonde.cmd" } } catch { }',
+                '  if (-not $lanceur) { break }',
+                '  if ($attente -eq 0) { Journal "        passage de la sonde en cours : attente" }',
+                '  Avancement ' . self::psQuote(__('La sonde termine son passage (mise à jour de l\'agent) : attente...', 'printgestion')) . ' (-1) ' . self::psQuote(__('Rien à faire : le retrait reprend tout seul.', 'printgestion')),
+                '  for ($i = 0; $i -lt 66; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150 }',
+                '}',
+                '$trouve = $false',
+                '$rate = $false',
+                '$vus = @()',
+                'for ($tour = 0; $tour -lt 4; $tour++) {',
                 '$produits = @()',
                 'foreach ($cle in @("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*")) {',
                 '  $produits += @(Get-ItemProperty $cle -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "GLPI Agent*" })',
                 '}',
-                'if ($produits.Count -eq 0) {',
-                '  Etape "desinstallation" "saute" ' . self::psQuote(__('aucun GLPI Agent installé sur ce PC', 'printgestion')),
-                '} else {',
-                '  $rate = $false',
+                '# Un produit deja tente sans succes n est pas rejoue : le dernier tour s arrete sur lui.',
+                '$produits = @($produits | Where-Object { $vus -notcontains $_.PSChildName })',
+                'if ($produits.Count -eq 0) { break }',
+                '  $trouve = $true',
                 '  foreach ($pr in $produits) {',
+                '    $vus += $pr.PSChildName',
                 '    Journal ("        " + $pr.DisplayName + "   " + $pr.PSChildName)',
-                '    $m = Start-Process -FilePath "msiexec.exe" -ArgumentList ("/x " + $pr.PSChildName + " /qn /norestart") -PassThru',
-                '    while (-not $m.HasExited) {',
-                '      [System.Windows.Forms.Application]::DoEvents()',
-                '      Start-Sleep -Milliseconds 150',
+                '    $essais = 0',
+                '    while ($true) {',
+                '      $m = Start-Process -FilePath "msiexec.exe" -ArgumentList ("/x " + $pr.PSChildName + " /qn /norestart") -PassThru',
+                '      while (-not $m.HasExited) {',
+                '        [System.Windows.Forms.Application]::DoEvents()',
+                '        Start-Sleep -Milliseconds 150',
+                '      }',
+                '      # 1618 : Windows Installer deja pris (mise a jour de l agent par la sonde, Windows Update) : on attend.',
+                '      if ($m.ExitCode -ne 1618 -or $essais -ge 30) { break }',
+                '      $essais++',
+                '      Journal ("        Windows Installer occupe (1618), nouvel essai " + $essais)',
+                '      Avancement ' . self::psQuote(self::busyInstallerText()) . ' (-1) ' . self::psQuote(__('Rien à faire : le retrait reprend tout seul.', 'printgestion')),
+                '      for ($i = 0; $i -lt 66; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 150 }',
                 '    }',
                 '    Journal ("        code de retour : " + $m.ExitCode)',
                 '    # 0 fait, 3010 et 1641 redemarrage, 1605 deja absent : tout le reste est un echec.',
                 '    if (@(0, 3010, 1641, 1605) -notcontains $m.ExitCode) { $rate = $true }',
                 '  }',
+                '}',
+                'if (-not $trouve) {',
+                '  Etape "desinstallation" "saute" ' . self::psQuote(__('aucun GLPI Agent installé sur ce PC', 'printgestion')),
+                '} else {',
                 '  if ($rate) { Echec(' . self::psQuote(__('La désinstallation de GLPI Agent a échoué : l\'agent est peut-être encore sur ce PC. Le journal donne le code de retour de Windows Installer.', 'printgestion')) . ') }',
                 '  Etape "desinstallation" "ok" ""',
                 '}',

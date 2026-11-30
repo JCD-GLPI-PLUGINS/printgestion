@@ -65,11 +65,20 @@ if ($action === 'enroll') {
         return $refuse(404, 'Enregistrement de sonde refusé : méthode ' . $method . '.');
     }
     $token = trim((string) ($_SERVER['HTTP_X_PRINTGESTION_ENROLL'] ?? ''));
-    $entry = $token === '' ? null : PluginPrintgestionAgenttoken::consume($token, PluginPrintgestionAgenttoken::USAGE_ENROLL);
+    $payload = $body(65536);
+    // Fichier d'une autre sonde lancé sur ce PC : refusé sans consommer sa clé, qui servira sur le bon.
+    $entry = $token === '' ? null : PluginPrintgestionAgenttoken::peek($token, PluginPrintgestionAgenttoken::USAGE_ENROLL);
+    $known = $entry === null ? null : PluginPrintgestionProbekey::authenticate(trim((string) ($_SERVER['HTTP_X_PRINTGESTION_KEY'] ?? '')));
+    $same  = $known !== null && (int) $known['agents_id'] > 0 && (int) $known['agents_id'] === (int) $entry['agents_id'];
+    if ($entry !== null && !$same && !PluginPrintgestionProbekey::isExpectedPc($entry, $payload)) {
+        PluginPrintgestionLogger::warning('probe', sprintf('Enregistrement de sonde refusé : fichier de la sonde %1$d lancé sur le PC « %2$s » (depuis %3$s).',
+            (int) $entry['agents_id'], (string) preg_replace('/[^A-Za-z0-9._-]/', '?', mb_substr((string) ($payload['computer'] ?? ''), 0, 60)), $from));
+        return new JsonResponse(['ok' => false, 'error' => 'autre poste'], 409);
+    }
+    $entry = $entry === null ? null : PluginPrintgestionAgenttoken::consume($token, PluginPrintgestionAgenttoken::USAGE_ENROLL);
     if ($entry === null) {
         return $refuse(403, 'Enregistrement de sonde refusé : clé à usage unique inconnue, expirée ou déjà utilisée.');
     }
-    $payload = $body(65536);
     $key     = PluginPrintgestionProbekey::enroll($entry, $payload, $from);
     if ($key === null) {
         return $refuse(404, 'Enregistrement de sonde refusé : nom du PC absent ou ligne non écrite.');

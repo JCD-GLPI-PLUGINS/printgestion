@@ -594,6 +594,9 @@ Raccordement :
 - **« Ancien mécanisme »** : sonde installée avant la 1.0.3. Sur sa fiche, « Poser le script de sonde et mettre à
   jour » (ou « Poser le script de sonde ») fabrique un fichier à lancer une fois sur le PC, en administrateur ; il
   retire la tâche mensuelle, pose le script et enregistre la sonde. Le fichier porte une clé valable une fois et 24 h.
+  Relancé par erreur : pendant la mise à jour de l'agent (tâche de la sonde en cours et dossier `maj`), « Attendez »,
+  rien n'est touché ; une fois fini, « déjà servi sur ce PC » (empreinte de la clé gardée dans `etat.json`,
+  `enroll_sha`), fichiers et tâche reposés ; clé périmée, message clair, `sonde.cfg` et `sonde.key` inchangés.
 - **Échecs courants** : « Error 1618 » (une autre installation Windows en cours : elle repassera), « Error 1603 »
   (erreur fatale : lire `installeur.log`), « téléchargement refusé » (clé de la sonde retirée, ou serveur GLPI
   injoignable depuis le PC), « téléchargement incomplet » (coupure, disque plein sur le PC), « empreinte différente »
