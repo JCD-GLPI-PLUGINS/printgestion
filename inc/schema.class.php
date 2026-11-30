@@ -947,6 +947,8 @@ class PluginPrintgestionSchema {
             `date_seen` timestamp NULL DEFAULT NULL,
             `date_alert` timestamp NULL DEFAULT NULL,
             `open_lock` tinyint GENERATED ALWAYS AS (if(`date_end` is null,1,NULL)) STORED,
+            `date_solved` timestamp NULL DEFAULT NULL,
+            `users_id_solved` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `agents_id` (`agents_id`),
             KEY `category` (`category`),
@@ -1281,6 +1283,9 @@ class PluginPrintgestionSchema {
         // — sondes, commandes à distance, tickets automatiques —
         ['glpi_plugin_printgestion_printerstates', 'supplies_hash', 'varchar(40) NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_configs', 'autoticket_settings', 'text NULL DEFAULT NULL'],
+        // Historique d'une imprimante : ligne marquée « Solutionné », quand et par qui.
+        ['glpi_plugin_printgestion_printerevents', 'date_solved', 'timestamp NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_printerevents', 'users_id_solved', 'int unsigned NOT NULL DEFAULT 0'],
 
         // — toner → livraison —
         // Réglages de l'audit toner → livraison (chacun son interrupteur ou son seuil, valeur par défaut corrigée).

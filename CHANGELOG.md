@@ -176,6 +176,10 @@ est journalisée et refaite au contrôle suivant.
 - Onglet **Erreurs et alertes** de la fiche imprimante : état actuel (en panne, bloquée, entretien dû…), situations
   en cours avec leur durée, écran de l'imprimante, dernier relevé, sonde ; historique de 12 mois (début, fin, durée,
   nature, code, écran), filtré par période et par nature.
+- **Solutionné** (bouton sur chaque ligne en cours, ou **Tout solutionner**) : la situation n'est plus affichée ni
+  alertée (pastilles, onglet Alertes, tickets automatiques), même si l'imprimante la signale encore. Elle reste dans
+  l'historique (filtre « Solutionnées », avec la date et l'auteur), peut être remise en cours, et revient d'elle-même si
+  l'imprimante cesse de la signaler puis la signale à nouveau. Droit : Alertes toner → Modification.
 - Onglet **Alertes** du module, carte « Erreur d'imprimante » : **intervention** demandée par l'imprimante, tout de
   suite ; **entretien** dû (bac de récupération, tambour, kit), sauf si son niveau est déjà suivi par les alertes
   toner ; **blocage** (bourrage, papier, capot ouvert, bac de sortie plein) au-delà de 4 heures, réglable

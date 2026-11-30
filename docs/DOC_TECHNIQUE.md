@@ -228,7 +228,7 @@ sondes, réglages de sonde via l'agent natif).
 `clientreading_day`, `autoticket_settings`) ; `alertview` (`estimate_source`, `readings_age`) ; `historical_yields`
 (`counter`) ; `purchaseorders` (`send_planif`, `send_courtesy`, `followups_sent`, `courtesy_done`) ; `expeditions`
 (`tracking_warning`, `public_checked_at`, `public_misses`, `public_next_at`, `slot_missing_since`) ; `priority_mutes`
-(`toner_status`) ; `printerstates` (`supplies_hash`) ; `contractrates` (`date_start`, `date_end`, `closed_by` : le
+(`toner_status`) ; `printerstates` (`supplies_hash`) ; `printerevents` (`date_solved`, `users_id_solved`) ; `contractrates` (`date_start`, `date_end`, `closed_by` : le
 tarif qui l'a terminé) ; `printerrates` (`date_start`, vide = « toujours ») ; `billing_view` (`flags`, `flags_text`,
 `last_reading`) ; `manualreadings` (`source`, `warnings`) ; `readingrequests` (`batch_id` et son index, `warnings`,
 `date_warned`) ; `probekeys.status_asked`,
@@ -2214,7 +2214,11 @@ relevé d'une imprimante dont le numéro de série a changé. `classifyAlert()` 
 `classifyErrorBits()` pour l'état Host-Resources, sans doublon avec une alerte de même famille. `storeReading()` :
 état courant (`printerstates`, `updateOrInsert`), une situation ouverte par signature (`printerevents`, clé unique
 `printers_id` + `signature` + colonne générée `open_lock`), close quand elle n'est plus signalée ; début = maintenant
-moins l'âge de l'alerte. `shouldAlert()` : intervention tout de suite ; blocage après `printer_block_hours` (4 par
+moins l'âge de l'alerte. « Solutionné » (`solve()`, `reopen()`, par `ajax/printer_status_action.php`, droit Alertes
+toner en modification) pose `date_solved` sans toucher `date_end` : la ligne reste celle de la situation tant que
+l'imprimante la signale, mais `notSolved()` l'écarte des pastilles, de `listAlerts()`, des sourdines et des tickets
+automatiques, et elle ne passe plus en alerte ; elle se ferme comme les autres, et un nouveau signalement ouvre une ligne
+neuve. Les alertes toner lues sur l'état de l'imprimante ne sont pas concernées. `shouldAlert()` : intervention tout de suite ; blocage après `printer_block_hours` (4 par
 défaut) ; entretien sauf si `Snmpadapter::getLevels()` suit déjà ce consommable. Purge des situations de plus de
 365 jours par `PrintgestionSilentProbes`.
 

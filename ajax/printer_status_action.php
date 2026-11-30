@@ -4,7 +4,9 @@
  * l'onglet Alertes — réponse JSON. Une alerte est désignée par sa nature (`kind` : printer_error ou probe_update) et
  * son objet (`id` : l'imprimante ou l'agent).
  *   - mute   : ne plus alerter pendant `days` jours (1 à 3650), ou définitivement (`days` = 0) ;
- *   - unmute : réactiver.
+ *   - unmute : réactiver ;
+ *   - solve, solve_all, reopen : « Solutionné » d'une ligne de l'historique d'une imprimante (`event`), de toutes celles
+ *     en cours, et « Remettre en cours ».
  * Droits : Alertes toner en modification (imprimante dans le périmètre de l'utilisateur), Déploiement en
  * modification (sonde dans ses entités).
  */
@@ -47,6 +49,19 @@ switch ($action) {
     case 'unmute':
         $ok     = PluginPrintgestionPrioritymute::unmute($kind, $id);
         $result = ['ok' => $ok, 'error' => $ok ? '' : __('Réactivation impossible.', 'printgestion')];
+        break;
+    case 'solve':
+    case 'solve_all':
+    case 'reopen':
+        $event   = (int) ($_POST['event'] ?? 0);
+        $printer = new Printer();
+        $ok      = $kind === 'printer_error' && $printer->getFromDB($id) && PluginPrintgestionPrinterstatus::canSolveFor($printer)
+            && match ($action) {
+                'solve'     => $event > 0 && PluginPrintgestionPrinterstatus::solve($id, [$event]) > 0,
+                'solve_all' => PluginPrintgestionPrinterstatus::solve($id) > 0,
+                'reopen'    => PluginPrintgestionPrinterstatus::reopen($id, $event),
+            };
+        $result  = ['ok' => $ok, 'error' => $ok ? '' : __('Rien à modifier : cette ligne n\'est plus en cours. Recharger la page.', 'printgestion')];
         break;
     default:
         $result = ['ok' => false, 'error' => __('Action inconnue.', 'printgestion')];

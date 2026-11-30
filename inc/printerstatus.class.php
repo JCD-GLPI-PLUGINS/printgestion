@@ -18,7 +18,10 @@
  *      le reste (toner bas, papier bientôt fini, préchauffage…) : historique seulement — les alertes toner et
  *      « Muette » existent déjà, rien n'est signalé deux fois.
  *
- * Droits : voir = Alertes toner en lecture ; « Ne plus alerter » = Alertes toner en modification. Module Collecte SNMP /
+ *  - « Solutionné » (une ligne, ou toutes celles en cours) : ce que l'imprimante signale encore n'est plus affiché ni
+ *    alerté jusqu'à ce qu'elle cesse de le signaler ; signalé à nouveau ensuite, c'est une ligne neuve, affichée.
+ *
+ * Droits : voir = Alertes toner en lecture ; « Ne plus alerter », « Solutionné » = Alertes toner en modification. Module Collecte SNMP /
  * Déploiement coupé : rien n'est relevé, l'onglet disparaît.
  */
 
@@ -602,7 +605,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         foreach ($current as $signature => $event) {
             if (isset($open[$signature])) {
                 $row = $open[$signature];
-                if (empty($row['date_alert']) && self::shouldAlert($row['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
+                if (empty($row['date_alert']) && empty($row['date_solved']) && self::shouldAlert($row['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
                     $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id, 'date_alert' => $now], ['id' => (int) $row['id']]);
                 } else {
                     $seen[] = (int) $row['id'];
@@ -710,7 +713,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             'NOT'          => ['e.date_alert' => null],
             'p.is_deleted' => 0,
             's.answered'   => 1,
-        ];
+        ] + self::notSolved('e.');
         $where += getEntitiesRestrictCriteria('p', '', $entities_id ?? '', true);
         $out = [];
         foreach ($DB->request([
@@ -773,6 +776,54 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         return sprintf(__('%d j', 'printgestion'), intdiv($seconds, DAY_TIMESTAMP));
     }
 
+    // ── « Solutionné » ────────────────────────────────────────────────────────
+
+    /**
+     * Critère « pas marquée solutionnée » (colonnes arrivées après la première publication de la 1.0.3 : rien à
+     * restreindre tant qu'elles ne sont pas posées).
+     */
+    public static function notSolved(string $prefix = ''): array {
+        return PluginPrintgestionSchema::ensureLate() ? [$prefix . 'date_solved' => null] : [];
+    }
+
+    public static function canSolveFor(Printer $printer): bool {
+        return self::canViewFor($printer) && Session::haveRight(self::$rightname, UPDATE) && PluginPrintgestionSchema::ensureLate();
+    }
+
+    /**
+     * « Solutionné » : les lignes choisies de l'imprimante, ou toutes celles en cours ($ids vide).
+     *
+     * @return int lignes marquées
+     */
+    public static function solve(int $printers_id, array $ids = []): int {
+        global $DB;
+
+        if ($printers_id <= 0 || !PluginPrintgestionSchema::ensureLate()) {
+            return 0;
+        }
+        $where = ['printers_id' => $printers_id, 'date_end' => null, 'date_solved' => null];
+        if ($ids !== []) {
+            $where['id'] = array_map('intval', $ids);
+        }
+        $count = countElementsInTable(self::EVENTS, $where);
+        if ($count > 0) {
+            $DB->update(self::EVENTS, ['date_solved' => date('Y-m-d H:i:s'), 'users_id_solved' => (int) Session::getLoginUserID()], $where);
+        }
+        return $count;
+    }
+
+    /** « Remettre en cours » : seulement une ligne que l'imprimante signale encore. */
+    public static function reopen(int $printers_id, int $id): bool {
+        global $DB;
+
+        if ($printers_id <= 0 || $id <= 0 || !PluginPrintgestionSchema::ensureLate()) {
+            return false;
+        }
+        $where = ['printers_id' => $printers_id, 'id' => $id, 'date_end' => null, 'NOT' => ['date_solved' => null]];
+        return countElementsInTable(self::EVENTS, $where) > 0
+            && (bool) $DB->update(self::EVENTS, ['date_solved' => null, 'users_id_solved' => 0], $where);
+    }
+
     // ── Onglet de la fiche imprimante ─────────────────────────────────────────
 
     public static function canViewFor(Printer $printer): bool {
@@ -789,7 +840,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
         $count = 0;
         if (!empty($_SESSION['glpishow_count_on_tabs']) && $DB->tableExists(self::EVENTS)) {
-            $count = countElementsInTable(self::EVENTS, ['printers_id' => (int) $item->getID(), 'date_end' => null, 'NOT' => ['category' => [self::CAT_INFO]]]);
+            $count = countElementsInTable(self::EVENTS, ['printers_id' => (int) $item->getID(), 'date_end' => null, 'NOT' => ['category' => [self::CAT_INFO]]] + self::notSolved());
         }
         return self::createTabEntry(self::getTypeName(), $count);
     }
@@ -838,7 +889,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         foreach ($DB->request([
             'SELECT' => ['printers_id', 'category'],
             'FROM'   => self::EVENTS,
-            'WHERE'  => ['printers_id' => $ids, 'date_end' => null, 'NOT' => ['category' => self::CAT_INFO]],
+            'WHERE'  => ['printers_id' => $ids, 'date_end' => null, 'NOT' => ['category' => self::CAT_INFO]] + self::notSolved(),
         ]) as $row) {
             $open[(int) $row['printers_id']] = ($open[(int) $row['printers_id']] ?? 0) + 1;
         }
@@ -888,7 +939,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
         if (!empty($warning)) {
             $said = [];
-            foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => $id, 'date_end' => null, 'category' => [self::CAT_MAINTENANCE, self::CAT_SUPPLY]]]) as $event) {
+            foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => $id, 'date_end' => null, 'category' => [self::CAT_MAINTENANCE, self::CAT_SUPPLY]] + self::notSolved()]) as $event) {
                 $said[] = $event['label'] . ' ' . sprintf(__('depuis %s', 'printgestion'), self::formatDuration(time() - (int) strtotime((string) $event['date_begin'])));
             }
             $lines[] = "<i class='ti ti-help-circle me-1 text-muted'></i>" . $esc(sprintf(__('« WARNING » (%s) : l\'imprimante ne donne pas de niveau chiffré.', 'printgestion'), implode(', ', $warning))) . ' '
@@ -922,7 +973,9 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 $events[] = $row;
             }
         }
-        $open  = array_values(array_filter($events, static fn($e) => $e['date_end'] === null));
+        $open   = array_values(array_filter($events, static fn($e) => $e['date_end'] === null && empty($e['date_solved'])));
+        $solved = count(array_filter($events, static fn($e) => !empty($e['date_solved'])));
+        $manage = self::canSolveFor($printer);
         $order = [self::CAT_SERVICE => 0, self::CAT_MAINTENANCE => 1, self::CAT_BLOCKING => 2, self::CAT_SUPPLY => 3, self::CAT_INFO => 4];
         usort($open, static fn($a, $b) => ($order[$a['category']] ?? 9) <=> ($order[$b['category']] ?? 9));
 
@@ -962,14 +1015,21 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
         echo "</div></div>";
 
-        // Carte 2 : l'historique, filtres en tête (en cours / tout, nature).
+        // Carte 2 : l'historique, filtres en tête (en cours / tout, nature) ; une ligne solutionnée n'y est plus
+        // affichée d'emblée, « Tout » ou « Solutionnées » la montrent.
         echo "<div class='card mb-3' id='pg-printer-events'><div class='card-header d-flex flex-wrap align-items-center gap-2'>"
             . "<h3 class='card-title mb-0'>" . $esc(sprintf(__('Historique (%d mois)', 'printgestion'), intdiv(self::RETENTION_DAYS, 30))) . "</h3>";
         echo "<div class='ms-auto d-flex flex-wrap gap-2'>";
+        if ($manage && count($open) > 1) {
+            echo "<button type='button' class='btn btn-sm btn-outline-success' data-pg-ev-solve='all'><i class='ti ti-checks me-1'></i>"
+                . $esc(sprintf(__('Tout solutionner (%d)', 'printgestion'), count($open))) . "</button>";
+        }
         echo "<select class='form-select form-select-sm w-auto' data-pg-ev-filter='state'>"
+            . ($solved > 0 ? "<option value='hide'>" . $esc(__('Sauf solutionnées', 'printgestion')) . "</option>" : '')
             . "<option value=''>" . $esc(__('Tout', 'printgestion')) . "</option>"
             . "<option value='open'>" . $esc(__('En cours', 'printgestion')) . "</option>"
-            . "<option value='alert'>" . $esc(__('Alertes seulement', 'printgestion')) . "</option></select>";
+            . "<option value='alert'>" . $esc(__('Alertes seulement', 'printgestion')) . "</option>"
+            . ($solved > 0 ? "<option value='solved'>" . $esc(sprintf(__('Solutionnées (%d)', 'printgestion'), $solved)) . "</option>" : '') . "</select>";
         echo "<select class='form-select form-select-sm w-auto' data-pg-ev-filter='category'><option value=''>" . $esc(__('Toutes natures', 'printgestion')) . "</option>";
         foreach (self::getCategories() as $key => [$label]) {
             echo "<option value='" . $esc($key) . "'>" . $esc($label) . "</option>";
@@ -982,40 +1042,87 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         echo "<div class='table-responsive'><table class='table table-sm table-hover align-middle mb-0'><thead><tr>"
             . "<th>" . $esc(__('Début', 'printgestion')) . "</th><th>" . $esc(__('Fin', 'printgestion')) . "</th><th>" . $esc(__('Durée', 'printgestion')) . "</th>"
             . "<th>" . $esc(__('Nature', 'printgestion')) . "</th><th>" . $esc(__('Situation', 'printgestion')) . "</th>"
-            . "<th>" . $esc(__('Code', 'printgestion')) . "</th><th>" . $esc(__('Écran', 'printgestion')) . "</th></tr></thead><tbody>";
+            . "<th>" . $esc(__('Code', 'printgestion')) . "</th><th>" . $esc(__('Écran', 'printgestion')) . "</th>" . ($manage ? '<th></th>' : '') . "</tr></thead><tbody>";
         foreach ($events as $event) {
             [$label, $cicon, $ccolor] = self::getCategories()[$event['category']] ?? self::getCategories()[self::CAT_INFO];
             $begin = (int) strtotime((string) $event['date_begin']);
-            $end   = $event['date_end'] !== null ? (int) strtotime((string) $event['date_end']) : time();
+            $done  = !empty($event['date_solved']);
+            $live  = $event['date_end'] === null;
+            $end   = !$live ? (int) strtotime((string) $event['date_end']) : ($done ? (int) strtotime((string) $event['date_solved']) : time());
+            // Fin : date donnée par l'imprimante, sinon « solutionné » (quand, par qui), sinon « en cours ».
+            $fin   = !$live
+                ? $esc(Html::convDateTime((string) $event['date_end']))
+                : "<span class='badge bg-" . $esc($done ? 'success' : $ccolor) . "-lt'>" . $esc($done ? __('solutionné', 'printgestion') : __('en cours', 'printgestion')) . "</span>";
+            if ($done) {
+                $fin .= "<div class='text-muted small'><i class='ti ti-check me-1 text-success'></i>" . $esc((int) $event['users_id_solved'] > 0
+                    ? sprintf(__('%1$s, par %2$s', 'printgestion'), Html::convDateTime((string) $event['date_solved']), getUserName((int) $event['users_id_solved']))
+                    : Html::convDateTime((string) $event['date_solved'])) . "</div>";
+            }
+            $action = '';
+            if ($manage && $live) {
+                $action = $done
+                    ? "<button type='button' class='btn btn-sm btn-ghost-secondary' data-pg-ev-reopen='" . (int) $event['id'] . "' title='" . $esc(__('Remettre en cours', 'printgestion')) . "'><i class='ti ti-arrow-back-up'></i></button>"
+                    : "<button type='button' class='btn btn-sm btn-outline-success text-nowrap' data-pg-ev-solve='" . (int) $event['id'] . "' title='" . $esc(__('Ne plus l\'afficher ni alerter, jusqu\'à ce que l\'imprimante cesse de le signaler puis le signale à nouveau', 'printgestion')) . "'><i class='ti ti-check me-1'></i>" . $esc(__('Solutionné', 'printgestion')) . "</button>";
+            }
             $code  = (int) $event['code'] > 0 ? (string) (int) $event['code'] : '';
             if ((int) ($event['location'] ?? 0) > 0) {
                 $code .= ($code !== '' ? ' · ' : '') . (int) $event['location'];
             }
-            echo "<tr data-pg-ev-open='" . ($event['date_end'] === null ? '1' : '0') . "' data-pg-ev-alert='" . (empty($event['date_alert']) ? '0' : '1') . "' data-pg-ev-category='" . $esc($event['category']) . "'>"
+            echo "<tr data-pg-ev-open='" . ($live && !$done ? '1' : '0') . "' data-pg-ev-solved='" . ($done ? '1' : '0') . "' data-pg-ev-alert='" . (empty($event['date_alert']) ? '0' : '1') . "' data-pg-ev-category='" . $esc($event['category']) . "'>"
                 . "<td class='text-nowrap'>" . $esc(Html::convDateTime((string) $event['date_begin'])) . "</td>"
-                . "<td class='text-nowrap'>" . ($event['date_end'] !== null ? $esc(Html::convDateTime((string) $event['date_end'])) : "<span class='badge bg-" . $esc($ccolor) . "-lt'>" . $esc(__('en cours', 'printgestion')) . "</span>") . "</td>"
+                . "<td class='text-nowrap'>" . $fin . "</td>"
                 . "<td class='text-nowrap'>" . $esc(self::formatDuration(max(60, $end - $begin))) . "</td>"
                 . "<td class='text-nowrap'><i class='" . $esc($cicon) . " text-" . $esc($ccolor) . " me-1'></i>" . $esc($label)
                 . (!empty($event['date_alert']) ? " <i class='ti ti-bell-ringing text-" . $esc($ccolor) . "' title='" . $esc(__('Alerte', 'printgestion')) . "'></i>" : '') . "</td>"
                 . "<td>" . $esc($event['label']) . (!empty($event['description']) && $event['description'] !== $event['label'] ? "<div class='text-muted small'>" . $esc($event['description']) . "</div>" : '') . "</td>"
                 . "<td class='font-monospace small'>" . $esc($code) . "</td>"
-                . "<td class='small text-muted'>" . $esc((string) ($event['console'] ?? '')) . "</td></tr>";
+                . "<td class='small text-muted'>" . $esc((string) ($event['console'] ?? '')) . "</td>"
+                . ($manage ? "<td class='text-end'>" . $action . "</td>" : '') . "</tr>";
         }
-        echo "</tbody></table></div></div></div>";
+        echo "</tbody></table></div><p class='text-muted m-3' data-pg-ev-empty style='display:none'>" . $esc(__('Rien à afficher avec ce filtre.', 'printgestion')) . "</p></div></div>";
+        echo PluginPrintgestionUi::jsonData('pg-printer-events-config', [
+            'url'     => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/printer_status_action.php',
+            'printer' => $id,
+            'all'     => __('Marquer solutionné tout ce qui est en cours sur cette imprimante ?', 'printgestion'),
+            'error'   => __('Action impossible.', 'printgestion'),
+        ], 'PG_EVENTS');
         echo <<<'JS'
 <script>
 (function () {
   var box = document.getElementById('pg-printer-events');
-  if (!box) { return; }
+  var cfg = window.PG_EVENTS;
+  if (!box || !cfg) { return; }
+  box.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pg-ev-solve], [data-pg-ev-reopen]');
+    if (!b || b.disabled) { return; }
+    var solve = b.getAttribute('data-pg-ev-solve');
+    if (solve === 'all' && !window.confirm(cfg.all)) { return; }
+    var fd = new FormData();
+    fd.append('kind', 'printer_error');
+    fd.append('id', cfg.printer);
+    fd.append('action', solve === 'all' ? 'solve_all' : (solve ? 'solve' : 'reopen'));
+    fd.append('event', solve === 'all' ? 0 : (solve || b.getAttribute('data-pg-ev-reopen')));
+    b.disabled = true;
+    fetch(cfg.url, { method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (res) { if (res && res.ok) { window.location.reload(); } else { b.disabled = false; window.alert((res && res.error) || cfg.error); } })
+      .catch(function () { b.disabled = false; window.alert(cfg.error); });
+  });
   var apply = function () {
     var state = box.querySelector('[data-pg-ev-filter="state"]').value;
     var cat = box.querySelector('[data-pg-ev-filter="category"]').value;
+    var shown = 0;
     box.querySelectorAll('tbody tr').forEach(function (tr) {
-      var show = (state === '' || (state === 'open' && tr.getAttribute('data-pg-ev-open') === '1') || (state === 'alert' && tr.getAttribute('data-pg-ev-alert') === '1'))
+      var solved = tr.getAttribute('data-pg-ev-solved') === '1';
+      var show = (state === '' || (state === 'hide' && !solved) || (state === 'solved' && solved) || (state === 'open' && tr.getAttribute('data-pg-ev-open') === '1')
+          || (state === 'alert' && !solved && tr.getAttribute('data-pg-ev-alert') === '1'))
         && (cat === '' || tr.getAttribute('data-pg-ev-category') === cat);
       tr.style.display = show ? '' : 'none';
+      shown += show ? 1 : 0;
     });
+    box.querySelector('[data-pg-ev-empty]').style.display = shown ? 'none' : '';
   };
+  apply();
   box.querySelectorAll('[data-pg-ev-filter]').forEach(function (s) { s.addEventListener('change', apply); });
 })();
 </script>
