@@ -103,6 +103,17 @@ est journalisée et refaite au contrôle suivant.
   ou déjà utilisée ailleurs : le message dit quoi faire, et la sonde en place garde son adresse et sa clé.
 - Compte rendu de mise à jour perdu en route : dès que le PC repasse avec la version envoyée, la sonde est « Mise à jour
   réussie » ; sinon l'installeur repart après deux heures, ou au passage suivant avec « Mettre à jour maintenant ».
+- Fichier de sonde lancé sur un autre PC que le sien : refusé avant toute écriture, sans consommer sa clé (il
+  rattachait la sonde d'un autre poste). Un PC renommé depuis son dernier inventaire reste accepté : sa sonde le prouve
+  par sa clé. PC sans GLPI Agent : dit avant d'écrire quoi que ce soit. GLPI injoignable : message clair, la clé reste
+  valable.
+- Deux fichiers lancés en même temps : le second s'arrête en le disant. La demande d'autorisation administrateur est
+  annoncée, et la fenêtre reste ouverte si PowerShell s'arrête avant la fin.
+- Mise à jour de l'agent coupée net (PC redémarré, éteint) : dite « interrompue » et retentée d'elle-même, trois fois
+  au plus, au lieu d'attendre la nuit suivante.
+- Installation et retrait lancés pendant une mise à jour de l'agent : ils attendent que la sonde ait fini (Windows,
+  Linux, macOS), puis le retrait relit ce qui est installé (il annonçait « Terminé » en laissant la nouvelle version).
+  Windows Installer ou apt occupé : attente de cinq minutes au plus au lieu d'un échec.
 
 ### Sondes : erreurs rencontrées
 

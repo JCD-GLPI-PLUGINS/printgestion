@@ -74,7 +74,7 @@ colonne **Dernière vérification** dit où en est sa mise à jour :
 | **À jour** (date) | L'agent est dans la version du parc. |
 | **Mise à jour réussie** (date) | L'agent vient d'être mis à jour ; la bulle donne l'ancienne et la nouvelle version. |
 | **Mise à jour en cours** (date) | L'installeur est parti vers la sonde ; le compte rendu arrive à la fin de l'installation, en quelques minutes. |
-| **Reportée, agent occupé** (date) | L'agent travaillait (inventaire, relevé), ou Windows Installer était pris par une autre installation, ou Windows attend un redémarrage pour finir. La bulle dit lequel, et quand la sonde réessaie. |
+| **Reportée, agent occupé** (date) | L'agent travaillait (inventaire, relevé), ou Windows Installer était pris par une autre installation, ou Windows attend un redémarrage pour finir, ou le PC a été redémarré pendant l'installation (nouvel essai tout seul, trois fois au plus). La bulle dit lequel, et quand la sonde réessaie. |
 | **À faire à la main** (date) | La mise à jour automatique est coupée sur cette sonde et une version plus récente existe : **Mettre à jour maintenant**. |
 | **Installeur absent** (date) | Le fichier de cette version, pour ce système, manque sur la page *Installeur GLPI Agent*. |
 | **Échec de la mise à jour** (date) | L'installation n'a pas abouti. La cause est en bulle : code de l'installeur, version constatée, ce que dit son journal, téléchargement incomplet. |
@@ -232,6 +232,9 @@ Elles gardent leur ancienne tâche de mise à jour mensuelle tant qu'on ne leur 
 Ensuite, plus rien à faire sur place. Le fichier porte une clé valable une fois et 24 heures : le régénérer s'il a déjà
 servi. Un seul lancement suffit : attendre son message vert. Lancé une seconde fois, il ne casse rien — « Attendez »
 pendant la mise à jour de l'agent, « Ce fichier a déjà servi sur ce PC » ensuite.
+
+Le fichier ne vaut que pour le PC de sa sonde : sur un autre, il s'arrête sans rien écrire. Sous Windows, un
+double-clic suffit : une fenêtre administrateur s'ouvre après l'autorisation, c'est elle qui dit le résultat.
 
 ## Voir ce que la sonde lit d'une imprimante
 

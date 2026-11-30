@@ -120,6 +120,11 @@ class PluginPrintgestionProbeinstall {
                 '$pgAncienPath = $env:PATH',
                 'try {',
                 '  $pgDir = Join-Path $env:ProgramData "PrintGestion"',
+                '  # PC sans GLPI Agent : dit tout de suite, avant d ecrire quoi que ce soit.',
+                '  $pgAgDir = $null',
+                '  try { $pgAgDir = (Get-ItemProperty -Path "HKLM:\\SOFTWARE\\GLPI-Agent\\Installer" -Name InstallDir -ErrorAction Stop).InstallDir } catch { }',
+                '  if (-not $pgAgDir) { $pgAgDir = Join-Path $env:ProgramFiles "GLPI-Agent\\" }',
+                '  if (-not (Test-Path -LiteralPath (Join-Path $pgAgDir "perl\\bin\\glpi-agent.exe"))) { throw ' . self::psq(self::noAgentText()) . ' }',
                 '  # Mise a jour de l agent en cours sur ce PC (fichier relance trop vite) : son installeur et son compte rendu',
                 '  # sont dans le dossier maj, l effacer annulerait l installation. Rien n est touche, rien n est consomme.',
                 '  $pgPasse = $false',
@@ -185,6 +190,8 @@ class PluginPrintgestionProbeinstall {
                 '  try { $pgSortie = (& $pgPerl (Join-Path $pgDir "printgestion-sonde.pl") enroll 2>&1 | Out-String).Trim() } finally { Pop-Location; Remove-Item Env:PG_ENROLL -ErrorAction SilentlyContinue; $env:PATH = $pgAncienPath }',
                 '  Journal ("        script de sonde : " + $pgSortie)',
                 '  if ($pgSortie -match "ERREUR cle refusee") { throw ' . self::psq(self::usedKeyText()) . ' }',
+                '  if ($pgSortie -match "ERREUR autre poste") { throw ' . self::psq(self::otherPcText()) . ' }',
+                '  if ($pgSortie -match "(?m)^ERREUR 5\d\d") { throw (' . self::psq(self::unreachableText()) . ' + " (" + ($pgSortie -replace "(?s)^.*ERREUR ", "" -replace "(?s) ?\(.*$", "") + ")") }',
                 '  if ($pgSortie -notmatch "(?m)^OK") { throw ("enregistrement refuse par GLPI : " + $pgSortie) }',
                 '  if ($pgSortie -match "(?m)^OK deja") { $script:sonde_deja = $true }',
                 '  # La tache : toutes les 30 minutes, au demarrage, et rattrapage d un passage manque (PC eteint).',
@@ -223,6 +230,21 @@ class PluginPrintgestionProbeinstall {
     /** Clé du fichier déjà utilisée ou périmée : que faire. */
     private static function usedKeyText(): string {
         return __('la clé de ce fichier a déjà servi ou a plus de 24 heures. Refaire un fichier depuis la fiche de la sonde dans GLPI, puis le lancer une seule fois.', 'printgestion');
+    }
+
+    /** PC sans GLPI Agent : le script de sonde n'a rien à piloter. */
+    private static function noAgentText(): string {
+        return __('GLPI Agent n\'est pas installé sur ce PC. Utiliser le fichier d\'installation de l\'entité (onglet Déploiement Agent), qui pose l\'agent et la sonde.', 'printgestion');
+    }
+
+    /** Fichier d'une autre sonde lancé sur ce PC (sa clé n'est pas consommée). */
+    private static function otherPcText(): string {
+        return __('ce fichier a été fait pour un autre PC. Rien n\'a été enregistré : le lancer sur le PC de sa sonde, ou refaire un fichier depuis la fiche de la sonde de ce PC-ci (PC renommé : après son prochain inventaire).', 'printgestion');
+    }
+
+    /** GLPI ne répond pas au PC : la clé n'a pas servi, le même fichier se relance. */
+    private static function unreachableText(): string {
+        return __('GLPI ne répond pas depuis ce PC. Vérifier sa connexion, puis relancer ce même fichier.', 'printgestion');
     }
 
     /** Le même fichier relancé sur le PC qu'il a déjà enregistré. */
@@ -359,7 +381,11 @@ class PluginPrintgestionProbeinstall {
                 '    *)',
                 '      # La sonde deja posee garde son adresse de GLPI et sa cle : un fichier refuse ne doit rien lui changer.',
                 '      if [ -n "$pg_cfg_avant" ]; then printf "%s\n" "$pg_cfg_avant" > ' . $dir . '/sonde.cfg; fi',
-                '      case "$pg_sortie" in *"ERREUR cle refusee"*) pg_sortie=' . self::shq(self::usedKeyText()) . ' ;; esac',
+                '      case "$pg_sortie" in',
+                '        *"ERREUR cle refusee"*) pg_sortie=' . self::shq(self::usedKeyText()) . ' ;;',
+                '        *"ERREUR autre poste"*) pg_sortie=' . self::shq(self::otherPcText()) . ' ;;',
+                '        *"ERREUR 5"[0-9][0-9]*) pg_sortie=' . self::shq(self::unreachableText()) . '" ($(printf "%s" "$pg_sortie" | sed -n "s/.*ERREUR \([^(]*[^( ]\).*/\1/p" | head -n 1))" ;;',
+                '      esac',
                 '      ;;',
                 '  esac',
                 '  fi',
@@ -437,7 +463,12 @@ class PluginPrintgestionProbeinstall {
                     '  exit /b 1',
                     ')',
                     'powershell -NoProfile -ExecutionPolicy Bypass -File "%PGPS%"',
-                    'exit /b 0',
+                    'if "%ERRORLEVEL%"=="0" exit /b 0',
+                    'echo.',
+                    'echo Le fichier s est arrete avant la fin. Regarder la fiche de la sonde dans GLPI : si elle dit toujours',
+                    'echo Ancien mecanisme, relancer ce meme fichier. Journal : %TEMP%\\PrintGestion',
+                    'pause',
+                    'exit /b 1',
                     '',
                     $marker,
                     '# Lu par PowerShell seulement : cmd s arrete avant (exit /b).',
@@ -451,6 +482,16 @@ class PluginPrintgestionProbeinstall {
                     'Journal ' . self::psq('Consigne de la sonde ' . $name . ', generee le ' . $date),
                     '$avec_maj = $' . ($auto ? 'true' : 'false'),
                     '$script:consigne = $true',
+                    '# Une seule execution a la fois sur ce PC, installation, retrait et script de sonde confondus.',
+                    '$script:Verrou = New-Object System.Threading.Mutex($false, "Global\\PrintGestion-GLPI-Agent")',
+                    '$pris = $false',
+                    'try { $pris = $script:Verrou.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $pris = $true }',
+                    'if (-not $pris) {',
+                    '  Journal "Deja en cours sur ce PC : rien n a ete fait"',
+                    '  Write-Host ' . self::psq(PluginPrintgestionAgentdeploy::ALREADY_RUNNING) . ' -ForegroundColor Yellow',
+                    '  [void](Read-Host ' . self::psq(__('Entrée pour fermer', 'printgestion')) . ')',
+                    '  exit 0',
+                    '}',
                 ],
                 self::buildWindowsPoseLines($token, '$avec_maj'),
                 [
@@ -460,7 +501,9 @@ class PluginPrintgestionProbeinstall {
                     'elseif ($script:sonde_encours) { Write-Host (' . self::psq(__('Attendez :', 'printgestion')) . ' + " " + $script:sonde_note) -ForegroundColor Yellow }',
                     'else { Write-Host (' . self::psq($ko_msg) . ' + " " + $script:sonde_note) -ForegroundColor Red }',
                     'Write-Host ("Journal : " + $script:Journal)',
+                    'try { $script:Verrou.ReleaseMutex() } catch { }',
                     '[void](Read-Host ' . self::psq(__('Entrée pour fermer', 'printgestion')) . ')',
+                    'exit 0',
                     '',
                 ]
             );
@@ -493,7 +536,11 @@ class PluginPrintgestionProbeinstall {
                 'pg_etape() { case "$2" in ok) echo "OK : $3" ;; echec) echo "ECHEC : $3" ;; esac; }',
             ],
             self::shellPosteLines(),
+            PluginPrintgestionAgentdeploy::buildShellLockLines([]),
             [
+                '# Verrou rendu a la fin, Ctrl+C et terminal ferme compris.',
+                'trap pg_liberer EXIT',
+                'trap "exit 130" INT TERM HUP',
                 'pg_journal ' . self::shq('Consigne de la sonde ' . $name . ', generee le ' . $date),
                 'pg_maj=' . ($auto ? 'oui' : 'non'),
                 'pg_consigne=oui',

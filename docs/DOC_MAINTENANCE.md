@@ -603,6 +603,15 @@ Raccordement :
   Relancé par erreur : pendant la mise à jour de l'agent (tâche de la sonde en cours et dossier `maj`), « Attendez »,
   rien n'est touché ; une fois fini, « déjà servi sur ce PC » (empreinte de la clé gardée dans `etat.json`,
   `enroll_sha`), fichiers et tâche reposés ; clé périmée, message clair, `sonde.cfg` et `sonde.key` inchangés.
+  Mauvais PC : « fait pour un autre PC », rien d'enregistré, la clé du fichier reste valable pour le bon ; un PC renommé
+  passe s'il porte déjà la clé de cette sonde. Pas d'agent sur le PC : prendre le fichier d'installation de l'entité.
+  GLPI injoignable : relancer le même fichier. Deux lancements à la fois : le second s'arrête.
+- **Installer ou retirer pendant une mise à jour** : le fichier attend la fin du passage de la sonde (cinq minutes au
+  plus), puis continue seul. Windows Installer occupé (1618) : nouvel essai toutes les dix secondes, cinq minutes ; apt :
+  `DPkg::Lock::Timeout=300`. Le retrait relit les produits installés, quatre tours au plus.
+- **Mise à jour interrompue** (PC redémarré ou éteint pendant l'installation) : « Reportée », nouvel essai de lui-même
+  au passage suivant, trois fois de suite au plus pour une version ; ensuite échec, à reprendre par « Mettre à jour
+  maintenant ».
 - **Échecs courants** : « Error 1618 » (une autre installation Windows en cours : elle repassera), « Error 1603 »
   (erreur fatale : lire `installeur.log`), « téléchargement refusé » (clé de la sonde retirée, ou serveur GLPI
   injoignable depuis le PC), « téléchargement incomplet » (coupure, disque plein sur le PC), « empreinte différente »
