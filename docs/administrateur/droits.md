@@ -22,7 +22,7 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 |---|---|---|---|
 | **Contrats** | Tableau de bord et liste des contrats | Onglet *Tarifs Print Gestion* du contrat | — |
 | **Mise en service** | — | — | Créer : mettre une imprimante sous contrat (droits GLPI de création sur contrats et imprimantes contrôlés en plus) |
-| **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et cartes « Erreur d'imprimante » de l'onglet Alertes | Ne plus alerter (toners et erreurs d'imprimante), réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
+| **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et cartes « Erreur d'imprimante » de l'onglet Alertes | Ne plus alerter (toners et erreurs d'imprimante), *Solutionné* dans l'historique d'une imprimante, réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
 | **Expéditions** | Écran Expéditions et onglet Alertes (envois) | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |
 | **Demandes d'envoi** | Lire les demandes | Modifier, valider, annuler, **envoyer aux Achats**, **Commander** depuis les alertes | — |
 | **Collecte SNMP / Déploiement Agent** | Sondes, installeurs ; cartes « Sonde en difficulté » de l'onglet Alertes ; carte *Commandes à distance* d'une sonde et ses résultats | Raccorder des imprimantes ; **Mettre à jour maintenant**, couper ou poser la mise à jour automatique d'une sonde, poser le script de sonde, ne plus alerter sur une sonde, **envoyer une commande à distance** | Supprimer définitivement : retirer une sonde |

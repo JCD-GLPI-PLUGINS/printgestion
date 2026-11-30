@@ -220,7 +220,7 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
             foreach ($DB->request([
                 'SELECT' => ['id', 'printers_id', 'entities_id', 'category', 'label', 'description', 'date_alert'],
                 'FROM'   => PluginPrintgestionPrinterstatus::EVENTS,
-                'WHERE'  => ['date_end' => null, 'NOT' => ['date_alert' => null], 'category' => array_keys($categories)],
+                'WHERE'  => ['date_end' => null, 'NOT' => ['date_alert' => null], 'category' => array_keys($categories)] + PluginPrintgestionPrinterstatus::notSolved(),
             ]) as $row) {
                 if ((string) $row['date_alert'] > $categories[(string) $row['category']]) {
                     continue;
@@ -467,7 +467,7 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
         $action     = 'none';
         if ($tickets_id > 0 && $ticket->getFromDB($tickets_id) && (int) $ticket->fields['is_deleted'] === 0
             && !in_array((int) $ticket->fields['status'], [CommonITILObject::SOLVED, CommonITILObject::CLOSED], true)) {
-            $text = '<p>' . self::esc(sprintf(__('Plus rien n\'est signalé depuis le %s : la panne a disparu.', 'printgestion'), Html::convDateTime(self::now()))) . '</p>';
+            $text = '<p>' . self::esc(sprintf(__('Plus rien à signaler depuis le %s : la panne a disparu, ou a été marquée solutionnée.', 'printgestion'), Html::convDateTime(self::now()))) . '</p>';
             if ($s['solve'] && !self::hasHumanWork($tickets_id)) {
                 // Sans auteur ni assignation : l'utilisateur de la session (mode GLPI) ne devient pas celui qui a résolu.
                 (new ITILSolution())->add(['itemtype' => Ticket::class, 'items_id' => $tickets_id, 'content' => $text

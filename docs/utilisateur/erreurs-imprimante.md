@@ -27,8 +27,14 @@ imprimante peut attendre un passage de plus.
 ## En dessous : l'historique de 12 mois
 
 Une ligne par situation : début, fin (*en cours* tant qu'elle dure), durée, nature, ce que dit l'imprimante, son code
-et son écran. La cloche 🔔 marque une situation qui a donné une alerte. Deux listes filtrent le tableau : **En cours**
-ou **Alertes seulement**, et une **nature**.
+et son écran. La cloche 🔔 marque une situation qui a donné une alerte. Deux listes filtrent le tableau : **En cours**,
+**Alertes seulement** ou **Solutionnées**, et une **nature**.
+
+**Solutionné** (droit *Alertes toner → Mettre à jour*) : au bout d'une ligne en cours, ou **Tout solutionner** pour toutes.
+La situation n'est plus affichée ni alertée, même si l'imprimante la signale encore (un bac vide qu'on n'utilise pas, par
+exemple). Elle reste dans l'historique, avec la date et l'auteur : filtre **Solutionnées**, flèche pour la remettre en
+cours. Si l'imprimante cesse de la signaler puis la signale à nouveau, elle revient d'elle-même. Un toner à commander se
+traite toujours dans [Alertes toner](alertes-toner.md).
 
 | Nature | Ce que c'est | Alerte dans l'onglet Alertes |
 |---|---|---|

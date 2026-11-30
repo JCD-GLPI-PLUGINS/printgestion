@@ -369,7 +369,7 @@ class PluginPrintgestionPrioritymute {
                 'NOT'           => ['e.date_alert' => null],
                 'p.is_deleted'  => 0,
                 's.answered'    => 1,
-            ],
+            ] + PluginPrintgestionPrinterstatus::notSolved('e.'),
             'GROUPBY'    => ['e.printers_id'],
         ]) as $row) {
             $out['printer_error|' . (int) $row['printers_id']] = (string) ($row['last_date'] ?? '');
