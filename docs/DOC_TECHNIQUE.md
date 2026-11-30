@@ -2392,8 +2392,18 @@ Côté PC : 20 minutes de lecture au plus (`$STATUS_BUDGET`), envoi par morceaux
 - Mise à jour de l'agent : `maj/` supprimé puis recréé par le script (`File::Path::remove_tree`) ; `no-httpd` dans la
   configuration de l'agent : état inconnu, installation faite quand même ; taille contrôlée (`incomplete`) ; commande
   non écrite → `files` ; Windows 1618 → `msi_busy`, 3010 ou 1641 → `reboot` (résultat `busy`, version revérifiée la
-  nuit suivante) ; l'installeur n'est effacé que s'il est dans `maj/`. Interface locale de l'agent : `httpd-ip` (sauf
+  nuit suivante) ; aucun code d'installeur (PC redémarré, éteint) → `interrupted` : `busy` deux fois de suite, `failed`
+  à la troisième (`maj_cut`, `maj_cut_to` dans `etat.json`, effacés par une installation réussie) ; l'installeur n'est effacé que s'il est dans `maj/`. Interface locale de l'agent : `httpd-ip` (sauf
   0.0.0.0) et `httpd-port` de sa configuration, sinon 127.0.0.1:62354.
+
+**Enregistrement (`a=enroll`).** `front/probe.php` lit d'abord le jeton sans le consommer :
+`PluginPrintgestionProbekey::isExpectedPc()` compare le nom du PC (et l'identifiant de l'agent) à ceux de la sonde pour
+laquelle le fichier a été fait ; un autre poste reçoit 409 « autre poste », le jeton reste valable. Un PC déjà enrôlé
+envoie sa clé (`X-PrintGestion-Key`) : si elle appartient au même agent, il est accepté quel que soit son nom. Côté PC,
+`enroll_sha` (empreinte du jeton, `etat.json`) reconnaît un fichier déjà utilisé. Fichiers Windows : verrou nommé
+`Global\PrintGestion-GLPI-Agent`, commun à l'installation, au retrait et à la pose ; Linux et macOS :
+`buildShellLockLines()`. Pendant une mise à jour (tâche en cours et dossier `maj`), la pose s'arrête avant toute
+écriture ; l'installation et le retrait attendent (`shellWaitProbeLines()` sous Linux et macOS).
 
 **Codes de sortie et lanceurs.** Script : **0** passage normal, **250** erreur déjà confiée à la file, **251** GLPI
 injoignable depuis perl trois passages de suite, **10** installeur vérifié et prêt (seulement si `maj/commande.cmd`
