@@ -3750,6 +3750,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 20',
                 '',
                 '  pg_etape desinstallation encours ""',
+                ...self::shellWaitProbeLines(),
                 '  pg_installe=0',
                 '  if command -v dpkg >/dev/null 2>&1 && dpkg -s glpi-agent >/dev/null 2>&1; then pg_installe=1; fi',
                 '  if command -v rpm >/dev/null 2>&1 && rpm -q glpi-agent >/dev/null 2>&1; then pg_installe=1; fi',
@@ -3761,7 +3762,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '      # « purge », pas « remove » : dpkg garderait la trace des fichiers de configuration, et une',
                 '      # reinstallation ne remettrait plus agent.cfg — l agent ne demarrait plus (vu sur un poste).',
                 '      pg_paquets=$(dpkg-query -W -f="\\${Package}\\n" "glpi-agent*" 2>/dev/null | tr "\\n" " ")',
-                '      apt-get -y purge ${pg_paquets:-glpi-agent} >> "$PG_JOURNAL" 2>&1',
+                '      apt-get -o DPkg::Lock::Timeout=300 -y purge ${pg_paquets:-glpi-agent} >> "$PG_JOURNAL" 2>&1',
                 '    elif command -v dnf >/dev/null 2>&1; then',
                 '      dnf -y remove glpi-agent >> "$PG_JOURNAL" 2>&1',
                 '    elif command -v yum >/dev/null 2>&1; then',
@@ -4009,6 +4010,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 35',
                 '',
                 '  pg_etape desinstallation encours ""',
+                ...self::shellWaitProbeLines(),
                 '  pg_paquets=$(pkgutil --pkgs 2>/dev/null | grep -i glpi)',
                 '  if [ -d /Applications/GLPI-Agent ] || [ -n "$pg_paquets" ]; then',
                 '    # Le dossier de l agent emporte aussi la ToolBox, posee dans son etc.',
@@ -4047,6 +4049,21 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '',
             ]
         ));
+    }
+
+    /**
+     * Linux et macOS : la sonde est peut-être en train de mettre l'agent à jour. La laisser finir (cinq minutes au plus),
+     * sinon le gestionnaire de paquets est pris et l'installation ou le retrait s'arrête à moitié.
+     */
+    private static function shellWaitProbeLines(): array {
+        return [
+            '  # La sonde est peut-etre en train de mettre l agent a jour : la laisser finir, cinq minutes au plus.',
+            '  pg_sonde_i=0',
+            '  while [ $pg_sonde_i -lt 150 ] && ps -A -o args= 2>/dev/null | grep -F ' . PluginPrintgestionProbeinstall::UNIX_LAUNCHER . ' | grep -qv grep; do',
+            '    if [ $pg_sonde_i = 0 ]; then pg_journal "        passage de la sonde en cours : attente"; pg_detail ' . self::shQuote(__('La sonde termine son passage (mise à jour de l\'agent) : attente, rien à faire.', 'printgestion')) . '; fi',
+            '    sleep 2; pg_sonde_i=$((pg_sonde_i + 1))',
+            '  done',
+        ];
     }
 
     /** Attente de Windows Installer, dite dans la fenêtre (installation et retrait). */
@@ -4570,6 +4587,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 50',
                 '',
                 '  pg_etape installation encours ""',
+                ...self::shellWaitProbeLines(),
                 '  pg_detail ' . self::shQuote(__('Environ une minute. Aucune question ne sera posée.', 'printgestion')),
                 '  # Reessais SNMP : option absente de l installeur, posee en conf.d pour survivre aux mises a jour.',
                 '  mkdir -p /etc/glpi-agent/conf.d',
@@ -4928,6 +4946,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 50',
                 '',
                 '  pg_etape installation encours ""',
+                ...self::shellWaitProbeLines(),
                 '  pg_detail ' . self::shQuote(__('Environ une minute. Aucune question ne sera posée.', 'printgestion')),
                 '  # Ce que dit l installeur d Apple part au journal : c est la qu on le relira en cas de refus.',
                 '  if ! installer -pkg "$PG_FICHIER" -target / >> "$PG_JOURNAL" 2>&1; then',
