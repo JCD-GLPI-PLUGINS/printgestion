@@ -113,25 +113,25 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
     public static function showConfigCard(bool $canedit): void {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $s   = self::getSettings();
-        echo "<div class='card mb-3' id='pg-autotickets'><div class='card-header d-flex align-items-center gap-2'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3' id='pg-autotickets'><div class='card-header d-flex align-items-center gap-2'><h3 class='card-title'><i class='ti ti-ticket me-2' aria-hidden='true'></i>"
             . $esc(__('Tickets automatiques', 'printgestion')) . "</h3><div class='ms-auto'>"
             . PluginPrintgestionUi::infoButton(__('Tickets automatiques', 'printgestion'),
                 '<p>' . $esc(__('Un ticket GLPI part tout seul pour ce qui demande quelqu\'un : la file des techniciens l\'a avant que le client n\'appelle, avec les délais que GLPI applique à sa catégorie.', 'printgestion')) . '</p>'
                 . '<p>' . $esc(__('Un ticket par imprimante ou par sonde et par épisode : un problème de plus s\'y ajoute en suivi. Quand plus rien n\'est signalé, le ticket est résolu s\'il n\'a reçu ni suivi ni tâche d\'un technicien ; sinon un suivi le dit, et le technicien conclut.', 'printgestion')) . '</p>'
                 . '<p>' . $esc(__('Contrôle toutes les cinq minutes (tâche PrintgestionAutoTickets).', 'printgestion')) . '</p>', true)
             . "</div></div><div class='card-body'>";
-        echo "<div class='form-check form-switch mb-3'><input type='hidden' name='autoticket[enabled]' value='0'>"
+        echo "<div class='form-check mb-3'><input type='hidden' name='autoticket[enabled]' value='0'>"
             . "<input type='checkbox' class='form-check-input' id='pg-autoticket-enabled' name='autoticket[enabled]' value='1'" . ($s['enabled'] ? ' checked' : '') . ">"
-            . "<label class='form-check-label fw-bold' for='pg-autoticket-enabled'>" . $esc(__('Créer les tickets automatiquement', 'printgestion')) . "</label></div>";
+            . "<label class='form-check-label' for='pg-autoticket-enabled'>" . $esc(__('Créer les tickets automatiquement', 'printgestion')) . "</label></div>";
 
         echo "<div class='table-responsive'><table class='table table-sm align-middle mb-3'><thead><tr><th>" . $esc(__('Quand', 'printgestion')) . "</th><th>"
             . $esc(__('Ticket', 'printgestion')) . "</th><th>" . $esc(__('Créé', 'printgestion')) . "</th></tr></thead><tbody>";
         foreach (self::getKinds() as $kind => [$label, $hint]) {
             $id = 'pg-autoticket-' . $kind;
-            echo "<tr><td>" . $esc($label) . PluginPrintgestionUi::hint($hint) . "</td><td><div class='form-check form-switch mb-0'>"
+            echo "<tr><td>" . $esc($label) . PluginPrintgestionUi::hint($hint) . "</td><td><div class='form-check mb-0'>"
                 . "<input type='hidden' name='autoticket[" . $kind . "]' value='0'>"
                 . "<input type='checkbox' class='form-check-input' id='" . $id . "' name='autoticket[" . $kind . "]' value='1'" . ($s[$kind] ? ' checked' : '')
-                . " aria-label='" . $esc($label) . "'></div></td><td><select class='form-select form-select-sm w-auto' name='autoticket[" . $kind . "_delay]' aria-label='" . $esc(__('Délai', 'printgestion')) . "'>";
+                . " aria-label='" . $esc($label) . "'></div></td><td><select class='form-select w-auto' name='autoticket[" . $kind . "_delay]' aria-label='" . $esc(__('Délai', 'printgestion')) . "'>";
             foreach (self::DELAYS as $minutes) {
                 echo "<option value='{$minutes}'" . ($minutes === (int) $s[$kind . '_delay'] ? ' selected' : '') . ">" . $esc(self::delayLabel($minutes)) . "</option>";
             }
@@ -150,7 +150,7 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
             . Group::dropdown(['name' => 'autoticket[groups_id]', 'value' => $s['groups_id'], 'entity' => 0, 'entity_sons' => true, 'condition' => ['is_assign' => 1], 'display' => false]) . "</div>";
         echo "</div><div class='row g-3 mt-1'>";
         $switch = static function (string $key, string $label, string $hint) use ($s, $esc): string {
-            return "<div class='col-md-4'><div class='form-check form-switch'><input type='hidden' name='autoticket[" . $key . "]' value='0'>"
+            return "<div class='col-md-4'><div class='form-check'><input type='hidden' name='autoticket[" . $key . "]' value='0'>"
                 . "<input type='checkbox' class='form-check-input' id='pg-autoticket-" . $key . "' name='autoticket[" . $key . "]' value='1'" . ($s[$key] ? ' checked' : '') . ">"
                 . "<label class='form-check-label' for='pg-autoticket-" . $key . "'>" . $esc($label) . "</label>" . PluginPrintgestionUi::hint($hint) . "</div></div>";
         };

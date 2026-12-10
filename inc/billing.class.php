@@ -789,39 +789,39 @@ class PluginPrintgestionBilling extends CommonDBTM {
      */
     public static function showConfigCard(array $fields): void {
         $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $switch = static function (string $name, string $label, string $tip) use ($fields, $esc): string {
-            $on = (int) ($fields[$name] ?? 1) === 1;
-            return "<div class='col-md-6'><div class='form-check form-switch mb-0'><input type='hidden' name='" . $name . "' value='0'>"
-                . "<input type='checkbox' class='form-check-input' id='pg-" . $name . "' name='" . $name . "' value='1'" . ($on ? ' checked' : '') . ">"
-                . "<label class='form-check-label' for='pg-" . $name . "'>" . $esc($label) . "</label>" . PluginPrintgestionUi::hint($tip) . "</div></div>";
+        $switch = static function (string $name, string $label, string $tip) use ($fields): void {
+            PluginPrintgestionConfig::configField('checkbox', $name, $fields[$name] ?? 1, $label, [
+                'id' => 'pg-' . $name, 'helper' => $tip,
+            ]);
         };
-        $number = static function (string $name, string $label, string $tip, int $value, int $min, int $max) use ($esc): string {
-            return "<div class='col-md-3'><label class='form-label' for='pg-" . $name . "'>" . $esc($label) . PluginPrintgestionUi::hint($tip) . "</label>"
-                . "<input type='number' class='form-control' id='pg-" . $name . "' name='" . $name . "' min='" . $min . "' max='" . $max . "' value='" . $value . "'></div>";
+        $number = static function (string $name, string $label, string $tip, int $value, int $min, int $max): void {
+            PluginPrintgestionConfig::configField('number', $name, $value, $label, [
+                'id' => 'pg-' . $name, 'min' => $min, 'max' => $max, 'helper' => $tip,
+            ]);
         };
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'><i class='ti ti-report-money me-2'></i>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-report-money me-2'></i>"
             . $esc(__('Facturation à la page', 'printgestion')) . "</h3></div><div class='card-body'>";
-        echo "<input type='hidden' name='billing_posted' value='1'><div class='row g-3'>";
-        echo $switch('billing_skip_partial', __('Relevé sans compteur couleur : prendre le relevé complet le plus proche', 'printgestion'),
+        echo "<input type='hidden' name='billing_posted' value='1'><div class='row'>";
+        $switch('billing_skip_partial', __('Relevé sans compteur couleur : prendre le relevé complet le plus proche', 'printgestion'),
             __('Imprimante couleur : un relevé qui n\'a qu\'un total (page client incomplète, saisie partielle, inventaire partiel) ferait passer toutes ses pages en N&B, puis en couleur le mois suivant. Il est écarté, la ligne est signalée.', 'printgestion'));
-        echo $switch('billing_reset_segments', __('Compteur remis à zéro : compter les pages de part et d\'autre', 'printgestion'),
+        $switch('billing_reset_segments', __('Compteur remis à zéro : compter les pages de part et d\'autre', 'printgestion'),
             __('Carte remplacée, compteur réinitialisé : les pages d\'avant et d\'après la chute sont additionnées au lieu de 0. Jusqu\'à deux relevés incohérents de suite sont écartés (au-delà, c\'est une vraie chute). Toujours signalé.', 'printgestion'));
-        echo $switch('billing_require_color', __('Compteur couleur obligatoire pour une imprimante couleur', 'printgestion'),
+        $switch('billing_require_color', __('Compteur couleur obligatoire pour une imprimante couleur', 'printgestion'),
             __('Relevé manuel du technicien et page du client : un compteur total sans compteur couleur est refusé sur une imprimante couleur.', 'printgestion'));
-        echo $switch('billing_split_entity', __('Imprimante changée de client : couper la période', 'printgestion'),
+        $switch('billing_split_entity', __('Imprimante changée de client : couper la période', 'printgestion'),
             __('Chaque client reçoit les pages de ses jours, d\'après l\'historique de l\'imprimante (transfert, changement d\'entité).', 'printgestion'));
-        echo $switch('billing_prorate_price', __('Prix du contrat au prorata des jours', 'printgestion'),
+        $switch('billing_prorate_price', __('Prix du contrat au prorata des jours', 'printgestion'),
             __('Mois entier = 1 mois ; mois entamé = jours couverts / jours du mois, seulement les jours où un contrat est en cours. Coupé : chaque mois entamé compte pour un mois entier.', 'printgestion'));
-        echo $switch('billing_show_unread', __('Montrer les imprimantes à vérifier, même sans page', 'printgestion'),
+        $switch('billing_show_unread', __('Montrer les imprimantes à vérifier, même sans page', 'printgestion'),
             __('Le critère « avec au moins une page imprimée » ne cache plus une imprimante qui n\'a pas été relevée sur la période, ou dont le relevé a été écarté : elle reste, signalée (« aucun relevé sur la période »…), avec la date de son dernier relevé.', 'printgestion'));
-        echo "</div><div class='row g-3 mt-1'>";
-        echo $number('billing_jump_factor', __('Saut anormal : fois le rythme habituel', 'printgestion'),
+        echo "</div><div class='row mt-1'>";
+        $number('billing_jump_factor', __('Saut anormal : fois le rythme habituel', 'printgestion'),
             __('Pages de la période au-delà de ce nombre de fois le rythme des 90 jours d\'avant (pages par jour × jours de la période) : ligne signalée « saut anormal ». 0 : pas de détection.', 'printgestion'),
             (int) ($fields['billing_jump_factor'] ?? 5), 0, 100);
-        echo $number('billing_jump_min_pages', __('Saut anormal : au moins (pages)', 'printgestion'),
+        $number('billing_jump_min_pages', __('Saut anormal : au moins (pages)', 'printgestion'),
             __('En dessous de ce nombre de pages, jamais de saut signalé : une petite imprimante qui double son volume n\'est pas une erreur.', 'printgestion'),
             (int) ($fields['billing_jump_min_pages'] ?? 1000), 0, 1000000);
-        echo $number('billing_catchup_max', __('Envois programmés en retard : périodes rattrapées par passage', 'printgestion'),
+        $number('billing_catchup_max', __('Envois programmés en retard : périodes rattrapées par passage', 'printgestion'),
             __('Une tâche arrêtée plusieurs mois envoie ensuite chaque période manquée, au plus ce nombre par passage. 0 : seulement la dernière période, comme avant.', 'printgestion'),
             (int) ($fields['billing_catchup_max'] ?? 12), 0, 60);
         echo "</div></div></div>";

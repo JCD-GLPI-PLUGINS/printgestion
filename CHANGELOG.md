@@ -1,5 +1,11 @@
 # Journal des changements
 
+## 1.0.4 — 2026-12-10
+
+Les paramètres des modules, des alertes, des envois, de la collecte et de la facturation sont présentés dans des cartes avec les champs natifs de GLPI.
+
+Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
+
 ## 1.0.3 — 2026-11-29
 
 La même pour GLPI 11 et GLPI 12 : étiquettes `printgestion-1.0.3_glpi11` et `printgestion-1.0.3_glpi12`. Dix

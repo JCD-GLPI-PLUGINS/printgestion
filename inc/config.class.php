@@ -116,25 +116,31 @@ class PluginPrintgestionConfig extends CommonDBTM {
         return $out;
     }
 
-    /** Carte « Fiabilité des alertes et des envois » : un réglage par comportement, l'explication en bulle. */
-    private static function showTonerSettingsCard(callable $label_with_tip): void {
-        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $switch = static function (string $field, string $label, string $tip) use ($esc, $label_with_tip): void {
-            $id = 'pg-' . str_replace('_', '-', $field);
-            echo "<div class='col-md-3'>" . $label_with_tip($label, $tip)
-                . "<div class='form-check form-switch mt-2'><input type='hidden' name='" . $esc($field) . "' value='0'>"
-                . "<input type='checkbox' class='form-check-input' role='switch' id='" . $esc($id) . "' name='" . $esc($field) . "' value='1'"
-                . (self::getTonerSetting($field) === 1 ? ' checked' : '') . ">"
-                . "<label class='form-check-label' for='" . $esc($id) . "'>" . $esc(__('Activé', 'printgestion')) . "</label></div></div>";
+    /** Affiche un champ des réglages avec les composants de formulaire de GLPI. */
+    public static function configField(string $type, string $name, mixed $value, string $label, array $options = []): void
+    {
+        \Glpi\Application\View\TemplateRenderer::getInstance()->display('@printgestion/config_field.html.twig', [
+            'type' => $type, 'name' => $name, 'value' => $value, 'label' => $label, 'options' => $options,
+        ]);
+    }
+
+    /** Carte « Fiabilité des alertes et des envois ». */
+    private static function showTonerSettingsCard(): void
+    {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $switch = static function (string $field, string $label, string $tip): void {
+            self::configField('checkbox', $field, self::getTonerSetting($field), $label, [
+                'id' => 'pg-' . str_replace('_', '-', $field), 'helper' => $tip,
+            ]);
         };
-        $number = static function (string $field, string $label, string $tip) use ($esc, $label_with_tip): void {
+        $number = static function (string $field, string $label, string $tip): void {
             [, $min, $max] = self::TONER_SETTINGS[$field];
-            echo "<div class='col-md-3'>" . $label_with_tip($label, $tip)
-                . "<input type='number' class='form-control' min='" . (int) $min . "' max='" . (int) $max . "' name='" . $esc($field)
-                . "' value='" . self::getTonerSetting($field) . "'></div>";
+            self::configField('number', $field, self::getTonerSetting($field), $label, [
+                'min' => $min, 'max' => $max, 'helper' => $tip,
+            ]);
         };
 
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . $esc(__('Fiabilité des alertes et des envois', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<h5 class='mb-2'>" . $esc(__('Estimation', 'printgestion')) . "</h5><div class='row g-3 mb-3'>";
         $switch('state_alerts', __('Toner sans pourcentage', 'printgestion'),
@@ -279,60 +285,12 @@ class PluginPrintgestionConfig extends CommonDBTM {
         $canedit = Session::haveRight(self::$rightname, UPDATE);
         $config  = self::getInstance();
 
-        // Pattern plugin Gestion : showFormHeader() ouvre un <form> avec
-        // action=$this->getFormURL() (→ plugins/printgestion/front/config.form.php)
-        // ET inclut automatiquement _glpi_csrf_token. On referme ensuite la ligne
-        // de table ouverte par showFormHeader pour rendre nos cards à la place.
-        // form_id explicite : showFormHeader() nomme sinon son formulaire « main-form », l'identifiant que GLPI
-        // donne déjà au sien. Deux éléments du même id dans une page est une erreur, et le JS de GLPI cible
-        // `#main-form` par endroits — il tomberait sur le premier trouvé, pas forcément le nôtre.
-        // canedit passé explicitement aux DEUX appels : sans lui, le gabarit d'en-tête décide d'ouvrir le <form>
-        // avec item.canEdit(), pendant que celui des boutons émet le jeton CSRF et le </form> avec sa propre valeur
-        // par défaut (vrai). Si les deux réponses divergeaient, la page porterait un bouton et un jeton sans
-        // formulaire autour — et le clic ne partirait nulle part. Les deux lisent désormais la même chose.
-        $config->showFormHeader(['colspan' => 4, 'form_id' => self::FORM_ID, 'canedit' => $canedit]);
-        echo '</td></tr></table>';
-        // Jeton CSRF posé ici, tout en haut du formulaire.
-        //
-        // GLPI émet le sien tout en bas, juste avant </form> (components/form/buttons.html.twig), après une longue
-        // suite de gabarits et de tables — et sur cette page il n'arrive pas dans le formulaire. Constaté dans le
-        // navigateur : `pg-config-form` ne contenait aucun `_glpi_csrf_token`, donc tout envoi partait sans jeton et
-        // GLPI le refusait (AccessDeniedHttpException sur checkCSRF), quand il partait.
-        //
-        // Ici, le jeton est le premier enfant du formulaire, en dehors de toute table : aucun gabarit, aucune
-        // relocalisation de l'analyseur HTML ne peut l'en sortir. Un second jeton plus bas ne gêne pas — chacun est
-        // valide, et c'est le dernier envoyé que PHP retient.
-        echo Html::hidden('_glpi_csrf_token', ['value' => Session::getNewCSRFToken()]);
-        // Tout le formulaire passe par un tampon : en lecture seule, chaque contrôle de saisie ressort désactivé.
         ob_start();
 
         // En tête : état réel de l'environnement (contrôles automatiques, journal du plugin compris).
         PluginPrintgestionConfighealth::showCard($canedit);
 
-        // ── Sommaire et sections : le lecteur sait où il est, et où aller ──
-        $escape   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $sections = [
-            'modules'     => __('Modules', 'printgestion'),
-            'contrats'    => __('Gestion contractuelle', 'printgestion'),
-            'toner'       => __('Gestion toner & expéditions', 'printgestion'),
-            'transport'   => __('Transport', 'printgestion'),
-            'collecte'    => __('Collecte SNMP / Déploiement Agent', 'printgestion'),
-            'facturation' => __('Coût à la page', 'printgestion'),
-            'maintenance' => __('Maintenance', 'printgestion'),
-        ];
-        if (!self::isFeatureEnabled('cout')) {
-            unset($sections['facturation']);
-        }
-        echo "<div class='card mb-3'><div class='card-body d-flex flex-wrap align-items-center gap-2'>"
-            . "<span class='fw-bold me-1'><i class='ti ti-list me-1'></i>" . $escape(__('Sommaire', 'printgestion')) . "</span>";
-        foreach ($sections as $anchor => $title) {
-            echo "<a class='btn btn-sm btn-outline-secondary' href='#pg-sec-" . $anchor . "'>" . $escape($title) . "</a>";
-        }
-        echo "</div></div>";
-        $section = static function (string $anchor, string $intro) use ($sections, $escape): void {
-            echo "<h2 class='mt-4 mb-1' id='pg-sec-" . $anchor . "'>" . $escape($sections[$anchor]) . "</h2>"
-                . "<p class='text-muted mb-3'>" . $escape($intro) . "</p>";
-        };
+        $escape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
         // ── Seuils ────────────────────────────────────────────────
         // Helper : rend un label avec icône d'info et tooltip
@@ -343,25 +301,17 @@ class PluginPrintgestionConfig extends CommonDBTM {
                 . " title=\"{$tip_esc}\"></i></label>";
         };
 
-        $section('modules', __('Allumez seulement ce que vous utilisez : chaque module a son menu, ses onglets et ses tâches automatiques.', 'printgestion'));
 
         // ── Activation des modules (interrupteurs de features) ────────
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Activation des modules', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted mb-3'>"
             . __("Désactivez les modules non utilisés : leur menu, leurs onglets et leurs tâches planifiées ne seront pas chargés (aucune ressource consommée).", 'printgestion')
             . "</p>";
-        echo "<div class='row g-3'>";
-        $feature_toggle = function (string $feature, string $label) use ($config) {
-            $on = (int) ($config->fields['enable_' . $feature] ?? 1) === 1;
-            $id = 'enable_' . $feature;
-            echo "<div class='col-md-4'><div class='form-check form-switch'>";
-            echo "<input type='hidden' name='" . $id . "' value='0'>";
-            echo "<input type='checkbox' class='form-check-input' id='" . $id . "' name='" . $id . "' value='1'"
-                . ($on ? ' checked' : '') . ">";
-            echo "<label class='form-check-label' for='" . $id . "'>"
-                . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . "</label>";
-            echo "</div></div>";
+        echo "<div class='row'>";
+        $feature_toggle = static function (string $feature, string $label) use ($config): void {
+            $name = 'enable_' . $feature;
+            self::configField('checkbox', $name, $config->fields[$name] ?? 1, $label, ['id' => $name]);
         };
         $feature_toggle('contrats', __('Gestion contractuelle', 'printgestion'));
         $feature_toggle('miseenservice', __('Mise en service', 'printgestion'));
@@ -371,129 +321,81 @@ class PluginPrintgestionConfig extends CommonDBTM {
         $feature_toggle('sage', __('Référentiel Sage', 'printgestion'));
         echo "</div></div></div>";
 
-        $section('contrats', __('Contrats d\'impression : les alertes natives de fin de contrat et de préavis, réglées d\'ici.', 'printgestion'));
         PluginPrintgestionContractalert::showConfigCard();
 
-        $section('toner', __('Du relevé SNMP à la cartouche livrée : seuils d\'alerte, verrous contre le double envoi, commande aux Achats, demandes d\'envoi, notifications, correspondance des cartouches.', 'printgestion'));
 
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __("Seuils d'alerte", 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>" . $escape(__('Ce qui fait passer un toner « à surveiller » puis « critique », l\'estimation des jours restants, la détection d\'une cartouche changée.', 'printgestion')) . "</p>";
-        echo "<div class='row g-3'>";
+        echo "<div class='row'>";
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('À surveiller sous (jours restants)', 'printgestion'),
-                __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « À surveiller ». Utilisé par le dashboard Alertes pour classer les cartouches qui vont bientôt devoir être remplacées.", 'printgestion')
-            );
-        echo "<input type='number' min='0' class='form-control' name='threshold_days' value='"
-            . (int)($config->fields['threshold_days'] ?? 30) . "'></div>";
+        self::configField('number', 'threshold_days', (int)($config->fields['threshold_days'] ?? 30), __('À surveiller sous (jours restants)', 'printgestion'), [
+            'min' => 0, 'helper' => __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « À surveiller ». Utilisé par le dashboard Alertes pour classer les cartouches qui vont bientôt devoir être remplacées.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Critique sous (%)', 'printgestion'),
-                __("Pourcentage de toner en-dessous duquel une cartouche passe en statut « Critique » (alerte immédiate, envoi mail aux commerciaux pour information client). Indépendant du nombre de jours restants.", 'printgestion')
-            );
-        echo "<input type='number' min='0' max='100' class='form-control' name='threshold_level' value='"
-            . (int)($config->fields['threshold_level'] ?? 15) . "'></div>";
+        self::configField('number', 'threshold_level', (int)($config->fields['threshold_level'] ?? 15), __('Critique sous (%)', 'printgestion'), [
+            'min' => 0, 'max' => 100, 'helper' => __("Pourcentage de toner en-dessous duquel une cartouche passe en statut « Critique » (alerte immédiate, envoi mail aux commerciaux pour information client). Indépendant du nombre de jours restants.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Critique sous (jours restants)', 'printgestion'),
-                __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « Critique », quel que soit son pourcentage : les deux façons d'alerter (en % et en jours) jouent ensemble. Réglable aussi imprimante par imprimante (onglet « Seuils d'alerte » de la fiche, ou action « Seuils d'alerte… » du tableau des alertes).", 'printgestion')
-            );
-        echo "<input type='number' min='0' class='form-control' name='threshold_days_critical' value='"
-            . (int)($config->fields['threshold_days_critical'] ?? PluginPrintgestionAlert::DEFAULT_DAYS_CRITICAL) . "'></div>";
+        self::configField('number', 'threshold_days_critical', (int)($config->fields['threshold_days_critical'] ?? PluginPrintgestionAlert::DEFAULT_DAYS_CRITICAL), __('Critique sous (jours restants)', 'printgestion'), [
+            'min' => 0, 'helper' => __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « Critique », quel que soit son pourcentage : les deux façons d'alerter (en % et en jours) jouent ensemble. Réglable aussi imprimante par imprimante (onglet « Seuils d'alerte » de la fiche, ou action « Seuils d'alerte… » du tableau des alertes).", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Délai rappel (jours)', 'printgestion'),
-                __("Nombre de jours après l'envoi d'une cartouche avant de déclencher un rappel automatique (mail + alerte dashboard) si l'installation n'a pas été détectée. Permet d'éviter les cartouches expédiées mais jamais posées. Sert aussi à « Commande sans nouvelles » (onglet Alertes) : une commande toujours « En attente » après ce délai, ni expédiée depuis notre stock ni livrée en direct par le grossiste.", 'printgestion')
-            );
-        echo "<input type='number' min='1' class='form-control' name='reminder_days' value='"
-            . max(1, (int)($config->fields['reminder_days'] ?? 7)) . "'></div>";
+        self::configField('number', 'reminder_days', max(1, (int)($config->fields['reminder_days'] ?? 7)), __('Délai rappel (jours)', 'printgestion'), [
+            'min' => 1, 'helper' => __("Nombre de jours après l'envoi d'une cartouche avant de déclencher un rappel automatique (mail + alerte dashboard) si l'installation n'a pas été détectée. Permet d'éviter les cartouches expédiées mais jamais posées. Sert aussi à « Commande sans nouvelles » (onglet Alertes) : une commande toujours « En attente » après ce délai, ni expédiée depuis notre stock ni livrée en direct par le grossiste.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Alerte « toujours pas changée »', 'printgestion'),
-                __("Cartouche expédiée ou livrée dont la pose n'est pas détectée après le délai de rappel : alerte dans l'onglet Alertes et mail de rappel. Éteint : ni alerte ni mail de rappel.", 'printgestion')
-            );
-        echo "<div class='form-check form-switch mt-2'><input type='hidden' name='install_reminder' value='0'>"
-            . "<input type='checkbox' class='form-check-input' role='switch' id='pg-install-reminder' name='install_reminder' value='1'"
-            . (PluginPrintgestionConfig::isInstallReminderEnabled() ? ' checked' : '') . ">"
-            . "<label class='form-check-label' for='pg-install-reminder'>" . __('Activée', 'printgestion') . "</label></div></div>";
+        self::configField('checkbox', 'install_reminder', self::isInstallReminderEnabled(), __('Alerte « toujours pas changée »', 'printgestion'), [
+            'id' => 'pg-install-reminder', 'helper' => __('Signale une cartouche dont la pose reste non détectée après le délai de rappel.', 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Delta détection cartouche (%)', 'printgestion'),
-                __("Hausse minimale de niveau toner (en %) entre deux relevés SNMP pour considérer qu'une cartouche a été physiquement remplacée. Ex: 20 signifie qu'une hausse de +20 points (ex: 5% → 80%) déclenche la détection.", 'printgestion')
-            );
-        echo "<input type='number' min='1' max='100' class='form-control' name='detection_delta' value='"
-            . (int)($config->fields['detection_delta'] ?? 20) . "'></div>";
+        self::configField('number', 'detection_delta', (int)($config->fields['detection_delta'] ?? 20), __('Delta détection cartouche (%)', 'printgestion'), [
+            'min' => 1, 'max' => 100, 'helper' => __("Hausse minimale de niveau toner (en %) entre deux relevés SNMP pour considérer qu'une cartouche a été physiquement remplacée. Ex: 20 signifie qu'une hausse de +20 points (ex: 5% → 80%) déclenche la détection.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __("Fenêtre détection mauvaise imprimante (jours)", 'printgestion'),
-                __("Pose détectée sur une imprimante qui n'attendait aucun envoi : le plugin cherche dans les N jours précédents un envoi déjà parti (expédié, en transit ou livré) pour une autre imprimante du même site, même référence de cartouche. Il le signale alors en « mauvaise imprimante » sur l'écran Expéditions, à vérifier et confirmer : aucune réattribution automatique.", 'printgestion')
-            );
-        echo "<input type='number' min='1' class='form-control' name='wrong_printer_lookback_days' value='"
-            . (int)($config->fields['wrong_printer_lookback_days'] ?? 30) . "'></div>";
+        self::configField('number', 'wrong_printer_lookback_days', (int)($config->fields['wrong_printer_lookback_days'] ?? 30), __("Fenêtre détection mauvaise imprimante (jours)", 'printgestion'), [
+            'min' => 1, 'helper' => __("Pose détectée sur une imprimante qui n'attendait aucun envoi : le plugin cherche dans les N jours précédents un envoi déjà parti (expédié, en transit ou livré) pour une autre imprimante du même site, même référence de cartouche. Il le signale alors en « mauvaise imprimante » sur l'écran Expéditions, à vérifier et confirmer : aucune réattribution automatique.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Rendement par défaut (pages/cartouche)', 'printgestion'),
-                __("Yield par défaut en pages imprimables par cartouche. Utilisé pour estimer les jours restants quand l'historique de consommation du toner est insuffisant pour mesurer le yield réel. Un yield réel est calculé automatiquement dès qu'une baisse ≥ 3 points est observée.", 'printgestion')
-            );
-        echo "<input type='number' min='100' class='form-control' name='default_pages_per_cartridge' value='"
-            . (int)($config->fields['default_pages_per_cartridge'] ?? 5000) . "'></div>";
+        self::configField('number', 'default_pages_per_cartridge', (int)($config->fields['default_pages_per_cartridge'] ?? 5000), __('Rendement par défaut (pages/cartouche)', 'printgestion'), [
+            'min' => 100, 'helper' => __("Yield par défaut en pages imprimables par cartouche. Utilisé pour estimer les jours restants quand l'historique de consommation du toner est insuffisant pour mesurer le yield réel. Un yield réel est calculé automatiquement dès qu'une baisse ≥ 3 points est observée.", 'printgestion'),
+        ]);
 
 
         echo "</div></div></div>";
 
         // ── Anti-double-envoi ─────────────────────────────────────
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Anti-double-envoi', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . __("Un envoi en cours (commandé, expédié, livré mais non posé) bloque toujours une nouvelle commande pour la même machine et le même toner, sans limite de durée. Les réglages ci-dessous ajoutent deux verrous temporaires, contournables en cas de consommation anormale.", 'printgestion')
             . "</p>";
-        echo "<div class='row g-3'>";
+        echo "<div class='row'>";
 
-        echo "<div class='col-md-4'>"
-            . $label_with_tip(
-                __('Garde après pose (jours)', 'printgestion'),
-                __("Après une pose détectée ou confirmée sur une machine et un toner, aucune nouvelle commande n'est proposée pendant ce nombre de jours — y compris quand la cartouche a été posée sur une autre machine que prévu. Protège contre une fausse détection ou un niveau qui oscille. 0 = garde désactivée.", 'printgestion')
-            );
-        echo "<input type='number' min='0' max='365' class='form-control' name='guard_days' value='"
-            . (int)($config->fields['guard_days'] ?? 5) . "'></div>";
+        self::configField('number', 'guard_days', (int)($config->fields['guard_days'] ?? 5), __('Garde après pose (jours)', 'printgestion'), [
+            'min' => 0, 'max' => 365, 'helper' => __("Après une pose détectée ou confirmée sur une machine et un toner, aucune nouvelle commande n'est proposée pendant ce nombre de jours — y compris quand la cartouche a été posée sur une autre machine que prévu. Protège contre une fausse détection ou un niveau qui oscille. 0 = garde désactivée.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-4'>"
-            . $label_with_tip(
-                __('Seuil de contournement (%)', 'printgestion'),
-                __("Pendant la garde ou malgré un ticket récent, une commande reste possible si le niveau mesuré du toner est inférieur ou égal à ce seuil (consommation anormale). Ne s'applique jamais à un envoi en cours non posé.", 'printgestion')
-            );
-        echo "<input type='number' min='0' max='100' class='form-control' name='guard_bypass_level' value='"
-            . (int)($config->fields['guard_bypass_level'] ?? 10) . "'></div>";
+        self::configField('number', 'guard_bypass_level', (int)($config->fields['guard_bypass_level'] ?? 10), __('Seuil de contournement (%)', 'printgestion'), [
+            'min' => 0, 'max' => 100, 'helper' => __("Pendant la garde ou malgré un ticket récent, une commande reste possible si le niveau mesuré du toner est inférieur ou égal à ce seuil (consommation anormale). Ne s'applique jamais à un envoi en cours non posé.", 'printgestion'),
+        ]);
 
-        echo "<div class='col-md-4'>"
-            . $label_with_tip(
-                __('Ticket récent (jours)', 'printgestion'),
-                __("Aucune nouvelle commande si un ticket non résolu lié à la machine a été ouvert il y a moins de ce nombre de jours. 0 = verrou désactivé.", 'printgestion')
-            );
-        echo "<input type='number' min='0' max='365' class='form-control' name='guard_ticket_days' value='"
-            . (int)($config->fields['guard_ticket_days'] ?? 10) . "'></div>";
+        self::configField('number', 'guard_ticket_days', (int)($config->fields['guard_ticket_days'] ?? 10), __('Ticket récent (jours)', 'printgestion'), [
+            'min' => 0, 'max' => 365, 'helper' => __("Aucune nouvelle commande si un ticket non résolu lié à la machine a été ouvert il y a moins de ce nombre de jours. 0 = verrou désactivé.", 'printgestion'),
+        ]);
 
         echo "</div></div></div>";
 
         // — toner → livraison — : estimation, envois et suivi.
-        self::showTonerSettingsCard($label_with_tip);
+        self::showTonerSettingsCard();
 
         // ── Contrats : consommables inclus (sous contrat / hors contrat) ──
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Contrats — consommables inclus', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . __("Une ligne de commande est « sous contrat » (prix 0) si l'imprimante est liée à un contrat en cours dont le type figure ci-dessous. Sinon elle est « hors contrat » : le prix reste vide, jamais 0. Contrat en cours : date de début atteinte, puis reconduction tacite ou date de fin (début + durée) postérieure à aujourd'hui ; si plusieurs contrats sont en cours, le plus récemment commencé est retenu.", 'printgestion')
             . "</p>";
-        echo "<div class='row g-3'><div class='col-md-8'>"
+        echo "<div class='row'><div class='col-md-8'>"
             . $label_with_tip(
                 __('Types de contrat « consommables inclus »', 'printgestion'),
                 __("Types de contrat GLPI (Configuration → Intitulés → Types de contrat) pour lesquels les consommables sont fournis sans facturation. Aucun type sélectionné : toutes les lignes sont hors contrat.", 'printgestion')
@@ -508,12 +410,12 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "</div></div>";
 
         // ── Fichier Gesconso (commande aux Achats) ───────────────
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Fichier Gesconso (commande aux Achats)', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . __("Colonne Designation : n° de série, lieu et libellé de la cartouche, séparés par le séparateur ci-dessous (espaces compris). Au-delà de la longueur maximale, la désignation est tronquée et un avertissement est affiché.", 'printgestion')
             . "</p>";
-        echo "<div class='row g-3'>";
+        echo "<div class='row'>";
         echo "<div class='col-md-4'>"
             . $label_with_tip(
                 __('Séparateur de la désignation', 'printgestion'),
@@ -534,12 +436,12 @@ class PluginPrintgestionConfig extends CommonDBTM {
         PluginPrintgestionSnmprule::showConfigCard();
 
         // ── Notifications natives des demandes d'envoi ───────────
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Notifications natives des demandes d\'envoi', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . __("Événements GLPI « Demande d'envoi proposée », « en attente (relance) » et « exportée vers les Achats » (Configuration → Notifications, type Demande d'envoi) : créés inactifs, à activer après avoir choisi les destinataires (profil ou groupe des valideurs, Achats…).", 'printgestion')
             . " <a href='" . htmlspecialchars(Notification::getSearchURL(), ENT_QUOTES, 'UTF-8') . "'>" . __('Ouvrir les notifications', 'printgestion') . "</a></p>";
-        echo "<div class='row g-3'><div class='col-md-4'>"
+        echo "<div class='row'><div class='col-md-4'>"
             . $label_with_tip(
                 __('Relance d\'une demande en attente (jours)', 'printgestion'),
                 __("Une demande proposée non validée, ou validée non exportée, depuis ce nombre de jours déclenche l'événement de relance, au plus une fois par période. 0 = relance désactivée.", 'printgestion')
@@ -572,8 +474,8 @@ class PluginPrintgestionConfig extends CommonDBTM {
             'technicien' => __('Technicien (alertes transférées)', 'printgestion'),
         ];
 
-        echo "<div class='card mb-3'><div class='card-header d-flex justify-content-between align-items-center'>"
-            . "<h3 class='card-title mb-0'>" . __('Rôles & notifications', 'printgestion') . "</h3>"
+        echo "<div class='card mb-3'><div class='card-header'>"
+            . "<h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>" . __('Rôles & notifications', 'printgestion') . "</h3>"
             . "<a class='btn btn-sm btn-outline-primary' href='" . htmlspecialchars(Notification::getSearchURL(), ENT_QUOTES, 'UTF-8') . "'>"
             . "<i class='ti ti-bell me-1'></i>" . __('Ouvrir les notifications', 'printgestion') . "</a>"
             . "</div><div class='card-body'>";
@@ -607,9 +509,9 @@ class PluginPrintgestionConfig extends CommonDBTM {
             echo "<div class='row align-items-start'><div class='col-md-4'><label class='form-label mb-0'>"
                 . __('Destinataires', 'printgestion') . "</label></div><div class='col-md-8'>";
 
-            echo "<div class='form-check form-switch mb-2'>";
+            echo "<div class='form-check mb-2'>";
             echo "<input type='hidden' name='mode_{$role}' value='" . ($use_users ? 'emails' : 'group') . "' id='mode_{$role}_hidden'>";
-            echo "<input class='form-check-input' type='checkbox' role='switch' id='{$switch_id}'"
+            echo "<input class='form-check-input' type='checkbox' id='{$switch_id}'"
                 . ($use_users ? ' checked' : '')
                 . " onchange=\"printgestionToggleMode('{$role}', this.checked)\">";
             echo "<label class='form-check-label' for='{$switch_id}'>"
@@ -713,19 +615,17 @@ HTML;
         if (PluginPrintgestionTracking::isGestionPresent()) {
             $link_on     = PluginPrintgestionTracking::isGestionLinkEnabled();
             $link_usable = PluginPrintgestionTracking::isGestionUsable();
-            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
                 . $esc(__('Liaison avec le plugin Gestion', 'printgestion')) . "</h3></div><div class='card-body'>";
             echo "<p class='text-muted small mb-3'>"
                 . $esc(__('Un BL signé dans le plugin Gestion vaut preuve de livraison : l\'expédition qui porte ce BL passe « livrée » à la seconde où il est signé. C\'est aussi cette liaison qui permet d\'associer des BL à une expédition. Le passage en « livrée » ne clôt pas l\'envoi : seule la pose de la cartouche, vue par un relevé, le clôt.', 'printgestion'))
                 . "</p>";
             // Le témoin caché distingue « décochée » de « carte absente » : sans lui, un écran sans cette carte
             // (plugin Gestion retiré) couperait la liaison au premier enregistrement.
-            echo "<div class='form-check form-switch mb-2'>";
-            echo "<input type='hidden' name='gestion_link_posted' value='1'>";
-            echo "<input type='hidden' name='enable_gestion_link' value='0'>";
-            echo "<input type='checkbox' class='form-check-input' id='enable_gestion_link' name='enable_gestion_link' value='1'"
-                . ($link_on ? ' checked' : '') . ">";
-            echo "<label class='form-check-label' for='enable_gestion_link'>" . $esc(__('Activée', 'printgestion')) . "</label>";
+            echo "<input type='hidden' name='gestion_link_posted' value='1'><div class='row'>";
+            self::configField('checkbox', 'enable_gestion_link', $link_on, __('Activer', 'printgestion'), [
+                'id' => 'enable_gestion_link', 'helper' => __('Un bon de livraison signé permet de confirmer la livraison.', 'printgestion'),
+            ]);
             echo "</div>";
             // L'état réel sous l'interrupteur : ce que la position de l'interrupteur ne peut pas dire à elle seule.
             if (!$link_usable) {
@@ -744,13 +644,13 @@ HTML;
         // ── beta6 : ce que le module Toner montre à tout le monde ; chacun affine dans « Mes préférences » ──
         if (self::isFeatureEnabled('toner')) {
             $pg_e = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $pg_e(__('Écrans du module Toner', 'printgestion')) . "</h3></div><div class='card-body'>";
+            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>" . $pg_e(__('Écrans du module Toner', 'printgestion')) . "</h3></div><div class='card-body'>";
             foreach ([
                 'enable_prioalerts' => [__('Onglet « Alertes »', 'printgestion'), __('Livraisons en retard, commandes sans nouvelles, cartouches pas posées. Coupé : l\'onglet disparaît pour tout le monde.', 'printgestion')],
                 'enable_ordertoday' => [__('Bouton « Commande du jour »', 'printgestion'), __('En haut des alertes toner : toutes les cartouches critiques prêtes, en une commande. Coupé : il disparaît pour tout le monde.', 'printgestion')],
             ] as $column => [$label, $hint]) {
                 $on = (int) ($config->fields[$column] ?? 1) === 1;
-                echo "<div class='form-check form-switch mb-3'><input type='hidden' name='{$column}' value='0'>"
+                echo "<div class='form-check mb-3'><input type='hidden' name='{$column}' value='0'>"
                     . "<input type='checkbox' class='form-check-input' id='pg-{$column}' name='{$column}' value='1'" . ($on ? ' checked' : '') . ">"
                     . "<label class='form-check-label' for='pg-{$column}'>" . $pg_e($label) . "</label>"
                     . "<div class='form-hint'>" . $pg_e($hint) . "</div></div>";
@@ -765,7 +665,7 @@ HTML;
         $propose = self::isFeatureEnabled('toner') ? PluginPrintgestionConfighealth::getProposeTask() : null;
         if ($propose !== null) {
             $propose_on = (int) $propose['state'] !== CronTask::STATE_DISABLE;
-            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
                 . $esc(__('Proposition automatique des demandes d\'envoi', 'printgestion')) . "</h3></div><div class='card-body'>";
             echo "<p class='text-muted small mb-3'>"
                 . $esc(__('Coupée, rien ne change à ce qui existe : les commandes se font depuis l\'écran Alertes, en cochant des toners puis « Actions → Commander ». Activée, le plugin fait ce travail tout seul chaque heure — une demande par client et par site de livraison, une ligne par cartouche en alerte, au statut « Proposée ». Il ne commande rien et n\'envoie rien : il remplit l\'écran des demandes, que quelqu\'un valide puis exporte aux Achats.', 'printgestion'))
@@ -774,12 +674,10 @@ HTML;
                 . $esc(__('Ce qu\'il faut savoir avant d\'activer : une ligne proposée bloque la commande de sa cartouche depuis l\'écran Alertes jusqu\'à son export ou son annulation. Le travail se déplace donc des Alertes vers les Demandes — à n\'activer qu\'une fois le flux d\'export en service et suivi, sinon les commandes se bloquent sans que personne les débloque.', 'printgestion'))
                 . "</p>";
             // Le témoin caché distingue « décochée » de « carte absente » (module Toner coupé, tâche absente).
-            echo "<div class='form-check form-switch mb-2'>";
-            echo "<input type='hidden' name='propose_posted' value='1'>";
-            echo "<input type='hidden' name='enable_propose' value='0'>";
-            echo "<input type='checkbox' class='form-check-input' id='enable_propose' name='enable_propose' value='1'"
-                . ($propose_on ? ' checked' : '') . ">";
-            echo "<label class='form-check-label' for='enable_propose'>" . $esc(__('Activée', 'printgestion')) . "</label>";
+            echo "<input type='hidden' name='propose_posted' value='1'><div class='row'>";
+            self::configField('checkbox', 'enable_propose', $propose_on, __('Activer', 'printgestion'), [
+                'id' => 'enable_propose', 'helper' => __('Crée des propositions à valider avant tout envoi.', 'printgestion'),
+            ]);
             echo "</div>";
             if ($propose_on) {
                 echo "<p class='text-muted mb-0'>"
@@ -791,20 +689,21 @@ HTML;
             echo "</div></div>";
         }
 
-        $section('transport', __('Suivi des colis par les transporteurs : rien n\'est obligatoire, chaque service se teste ici.', 'printgestion'));
 
         // ── Suivi GLS (identifiant client et secret, rien d'autre : les URL sont des constantes du code) ──
         $gls_id     = (string) ($config->fields['gls_client_id'] ?? '');
         $gls_set    = (string) ($config->fields['gls_client_secret'] ?? '') !== '';
         $gls_date   = (string) ($config->fields['gls_secret_date'] ?? '');
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . $esc(__('Suivi GLS', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . $esc(__('Identifiant client et secret de l\'API GLS (Piste et Trace). Des clés saisies et un dernier appel réussi : le suivi est actif, sans interrupteur. Sans clés, les expéditions GLS s\'affichent comme aujourd\'hui, transporteur et numéro saisis à la main. Le secret est enregistré chiffré et jamais réaffiché.', 'printgestion'))
             . "</p>";
-        echo "<div class='row mb-2 align-items-center'><div class='col-md-4'>" . $esc(__('Client ID', 'printgestion')) . "</div><div class='col-md-5'>"
-            . "<input type='text' class='form-control' name='gls_client_id' maxlength='255' autocomplete='off' value='" . $esc($gls_id) . "'></div></div>";
-        echo "<div class='row mb-2 align-items-center'><div class='col-md-4'>" . $esc(__('Client Secret', 'printgestion')) . "</div><div class='col-md-5'>";
+        echo "<div class='row'>";
+        self::configField('text', 'gls_client_id', $gls_id, __('Client ID', 'printgestion'), [
+            'maxlength' => 255, 'additional_attributes' => ['autocomplete' => 'off'],
+        ]);
+        ob_start();
         if ($gls_set) {
             // Jamais réaffiché, même partiellement : un état et un bouton « Remplacer » qui dévoile le champ de saisie.
             echo "<div class='d-flex align-items-center gap-2' id='pg-gls-secret-set'><code>••••••••</code> <span class='text-muted small'>"
@@ -812,9 +711,14 @@ HTML;
                 . "<button type='button' class='btn btn-sm btn-outline-secondary' onclick=\"document.getElementById('pg-gls-secret-set').classList.add('d-none'); document.getElementById('pg-gls-secret-input').classList.remove('d-none');\">"
                 . $esc(__('Remplacer', 'printgestion')) . "</button></div>";
         }
-        echo "<input type='password' class='form-control" . ($gls_set ? " d-none" : '') . "' id='pg-gls-secret-input' name='gls_client_secret' value='' autocomplete='new-password' placeholder='"
-            . $esc($gls_set ? __('Nouveau secret : saisir pour remplacer', 'printgestion') : __('Aucun secret enregistré', 'printgestion')) . "'>";
-        echo "</div></div>";
+        $secret_status = ob_get_clean();
+        self::configField('password', 'gls_client_secret', '', __('Client Secret', 'printgestion'), [
+            'id' => 'pg-gls-secret-input', 'maxlength' => 255, 'clearable' => false,
+            'input_addclass' => $gls_set ? 'd-none' : '', 'add_field_html' => $secret_status,
+            'additional_attributes' => ['autocomplete' => 'new-password'],
+            'helper' => __('Laissez vide pour conserver la valeur enregistrée.', 'printgestion'),
+        ]);
+        echo "</div>";
         if ($gls_set || $gls_id !== '') {
             echo "<button type='submit' name='clear_gls' value='1' class='btn btn-sm btn-outline-danger' formnovalidate onclick=\"return confirm(" . $esc(json_encode(__('Retirer l\'identifiant et le secret GLS ? Les suivis déjà collectés restent en place.', 'printgestion'))) . ");\">"
                 . "<i class='ti ti-trash me-1'></i>" . $esc(__('Retirer les clés', 'printgestion')) . "</button>";
@@ -835,7 +739,7 @@ HTML;
         $mbe_set  = (string) ($config->fields['mbe_passphrase'] ?? '') !== '';
         $mbe_date = (string) ($config->fields['mbe_secret_date'] ?? '');
         $mbe_max  = PluginPrintgestionMbeclient::MAX_CREDENTIAL_LENGTH;
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . $esc(__('MBE (intermédiaire de transport)', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . $esc(__('Identifiant et passphrase de l\'API MBE France (e-link, SOAP). MBE n\'est pas un transporteur : c\'est l\'intermédiaire par lequel les cartouches du stock partent chez le client, confiées à GLS ou à UPS ; le transporteur et son numéro se saisissent comme aujourd\'hui. Avec des identifiants, Print Gestion retrouve chez MBE l\'expédition qui porte le numéro de BL de la commande (ou son numéro transporteur) et lit son statut de livraison : une expédition remise passe « livrée ». Deux passages par jour, 500 appels par jour au plus. MBE seul ne suffit pas et le plugin ne s\'y fie jamais seul : son statut reste « en attente de livraison » plusieurs jours après une remise, donc il est toujours recoupé avec ce que GLS a publié. Sans identifiants, rien n\'est appelé et rien ne change. La passphrase API n\'est pas forcément le mot de passe de la console MBE.', 'printgestion'))
@@ -843,9 +747,11 @@ HTML;
         echo "<div class='row mb-2 align-items-center'><div class='col-md-4'>" . $esc(__('Adresse et système', 'printgestion')) . "</div><div class='col-md-5'>"
             . "<code>" . $esc(PluginPrintgestionMbeclient::ENDPOINT) . "</code> <span class='text-muted small'>"
             . $esc(sprintf(__('SOAP 1.1, système %s : fixés dans le code, pas un réglage.', 'printgestion'), PluginPrintgestionMbeclient::SYSTEM)) . "</span></div></div>";
-        echo "<div class='row mb-2 align-items-center'><div class='col-md-4'>" . $esc(__('Identifiant API', 'printgestion')) . "</div><div class='col-md-5'>"
-            . "<input type='text' class='form-control' name='mbe_username' maxlength='" . $mbe_max . "' autocomplete='off' value='" . $esc($mbe_user) . "'></div></div>";
-        echo "<div class='row mb-2 align-items-center'><div class='col-md-4'>" . $esc(__('Passphrase API', 'printgestion')) . "</div><div class='col-md-5'>";
+        echo "<div class='row'>";
+        self::configField('text', 'mbe_username', $mbe_user, __('Identifiant API', 'printgestion'), [
+            'maxlength' => $mbe_max, 'additional_attributes' => ['autocomplete' => 'off'],
+        ]);
+        ob_start();
         if ($mbe_set) {
             // Jamais réaffichée, même partiellement : un état et un bouton « Remplacer » qui dévoile le champ de saisie.
             echo "<div class='d-flex align-items-center gap-2' id='pg-mbe-secret-set'><code>••••••••</code> <span class='text-muted small'>"
@@ -853,9 +759,14 @@ HTML;
                 . "<button type='button' class='btn btn-sm btn-outline-secondary' onclick=\"document.getElementById('pg-mbe-secret-set').classList.add('d-none'); document.getElementById('pg-mbe-secret-input').classList.remove('d-none');\">"
                 . $esc(__('Remplacer', 'printgestion')) . "</button></div>";
         }
-        echo "<input type='password' class='form-control" . ($mbe_set ? " d-none" : '') . "' id='pg-mbe-secret-input' name='mbe_passphrase' value='' maxlength='" . $mbe_max . "' autocomplete='new-password' placeholder='"
-            . $esc($mbe_set ? __('Nouvelle passphrase : saisir pour remplacer', 'printgestion') : __('Aucune passphrase enregistrée', 'printgestion')) . "'>";
-        echo "</div></div>";
+        $secret_status = ob_get_clean();
+        self::configField('password', 'mbe_passphrase', '', __('Passphrase API', 'printgestion'), [
+            'id' => 'pg-mbe-secret-input', 'maxlength' => $mbe_max, 'clearable' => false,
+            'input_addclass' => $mbe_set ? 'd-none' : '', 'add_field_html' => $secret_status,
+            'additional_attributes' => ['autocomplete' => 'new-password'],
+            'helper' => __('Laissez vide pour conserver la valeur enregistrée.', 'printgestion'),
+        ]);
+        echo "</div>";
         if ($mbe_set || $mbe_user !== '') {
             echo "<button type='submit' name='clear_mbe' value='1' class='btn btn-sm btn-outline-danger' formnovalidate onclick=\"return confirm(" . $esc(json_encode(__('Retirer l\'identifiant et la passphrase MBE ? Plus aucun appel MBE ensuite.', 'printgestion'))) . ");\">"
                 . "<i class='ti ti-trash me-1'></i>" . $esc(__('Retirer les identifiants', 'printgestion')) . "</button>";
@@ -874,7 +785,7 @@ HTML;
 
         // ── Pages de suivi publiques d'UPS et de GLS France (aucune clé : un interrupteur et un test) ──
         $public_on = PluginPrintgestionPublictracking::isEnabled();
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . $esc(__('Vérification par les pages de suivi publiques (UPS, GLS)', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
             . $esc(__('En plus de l\'API GLS, de MBE et du BL signé, sans rien remplacer : pour chaque expédition UPS ou GLS partie et pas encore livrée, Print Gestion lit ce qu\'affichent les pages de suivi d\'UPS et de GLS France, comme le ferait le destinataire. Une remise au destinataire fait passer l\'expédition « livrée » ; un dépôt en point relais ou en UPS Access Point, un retour à l\'expéditeur ou une anomalie ne la font pas passer. Aucune clé à saisir, et c\'est la seule lecture d\'UPS lui-même. Dans la tâche de suivi, une fois par heure au plus, pour les expéditions parties depuis 30 jours au plus.', 'printgestion'))
@@ -883,12 +794,10 @@ HTML;
             . $esc(__('Ces pages ne sont pas des API publiées : UPS ou GLS peuvent les changer sans prévenir, et la page UPS est gardée par un filtre anti-robots qui peut refuser l\'accès. Rien n\'est alors conclu : le transporteur est laissé de côté quelques heures et la carte Santé le signale.', 'printgestion'))
             . "</p>";
         // Le témoin caché distingue « décochée » de « carte absente », comme pour la liaison avec le plugin Gestion.
-        echo "<div class='form-check form-switch mb-2'>";
-        echo "<input type='hidden' name='public_tracking_posted' value='1'>";
-        echo "<input type='hidden' name='enable_public_tracking' value='0'>";
-        echo "<input type='checkbox' class='form-check-input' id='enable_public_tracking' name='enable_public_tracking' value='1'"
-            . ($public_on ? ' checked' : '') . ">";
-        echo "<label class='form-check-label' for='enable_public_tracking'>" . $esc(__('Activée', 'printgestion')) . "</label>";
+        echo "<input type='hidden' name='public_tracking_posted' value='1'><div class='row'>";
+        self::configField('checkbox', 'enable_public_tracking', $public_on, __('Activer', 'printgestion'), [
+            'id' => 'enable_public_tracking', 'helper' => __('Consulte les pages de suivi publiques pour les expéditions.', 'printgestion'),
+        ]);
         echo "</div>";
         // Un numéro UPS et un code GLS inventés, que chacun dit inconnus : la page est jointe et sa réponse comprise.
         self::showConnectionTest('test_public', []);
@@ -897,9 +806,8 @@ HTML;
         // demandé au client, règles SNMP…) était hors du formulaire, et « Sauvegarder » ne l'envoyait pas.
 
 
-        $section('collecte', __('Ce qui juge la remontée des imprimantes. Les réglages des sondes elles-mêmes — version des agents, mise à jour automatique, statut des PC — sont sur la page « Installeur GLPI Agent » du module.', 'printgestion'));
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $escape(__('Collecte SNMP', 'printgestion')) . "</h3></div><div class='card-body'>";
-        echo "<div class='row g-3'>";
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>" . $escape(__('Collecte SNMP', 'printgestion')) . "</h3></div><div class='card-body'>";
+        echo "<div class='row'>";
         echo "<div class='col-md-3'>"
             . $label_with_tip(
                 __('Imprimante muette après (jours)', 'printgestion'),
@@ -926,28 +834,24 @@ HTML;
         echo "</div>";
         // 1.0.3 : seuil des alertes « imprimante bloquée » (bourrage, capot, papier, bac de sortie plein), relevées par
         // le script de sonde. En deçà, la situation reste dans l'historique de l'imprimante, sans alerte.
-        echo "<div class='col-md-3'>"
-            . $label_with_tip(
-                __('Imprimante bloquée : alerte après (heures)', 'printgestion'),
-                __('Bourrage, capot ouvert, plus de papier, bac de sortie plein : l\'alerte n\'arrive dans l\'onglet Alertes que si la situation dure plus longtemps. L\'imprimante donne l\'heure de début. Une intervention demandée ou un entretien dû, eux, alertent tout de suite.', 'printgestion')
-            );
-        echo "<input type='number' min='1' max='720' class='form-control' name='printer_block_hours' value='"
-            . PluginPrintgestionPrinterstatus::getBlockHours() . "'></div>";
+        self::configField('number', 'printer_block_hours', PluginPrintgestionPrinterstatus::getBlockHours(), __('Imprimante bloquée : alerte après (heures)', 'printgestion'), [
+            'min' => 1, 'max' => 720, 'helper' => __('Bourrage, capot ouvert, plus de papier, bac de sortie plein : l\'alerte n\'arrive dans l\'onglet Alertes que si la situation dure plus longtemps. L\'imprimante donne l\'heure de début. Une intervention demandée ou un entretien dû, eux, alertent tout de suite.', 'printgestion'),
+        ]);
 
         echo "</div>";
         // beta5 : raccordement sans saisie. Le témoin caché distingue « décochée » de « non envoyée ».
         $auto_racc = (int) ($config->fields['auto_raccordement'] ?? 1) === 1;
-        echo "<div class='form-check form-switch mt-3'><input type='hidden' name='auto_raccordement' value='0'>"
-            . "<input type='checkbox' class='form-check-input' id='pg-auto-raccordement' name='auto_raccordement' value='1'" . ($auto_racc ? ' checked' : '') . ">"
-            . "<label class='form-check-label' for='pg-auto-raccordement'>" . $escape(__('Raccordement sans saisie', 'printgestion')) . "</label></div>";
+        echo "<div class='row'>";
+        self::configField('checkbox', 'auto_raccordement', $auto_racc, __('Raccordement sans saisie', 'printgestion'), ['id' => 'pg-auto-raccordement']);
+        echo "</div>";
         echo "<div class='form-hint'>" . $escape(__('Quand une sonde est installée sans qu\'aucune adresse d\'imprimante soit saisie, GLPI balaie de lui-même le réseau du poste (254 adresses au plus, communauté SNMP « public ») et crée le raccordement. Les imprimantes trouvées n\'ont plus qu\'à recevoir leur lieu et leur contrat. Coupé : sans adresse saisie, rien n\'est créé, comme avant.', 'printgestion')) . "</div>";
         // 1.0.2 : découvertes des sondes limitées aux imprimantes (règle d'import gérée par le plugin). Même témoin
         // caché que la liaison Gestion : un formulaire rendu sans ce bloc ne coupe rien.
         $probe_status = PluginPrintgestionProbefilter::getStatus();
         echo "<input type='hidden' name='probe_filter_posted' value='1'>";
-        echo "<div class='form-check form-switch mt-3'><input type='hidden' name='probe_filter' value='0'>"
-            . "<input type='checkbox' class='form-check-input' id='pg-probe-filter' name='probe_filter' value='1'" . ($probe_status['setting'] ? ' checked' : '') . ">"
-            . "<label class='form-check-label' for='pg-probe-filter'>" . $escape(__('Sondes : n\'importer que les imprimantes', 'printgestion')) . "</label></div>";
+        echo "<div class='row'>";
+        self::configField('checkbox', 'probe_filter', $probe_status['setting'], __('Sondes : importer uniquement les imprimantes', 'printgestion'), ['id' => 'pg-probe-filter']);
+        echo "</div>";
         echo "<div class='form-hint'>" . $escape(__('Ce qu\'une sonde trouve en balayant le réseau n\'entre dans GLPI que si c\'est une imprimante. Coupé : GLPI importe comme avant.', 'printgestion'))
             . PluginPrintgestionUi::hint(__('Un PC sans agent, un téléphone, une box ou un switch croisé par une sonde n\'est pas créé. Une règle d\'import de GLPI, gérée par Print Gestion, en tête de liste. Pas concernés : les agents installés autrement, l\'inventaire du PC sonde lui-même et le relevé des équipements déjà dans GLPI. Rien n\'est supprimé : ce qui a été créé avant reste dans le parc.', 'printgestion'))
             . "</div>";
@@ -966,12 +870,12 @@ HTML;
         // part chez un client sans que ce soit voulu.
         if (self::isFeatureEnabled('toner')) {
             $cr_on = (int) ($config->fields['enable_clientreading'] ?? 0) === 1;
-            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $escape(__('Relevé demandé au client (imprimantes sans sonde)', 'printgestion')) . "</h3></div><div class='card-body'>";
+            echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>" . $escape(__('Relevé demandé au client (imprimantes sans sonde)', 'printgestion')) . "</h3></div><div class='card-body'>";
             echo "<p class='text-muted small mb-3'>" . $escape(__('Pour une imprimante sous contrat que personne ne relève (ni sonde, ni relevé récent), le plugin envoie un mail au contact de son lieu, avec un lien pour saisir le compteur et les niveaux, sans compte GLPI. Le relevé reçu vaut un relevé manuel. Sans réponse, les personnes de la notification « Relevé client sans réponse » sont prévenues : c\'est le moment d\'appeler ; une imprimante sans aucun contact connu leur est signalée tout de suite. Les mails partent en journée, du lundi au vendredi (tâche automatique PrintgestionClientReadings, plage 8 h – 18 h).', 'printgestion')) . "</p>";
-            echo "<div class='form-check form-switch mb-3'><input type='hidden' name='enable_clientreading' value='0'>"
-                . "<input type='checkbox' class='form-check-input' id='pg-clientreading' name='enable_clientreading' value='1'" . ($cr_on ? ' checked' : '') . ">"
-                . "<label class='form-check-label' for='pg-clientreading'>" . $escape(__('Activé', 'printgestion')) . "</label></div>";
-            echo "<div class='row g-3'><div class='col-md-4'>"
+            echo "<div class='row'>";
+            self::configField('checkbox', 'enable_clientreading', $cr_on, __('Activer les demandes de relevé', 'printgestion'), ['id' => 'pg-clientreading']);
+            echo "</div>";
+            echo "<div class='row'><div class='col-md-4'>"
                 . $label_with_tip(__('Demander un relevé tous les (jours)', 'printgestion'), __('Délai depuis le dernier relevé connu de l\'imprimante (ou depuis la dernière demande) avant d\'envoyer un nouveau mail à son contact.', 'printgestion'))
                 . "<input type='number' min='7' max='365' class='form-control' name='clientreading_days' value='" . (int) ($config->fields['clientreading_days'] ?? 30) . "'></div>";
             echo "<div class='col-md-4'>"
@@ -990,12 +894,10 @@ HTML;
         }
 
         // Coût à la page : ce qui protège une facture.
-        if (isset($sections['facturation'])) {
-            $section('facturation', __('Ce qui protège une facture : relevés incomplets, compteurs remis à zéro, sauts anormaux, changement de client, prix du contrat, envois programmés en retard.', 'printgestion'));
+        if (self::isFeatureEnabled('cout')) {
             PluginPrintgestionBilling::showConfigCard((array) $config->fields);
         }
 
-        $section('maintenance', __('Lignes sans rattachement et correspondances de secours : à regarder quand quelque chose ne colle pas, pas au quotidien.', 'printgestion'));
         self::showOrphansCard();
         self::showSnmpMappingCard();
         // Une seule fenêtre pour les deux tests de connexion, rendue en fin de formulaire.
@@ -1008,39 +910,14 @@ HTML;
             $html = (string) preg_replace('/<(input|select|textarea)\b(?![^>]*\bdisabled\b)/i', '<$1 disabled', $html);
             $html = (string) preg_replace('/<button\b(?![^>]*type=[\'"]button[\'"])(?![^>]*\bdisabled\b)/i', '<button disabled', $html);
         }
-        echo $html;
-
-        if ($canedit) {
-            // Rouvrir la table/tr/td attendue par showFormButtons avant de fermer
-            echo '<table><tr><td>';
-            // « Enregistrer » part avec formnovalidate, et ce n'est pas un contournement de confort.
-            //
-            // GLPI pose `data-submit-once` sur le formulaire, et son gestionnaire (public/js/common.js) annule
-            // l'envoi dès que `form.checkValidity()` est faux — sauf si le bouton cliqué porte `formnovalidate`.
-            // Or `validateFormWithBootstrap()` n'affiche quelque chose que si le formulaire porte la classe
-            // « needs-validation », que celui-ci n'a pas : un seul champ invalide annule donc l'envoi SANS message,
-            // sans requête et sans rien dans les journaux. Un contrôle qui ne sait pas dire ce qu'il reproche coûte
-            // plus qu'il ne rapporte : tous les boutons d'action du plugin portent déjà formnovalidate pour cette
-            // raison, « Enregistrer » était le seul à ne pas l'avoir.
-            //
-            // Rien n'est perdu : front/config.form.php borne chaque valeur à l'enregistrement (max(), min(), listes
-            // fermées), et c'est lui qui fait foi — le navigateur ne protège pas la base.
-            // Deux attributs ajoutés au bouton de GLPI : form= et formnovalidate.
-            //
-            // form= le rattache au formulaire par son identifiant, quel que soit l'endroit où l'analyseur HTML l'a
-            // finalement placé dans l'arbre. Un bouton d'envoi qui se retrouve hors du formulaire ne fait rien du
-            // tout au clic — sans message, sans requête, sans trace. C'est le comportement observé.
-            ob_start();
-            $config->showFormButtons(['candel' => false, 'canedit' => $canedit]);
-            echo (string) preg_replace(
-                '/<button\b(?=[^>]*\bname="update")(?![^>]*\bformnovalidate\b)/i',
-                '$0 formnovalidate form="' . self::FORM_ID . '"',
-                (string) ob_get_clean()
-            );
-        } else {
-            // Pas de bouton Sauvegarder : le formulaire est fermé tel quel.
-            Html::closeForm();
-        }
+        \Glpi\Application\View\TemplateRenderer::getInstance()->display('@printgestion/config.html.twig', [
+            'content' => $html,
+            'canedit' => $canedit,
+            'form_id' => self::FORM_ID,
+            'action' => $config->getFormURL(),
+            'id' => $config->getID(),
+            'with_csrf' => true,
+        ]);
         return true;
     }
 
@@ -1119,7 +996,7 @@ HTML;
             return;
         }
         $orphans = PluginPrintgestionEntityscope::findOrphans();
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Lignes sans objet de rattachement', 'printgestion') . "</h3></div><div class='card-body'>";
         if (empty($orphans)) {
             echo "<p class='text-muted mb-0'>" . __('Aucune : toutes les lignes ont une entité déterminée.', 'printgestion') . "</p>";
@@ -1156,7 +1033,7 @@ HTML;
         global $DB;
 
         echo "<div class='card mb-3'>";
-        echo "<div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Mapping SNMP → Cartouches GLPI (fallback)', 'printgestion') . "</h3></div>";
         echo "<div class='card-body'>";
 
@@ -1289,7 +1166,7 @@ HTML;
                 . htmlspecialchars($tlabel, ENT_QUOTES, 'UTF-8') . "</option>";
         }
         echo "<template id='printgestion-mapping-template'>";
-        echo "<select name='__PLACEHOLDER__' class='form-select form-select-sm'>{$tpl_options}</select>";
+        echo "<select name='__PLACEHOLDER__' class='form-select'>{$tpl_options}</select>";
         echo "</template>";
 
         echo <<<'HTML'
@@ -1317,7 +1194,7 @@ function printgestionAddMappingRow() {
     const tr = document.createElement('tr');
     tr.className = 'table-warning';
     tr.innerHTML =
-        '<td><input type="text" class="form-control form-control-sm" ' +
+        '<td><input type="text" class="form-control" ' +
             'name="new[' + idx + '][snmp_property]" ' +
             'placeholder="tonerblack, drumcyan, fuserkit, …" required></td>' +
         '<td>' + selectHtml + '</td>' +

@@ -1371,7 +1371,7 @@ class PluginPrintgestionConfighealth {
             . "<p>" . $esc(__('En mode « GLPI », une action ne se lance que lorsqu\'un utilisateur ouvre une page : la nuit, le week-end ou sur un GLPI peu consulté, rien ne tourne. Les relevés deviennent irréguliers, les alertes arrivent en retard, et une commande non transmise aux Achats n\'est jamais signalée, sans qu\'aucun écran ne le montre.', 'printgestion')) . "</p>"
             . "<p class='mb-0'>" . $esc(__('En mode « CLI », le cron du serveur lance GLPI chaque minute (front/cron.php, avec l\'utilisateur du serveur web) et chaque action tourne à l\'heure prévue, que quelqu\'un navigue ou non. Les deux sont nécessaires : en mode CLI sans cron système, plus rien ne tourne du tout. Ce contrôle est vert quand aucune action active n\'est en mode GLPI et qu\'une action en mode CLI a tourné dans l\'heure.', 'printgestion')) . "</p>";
 
-        echo "<div class='card mb-3' data-pg-admin='1' id='pg-config-health'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3' data-pg-admin='1' id='pg-config-health'><div class='card-header d-flex align-items-center'><h3 class='card-title'><i class='ti ti-heart-rate-monitor me-2' aria-hidden='true'></i>"
             . $esc(__('Santé de la configuration', 'printgestion')) . "</h3><div class='ms-auto'>"
             . PluginPrintgestionUi::infoButton(__('Actions automatiques : mode CLI et cron système', 'printgestion'), $info) . "</div></div><div class='card-body'>";
         if ($complete) {

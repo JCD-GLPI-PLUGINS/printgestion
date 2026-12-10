@@ -1,0 +1,11 @@
+{% import 'components/form/fields_macros.html.twig' as fields %}
+
+{% if type == 'checkbox' %}
+   {{ fields.checkboxField(name, value ? 1 : 0, label, options) }}
+{% elseif type == 'number' %}
+   {{ fields.numberField(name, value, label, options) }}
+{% elseif type == 'password' %}
+   {{ fields.passwordField(name, '', label, options) }}
+{% elseif type == 'text' %}
+   {{ fields.textField(name, value, label, options) }}
+{% endif %}

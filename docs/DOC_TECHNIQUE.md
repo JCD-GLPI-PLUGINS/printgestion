@@ -18,7 +18,7 @@ nav_order: 1
 
 ## 1. Vue d'ensemble
 
-Print Gestion couvre 5 domaines, activables indépendamment par des **interrupteurs de modules**
+Print Gestion couvre 5 domaines, activables indépendamment par des **cases d’activation des modules**
 (Configuration → onglet Print Gestion) :
 
 Chaque point d'entrée de `front/` et `ajax/` vérifie **plugin actif ET module activé** dans sa garde initiale, avant toute lecture de paramètre ou test de méthode, avec la même réponse 404 que « plugin inactif » (`tests/securite/modules.py` désactive chaque module et attend 404 sur chacun de ses points d'entrée). `PluginPrintgestionConfig::isFeatureEnabled()` est **fermé par défaut** : colonne absente ou nom de module inconnu = module désactivé, jamais ouvert en silence.
@@ -58,6 +58,10 @@ printgestion/
 ├── docs/apercu_gabarits.html # aperçu HTML de tous les gabarits mail (généré)
 └── docs/                # cette documentation
 ```
+
+### Affichage des réglages
+
+La page de configuration charge le gabarit Twig `templates/config.html.twig`. Les cartes déjà rendues en PHP y sont insérées, et `templates/config_field.html.twig` utilise les macros de champs de GLPI. Les cases d’activation conservent les noms des réglages et les témoins qui distinguent une case décochée d’une carte absente. Les droits de lecture et d’écriture ainsi que le traitement des actions restent dans les classes et le point d’entrée PHP.
 
 ### Classes principales (inc/)
 

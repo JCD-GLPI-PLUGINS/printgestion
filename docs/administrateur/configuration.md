@@ -7,7 +7,7 @@ nav_order: 3
 # Configuration du plugin
 
 **Où :** Configuration → Plugins → Print Gestion (ou Configuration → Générale → onglet **Print Gestion**).
-La page est longue : le **sommaire** en haut mène à chaque partie. Chaque champ a une bulle **i** qui l'explique.
+Les réglages sont regroupés par carte. Les bulles d’aide affichées à côté des champs expliquent leur rôle. Le bouton **Sauvegarder** est en bas à droite.
 
 ## Santé de la configuration
 
@@ -163,9 +163,9 @@ anonymes.
 
 ## Écrans du module Toner
 
-Deux interrupteurs, allumés d'origine, décident de ce que **tout le monde** voit dans Gestion toner & expéditions :
+Deux cases, cochées d’origine, décident de ce que **tout le monde** voit dans Gestion toner & expéditions :
 
-| Interrupteur | Coupé |
+| Case | Effet si elle est décochée |
 |---|---|
 | **Onglet « Alertes »** | L'onglet et sa pastille disparaissent pour tout le monde. Les mails de rappel ne changent pas. |
 | **Bouton « Commande du jour »** | Le bouton disparaît des Alertes toner. « Commander… » sur les lignes cochées reste. |
@@ -221,7 +221,7 @@ déploiement des sondes est détaillé dans la [documentation de maintenance](..
 
 ### Raccordement sans saisie
 
-Interrupteur **Raccordement sans saisie**, allumé par défaut. Quand une sonde est installée sans qu'aucune adresse
+La case **Raccordement sans saisie** est cochée par défaut. Quand une sonde est installée sans qu'aucune adresse
 d'imprimante soit saisie dans la fenêtre d'installation, GLPI déclare de lui-même le réseau du PC de la sonde (254
 adresses, communauté SNMP « public » si rien n'a été saisi), crée le raccordement et lance la découverte. Si GLPI ne
 connaît pas encore l'adresse du PC à ce moment-là, c'est fait dans les minutes qui suivent son premier inventaire.
@@ -232,12 +232,12 @@ a déjà un raccordement. Coupé : sans adresse saisie, rien n'est créé, le ra
 ### Sondes : n'importer que les imprimantes
 
 Une sonde balaie le réseau de son client, parfois 254 adresses : tout ce qui y répond pourrait entrer dans le parc
-(PC sans agent, téléphones, box, switches, NAS). Interrupteur **Sondes : n'importer que les imprimantes**, allumé par
+(PC sans agent, téléphones, box, switches, NAS). La case **Sondes : importer uniquement les imprimantes** est cochée par
 défaut : ce qu'une sonde trouve en balayant le réseau n'entre dans GLPI **que si c'est une imprimante**.
 
 - C'est une règle d'import de GLPI, **« Print Gestion — sondes : seulement les imprimantes »**, placée en tête de
   *Administration → Règles → Règles d'import et de liaison des équipements* et tenue par le plugin : ne la modifiez
-  pas. Sous l'interrupteur, une ligne dit si elle est en service ; si quelqu'un l'a désactivée, modifiée, déplacée ou
+  pas. Sous la case, une ligne dit si elle est en service ; si quelqu'un l'a désactivée, modifiée, déplacée ou
   supprimée, le bouton **Remettre la règle en état** la répare (même constat dans la santé de la configuration).
 - **Pas concernés** : un agent installé autrement que par Print Gestion (il importe tout, comme avant), l'inventaire
   du PC sonde lui-même, et le relevé des équipements déjà dans GLPI. **Rien n'est supprimé** : ce qu'une sonde a créé
@@ -245,7 +245,7 @@ défaut : ce qu'une sonde trouve en balayant le réseau n'entre dans GLPI **que 
 - Ce qui a été écarté se voit dans *Administration → Inventaire → Équipements refusés* ; à l'étape 4 d'un
   raccordement, l'adresse est classée « Répond, mais ce n'est pas une imprimante : non importé dans GLPI ».
 - Pour faire entrer quand même un équipement trouvé par une sonde : ajoutez-le à la main, ou installez-lui son propre
-  agent. Couper l'interrupteur fait de nouveau tout importer, chez tous les clients.
+  agent. Décocher la case fait de nouveau tout importer, chez tous les clients.
 
 Une **sonde**, pour le plugin, est un agent qu'il utilise : celui d'un raccordement, ou celui d'une tâche de collecte
 créée par Print Gestion. Un agent installé autrement n'en est jamais une, même s'il fait de la découverte réseau.
@@ -296,7 +296,7 @@ Carte **Tickets automatiques** de la section *Collecte SNMP* (module Collecte SN
 **coupée par défaut**. Allumée, elle ouvre d'elle-même un ticket GLPI pour ce qui demande quelqu'un : la file des
 techniciens l'a avant que le client n'appelle, avec les délais (SLA, OLA) de sa catégorie.
 
-![La carte Tickets automatiques : les six sortes de problèmes, leur interrupteur et leur délai](../images/config_tickets_auto.png)
+![La carte Tickets automatiques : les six sortes de problèmes, leur case et leur délai](../images/config_tickets_auto.png)
 
 1. Allumez **Créer les tickets automatiquement**.
 2. Pour chaque sorte de problème, choisissez s'il fait un ticket (colonne *Ticket*) et au bout de combien de temps
@@ -361,8 +361,8 @@ Ce que fait la sonde selon la fiche qu'elle trouve :
 
 ## Coût à la page : facturation à la page
 
-Section **Coût à la page** du sommaire (module Coût à la page allumé), carte **Facturation à la page** : ce qui protège
-une facture. Ce que l'écran Facturation en montre est dans le [guide utilisateur](../utilisateur/cout-page.md).
+La carte **Facturation à la page** apparaît quand la case **Coût à la page** est cochée dans
+**Activation des modules**. Elle regroupe les réglages qui protègent une facture. Ce que l'écran Facturation en montre est dans le [guide utilisateur](../utilisateur/cout-page.md).
 
 ![La carte Facturation à la page, réglages par défaut](../images/config_facturation.png)
 

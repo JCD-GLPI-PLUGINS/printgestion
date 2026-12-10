@@ -1,0 +1,18 @@
+{% import 'components/form/fields_macros.html.twig' as fields %}
+
+<div class="container-fluid">
+   {% if canedit %}
+      <form id="{{ form_id }}" name="asset_form" method="post" action="{{ action }}" enctype="multipart/form-data" data-submit-once>
+         {% if with_csrf %}{{ fields.csrfField() }}{% endif %}
+         {{ fields.hiddenField('id', id) }}
+   {% endif %}
+   {{ content|raw }}
+   {% if canedit %}
+         <div class="d-flex flex-row-reverse gap-2 mb-3">
+            <button type="submit" name="update" value="1" class="btn btn-primary" form="{{ form_id }}" formnovalidate>
+               <i class="ti ti-device-floppy" aria-hidden="true"></i><span>{{ _x('button', 'Save') }}</span>
+            </button>
+         </div>
+      </form>
+   {% endif %}
+</div>
