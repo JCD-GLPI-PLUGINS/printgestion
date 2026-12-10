@@ -115,7 +115,7 @@ class PluginPrintgestionContractalert extends CommonGLPI {
             ? "<span class='badge bg-green text-green-fg'>" . $esc(__('Actif', 'printgestion')) . "</span>"
             : "<span class='badge bg-red text-red-fg'>" . $esc(__('Inactif', 'printgestion')) . "</span>";
 
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-file-certificate me-2' aria-hidden='true'></i>"
             . $esc(self::getTypeName()) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small'>" . $esc(__('Alertes GLPI de fin de contrat et de préavis : aucune réimplémentation, le bouton règle les réglages natifs (action automatique, entité racine, notifications des contrats).', 'printgestion')) . "</p>";
         echo "<ul class='list-unstyled mb-3'>"

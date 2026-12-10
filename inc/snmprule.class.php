@@ -37,7 +37,7 @@ class PluginPrintgestionSnmprule extends CommonDBTM {
     public static function showConfigCard(): void {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
-        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-filter me-2' aria-hidden='true'></i>"
             . $esc(__('Lecture des niveaux SNMP — règles par constructeur', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>" . $esc(__('Sentinelles de la Printer MIB (-1 non mesurable, -2 inconnu, -3 « il en reste ») jamais lues comme un pourcentage ; pourcentage reconstitué depuis les valeurs max / utilisé / restant quand il manque. Ajoutez une règle seulement pour un écart constaté sur un modèle (motif de propriété avec *, ex. wastetoner* ; constructeur vide = tous).', 'printgestion')) . "</p>";
 
