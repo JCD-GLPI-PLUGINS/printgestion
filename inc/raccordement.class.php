@@ -1663,7 +1663,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 echo "<option value='" . (int) $id . "'" . ((int) $id === $default ? ' selected' : '') . ">"
                     . $esc($credential['name'] . ' (' . PluginPrintgestionCollectsetup::getVersionLabel($credential['snmpversion']) . ')') . "</option>";
             }
-            echo "</select></div>";
+            echo "</select><div class='form-hint'>" . $esc(__('La même communauté dans l\'autre version (v2c ou v1) est essayée en second.', 'printgestion')) . "</div></div>";
             echo "<div class='col-lg-6'><div class='form-check'>"
                 . "<input class='form-check-input' type='radio' name='credential_mode' id='pg-cred-new' value='new'" . (empty($credentials) ? ' checked' : '') . ">"
                 . "<label class='form-check-label fw-bold' for='pg-cred-new'>" . $esc(__('Nouveaux identifiants (SNMP v1 ou v2c)', 'printgestion')) . "</label></div>"
@@ -1720,6 +1720,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         echo "<ul class='list-unstyled mb-3'>";
         if ($plan['credential'] !== null) {
             $line($plan['credential']['action'], sprintf(__('Identifiants SNMP « %s »', 'printgestion'), $plan['credential']['name']));
+        }
+        if (!empty($plan['credential_alt'])) {
+            $line($plan['credential_alt']['action'], sprintf(__('Identifiants SNMP « %s », essayés en second', 'printgestion'), $plan['credential_alt']['name']));
         }
         foreach ($plan['ranges'] as $range) {
             $line($range['action'], sprintf(__('Plage IP « %1$s » (%2$s – %3$s), dans cette entité', 'printgestion'), $range['name'], $range['ip_start'], $range['ip_end']));

@@ -350,37 +350,56 @@ class PluginPrintgestionCollectsetup {
      *
      * GLPI Inventory essaie les identifiants d'une plage dans l'ordre de leur rang et garde celui qui répond : en
      * poser deux ne coûte qu'un objet de plus, et évite qu'une imprimante n'exposant que SNMPv1 reste muette.
-     * Réutilisé s'il existe déjà. Rendu seulement pour un identifiant tout neuf, jamais quand l'administrateur a
-     * choisi lui-même des identifiants existants — là, c'est sa décision.
+     * Réutilisé s'il existe déjà. Nouveaux identifiants : seulement avec « v2c et v1 ». Identifiants existants
+     * choisis dans la liste : toujours, s'ils sont en v1 ou v2c (rien pour SNMP v3, sans communauté).
      */
     private static function planCompanionCredential(array $input, array $main, array &$notes): ?array {
         global $DB;
 
-        if ((string) ($input['snmpversion'] ?? '') !== 'both' || ($input['credential_mode'] ?? 'existing') !== 'new') {
+        if (($main['action'] ?? '') === '') {
             return null;
         }
-        $community = (string) ($input['community'] ?? '');
-        if ($community === '' || ($main['action'] ?? '') === '') {
+        if (($input['credential_mode'] ?? 'existing') === 'new') {
+            if ((string) ($input['snmpversion'] ?? '') !== 'both') {
+                return null;
+            }
+            $community = (string) ($input['community'] ?? '');
+            $version   = '1';
+        } else {
+            $chosen = new SNMPCredential();
+            if ((int) ($main['id'] ?? 0) <= 0 || !$chosen->getFromDB((int) $main['id'])) {
+                return null;
+            }
+            $chosen_version = (string) $chosen->fields['snmpversion'];
+            if (!in_array($chosen_version, ['1', '2'], true)) {
+                return null;
+            }
+            $community = (string) $chosen->fields['community'];
+            $version   = $chosen_version === '2' ? '1' : '2';
+        }
+        if ($community === '') {
             return null;
         }
+        $label = self::getVersionLabel($version);
+        // Communauté sensible à la casse : comparée en PHP, pas avec la collation de la base.
         foreach ($DB->request([
             'SELECT' => ['id', 'name', 'community'],
             'FROM'   => SNMPCredential::getTable(),
-            'WHERE'  => ['is_deleted' => 0, 'snmpversion' => '1'],
+            'WHERE'  => ['is_deleted' => 0, 'snmpversion' => $version],
             'ORDER'  => ['id'],
         ]) as $row) {
-            if ((string) $row['community'] === $community) {
-                $notes[] = sprintf(__('Identifiants SNMP v1 « %s » réutilisés : une imprimante qui n\'expose que v1 répondra aussi.', 'printgestion'), $row['name']);
+            if ((string) $row['community'] === $community && (int) $row['id'] !== (int) ($main['id'] ?? 0)) {
+                $notes[] = sprintf(__('Identifiants SNMP %1$s « %2$s » ajoutés en second : une imprimante qui n\'expose que %1$s répondra aussi.', 'printgestion'), $label, $row['name']);
                 return ['action' => 'reuse', 'id' => (int) $row['id'], 'name' => (string) $row['name']];
             }
         }
-        $name = sprintf(__('SNMP v1 « %s »', 'printgestion'), $community);
+        $name = sprintf(__('SNMP %1$s « %2$s »', 'printgestion'), $label, $community);
         if (mb_strlen($name) > 64 || countElementsInTable(SNMPCredential::getTable(), ['name' => $name, 'is_deleted' => 0]) > 0) {
             // Nom déjà pris par d'autres identifiants : on s'en tient au principal plutôt que d'échouer.
-            $notes[] = __('Identifiants SNMP v1 non créés : ce nom est déjà pris. Une imprimante qui n\'expose que SNMPv1 ne répondra pas.', 'printgestion');
+            $notes[] = sprintf(__('Identifiants SNMP %1$s non créés : ce nom est déjà pris. Une imprimante qui n\'expose que %1$s ne répondra pas.', 'printgestion'), $label);
             return null;
         }
-        return ['action' => 'create', 'id' => 0, 'name' => $name, 'snmpversion' => '1', 'community' => $community];
+        return ['action' => 'create', 'id' => 0, 'name' => $name, 'snmpversion' => $version, 'community' => $community];
     }
 
     // ── Existant dans GLPI Inventory ──────────────────────────────────────────
@@ -695,12 +714,18 @@ class PluginPrintgestionCollectsetup {
         }
 
         $credential_id = (int) ($plan['credential']['id'] ?? 0);
+        // Le jumeau compte aussi : à créer, ou pas encore lié, la liaison n'est pas en place.
+        $alt_id        = $plan['credential_alt'] === null ? 0 : (int) ($plan['credential_alt']['id'] ?? 0);
+        $alt_missing   = $plan['credential_alt'] !== null && $alt_id <= 0;
         foreach ($plan['ranges'] as $index => $range) {
-            $plan['ranges'][$index]['linked'] = $range['action'] === 'reuse' && $credential_id > 0
-                && countElementsInTable(PluginGlpiinventoryIPRange_SNMPCredential::getTable(), [
+            $linked = $range['action'] === 'reuse' && $credential_id > 0 && !$alt_missing;
+            foreach (array_filter([$credential_id, $alt_id]) as $lie_id) {
+                $linked = $linked && countElementsInTable(PluginGlpiinventoryIPRange_SNMPCredential::getTable(), [
                     'plugin_glpiinventory_ipranges_id' => $range['id'],
-                    'snmpcredentials_id'               => $credential_id,
+                    'snmpcredentials_id'               => $lie_id,
                 ]) > 0;
+            }
+            $plan['ranges'][$index]['linked'] = $linked;
         }
 
         foreach (self::METHODS as $modulename) {

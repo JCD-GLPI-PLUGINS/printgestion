@@ -4,6 +4,8 @@
 
 Les paramètres des modules, des alertes, des envois, de la collecte et de la facturation sont présentés dans des cartes avec les champs natifs de GLPI.
 
+Raccordement depuis GLPI : avec des identifiants SNMP existants, la même communauté dans l'autre version (v2c ou v1) est ajoutée en second à la plage, comme à l'installation. Une imprimante qui ne répond qu'en SNMP v1 est trouvée.
+
 Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
 
 ## 1.0.3 — 2026-11-29

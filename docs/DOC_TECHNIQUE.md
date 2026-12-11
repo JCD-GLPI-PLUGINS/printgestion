@@ -1079,8 +1079,10 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   n'exposent que SNMPv1 — les Canon iR-ADV entre autres — et un identifiant v2c seul reste sans réponse, sans que
   rien ne le dise. Les deux identifiants portent la même communauté et sont liés à la plage dans cet ordre ; GLPI
   Inventory les essaie par rang et garde celui qui répond. Même chose dans la ToolBox de l'agent (`toolbox.yaml` :
-  `…-snmp` en v2c et `…-snmp-v1`). L'assistant de raccordement propose « v2c et v1 » par défaut, chaque version
-  seule restant possible ; l'installation depuis le PC pose toujours les deux — personne n'est devant GLPI pour
+  `…-snmp` en v2c et `…-snmp-v1`). L'assistant de raccordement propose « v2c et v1 » par défaut pour de nouveaux
+  identifiants, chaque version seule restant possible ; avec des identifiants existants choisis dans la liste, le
+  jumeau (même communauté, autre version) est ajouté en second, réutilisé s'il existe, créé sinon (rien pour SNMP v3) ;
+  l'installation depuis le PC pose toujours les deux — personne n'est devant GLPI pour
   s'apercevoir du contraire, et le technicien est déjà reparti.
 - **Qui pilote le scan, au choix du technicien** (`Agentdeploy::pilotChoices()`) : la fenêtre d'installation
   propose *piloté par GLPI* (par défaut) ou *en local, par l'agent de ce PC*, et le compte rendu part avec
