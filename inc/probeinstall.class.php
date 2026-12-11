@@ -229,7 +229,7 @@ class PluginPrintgestionProbeinstall {
 
     /** Clé du fichier déjà utilisée ou périmée : que faire. */
     private static function usedKeyText(): string {
-        return __('la clé de ce fichier a déjà servi ou a plus de 24 heures. Refaire un fichier depuis la fiche de la sonde dans GLPI, puis le lancer une seule fois.', 'printgestion');
+        return __('la clé de ce fichier a déjà servi ou a plus de 7 jours. Refaire un fichier depuis la fiche de la sonde dans GLPI, puis le lancer une seule fois.', 'printgestion');
     }
 
     /** PC sans GLPI Agent : le script de sonde n'a rien à piloter. */
@@ -449,7 +449,7 @@ class PluginPrintgestionProbeinstall {
                     '@echo off',
                     'rem Consigne de la sonde ' . $name . ' (Print Gestion), generee le ' . $date . '.',
                     'rem Pose le script de sonde : mise a jour de GLPI Agent pilotee par GLPI, releve d etat des imprimantes.',
-                    'rem Porte une cle a usage unique valable 24 heures : a lancer une fois sur le PC de la sonde, puis a jeter.',
+                    'rem Porte une cle a usage unique valable 7 jours : a lancer une fois sur le PC de la sonde, puis a jeter.',
                     'title Print Gestion - script de sonde',
                 ],
                 PluginPrintgestionAgentsetting::buildAdminCheckLines(),
@@ -523,7 +523,7 @@ class PluginPrintgestionProbeinstall {
                 '#!/bin/sh',
                 '# Consigne de la sonde ' . $name . ' (Print Gestion), generee le ' . $date . '.',
                 '# Pose le script de sonde : mise a jour de GLPI Agent pilotee par GLPI, releve d etat des imprimantes.',
-                '# Porte une cle a usage unique valable 24 heures : a lancer une fois, en root : sudo sh ' . $file,
+                '# Porte une cle a usage unique valable 7 jours : a lancer une fois, en root : sudo sh ' . $file,
                 'if [ "$(id -u)" -ne 0 ]; then',
                 '  echo "A lancer en root : sudo sh $0"',
                 '  exit 1',

@@ -72,7 +72,7 @@ class PluginPrintgestionProfile extends Profile {
                 'field'    => 'plugin_printgestion_deploiement',
                 // Retirer est un droit distinct d'installer : le fichier de retrait sert à supprimer une sonde du
                 // poste ET, depuis ce poste, dans GLPI. Qui peut le télécharger peut le faire — c'est le seul
-                // contrôle, la clé du fichier ne vaut que 24 heures et une seule fois.
+                // contrôle, la clé du fichier ne vaut que 7 jours et une seule fois.
                 'rights'   => [READ => __('Read'), UPDATE => __('Update'), PURGE => __('Delete permanently')],
             ],
             [
