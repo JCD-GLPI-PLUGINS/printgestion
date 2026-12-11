@@ -39,8 +39,8 @@ class PluginPrintgestionAgenttoken {
     const CONTEXT = 'plugin:printgestion';
     const KEY     = 'agent_pull_tokens';
 
-    /** Durée de vie d'un jeton : le temps d'une intervention, jamais plus. */
-    const TTL = DAY_TIMESTAMP;
+    /** Durée de vie d'un jeton : sept jours, le temps de faire passer le fichier au client et qu'il le lance. */
+    const TTL = 7 * DAY_TIMESTAMP;
 
     /**
      * Les deux usages, jamais interchangeables : une clé de rapport ne télécharge rien, une clé de téléchargement ne
@@ -66,10 +66,11 @@ class PluginPrintgestionAgenttoken {
     const LENGTH = 48;
 
     /**
-     * Garde-fou : au-delà, les plus anciens jetons encore valides sont oubliés. Trente interventions ouvertes en
-     * même temps n'arrivent pas ; une boucle qui régénère le fichier, si. La valeur borne la ligne de configuration.
+     * Garde-fou : au-delà, les plus anciens jetons encore valides sont oubliés. Quarante fichiers (trois clés chacun)
+     * ouverts sur sept jours n'arrivent pas ; une boucle qui régénère le fichier, si. La valeur borne la ligne de
+     * configuration : 120 clés tiennent en 40 Ko environ, sous les 64 Ko du champ.
      */
-    const MAX_KEPT = 60;
+    const MAX_KEPT = 120;
 
     /** Nombre de tentatives d'écriture avant d'abandonner : une perte de pari se rejoue, elle ne se subit pas. */
     const WRITE_TRIES = 3;

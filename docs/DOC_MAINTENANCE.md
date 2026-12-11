@@ -499,7 +499,7 @@ Pour chaque client :
    - Les trois boutons (Windows, Linux, macOS) servent **un seul fichier**, rien à extraire ; une fenêtre s'ouvre,
      « Installer » fait le reste. Windows : clic droit → Exécuter en tant qu'administrateur. Linux et macOS : dans un
      terminal, taper `sudo sh` puis glisser le fichier téléchargé dans la fenêtre. Chaque fichier contient une clé
-     valable **une seule fois et 24 h** : le régénérer dans GLPI s'il a déjà servi, s'il a plus d'un jour, ou si le
+     valable **une seule fois et 7 jours** : le régénérer dans GLPI s'il a déjà servi, s'il a plus de 7 jours, ou si le
      téléchargement a été interrompu.
    - Recours si l'antivirus du client refuse les scripts : archives complètes (sans clé), dans le panneau replié
      « Comment lancer le fichier téléchargé ». Windows : extraire, clic droit sur `INSTALLER-GLPI-AGENT.bat` (seul fichier à lancer) → Exécuter en tant qu'administrateur,
@@ -593,7 +593,7 @@ Raccordement :
   lancer sur le PC.
 - **« Ancien mécanisme »** : sonde installée avant la 1.0.3. Sur sa fiche, « Poser le script de sonde et mettre à
   jour » (ou « Poser le script de sonde ») fabrique un fichier à lancer une fois sur le PC, en administrateur ; il
-  retire la tâche mensuelle, pose le script et enregistre la sonde. Le fichier porte une clé valable une fois et 24 h.
+  retire la tâche mensuelle, pose le script et enregistre la sonde. Le fichier porte une clé valable une fois et 7 jours.
   Relancé par erreur : pendant la mise à jour de l'agent (tâche de la sonde en cours et dossier `maj`), « Attendez »,
   rien n'est touché ; une fois fini, « déjà servi sur ce PC » (empreinte de la clé gardée dans `etat.json`,
   `enroll_sha`), fichiers et tâche reposés ; clé périmée, message clair, `sonde.cfg` et `sonde.key` inchangés.

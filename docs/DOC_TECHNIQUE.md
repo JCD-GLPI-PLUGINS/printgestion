@@ -818,7 +818,7 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   Pourquoi la clé plutôt que l'installeur dans le fichier : plusieurs mégaoctets encodés dans un script sont le motif
   que les antivirus refusent le plus volontiers, et un exécutable fabriqué ici ne serait pas signé (SmartScreen,
   Gatekeeper). Ces fichiers portent donc l'URL du serveur, le TAG, l'empreinte attendue et **une clé de récupération à
-  usage unique valable 24 h** : ce sont les seuls livrables du plugin qui portent un secret. Ils se donnent au
+  usage unique valable 7 jours** : ce sont les seuls livrables du plugin qui portent un secret. Ils se donnent au
   technicien pour l'intervention, ils ne s'archivent pas ; l'historique de l'entité note l'émission de la clé avec sa
   date de péremption, et le panneau « Comment lancer le fichier téléchargé » compte celles qui valent encore.
 - **Fenêtre unique et journal (Windows, Linux, macOS).** Installation comme retrait : **une** fenêtre qui change de
@@ -1125,7 +1125,7 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   - **Qui décide** : « Retirer une sonde » est un **niveau du droit Déploiement** (`PURGE` sur
     `plugin_printgestion_deploiement`), distinct de celui d'installer. Il commande l'affichage des boutons de
     retrait et le téléchargement des fichiers `*-retrait` ; le pouvoir de supprimer voyage ensuite dans la clé du
-    fichier (24 h, un seul usage, une seule entité). Qui peut télécharger ce fichier a le droit de s'en servir :
+    fichier (7 jours, un seul usage, une seule entité). Qui peut télécharger ce fichier a le droit de s'en servir :
     la décision se prend là, une fois. Une clé d'installation, elle, ne supprime rien — `gl=1` ou `gl=2` avec elle
     est refusé. L'issue revient au PC et s'affiche telle quelle : `PURGE OK`, `PURGE TOTAL <sondes> <imprimantes>
     <ordinateurs>`, `PURGE ABSENT` ou `PURGE REFUSE`. L'historique de l'entité garde le nom de l'auteur du fichier
@@ -2194,7 +2194,7 @@ en écriture, Utilisateurs en lecture) ; Linux : `/etc/cron.d/printgestion-sonde
 (`launchctl kickstart` sous macOS).
 
 **Le point d'entrée** `front/probe.php` est déclaré sans session (`SessionManager::registerPluginStatelessPath`, donc
-sans jeton CSRF) : `a=enroll` (en-tête `X-PrintGestion-Enroll`, `Agenttoken::USAGE_ENROLL`, une fois, 24 h), puis,
+sans jeton CSRF) : `a=enroll` (en-tête `X-PrintGestion-Enroll`, `Agenttoken::USAGE_ENROLL`, une fois, 7 jours), puis,
 avec l'en-tête `X-PrintGestion-Key` (cherchée par son empreinte SHA-256 dans `probekeys.key_hash` ; la clé, 32 octets
 aléatoires, n'est jamais stockée), `hello`, `status`, `result`, `cmdresult` (résultat d'une commande à distance), `report` (erreurs de la sonde), `installer` (le fichier de la version servie, pour le
 système de la sonde, en flux) et `sonde` (le script). Refus : 403 `{"ok":false,"error":"cle refusee"}`. Champs de
@@ -3304,7 +3304,7 @@ profils partent à zéro et se règlent dans Administration → Profils → Prin
 
 **Une seule exception, assumée** : `front/agentpull.php` ne demande aucun droit et ne demande même pas d'être
 connecté — c'est la page où le fichier unique d'installation vient chercher le MSI de GLPI Agent, depuis le PC d'un
-client qui n'a aucun compte GLPI. Son contrôle d'accès est la clé de récupération : usage unique, 24 h, empreinte
+client qui n'a aucun compte GLPI. Son contrôle d'accès est la clé de récupération : usage unique, 7 jours, empreinte
 seule stockée, consommée avant l'envoi (voir phase 4). Ce qu'elle donne : le MSI officiel de Teclib' déjà servi par
 ce serveur, et rien d'autre — ni session, ni donnée de GLPI, ni écriture. Toute autre demande est un 404 muet, tracé
 dans `printgestion.log`. Le harnais vérifie les trois comportements : sert sans compte, ne sert qu'une fois, refuse
