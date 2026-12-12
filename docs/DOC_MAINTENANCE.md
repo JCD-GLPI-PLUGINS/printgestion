@@ -540,9 +540,7 @@ Raccordement :
   fait (seul « Abandonner » reste possible) ; un raccordement en cours reprend où il en était une fois réglé.
 - **« À vérifier : … taskscheduler … n'a pas tourné depuis »** : le cron de GLPI ne tourne pas (ou GLPI est en mode
   interne sans visite) ; la découverte lancée par l'assistant part, pas les relevés suivants.
-- **Configuration refusée** : le message dit pourquoi, rien n'est créé. « Chevaucherait la plage » : adresses de
-  part et d'autre d'une plage existante de la sonde, les déclarer dans des raccordements séparés (ou élargir la
-  plage dans GLPI Inventory). « Tâche désactivée » : la réactiver dans GLPI Inventory plutôt que d'en créer une
+- **Configuration refusée** : le message dit pourquoi, rien n'est créé. « Tâche désactivée » : la réactiver dans GLPI Inventory plutôt que d'en créer une
   seconde.
 - **Découverte « pas encore rendue »** : la sonde n'a pas reçu ou pas exécuté le job ; faire le geste sur place, ou
   attendre son prochain contact. Relancer la découverte ne crée rien de plus.

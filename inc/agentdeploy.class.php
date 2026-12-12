@@ -1989,7 +1989,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
     /**
      * Compte rendu à GLPI, et ce que le poste fait de la réponse.
      *
-     * RUN vaut pour les deux systèmes : un appel HTTP sur 127.0.0.1. SCAN aussi : la ToolBox native de l'agent existe
+     * RUN vaut pour les deux systèmes : un appel HTTP sur 127.0.0.1. SCANS aussi : la ToolBox native de l'agent existe
      * sur Linux comme sur Mac. Le script appelant définit $PG_CONFDIR (dossier de configuration de l'agent) et
      * pg_relancer_agent (relance du service, propre à chaque système).
      *
@@ -2012,7 +2012,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '# erreur de la sonde dans GLPI.',
             'pg_cause_sonde=""',
             'if [ "${pg_sonde:-}" != ok ]; then pg_cause_sonde=$(printf "%s" "${pg_sortie:-}" | tr "\\n" " " | cut -c1-200); fi',
-            'pg_rendu=' . self::shQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . '"&maj=$pg_fait&pc=$(pg_url "$(pg_poste)")&ips=$(pg_url "$pg_ips_url")&snmp=$(pg_url "${pg_snmp:-}")&freq=${pg_freq:-}&mode=${pg_mode:-glpi}&sonde=${pg_sonde:-}&sondecause=$(pg_url "$pg_cause_sonde")"',
+            'pg_rendu=' . self::shQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . '"&maj=$pg_fait&pc=$(pg_url "$(pg_poste)")&ips=$(pg_url "$pg_ips_url")&snmp=$(pg_url "${pg_snmp:-}")&freq=${pg_freq:-}&mode=${pg_mode:-glpi}&plages=1&sonde=${pg_sonde:-}&sondecause=$(pg_url "$pg_cause_sonde")"',
             '# Deux minutes : GLPI cree ici le raccordement (plage, identifiants, taches), ce qui prend parfois plus de',
             '# vingt secondes. Un delai trop court disait « GLPI n a pas recu le compte rendu » alors qu il l avait recu.',
             'pg_reponse=$(pg_http "$pg_rendu" 120)',
@@ -2111,27 +2111,29 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '    fi',
             '    ;;',
         ], [
-            '  "SCAN "*)',
+            '  "SCANS "*)',
             '    # GLPI Inventory manque au serveur : c est la ToolBox native de l agent qui scanne — plage, identifiant,',
             '    # tache planifiee, resultats envoyes a server0. Tout reste visible et modifiable dans 127.0.0.1:62354/toolbox.',
             '    pg_etape decouverte encours ""',
             '    pg_dire ' . self::shQuote(__('Configuration de la ToolBox de l\'agent...', 'printgestion')),
-            '    pg_first=$(printf "%s" "$pg_reponse" | cut -d" " -f2)',
-            '    pg_last=$(printf "%s" "$pg_reponse" | cut -d" " -f3)',
-            '    pg_delai=$(printf "%s" "$pg_reponse" | cut -d" " -f4)',
-            '    # Cinquieme mot : l adresse de suivi, pour dire ensuite ce que la ToolBox a trouve.',
-            '    pg_suivi=$(printf "%s" "$pg_reponse" | cut -d" " -f5)',
+            '    # « SCANS premiere-derniere,premiere-derniere cadence adresse-de-suivi » : une plage par groupe d adresses.',
+            '    pg_plages=$(printf "%s" "$pg_reponse" | cut -d" " -f2)',
+            '    pg_delai=$(printf "%s" "$pg_reponse" | cut -d" " -f3)',
+            '    # Quatrieme mot : l adresse de suivi, pour dire ensuite ce que la ToolBox a trouve.',
+            '    pg_suivi=$(printf "%s" "$pg_reponse" | cut -d" " -f4)',
             '    # Chaine YAML entre apostrophes : une apostrophe s y double. Ecrite ensuite par printf, jamais par sed.',
             '    pg_c=$(printf "%s" "${pg_snmp:-public}" | sed "s/\'/\'\'/g")',
             '    if [ -d "$PG_CONFDIR" ]; then',
             '      {',
         ], array_map(
-            static fn(string $ligne): string => '        printf "%s\\n" "' . strtr($ligne, [
-                '@FIRST@'     => '${pg_first}',
-                '@LAST@'      => '${pg_last}',
-                '@DELAY@'     => '${pg_delai}',
-                '@COMMUNITY@' => '${pg_c}',
-            ]) . '"',
+            static fn(string $ligne): string => match ($ligne) {
+                '@PLAGES@' => self::buildShellToolboxLoop(PluginPrintgestionAgentsetting::buildToolboxRange()),
+                '@NOMS@'   => self::buildShellToolboxLoop(['        - @NOM@']),
+                default    => '        printf "%s\\n" "' . strtr($ligne, [
+                    '@DELAY@'     => '${pg_delai}',
+                    '@COMMUNITY@' => '${pg_c}',
+                ]) . '"',
+            },
             PluginPrintgestionAgentsetting::buildToolboxYaml()
         ), [
             '      } > "$PG_CONFDIR/toolbox.yaml"',
@@ -2144,7 +2146,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         ), [
             '      } > "$PG_CONFDIR/toolbox-plugin.local"',
             '      chmod 644 "$PG_CONFDIR/toolbox-plugin.local"',
-            '      pg_journal "        ToolBox : $PG_CONFDIR/toolbox.yaml   plage $pg_first - $pg_last   cadence $pg_delai"',
+            '      pg_journal "        ToolBox : $PG_CONFDIR/toolbox.yaml   plages $pg_plages   cadence $pg_delai"',
             '      # Les plugins de l agent se lisent au demarrage : on relance le service.',
             '      if pg_relancer_agent; then',
             '        pg_scan_local=1',
@@ -2301,6 +2303,30 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
     /** Interface locale de l'agent : son état (« waiting » quand il ne fait rien). */
     public static function getAgentStatusUrl(): string {
         return 'http://127.0.0.1:' . Agent::DEFAULT_PORT . '/status';
+    }
+
+    /**
+     * Boucle shell qui écrit un bloc de toolbox.yaml par plage de $pg_plages (« a-b,c-d »), avec les mêmes noms que
+     * la fenêtre Windows : TOOLBOX_NAME, puis TOOLBOX_NAME-2, -3…
+     */
+    private static function buildShellToolboxLoop(array $lignes): string {
+        $nom = PluginPrintgestionAgentsetting::TOOLBOX_NAME;
+        return implode("\n", array_merge([
+            '        pg_n=0',
+            '        for pg_p in $(printf "%s" "$pg_plages" | tr "," " "); do',
+            '          pg_n=$((pg_n + 1))',
+            '          pg_nom=' . $nom,
+            '          if [ "$pg_n" -gt 1 ]; then pg_nom="' . $nom . '-$pg_n"; fi',
+        ], array_map(
+            static fn(string $ligne): string => '          printf "%s\\n" "' . strtr($ligne, [
+                '@NOM@'   => '${pg_nom}',
+                '@FIRST@' => '${pg_p%%-*}',
+                '@LAST@'  => '${pg_p##*-}',
+            ]) . '"',
+            $lignes
+        ), [
+            '        done',
+        ]));
     }
 
     /** Page des tâches de la ToolBox de l'agent, sur le poste lui-même. */
@@ -3081,7 +3107,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  if ($script:sonde_ok) { $pose_sonde = "ok" }',
                 '  $cause_sonde = [string]$script:sonde_note',
                 '  if ($cause_sonde.Length -gt 200) { $cause_sonde = $cause_sonde.Substring(0, 200) }',
-                '  $rendu = ' . self::psQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . ' + "&maj=" + $fait + "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME) + "&ips=" + [Uri]::EscapeDataString($adresses) + "&snmp=" + [Uri]::EscapeDataString($communaute) + "&freq=" + [Uri]::EscapeDataString($frequence) + "&mode=" + $script:pilotage + "&sonde=" + $pose_sonde + "&sondecause=" + [Uri]::EscapeDataString($cause_sonde)',
+                '  $rendu = ' . self::psQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . ' + "&maj=" + $fait + "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME) + "&ips=" + [Uri]::EscapeDataString($adresses) + "&snmp=" + [Uri]::EscapeDataString($communaute) + "&freq=" + [Uri]::EscapeDataString($frequence) + "&mode=" + $script:pilotage + "&plages=1&sonde=" + $pose_sonde + "&sondecause=" + [Uri]::EscapeDataString($cause_sonde)',
                 '  $wc2 = New-Object System.Net.WebClient',
                 '  $wc2.Headers.Add("User-Agent", "PrintGestion")',
                 '  $reponse = $wc2.DownloadString($rendu)',
@@ -3180,19 +3206,30 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '      Etape "decouverte" "ok" ([string]$script:noms.Count + " " + ' . self::psQuote(self::watchTexts()['trouve']) . ' + ", " + $suite_note)',
                 '    }',
                 '  }',
-                '} elseif ($reponse -like "SCAN *") {',
-                '  # « SCAN premiere derniere cadence » : GLPI Inventory manque au serveur, personne ne dira a l agent de',
+                '} elseif ($reponse -like "SCANS *") {',
+                '  # « SCANS plages cadence » : GLPI Inventory manque au serveur, personne ne dira a l agent de',
                 '  # balayer le reseau. C est sa ToolBox native qui s en charge : plage, identifiant et tache planifiee,',
                 '  # resultats envoyes a server0. Tout reste visible et modifiable dans 127.0.0.1:62354/toolbox.',
                 '  Etape "decouverte" "encours" ""',
                 '  Avancement ' . self::psQuote(__('Configuration de la ToolBox de l\'agent...', 'printgestion')) . ' (-1) ""',
-                '  # « SCAN premiere derniere cadence adresse-de-suivi » : le dernier mot sert a suivre le resultat.',
-                '  $bornes = $reponse.Split(" ", 5)',
+                '  # « SCANS premiere-derniere,premiere-derniere cadence adresse-de-suivi » : une plage par groupe',
+                '  # d adresses ; le dernier mot sert a suivre le resultat.',
+                '  $mots = $reponse.Split([char[]]" ", 4)',
                 '  $etc = Join-Path $env:ProgramFiles "GLPI-Agent\etc"',
                 '  if ($communaute -eq "") { $communaute = "public" }',
                 '  # Chaine YAML entre apostrophes : une apostrophe s y double.',
                 '  $yaml = (' . implode(', ', array_map(static fn(string $l): string => self::psQuote($l), PluginPrintgestionAgentsetting::buildToolboxYaml())) . ') -join [Environment]::NewLine',
-                '  $yaml = $yaml.Replace("@FIRST@", $bornes[1]).Replace("@LAST@", $bornes[2]).Replace("@DELAY@", $bornes[3]).Replace("@COMMUNITY@", $communaute.Replace("\'", "\'\'"))',
+                '  $modele = (' . implode(', ', array_map(static fn(string $l): string => self::psQuote($l), PluginPrintgestionAgentsetting::buildToolboxRange())) . ') -join [Environment]::NewLine',
+                '  $blocs = @()',
+                '  $noms_plages = @()',
+                '  foreach ($plage in $mots[1].Split([char[]]",")) {',
+                '    $nom_plage = ' . self::psQuote(PluginPrintgestionAgentsetting::TOOLBOX_NAME),
+                '    if ($blocs.Count -gt 0) { $nom_plage += "-" + ($blocs.Count + 1) }',
+                '    $bornes = $plage.Split([char[]]"-")',
+                '    $blocs += $modele.Replace("@NOM@", $nom_plage).Replace("@FIRST@", $bornes[0]).Replace("@LAST@", $bornes[1])',
+                '    $noms_plages += "        - " + $nom_plage',
+                '  }',
+                '  $yaml = $yaml.Replace("@PLAGES@", ($blocs -join [Environment]::NewLine)).Replace("@NOMS@", ($noms_plages -join [Environment]::NewLine)).Replace("@DELAY@", $mots[2]).Replace("@COMMUNITY@", $communaute.Replace("\'", "\'\'"))',
                 '  $activation = (' . implode(', ', array_map(static fn(string $l): string => self::psQuote($l), PluginPrintgestionAgentsetting::buildToolboxPluginConfig())) . ') -join [Environment]::NewLine',
                 '  try {',
                 '    if (-not (Test-Path -LiteralPath $etc)) { throw ("dossier de configuration de l agent introuvable : " + $etc) }',
@@ -3202,7 +3239,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '    [IO.File]::WriteAllText((Join-Path $etc "toolbox-plugin.local"), $activation + [Environment]::NewLine, $sans_bom)',
                 '    # La communaute SNMP y est en clair : SYSTEM et les administrateurs seulement (SID, pas les noms traduits).',
                 '    Start-Process -FilePath "icacls.exe" -ArgumentList ([char]34 + $cible_yaml + [char]34 + " /inheritance:r /grant:r *S-1-5-18:F *S-1-5-32-544:F") -Wait -WindowStyle Hidden | Out-Null',
-                '    Journal ("        ToolBox : " + $cible_yaml + "   plage " + $bornes[1] + " - " + $bornes[2] + "   cadence " + $bornes[3])',
+                '    Journal ("        ToolBox : " + $cible_yaml + "   plages " + $mots[1] + "   cadence " + $mots[2])',
                 '    # Les plugins de l agent se lisent au demarrage. Le service est cherche par son nom affiche.',
                 '    $service = Get-Service | Where-Object { $_.Name -like "glpi-agent*" -or $_.DisplayName -like "GLPI Agent*" } | Select-Object -First 1',
                 '    if ($null -eq $service) { throw "service GLPI Agent introuvable" }',
@@ -3227,9 +3264,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '    } else {',
                 '      Journal "        ToolBox injoignable : le scan partira a sa cadence"',
                 '    }',
-                '    if ($bornes.Count -gt 4 -and $bornes[4] -ne "") {',
+                '    if ($mots.Count -gt 3 -and $mots[3] -ne "") {',
                 '      Avancement ' . self::psQuote(self::watchTexts()['cours']) . ' (-1) ' . self::psQuote(__('Quelques minutes au plus.', 'printgestion')),
-                '      $vu = Suivre $bornes[4]',
+                '      $vu = Suivre $mots[3]',
                 '      if ($null -ne $vu) { $script:noms = $vu.noms; $script:niveaux = [int]$vu.niveaux }',
                 '    }',
                 '    if ($null -ne $script:noms -and $script:noms.Count -gt 0) {',

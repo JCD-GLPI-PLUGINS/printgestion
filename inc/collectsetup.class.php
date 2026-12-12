@@ -685,32 +685,16 @@ class PluginPrintgestionCollectsetup {
                 'ip_end'   => long2ip($range['end']),
             ];
         }
-        if (!empty($uncovered)) {
-            $start   = min($uncovered);
-            $end     = max($uncovered);
-            $overlap = false;
-            foreach ($candidates as $range) {
-                if (!($range['end'] < $start || $range['start'] > $end)) {
-                    $overlap          = true;
-                    $plan['errors'][] = sprintf(
-                        __('La plage à créer (%1$s – %2$s) chevaucherait la plage « %3$s » (%4$s – %5$s) : déclarez les adresses de part et d\'autre dans des raccordements séparés, ou demandez à l\'administrateur d\'élargir la plage existante.', 'printgestion'),
-                        long2ip($start),
-                        long2ip($end),
-                        $range['name'],
-                        long2ip($range['start']),
-                        long2ip($range['end'])
-                    );
-                }
-            }
-            if (!$overlap) {
-                $plan['ranges'][] = [
-                    'action'   => 'create',
-                    'id'       => 0,
-                    'name'     => mb_substr(sprintf('Print Gestion · %s · %s – %s', $entity_name, long2ip($start), long2ip($end)), 0, 255),
-                    'ip_start' => long2ip($start),
-                    'ip_end'   => long2ip($end),
-                ];
-            }
+        // Une plage par groupe d'adresses qui se suivent : la sonde n'interroge que les adresses déclarées. Faites
+        // d'adresses absentes des plages réutilisables, ces plages n'en chevauchent aucune.
+        foreach (PluginPrintgestionRaccordement::groupIps($uncovered) as [$start, $end]) {
+            $plan['ranges'][] = [
+                'action'   => 'create',
+                'id'       => 0,
+                'name'     => mb_substr(sprintf('Print Gestion · %s · %s – %s', $entity_name, long2ip($start), long2ip($end)), 0, 255),
+                'ip_start' => long2ip($start),
+                'ip_end'   => long2ip($end),
+            ];
         }
 
         $credential_id = (int) ($plan['credential']['id'] ?? 0);
@@ -834,7 +818,7 @@ class PluginPrintgestionCollectsetup {
                 $events[] = ['info', sprintf(__('Identifiants SNMP « %s » réutilisés comme deuxième version.', 'printgestion'), $plan['credential_alt']['name'])];
             }
 
-            $new_range_id = 0;
+            $new_range_ids = [];
             foreach ($plan['ranges'] as $range) {
                 $range_id = (int) $range['id'];
                 if ($range['action'] === 'create') {
@@ -846,7 +830,7 @@ class PluginPrintgestionCollectsetup {
                         'ip_end'      => $range['ip_end'],
                     ]);
                     self::assertCreated($range_id, __('plage IP', 'printgestion'));
-                    $new_range_id                = $range_id;
+                    $new_range_ids[]             = $range_id;
                     $created[self::RANGE_TYPE][] = $range_id;
                     $events[] = ['success', sprintf(__('Plage IP « %1$s » créée (%2$s – %3$s, n° %4$d).', 'printgestion'), $range['name'], $range['ip_start'], $range['ip_end'], $range_id)];
                 } else {
@@ -889,7 +873,7 @@ class PluginPrintgestionCollectsetup {
                 }
                 $targets = $task_plan['create']['ranges'];
                 if ($task_plan['create']['new_range']) {
-                    $targets[] = $new_range_id;
+                    $targets = array_merge($targets, $new_range_ids);
                 }
 
                 $task     = new PluginGlpiinventoryTask();

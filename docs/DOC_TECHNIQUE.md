@@ -954,12 +954,13 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   mensuel reviendrait à ne plus voir pendant un mois une sonde réellement morte.
 - **Sans GLPI Inventory, le scan est confié à la ToolBox de l'agent** (`Agentsetting::buildToolboxYaml()`,
   `buildToolboxPluginConfig()`) : le plugin voisin apporte la *planification* des tâches réseau, mais la *réception*
-  des inventaires est native dans GLPI. Quand il manque, le compte rendu répond `SCAN <première> <dernière> <délai>`
-  — la plage est calculée par l'analyseur d'adresses du plugin, côté serveur, et le délai vient du choix de
+  des inventaires est native dans GLPI. Quand il manque, le compte rendu répond `SCANS <première>-<dernière>,… <délai>`
+  (`SCAN <première> <dernière> <délai>` pour un fichier d'avant, sans `plages=1`, refusé si l'écart dépasse 1 024
+  adresses) — les plages sont calculées par l'analyseur d'adresses du plugin, côté serveur, et le délai vient du choix de
   fréquence (`Collectfrequency::INSTALLER_CHOICES`, troisième valeur : `1h`, `3h`, `6h`, `1d`, `2w`, `30d`). Le
   fichier d'installation écrit alors, dans le dossier `etc` de l'agent (`C:\Program Files\GLPI-Agent\etc`,
   `/etc/glpi-agent`, `/Applications/GLPI-Agent/etc`) :
-  - `toolbox.yaml` : une communauté (`credentials`, SNMP v2c), une plage (`ip_range`), une planification
+  - `toolbox.yaml` : une communauté (`credentials`, SNMP v2c), une plage par groupe d'adresses (`ip_range`), une planification
     (`scheduling`, `type: delay`) et une tâche `netscan` (`jobs`, 10 fils, délai d'attente 1 s, `target: server0`,
     c'est-à-dire le serveur GLPI de l'agent). Sans `next_run_date`, l'agent lance la tâche dès son redémarrage ;
   - `toolbox-plugin.local` : `disabled = no`, `forbid_not_trusted = yes` (l'interface n'est ouverte qu'aux adresses
@@ -1030,8 +1031,8 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   inventaire natif, cette ligne porte l'agent rattaché à l'imprimante elle-même, jamais la sonde — la fenêtre
   attendait six minutes sans rien voir pendant que l'imprimante entrait dans GLPI avec ses cartouches (constaté
   chez un client le 25/09/2026). Ce chemin reste en repli pour les clés d'anciens fichiers, sans adresses.
-- **Un refus du raccordement remonte jusqu'au PC** : `agentreport.php` renvoie `ERREUR <cause>` (plage en
-  chevauchement, identifiants déjà pris, tâche désactivée…) et la fenêtre l'affiche à l'étape « Compte rendu ».
+- **Un refus du raccordement remonte jusqu'au PC** : `agentreport.php` renvoie `ERREUR <cause>` (liste trop
+  longue, identifiants déjà pris, tâche désactivée…) et la fenêtre l'affiche à l'étape « Compte rendu ».
   Avant, tout cela finissait en réponse vide et « rien à lancer » : la raison n'existait que côté serveur, et le
   technicien était déjà parti. Les erreurs de pose des modules sont désormais journalisées en **erreur**, pas en
   information.
@@ -1389,7 +1390,8 @@ revérifiée à chaque requête (hors périmètre : 404). Lieu, commentaire et c
   Existant vérifié **dans l'entité et pour la sonde** : deux clients, ou deux sites d'un client, ont souvent le
   même réseau privé. Plage de l'entité collectée par cette sonde, ou par aucune tâche, qui contient des adresses :
   réutilisée ; plage collectée par une autre sonde : laissée de côté (note), la sonde aura la sienne ; adresses
-  restantes : une plage du minimum au maximum, refusée si elle chevauche une plage réutilisable ; tâche de cette
+  restantes : une plage par groupe d'adresses qui se suivent (`Raccordement::groupIps()`), jamais une seule du minimum
+  au maximum, toutes visées par la même tâche ; tâche de cette
   sonde sur une plage réutilisée : réutilisée si active, refus si désactivée ; nouveaux identifiants identiques à
   des existants (version et communauté, sensible à la casse) : réutilisés. SNMP v3 : identifiants créés dans GLPI.
 - **Étape 4, déclenchement et vérification** : « Lancer la découverte » = `PluginGlpiinventoryTask::forceRunning()`

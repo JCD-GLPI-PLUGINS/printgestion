@@ -789,7 +789,8 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
      * scheduling et jobs sont des tables indexées par nom, enabled vaut yes ou no. Pas de next_run_date : sans elle,
      * la tâche part presque aussitôt au démarrage du service, au lieu d'attendre une période entière.
      *
-     * Repères remplacés sur le poste : @FIRST@, @LAST@ (la plage, rendue par le serveur), @DELAY@ (la cadence) et
+     * Repères remplacés sur le poste : les lignes @PLAGES@ (un bloc buildToolboxRange() par plage rendue par le
+     * serveur) et @NOMS@ (leurs noms, un par ligne), @DELAY@ (la cadence) et
      * @COMMUNITY@ (déjà échappée pour une chaîne YAML entre apostrophes). La communauté est écrite en clair : c'est le
      * fonctionnement de la ToolBox. Le fichier est réservé aux administrateurs du poste.
      */
@@ -814,13 +815,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             "    community: '@COMMUNITY@'",
             "    description: 'Imprimantes, SNMPv1 (Print Gestion)'",
             'ip_range:',
-            '  ' . $nom . ':',
-            '    ip_start: @FIRST@',
-            '    ip_end: @LAST@',
-            '    credentials:',
-            '      - ' . $nom . '-snmp',
-            '      - ' . $nom . '-snmp-v1',
-            "    description: 'Imprimantes (Print Gestion)'",
+            '@PLAGES@',
             'scheduling:',
             '  ' . $nom . ':',
             '    type: delay',
@@ -834,11 +829,25 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             '      - ' . $nom,
             '    config:',
             '      ip_range:',
-            '        - ' . $nom,
+            '@NOMS@',
             '      threads: 10',
             '      timeout: 1',
             '      target: server0',
             "    description: 'Scan des imprimantes (Print Gestion)'",
+        ];
+    }
+
+    /** Une plage de la ToolBox : @NOM@ (TOOLBOX_NAME, puis TOOLBOX_NAME-2, -3…), @FIRST@ et @LAST@. */
+    public static function buildToolboxRange(): array {
+        $nom = self::TOOLBOX_NAME;
+        return [
+            '  @NOM@:',
+            '    ip_start: @FIRST@',
+            '    ip_end: @LAST@',
+            '    credentials:',
+            '      - ' . $nom . '-snmp',
+            '      - ' . $nom . '-snmp-v1',
+            "    description: 'Imprimantes (Print Gestion)'",
         ];
     }
 

@@ -8,6 +8,8 @@ Raccordement depuis GLPI : avec des identifiants SNMP existants, la même commun
 
 Fichiers d'installation et de réparation de la sonde : la clé vaut 7 jours au lieu de 24 h (toujours une seule utilisation).
 
+Adresses des imprimantes : la sonde n'interroge plus que les adresses déclarées, avec une plage IP par groupe d'adresses qui se suivent. Des adresses sur plusieurs réseaux éloignés donnaient une seule plage, de la plus petite à la plus grande. Même chose pour le scan en local par l'agent du PC ; un fichier d'installation déjà téléchargé est refusé dans ce mode si ses adresses sont trop éloignées (en télécharger un nouveau). À l'installation, la liste saisie n'est plus coupée à 500 caractères : 4 000 au plus, refusée au-delà avec un message.
+
 Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
 
 ## 1.0.3 — 2026-11-29
