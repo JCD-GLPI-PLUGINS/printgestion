@@ -286,28 +286,35 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         return $first !== 0 && $first !== 127 && $first < 224;
     }
 
+    /**
+     * Adresses qui se suivent, groupe par groupe : [[première, dernière], …], en numérique.
+     *
+     * Ce sont aussi les plages à balayer : jamais une seule plage du minimum au maximum, qui ferait interroger tout
+     * ce qui se trouve entre deux réseaux éloignés.
+     */
+    public static function groupIps(array $longs): array {
+        $longs = array_values(array_unique(array_map('intval', $longs)));
+        sort($longs);
+        $groups = [];
+        foreach ($longs as $ip) {
+            $last = count($groups) - 1;
+            if ($last >= 0 && $ip === $groups[$last][1] + 1) {
+                $groups[$last][1] = $ip;
+            } else {
+                $groups[] = [$ip, $ip];
+            }
+        }
+        return $groups;
+    }
+
     /** Adresses regroupées en plages contiguës : « 192.168.1.20–192.168.1.25, 192.168.1.40 ». */
     public static function summarizeIps(array $longs, string $dash = '–', string $glue = ', '): string {
-        $longs = array_map('intval', $longs);
-        sort($longs);
-        $parts = [];
-        $start = null;
-        $prev  = null;
-        foreach ($longs as $ip) {
-            if ($start !== null && $ip === $prev + 1) {
-                $prev = $ip;
-                continue;
-            }
-            if ($start !== null) {
-                $parts[] = $start === $prev ? long2ip($start) : long2ip($start) . $dash . long2ip($prev);
-            }
-            $start = $ip;
-            $prev  = $ip;
-        }
-        if ($start !== null) {
-            $parts[] = $start === $prev ? long2ip($start) : long2ip($start) . $dash . long2ip($prev);
-        }
-        return implode($glue, $parts);
+        return implode($glue, array_map(
+            static fn(array $group): string => $group[0] === $group[1]
+                ? long2ip($group[0])
+                : long2ip($group[0]) . $dash . long2ip($group[1]),
+            self::groupIps($longs)
+        ));
     }
 
     // ── Étape 1 : sonde ───────────────────────────────────────────────────────

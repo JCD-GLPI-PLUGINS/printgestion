@@ -79,8 +79,16 @@ $niveau      = (string) ($_GET['gl'] ?? '');
 $purge_asked = $removed && in_array($niveau, ['1', '2'], true);
 
 // Adresses des imprimantes et communauté SNMP saisies dans la fenêtre d'installation, sur le PC. Bornées ici : ce
-// qui vient d'un poste client n'entre pas sans mesure, même avec une clé valable.
-$ips       = substr(trim((string) ($_GET['ips'] ?? '')), 0, 500);
+// qui vient d'un poste client n'entre pas sans mesure, même avec une clé valable. Une liste trop longue est refusée
+// et le PC le dit : coupée, elle perdrait des imprimantes, ou finirait sur une adresse tronquée. 4 000 caractères,
+// soit 250 adresses environ : la valeur voyage dans une URL.
+$ips       = trim((string) ($_GET['ips'] ?? ''));
+$trop_long = strlen($ips) > 4000;
+$refus     = '';
+if ($trop_long) {
+    $ips   = '';
+    $refus = 'ERREUR ' . __('Liste d\'adresses trop longue (4 000 caractères au plus) : à saisir dans GLPI, fiche du client, onglet « Déploiement Agent ».', 'printgestion');
+}
 // Fréquence des relevés choisie sur le PC : un code d'une liste fermée, refusé s'il n'en fait pas partie.
 $rythme    = PluginPrintgestionCollectfrequency::parseInstallerChoice((string) ($_GET['freq'] ?? ''));
 $community = substr(trim((string) ($_GET['snmp'] ?? '')), 0, 255);
@@ -172,9 +180,18 @@ if (!$removed && $ips !== '') {
         ));
     } else {
         // Choisi en local, ou GLPI Inventory absent : c'est l'agent du poste qui planifiera et scannera, et la
-        // réponse « SCAN » lui donne la plage et la cadence.
-        $scan = true;
-        if ($mode_local) {
+        // réponse « SCANS » lui donne les plages et la cadence. Un fichier d'installation d'avant (sans « plages=1 »)
+        // ne sait écrire qu'une plage, du minimum au maximum : refusé si elle déborde trop des adresses saisies.
+        $lues   = PluginPrintgestionRaccordement::parseIps($ips);
+        $listes = array_keys($lues['ips']);
+        $scan   = empty($lues['errors']) && !empty($listes);
+        if (!$scan) {
+            $refus = 'ERREUR ' . mb_substr(implode(' ', $lues['errors']), 0, 240);
+        } elseif (empty($_GET['plages']) && max($listes) - min($listes) >= PluginPrintgestionRaccordement::MAX_IPS) {
+            $scan  = false;
+            $refus = 'ERREUR ' . __('Adresses trop éloignées pour ce fichier d\'installation : en télécharger un nouveau dans GLPI.', 'printgestion');
+        }
+        if ($scan && $mode_local) {
             PluginPrintgestionLogger::info('agentreport', sprintf(
                 'Sonde %s : scan local demandé depuis le PC — la ToolBox de l\'agent s\'en charge, aucune tâche créée dans GLPI.',
                 $computer
@@ -187,7 +204,7 @@ if (!$removed && $ips !== '') {
 // PC de la sonde est déclaré d'office, 254 adresses au plus. Si GLPI ne connaît pas encore la sonde ou son adresse
 // (l'inventaire du PC n'est pas arrivé), le compte rendu le note et la tâche des raccordements s'en charge.
 $attente_auto = false;
-if (!$removed && $ips === '' && !$mode_local && PluginPrintgestionCollectsetup::isAvailable() && PluginPrintgestionRaccordement::isAutoEnabled()) {
+if (!$removed && $ips === '' && !$trop_long && !$mode_local && PluginPrintgestionCollectsetup::isAvailable() && PluginPrintgestionRaccordement::isAutoEnabled()) {
     $auto = PluginPrintgestionRaccordement::createAutomatic((int) $entry['entities_id'], $computer, $community);
     if ($auto === null) {
         $attente_auto = true;
@@ -260,9 +277,6 @@ try {
     PluginPrintgestionLogger::warning('agentreport', 'Historique de l\'entité non écrit pour un compte rendu d\'installation.', $e);
 }
 
-// Un refus du raccordement se dit au PC : il n'a pas d'autre fenêtre sur ce qui s'est passé ici.
-$refus = $refus ?? '';
-
 // La sonde supprimée de GLPI, si le fichier de retrait l'a demandé et que la clé le permet. Le PC reçoit l'issue et
 // l'affiche : « supprimée », « introuvable » ou « refusée ».
 $reponse = '';
@@ -305,24 +319,24 @@ if ($purge_asked) {
     }
 }
 
-// Le PC scanne lui-même : on lui rend la plage à balayer, calculée ici par l'analyseur d'adresses du plugin —
+// Le PC scanne lui-même : on lui rend les plages à balayer, calculées ici par l'analyseur d'adresses du plugin —
 // pas par un bout d'arithmétique en batch.
 if ($scan) {
     $adresses = PluginPrintgestionRaccordement::parseIps($ips)['ips'];
     if (!empty($adresses)) {
-        $bornes  = array_keys($adresses);
+        $longs   = array_keys($adresses);
         // La cadence part avec la plage, dans le format de la ToolBox de l'agent : le même sur les trois systèmes.
         $rythme  ??= PluginPrintgestionCollectfrequency::parseInstallerChoice(PluginPrintgestionCollectfrequency::INSTALLER_DEFAULT);
-        $reponse  = sprintf(
-            'SCAN %1$s %2$s %3$s',
-            long2ip((int) min($bornes)),
-            long2ip((int) max($bornes)),
-            $rythme['toolbox']
-        );
+        $reponse  = empty($_GET['plages'])
+            ? sprintf('SCAN %1$s %2$s %3$s', long2ip((int) min($longs)), long2ip((int) max($longs)), $rythme['toolbox'])
+            : sprintf('SCANS %1$s %2$s', implode(',', array_map(
+                static fn(array $groupe): string => long2ip($groupe[0]) . '-' . long2ip($groupe[1]),
+                PluginPrintgestionRaccordement::groupIps($longs)
+            )), $rythme['toolbox']);
         PluginPrintgestionLogger::info('agentreport', sprintf(
             'Sonde %1$s : GLPI Inventory absent, scan confié à la ToolBox de l\'agent sur %2$s.',
             $computer,
-            substr($reponse, 5)
+            substr($reponse, (int) strpos($reponse, ' ') + 1)
         ));
     }
     // Le PC suivra lui-même ce que la ToolBox trouve : même clé de suivi que le chemin piloté.

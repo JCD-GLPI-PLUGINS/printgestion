@@ -66,7 +66,7 @@ simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du 
 | Prérequis de GLPI Inventory | Oui | Vérifiés en tête, avant l'étape 1 (correction 4) |
 | 1. Agent présent : contact récent, PC hôte, module Network inventory, bouton statut | Oui | Absence de `feat_NETINV` dite explicitement ; bouton statut natif ; geste sur place `http://127.0.0.1:62354` si GLPI ne joint pas la sonde (NAT) |
 | 2. IP ou plage, lieu hiérarchique, commentaire, contrat, en attente | Oui | « FC Metz > Bâtiment B > … » crée la hiérarchie dans l'entité ; rien n'est appliqué à ce stade |
-| 3. Credential SNMP, plage IP, modules, tâches et jobs, sans doublon | Oui | Existant réutilisé, chevauchement refusé, tout ou rien ; format des jobs copié d'un job créé à la main |
+| 3. Credential SNMP, plage IP, modules, tâches et jobs, sans doublon | Oui | Existant réutilisé, une plage par groupe d'adresses qui se suivent, tout ou rien ; format des jobs copié d'un job créé à la main |
 | 4. Déclencher et vérifier par IP (trouvée / pas de SNMP / mauvaise entité / sans niveaux) | Oui | Mauvaise entité : message clair et rappel du transfert manuel |
 | 5. Lieu, commentaire, contrat seulement sur les imprimantes remontées + verrou | Oui | Vérifié : l'inventaire SNMP écrase le lieu, donc verrou natif posé |
 | Journal horodaté consultable | Oui | Un journal par raccordement, avec la fréquence des relevés retenue |
