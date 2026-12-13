@@ -2232,7 +2232,8 @@ automatiques, et elle ne passe plus en alerte ; elle se ferme comme les autres, 
 neuve. Les alertes toner lues sur l'état de l'imprimante ne sont pas concernées. `shouldAlert()` : intervention tout de suite ; blocage après `printer_block_hours` (4 par
 défaut) ; entretien sauf si `Snmpadapter::getLevels()` suit déjà ce consommable, de la même couleur pour un tambour ou un
 développeur (`isTracked()`) ; tambour ou développeur « vide » sans emplacement : alerte. Une ligne déjà ouverte suit la
-nature et le libellé de la dernière lecture, sauf « Solutionné ». Purge des situations de plus de
+nature et le libellé de la dernière lecture, sauf « Solutionné ». Code absent de `getAlertCodes()` : la signature porte
+aussi le message (`messageKey()`), une imprimante se servant du même code « autre » pour tous ses messages. Purge des situations de plus de
 365 jours par `PrintgestionSilentProbes`.
 
 **Consommables complétés** (`Cartridgefill`) : un consommable que l'agent ne range pas (type 1 « autre », ou absent

@@ -466,6 +466,11 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 return $property;
             }
         }
+        if ($kind === 'developer' && $raw_color === 'other') {
+            // Un seul développeur, nommé « developerblack » dans l'inventaire : c'est lui.
+            $slots = array_values(array_filter($properties, static fn($property): bool => self::supplyKind((string) $property, true) === 'developer'));
+            return count($slots) === 1 ? (string) $slots[0] : null;
+        }
         return $kind === 'toner' ? 'toner' . $color : null;
     }
 

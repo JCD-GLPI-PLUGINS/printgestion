@@ -67,6 +67,7 @@ $check('panne (30) : intervention', $S::classifyAlert(['sev' => 3, 'grp' => 10, 
 $check('plus de papier dans un bac (13, groupe 8) : blocage', $pick($S::classifyAlert(['sev' => 3, 'grp' => 8, 'grpi' => 2, 'code' => 13]), ['category', 'label']),
     ['category' => 'blocking', 'label' => 'Plus de papier']);
 $check('papier bientôt fini (12, groupe 8) : information', $S::classifyAlert(['sev' => 4, 'grp' => 8, 'code' => 12])['category'], 'info');
+$seen2 = [];
 $check('bac de récupération presque plein (1107) : entretien', $S::classifyAlert(['sev' => 4, 'grp' => 11, 'code' => 1107])['category'], 'maintenance');
 $check('bac de récupération plein (15, groupe 11) : entretien', $S::classifyAlert(['sev' => 3, 'grp' => 11, 'code' => 15])['family'], 'waste');
 $check('toner vide (1101) : consommable, jamais une alerte de plus', $S::classifyAlert(['sev' => 3, 'grp' => 11, 'code' => 1101])['category'], 'supply');
@@ -114,7 +115,9 @@ foreach ([
     ['Remplacer le module photorécepteur', 'maintenance', 'drum'], ['Black imaging kit low', 'maintenance', 'drum'],
     ['Toner recovery box full', 'maintenance', 'waste'], ['Waste Cartridge is full. Open the Front Door and replace the Waste Cartridge', 'maintenance', 'waste'],
     ['Drum must be replaced soon', 'maintenance', 'drum'], ['Waste toner box full. Printing is not possible', 'maintenance', 'waste'],
+    ['Cleaning web near end', 'maintenance', 'life'], ['Waste toner box is full or not installed', 'maintenance', 'waste'], ['Niveau bas du kit de fusion', 'maintenance', 'life'],
     // Ni remplacement ni bac plein : la nature d'avant.
+    ['Replace toner. Clean printer', 'info', 'other'], ['Waste toner bottle not installed', 'info', 'other'], ['Température basse du four', 'info', 'other'],
     ['Non-HP drum in use', 'info', 'other'], ['Cleaning transfer belt. Printing will pause', 'info', 'other'], ['Drum replaced. Initializing', 'info', 'other'],
     ['Fuser warming up, nearly ready', 'info', 'other'], ['Low temperature: Fusing unit', 'info', 'other'], ['Punch waste box full', 'info', 'other'],
     ['Replace defective imaging unit [31.40]', 'info', 'other'], ['Replace unsupported fuser', 'info', 'other'], ['Residual paper', 'info', 'other'],
@@ -147,6 +150,7 @@ $check('pièce suivie à 80 %, l\'imprimante s\'arrête dessus depuis 5 h : aler
 $check('la même depuis 1 h : pas encore', $alerts(['sev' => 3, 'code' => 1, 'desc' => 'Replace imaging unit'], ['drumblack' => 80], [], 1), false);
 $overdue = $S::classifyErrorBits('0002')[0];
 $tracked = ['maintenancekit' => true];
+$check('développeur sans couleur, déjà chiffré : suivi', $alerts(['code' => 13], ['tonerblack' => 50, 'developerblack' => 3], ['desc' => 'Developer Unit']), false);
 $check('entretien préventif en retard, kit à 60 % : alerte', $should->invokeArgs(null, [$overdue['category'], date('Y-m-d H:i:s'), 4, 1, $overdue, &$tracked]), true);
 
 // Canon en SNMP v1 : bac de récupération et tambours au niveau « inconnu » (-2), aucune alerte, état 0000.
@@ -189,6 +193,46 @@ $check('valeur 1500 sur 6000 : « 25 » (comme l\'agent, arrondi par défaut)', 
 $check('niveau -2 : WARNING', $F::valueFor(['level' => -2, 'max' => 100]), 'WARNING');
 $check('niveau -3 : OK', $F::valueFor(['level' => -3, 'max' => 100]), 'OK');
 $check('maximum inconnu : rien', $F::valueFor(['level' => 10, 'max' => -2]), null);
+
+// ── Rangement des lignes (base simulée) : deux messages d'un même code « autre » sont deux situations ──
+class PgBase {
+    public array $rows = [];
+    public function insert($table, array $row): bool { $row += ['id' => count($this->rows) + 1, 'date_end' => null, 'date_solved' => null]; $this->rows[$row['id']] = $row; return true; }
+    public function update($table, array $set, array $where): bool {
+        if ($table === PluginPrintgestionPrinterstatus::EVENTS) { foreach ((array) $where['id'] as $id) { $this->rows[$id] = $set + $this->rows[$id]; } }
+        return true;
+    }
+    public function updateOrInsert(...$args): bool { return true; }
+}
+$store = new ReflectionMethod($S, 'storeReading');
+$read  = static function (array $alerts) use ($S, $store): void {
+    global $DB;
+    $open = $seen = [];
+    foreach ($DB->rows as $row) {
+        if ($row['date_end'] === null) { $open[$row['signature']] = $row; }
+    }
+    $store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, ['ok' => true, 'alerts' => $alerts], 4, ['id' => 1], $open, &$seen, null]);
+};
+$state = static fn(): array => array_values(array_map(static fn(array $r): string => $r['label'] . '|' . $r['category'] . '|' . ($r['date_end'] ? 'fermée' : 'ouverte') . '|' . ($r['date_alert'] ? 'alerte' : '-'), $GLOBALS['DB']->rows));
+PluginPrintgestionSnmpadapter::$levels = [];
+$msg = static fn(string $text, int $sev = 4, ?int $age = null): array => ['sev' => $sev, 'train' => 3, 'grp' => 5, 'grpi' => 1, 'code' => 1, 'desc' => $text, 'age' => $age];
+$DB = new PgBase();
+$read([$msg('Black toner low', 4, 6 * 86400)]);
+$read([$msg('Paper jam in tray 2', 3, 120)]);
+$check('toner bas puis bourrage récent, même code : deux lignes, pas d\'alerte', $state(), ['Black toner low|info|fermée|-', 'Paper jam in tray 2|blocking|ouverte|-']);
+$DB = new PgBase();
+$read([$msg('Black toner low'), $msg('Waste toner box full')]);
+$check('toner bas et bac plein ensemble, même code : le bac plein alerte', $state(), ['Black toner low|info|ouverte|-', 'Waste toner box full|maintenance|ouverte|alerte']);
+$read([$msg('Black toner low'), $msg('Waste toner box full')]);
+$check('relecture : rien de nouveau', count($DB->rows), 2);
+$DB = new PgBase();
+$DB->insert('', ['signature' => 'A:5:1:1:0', 'category' => 'info', 'label' => 'Replace Drum', 'description' => 'Replace Drum', 'date_begin' => date('Y-m-d H:i:s', time() - 9 * 86400), 'date_alert' => null]);
+$read([$msg('Replace Drum')]);
+$check('ligne ouverte avant la mise à jour : gardée, reclassée, en alerte', $state(), ['Replace Drum|maintenance|ouverte|alerte']);
+$DB = new PgBase();
+$DB->insert('', ['signature' => 'A:11:5:13:0', 'category' => 'supply', 'label' => 'Waste Toner : vide', 'description' => null, 'date_begin' => date('Y-m-d H:i:s', time() - 9 * 86400), 'date_alert' => null]);
+$store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, ['ok' => true, 'alerts' => [['sev' => 3, 'grp' => 11, 'grpi' => 5, 'code' => 13]], 'supplies' => [['i' => '1.5', 'class' => 4, 'type' => 4, 'desc' => 'Waste Toner']]], 4, ['id' => 1], ['A:11:5:13:0' => $DB->rows[1]], &$seen2, null]);
+$check('bac plein déjà ouvert avant la mise à jour : entretien, en alerte', $state(), ['Bac de récupération plein|maintenance|ouverte|alerte']);
 
 // ── Durées ──
 $check('3 minutes', $S::formatDuration(180), '3 min');

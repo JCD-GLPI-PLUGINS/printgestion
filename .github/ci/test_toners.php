@@ -144,6 +144,8 @@ foreach (['Trommel Schwarz' => 'drumblack', 'Photo Conductor Unit Black' => 'dru
 $check('« Toner Collection Unit » n\'est pas un toner', $A::matchEventSlot(['code' => 13, 'label' => 'Toner Collection Unit : vide', 'description' => ''], ['tonerblack']), null);
 $check('bac livré, niveau toujours inconnu : pas de pose constatée', PluginPrintgestionCartridgehistory::isStateCleared('2026-12-02', '2026-12-01', '2026-11-30', null, ['type' => 'warning', 'value' => null, 'usable' => false]), false);
 $check('développeur : par sa couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Cyan Developer : vide', 'description' => ''], ['developerblack', 'developercyan']), 'developercyan');
+$check('développeur unique, nommé noir par l\'inventaire', $A::matchEventSlot(['code' => 13, 'label' => 'Developer : vide', 'description' => ''], ['developerblack', 'tonerblack']), 'developerblack');
+$check('« Replace toner. Clean printer » : le toner, vide', $A::matchEventSlot(['code' => 13, 'label' => 'Black Toner : vide', 'description' => 'Replace toner. Clean printer'], ['tonerblack']), 'tonerblack');
 $check('développeur unique sans couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Developer : vide', 'description' => ''], ['developer', 'tonerblack']), 'developer');
 $check('« Toner presque vide » (code 1104), libellé muet : le toner noir', $A::matchEventSlot(['code' => 1104, 'label' => 'Consommable', 'description' => ''], ['tonerblack']), 'tonerblack');
 $check('toner que l\'inventaire ne remonte pas : son nom d\'inventaire, pour se commander',

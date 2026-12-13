@@ -200,7 +200,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             preg_match('/waste|\bwt ?box|used toner|toner us(?:ag)?é|r[ée]cup(?!érable|erable)|recovery (?:box|bottle|container)|collect(?:ion|or|eur)|resttoner|alttoner|tonersammel|t[oó]ner.{0,12}r[ée]sid|r[ée]sid.{0,12}t[oó]ner|toner di scarto|di recupero|ink pad|tampon encreur/u', $text) === 1 => 'waste',
             preg_match('/drum|tambour|photo ?cond|photo ?r[ée]cept|imag(?:ing|e) (?:unit|kit)|unité d.image|\bopc\b|\bpcd?u\b|trommel|bildeinheit|tamburo|tambor\b|cylindre/u', $text) === 1 => 'drum',
             preg_match('/develop|d[ée]velop|entwickler|sviluppo|revelador/u', $text) === 1                    => 'developer',
-            preg_match('/clean|nettoy|reinigung|pulizia|limpieza/u', $text) === 1                             => 'cleaning',
+            preg_match('/clean(?:ing|er)? ?(?:unit|kit|cartridge|web|roller|pad|blade|assembly)|(?:belt|fuser|roller|drum) cleaner|(?:unité|kit|cartouche|rouleau|module|bande|lame|tampon) de nettoyage|reinigungs(?:einheit|kit|kartusche|rolle|walze|vlies|band|klinge)|(?:unità|kit|cartuccia|rullo|nastro) (?:di|per la) pulizia|(?:unidad|kit|cartucho|rodillo|cinta) de limpieza/u', $text) === 1 => 'cleaning',
             preg_match('/fuser|fusing|fixing|fusion|fixation|\bfour\b|fixier|fusore|fusor/u', $text) === 1    => 'fuserkit',
             preg_match('/transfer|transfert|belt\b|courroie|trasferimento/u', $text) === 1                    => 'transferkit',
             preg_match('/maintenance|wartung|manutenzione|mantenimiento|entretien/u', $text) === 1            => 'maintenancekit',
@@ -216,6 +216,10 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
      */
     private static function saysReplace(string $text): bool {
         $text = mb_strtolower($text);
+        // « Plein ou absent » : beaucoup de modèles ne distinguent pas les deux. Il faut s'en occuper.
+        if (preg_match('/\bfull or (?:is )?(?:not |missing)|(?:not installed|missing) or (?:is )?full\b|plein ou (?:absent|manquant|non )|(?:absent|manquant|non install[ée]) ou plein/u', $text) === 1) {
+            return true;
+        }
         // Panne, pièce absente ou refusée, appel au technicien.
         if (preg_match('/\berror|defect|\bfail|unsupported|incompatib|non.?genuine|\bnot (?:installed|detected|recogni[sz]ed|inserted|present|set|in place|compatible|genuine|supported|available)|missing|call .*service|service call|out of order|erreur|d[ée]faut|d[ée]fectu|panne|absent|manquant|non recon|fehler|defekt|fehlt|nicht (?:erkannt|eingesetzt|installiert|kompatibel)|errore|guast|difettos|mancante|aver[ií]a|\bfalta\b/u', $text) === 1
             // Bourrage.
@@ -228,7 +232,15 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         if (!$explicit && preg_match('/\b(?:doors?|covers?|capot|porte|klappe|abdeckung|sportello|puerta|cubierta)\b/u', $text) === 1) {
             return false;
         }
-        return $explicit || preg_match('/end soon|\bend$|life end|end of (?:(?:its|the) )?(?:service )?life|near(?:ing|ly)? ?(?:the )?(?:end|empty|life|exhaust)|almost|\blow\b|worn|exhaust|expired|\bempty\b|\bchange\b|\bprepare\b|\border\b|maintenance required|fin de vie|\bus(?:é|ée|és|ées)\b|\bvide[rz]?\b|[ée]puis|bient[ôo]t|presque|\bchange[rz]\b|commande[rz]|pr[ée]pare[rz]|tausch|\bleer\b|\bbald\b|verbraucht|erschöpft|esaur|quasi|fine vita|\bcambi(?:ar|are|e)\b|agotad|\bcasi\b|fin de (?:la )?vida/u', $text) === 1;
+        return $explicit || preg_match('/end soon|\bend$|life end|end of (?:(?:its|the) )?(?:service )?life|near(?:ing|ly)? ?(?:the )?(?:end|empty|life|exhaust)|almost|\bniveau (?:tr[eè]s )?bas\b|\blow\b|worn|exhaust|expired|\bempty\b|\bchange\b|\bprepare\b|\border\b|maintenance required|fin de vie|\bus(?:é|ée|és|ées)\b|\bvide[rz]?\b|[ée]puis|bient[ôo]t|presque|\bchange[rz]\b|commande[rz]|pr[ée]pare[rz]|tausch|\bleer\b|\bbald\b|verbraucht|erschöpft|esaur|quasi|fine vita|\bcambi(?:ar|are|e)\b|agotad|\bcasi\b|fin de (?:la )?vida/u', $text) === 1;
+    }
+
+    /**
+     * Ce qui distingue deux messages d'un même code « autre » : leur texte, sans la casse, les chiffres ni la ponctuation
+     * (« 5 % » devenu « 4 % » reste le même message).
+     */
+    private static function messageKey(string $description): string {
+        return substr(sha1((string) preg_replace('/[^\p{L}]+/u', '', mb_strtolower($description))), 0, 8);
     }
 
     /**
@@ -305,9 +317,12 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             $category = self::CAT_SERVICE;
             $family   = 'service';
         }
+        // Codes « autre » : une imprimante s'en sert pour tous ses messages. Chaque message est une situation à part.
+        $signature = sprintf('A:%d:%d:%d:%d', $group, $gindex, $code, (int) ($alert['loc'] ?? 0));
         return [
             'source'      => 'alert',
-            'signature'   => sprintf('A:%d:%d:%d:%d', $group, $gindex, $code, (int) ($alert['loc'] ?? 0)),
+            'signature'   => $signature . (!isset($codes[$code]) && $description !== '' ? ':' . self::messageKey($description) : ''),
+            'base'        => $signature,
             'category'    => $category,
             'family'      => $family,
             'code'        => $code,
@@ -667,14 +682,28 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
         $tracked = null;
         foreach ($current as $signature => $event) {
+            // Ligne ouverte avant que les messages d'un même code soient distingués : le même message garde sa ligne.
+            $base = (string) ($event['base'] ?? $signature);
+            if ($base !== $signature && !isset($open[$signature]) && isset($open[$base])
+                && $signature === $base . ':' . self::messageKey((string) ($open[$base]['description'] ?? ''))) {
+                $DB->update(self::EVENTS, ['signature' => $signature], ['id' => (int) $open[$base]['id']]);
+                $open[$signature] = $open[$base];
+                unset($open[$base]);
+            }
             if (isset($open[$signature])) {
-                $row = $open[$signature];
-                // Même emplacement, autre message, ou nature mieux comprise depuis (mise à jour du plugin) : la ligne suit.
+                $row   = $open[$signature];
+                $alert = self::shouldAlert($event['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked);
+                // Nature mieux comprise depuis (mise à jour du plugin), ou libellé précisé : la ligne suit. Devenue une
+                // simple information, elle n'est plus une alerte.
                 if (empty($row['date_solved'])
                     && ((string) $row['category'] !== $event['category'] || (string) $row['label'] !== (string) $event['label'])) {
-                    $DB->update(self::EVENTS, array_intersect_key($event, array_flip(['category', 'severity', 'training', 'label', 'description'])), ['id' => (int) $row['id']]);
+                    $change = array_intersect_key($event, array_flip(['category', 'severity', 'training', 'label', 'description']));
+                    if (!$alert && in_array($event['category'], [self::CAT_INFO, self::CAT_SUPPLY], true)) {
+                        $change['date_alert'] = null;
+                    }
+                    $DB->update(self::EVENTS, $change, ['id' => (int) $row['id']]);
                 }
-                if (empty($row['date_alert']) && empty($row['date_solved']) && self::shouldAlert($event['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
+                if (empty($row['date_alert']) && empty($row['date_solved']) && $alert) {
                     $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id, 'date_alert' => $now], ['id' => (int) $row['id']]);
                 } else {
                     $seen[] = (int) $row['id'];
