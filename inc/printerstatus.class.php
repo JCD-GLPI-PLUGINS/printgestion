@@ -202,9 +202,10 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             preg_match('/develop|d[ée]velop|entwickler|sviluppo|revelador/u', $text) === 1                    => 'developer',
             preg_match('/clean(?:ing|er)? ?(?:unit|kit|cartridge|web|roller|pad|blade|assembly)|(?:belt|fuser|roller|drum) cleaner|(?:unité|kit|cartouche|rouleau|module|bande|lame|tampon) de nettoyage|reinigungs(?:einheit|kit|kartusche|rolle|walze|vlies|band|klinge)|(?:unità|kit|cartuccia|rullo|nastro) (?:di|per la) pulizia|(?:unidad|kit|cartucho|rodillo|cinta) de limpieza/u', $text) === 1 => 'cleaning',
             preg_match('/fuser|fusing|fixing|fusion|fixation|\bfour\b|fixier|fusore|fusor/u', $text) === 1    => 'fuserkit',
+            preg_match('/transfer[- ]?(?:belt|unit|kit|roller|assembly|module|cleaner|einheit|band|rolle|walze)|belt\b|courroie|(?:kit|rouleau|unité|module|bande|ensemble) de transfert|cinghia|(?:kit|rullo|unità|nastro) (?:di )?trasferimento|correa|(?:kit|rodillo|unidad|banda|cinta) de transferencia/u', $text) === 1 => 'transferkit',
             // « Transfert » d'un fax ou d'un fichier : pas le kit de transfert.
-            preg_match('/transfer|transfert|belt\b|courroie|trasferimento/u', $text) === 1
-                && preg_match('/\bfax|memor|m[ée]moire|speicher|\bdis[ck]|disque|festplatte|\bfiles?\b|fichier|\bdatei|archivo|\bscan|mail|network|r[ée]seau|netzwerk|\bdata\b|donn[ée]es|\bdaten|\bdat[oi]s?\b/u', $text) !== 1 => 'transferkit',
+            preg_match('/transfer|trasferimento/u', $text) === 1
+                && preg_match('/\bfax|memor|m[ée]moire|speicher|\bdis[ck]s?\b|disque|disco|festplatte|\bhdd\b|\busb\b|device|\bfiles?\b|fichier|\bdatei|archivo|\bscan|mail|bo[iî]te|buz[oó]n|postfach|casella|network|r[ée]seau|netzwerk|\bdata\b|donn[ée]es|\bdaten|\bdat[oi]s?\b|cancel|annul|stopp|abgebrochen/u', $text) !== 1 => 'transferkit',
             preg_match('/maintenance|wartung|manutenzione|mantenimiento|entretien/u', $text) === 1            => 'maintenancekit',
             preg_match('/toner|\bink\b|\bencre\b|tinte|cartridge|cartouche|ribbon|ruban/u', $text) === 1      => 'toner',
             default                                                                                           => '',
@@ -337,6 +338,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             'description' => $description !== '' ? mb_substr($description, 0, 255) : null,
             'supply'      => $group === 11 ? $gindex : null,
             'supply_name' => $name,
+            'supply_type' => (int) ($supply['type'] ?? 0),
             'age'         => isset($alert['age']) && is_numeric($alert['age']) ? max(0, (int) $alert['age']) : null,
         ];
     }
@@ -702,6 +704,11 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             }
             if (isset($open[$signature])) {
                 $row   = $open[$signature];
+                if (empty($reading['supplies']) && $event['category'] === self::CAT_SUPPLY && (string) $row['category'] === self::CAT_MAINTENANCE) {
+                    // Table des consommables illisible cette fois : l'alerte ne dit plus de quelle pièce elle parle, la
+                    // ligne garde la nature déjà comprise.
+                    $event = ['category' => self::CAT_MAINTENANCE, 'label' => (string) $row['label']] + $event;
+                }
                 $alert = self::shouldAlert($event['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked);
                 // Nature mieux comprise depuis (mise à jour du plugin), ou libellé précisé : la ligne suit. Devenue une
                 // simple information, elle n'est plus une alerte.
@@ -768,6 +775,8 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
      */
     private static function settleOrphan(array $event, int $printers_id, ?array &$tracked): array {
         if ($event['category'] !== self::CAT_SUPPLY || !in_array((int) ($event['code'] ?? 0), [12, 13], true)
+            // Toner et tambour en une seule cartouche, déclarée « toner » : les alertes toner la suivent.
+            || in_array((int) ($event['supply_type'] ?? 0), [3, 5, 6, 21], true)
             || !in_array(self::supplyNature((string) ($event['supply_name'] ?? '') ?: (string) ($event['description'] ?? '')), ['drum', 'developer'], true)
             || PluginPrintgestionAlert::matchEventSlot($event, array_keys(self::loadTracked($printers_id, $tracked))) !== null) {
             return $event;

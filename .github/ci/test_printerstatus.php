@@ -125,6 +125,9 @@ foreach ([
     ['Vérifiez le bac de toner usé', 'info', 'other'], ['Insérez le bac de toner usé', 'info', 'other'], ['Bac de toner usé ouvert', 'info', 'other'],
     ['Bac de toner usé plein', 'maintenance', 'waste'], ['Remplacer le bac de toner usé', 'maintenance', 'waste'], ['Tambour usé', 'maintenance', 'drum'],
     ['Memory full. Fax transfer canceled', 'info', 'other'], ['Mémoire pleine. Transfert annulé', 'info', 'other'], ['Transferencia: memoria llena', 'info', 'other'],
+    ['Transfer stopped: HDD full', 'info', 'other'], ['Transfert annulé : boîte pleine', 'info', 'other'], ['Transferencia: buzón lleno', 'info', 'other'],
+    ['Replace Transfer Unit. Print, Copy, Scan and Fax services are available', 'maintenance', 'life'], ['Replace transfer unit and discard the old one', 'maintenance', 'life'],
+    ['Transferband wechseln', 'maintenance', 'life'], ['Sostituire cinghia di trasferimento', 'maintenance', 'life'], ['Reemplazar unidad de transferencia', 'maintenance', 'life'],
     ['Trasferimento file: disco pieno', 'info', 'other'], ['Replace transfer belt', 'maintenance', 'life'], ['Remplacer le kit de transfert', 'maintenance', 'life'],
 ] as [$text, $category, $family]) {
     $check("« {$text} »", $pick($S::classifyAlert(['sev' => 4, 'train' => 3, 'grp' => 5, 'code' => 1, 'desc' => $text]), ['category', 'family']), ['category' => $category, 'family' => $family]);
@@ -154,6 +157,8 @@ $check('tambour vide sans emplacement : alerte', $alerts(['code' => 13], ['toner
 $check('… sous « Entretien », jamais « Consommable » ni « Blocage »', $last_category, 'maintenance');
 $check('tambour presque vide sans emplacement : alerte', $alerts(['code' => 12, 'desc' => 'Drum low'], ['tonerblack' => 84], ['desc' => 'Imaging Drum HP CF219A']), true);
 $check('tambour cyan vide, seul le noir a un emplacement : alerte', $alerts(['code' => 13], ['drumblack' => 80], ['desc' => 'Drum Cartridge (Cyan)']), true);
+$check('toner et tambour en une cartouche « toner » : les alertes toner la suivent', $alerts(['code' => 12], ['tonerblack' => 8], ['desc' => 'Toner/Drum Cartridge', 'type' => 3]), false);
+$check('tambour couleur vide, le noir à 80 % : alerte', $alerts(['code' => 13], ['drumblack' => 80], ['desc' => 'Color Drum Unit']), true);
 $check('tambour vide avec emplacement : les alertes toner le disent', $alerts(['code' => 13], ['drumblack' => null], ['desc' => 'Trommel Schwarz']), false);
 $check('toner vide : jamais une alerte de plus', $alerts(['code' => 13], [], ['desc' => 'Black Toner']), false);
 $check('cartouche de nettoyage en fin de vie, toner chiffré : alerte', $alerts(['code' => 11, 'desc' => 'Cleaning Cartridge'], ['tonerblack' => 80]), true);
