@@ -5,7 +5,7 @@
  *
  * Le PC d'un client n'a aucun compte GLPI : le fichier unique d'installation vient donc chercher ici le MSI officiel
  * avec le jeton écrit dedans. Ce que le jeton ouvre : ce MSI, déjà vérifié, et rien d'autre — aucune donnée de GLPI,
- * aucune écriture, aucune session. Il est valable une seule fois et vingt-quatre heures
+ * aucune écriture, aucune session. Il est valable une seule fois et sept jours
  * (PluginPrintgestionAgenttoken).
  *
  * Toute demande refusée répond la même chose, un 404 sans explication : un jeton inconnu, expiré ou déjà servi ne se

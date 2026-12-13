@@ -21,7 +21,7 @@
  * système, son script, et l'écriture de ses comptes rendus et de ses relevés.
  *
  * L'enregistrement consomme une clé à usage unique du fichier d'installation, ou de la consigne d'une sonde déjà
- * posée (PluginPrintgestionAgenttoken::USAGE_ENROLL) : vingt-quatre heures, une fois.
+ * posée (PluginPrintgestionAgenttoken::USAGE_ENROLL) : sept jours, une fois.
  */
 
 if (!defined('GLPI_ROOT')) {

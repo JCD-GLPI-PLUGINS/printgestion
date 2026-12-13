@@ -1081,7 +1081,7 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   s'apercevoir du contraire, et le technicien est déjà reparti.
 - **Qui pilote le scan, au choix du technicien** (`Agentdeploy::pilotChoices()`) : la fenêtre d'installation
   propose *piloté par GLPI* (par défaut) ou *en local, par l'agent de ce PC*, et le compte rendu part avec
-  `mode=glpi|local`. Le serveur suit : raccordement et tâches GLPI Inventory d'un côté, réponse `SCAN` qui arme la
+  `mode=glpi|local`. Le serveur suit : raccordement et tâches GLPI Inventory d'un côté, réponse `SCANS` qui arme la
   ToolBox de l'agent de l'autre. Le choix **n'apparaît pas** quand GLPI Inventory est absent du serveur au moment
   où le fichier est fabriqué : une phrase dit alors que le scan sera local, puisque c'est le seul chemin possible.
   Les deux font le même travail sur le réseau — même agent, même SNMP ; ce qui change est qui planifie, où vit la
@@ -1452,7 +1452,7 @@ découverte n'était **jamais** lancée, et il fallait rouvrir l'assistant pour 
 Le réveil local n'est jamais bloquant : s'il échoue, la consigne reste armée côté serveur et partira au prochain
 appel de l'agent — c'est ce que le script affiche, au lieu de laisser croire que rien ne se passera. Le message
 final de la fenêtre Windows suit (`$decouverte`) : « rien d'autre à faire sur ce PC » seulement si le réveil a
-abouti. `RUN` et `SCAN …` s'excluent : le premier vaut avec GLPI Inventory, le second sans.
+abouti. `RUN` et `SCANS …` s'excluent : le premier vaut avec GLPI Inventory, le second sans.
 
 ### Déploiement Agent — phase 3 : lieu, commentaire et contrat (`inc/raccordementdetail.class.php`)
 
@@ -2218,7 +2218,9 @@ code, description, âge calculé sur `sysUpTime`), `hrPrinterDetectedErrorState`
 plus pour tout le relevé. `Printerstatus::receive()` écarte une imprimante hors de la couverture de la sonde, et le
 relevé d'une imprimante dont le numéro de série a changé. `classifyAlert()` : code Printer-MIB → nature
 (intervention, entretien, blocage, consommable, information), cas des groupes papier (8), sortie (9) et consommables
-(11), niveau de formation 5 (technicien) → intervention, bruit écarté (`NOISE_CODES`, sévérité 5) ;
+(11 : `supplyNature()` lit le nom du consommable ou le texte ; bac de récupération, ou classe 4, « vide » ou « plein » →
+entretien ; kit, four ou courroie « vide » → entretien ; code « autre » dont le texte dit de remplacer ou de vider,
+`saysReplace()` → entretien), niveau de formation 5 (technicien) → intervention, bruit écarté (`NOISE_CODES`, sévérité 5) ;
 `classifyErrorBits()` pour l'état Host-Resources, sans doublon avec une alerte de même famille. `storeReading()` :
 état courant (`printerstates`, `updateOrInsert`), une situation ouverte par signature (`printerevents`, clé unique
 `printers_id` + `signature` + colonne générée `open_lock`), close quand elle n'est plus signalée ; début = maintenant
@@ -2513,7 +2515,8 @@ défaut ; `readTonerSettings()` : un réglage absent du formulaire garde sa vale
   — `live_counters`, `Tonerreading::latestCounters()`, une requête par paquet —, et les jours ne comptent qu'à partir
   de cet inventaire ; sans inventaire depuis, jours écoulés retirés ; dernier rythme gardé) ; `estimate_source` et
   `readings_age` dans `alertview` (âge du dernier inventaire, ou du dernier relevé manuel pour une imprimante sans
-  sonde, 35 jours au moins ; seuil `readings_stale_days`). Niveau sans % (`state_alerts`) : WARNING de l'inventaire,
+  sonde, 35 jours au moins ; seuil `readings_stale_days`). Niveau sans % (`state_alerts`) : WARNING de l'inventaire
+  (toner et encre seulement : -2, « inconnu », est permanent sur beaucoup de bacs, tambours et kits),
   et alertes « consommable » de `printerevents` (12 et 1104-1106 presque vide, 13 et 1101-1103 vide, `B:noToner`,
   `B:lowToner`) rattachées à l'emplacement (`matchEventSlot()` ; créé `tonerCOULEUR` s'il manque ; bac de récupération
   ignoré) ; `LEVEL_LOW_STATE`, `LEVEL_EMPTY_STATE`, jamais de % ni de jours. Toner seulement sur les codes du toner
@@ -3316,7 +3319,7 @@ une clé inventée.
 du raccordement à partir des adresses saisies sur le PC. Ce que ça ouvre, et il faut le dire : qui détient le fichier
 d'installation d'une intervention peut, une fois, faire créer dans cette entité-là un raccordement visant les
 adresses de son choix — donc faire balayer en SNMP une plage de ce réseau. C'est borné par la clé (usage unique,
-24 h, une seule entité), c'est visible dans l'écran Raccordements avec son journal, et ça ne donne accès à aucune
+7 jours, une seule entité), c'est visible dans l'écran Raccordements avec son journal, et ça ne donne accès à aucune
 donnée de GLPI. Le fichier se donne au technicien pour l'intervention ; il ne s'archive pas.
 
 ---

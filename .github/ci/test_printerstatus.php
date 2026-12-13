@@ -68,6 +68,41 @@ $check('capot refermé (4) : bruit, pas historisé', $S::classifyAlert(['sev' =>
 $check('préchauffage (24) : bruit', $S::classifyAlert(['sev' => 4, 'grp' => 5, 'code' => 24]), null);
 $check('sévérité « changement d\'état » (5) : bruit', $S::classifyAlert(['sev' => 5, 'grp' => 6, 'code' => 3]), null);
 
+// ── Les mêmes situations, comme chaque marque les dit ──
+$brand = static fn(array $alert, array $supply = []): array => $pick($S::classifyAlert($alert + ['grp' => 11, 'grpi' => 5], $supply ? [5 => $supply] : []) ?? [], ['category', 'family']);
+$waste = ['category' => 'maintenance', 'family' => 'waste'];
+$life  = ['category' => 'maintenance', 'family' => 'life'];
+$drum  = ['category' => 'maintenance', 'family' => 'drum'];
+$check('bac plein, code normalisé (1109)', $brand(['sev' => 3, 'code' => 1109]), $waste);
+$check('bac presque plein, code générique (14)', $brand(['sev' => 4, 'code' => 14], ['desc' => 'Waste Toner Box', 'class' => 4]), $waste);
+$check('bac « vide » (13) : plus de place, donc plein', $pick($S::classifyAlert(['sev' => 3, 'grp' => 11, 'grpi' => 5, 'code' => 13], [5 => ['desc' => 'Toner Collection Unit', 'class' => 4]]), ['category', 'label']),
+    ['category' => 'maintenance', 'label' => 'Bac de récupération plein']);
+$check('bac reconnu à sa classe (4), nom muet', $brand(['sev' => 4, 'code' => 12], ['desc' => 'Unit 5', 'class' => 4]), $waste);
+$check('code « autre », anglais', $brand(['sev' => 4, 'code' => 1, 'desc' => 'Replace Waste Toner Bottle']), $waste);
+$check('code « autre », français', $brand(['sev' => 4, 'code' => 1, 'desc' => 'Bac récup. toner presque plein']), $waste);
+$check('code propre à la marque, allemand', $brand(['sev' => 3, 'code' => 30055, 'desc' => 'Resttonerbehälter voll']), $waste);
+$check('code « autre », espagnol', $brand(['sev' => 4, 'code' => 2, 'desc' => 'Depósito de tóner residual lleno']), $waste);
+$check('code « autre », italien', $brand(['sev' => 4, 'code' => 2, 'desc' => 'Vaschetta di recupero toner piena']), $waste);
+$check('tambour à remplacer, code « autre »', $brand(['sev' => 4, 'code' => 1, 'desc' => 'Replace Drum']), $drum);
+$check('tambour, hors du groupe consommables', $brand(['sev' => 4, 'grp' => 10, 'code' => 2, 'desc' => 'Drum End Soon : near end of life']), $drum);
+$check('tambour : fin de vie atteinte (1112)', $brand(['sev' => 3, 'code' => 1112]), $drum);
+$check('four « vide » (13) : fin de vie atteinte', $pick($S::classifyAlert(['sev' => 3, 'grp' => 11, 'grpi' => 5, 'code' => 13], [5 => ['desc' => 'Fuser Kit', 'class' => 3]]), ['category', 'label']),
+    ['category' => 'maintenance', 'label' => 'Fuser Kit : fin de vie atteinte']);
+$check('kit de maintenance bas (12)', $brand(['sev' => 4, 'code' => 12], ['desc' => 'Maintenance Kit', 'class' => 3]), $life);
+$check('courroie à remplacer, code « autre »', $brand(['sev' => 4, 'code' => 1, 'desc' => 'Belt Unit near end']), $life);
+$check('toner vide (13) : reste un consommable, suivi par les alertes toner', $brand(['sev' => 3, 'code' => 13], ['desc' => 'Black Toner', 'class' => 3])['category'], 'supply');
+$check('tambour vide (13) : reste un consommable, rattaché à son emplacement', $brand(['sev' => 3, 'code' => 13], ['desc' => 'Drum Black', 'class' => 3])['category'], 'supply');
+$check('agrafes vides (13) : consommable', $brand(['sev' => 4, 'code' => 13], ['desc' => 'Staples', 'class' => 3])['category'], 'supply');
+$check('bourrage près du four, code « autre » : pas un entretien', $brand(['sev' => 3, 'grp' => 13, 'code' => 1, 'desc' => 'Paper jam near fuser'])['category'], 'blocking');
+$check('« Drum calibrating » : simple information', $brand(['sev' => 4, 'grp' => 10, 'code' => 1, 'desc' => 'Drum calibrating'])['category'], 'info');
+$check('bac absent, code « autre » critique : blocage', $brand(['sev' => 3, 'code' => 1, 'desc' => 'Waste toner bottle not installed'])['category'], 'blocking');
+// Canon en SNMP v1 : bac de récupération et tambours au niveau « inconnu » (-2), aucune alerte, état 0000.
+$canon = [['i' => '1.1', 'class' => 3, 'type' => 3, 'desc' => 'Black Toner', 'max' => 100, 'level' => 84], ['i' => '1.5', 'class' => 4, 'type' => 4, 'desc' => 'Waste Toner', 'max' => 100, 'level' => -2],
+    ['i' => '1.6', 'class' => 3, 'type' => 9, 'desc' => 'Black Drum', 'max' => 100, 'level' => -2]];
+$check('niveaux inconnus sans alerte : rien à signaler', $S::interpret(['hr' => ['errors' => '0000'], 'alerts' => [], 'supplies' => $canon]), []);
+$check('la même, bac plein : un entretien', array_column($S::interpret(['hr' => ['errors' => '0000'], 'alerts' => [['sev' => 3, 'train' => 4, 'grp' => 11, 'grpi' => 5, 'code' => 1109]], 'supplies' => $canon]), 'label'),
+    ['Bac de récupération plein']);
+
 // ── État d'erreur Host-Resources ──
 $bits = array_column($S::classifyErrorBits('0400'), 'signature');
 $check('0400 : bourrage seul', $bits, ['B:jammed']);

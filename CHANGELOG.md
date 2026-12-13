@@ -12,6 +12,12 @@ Adresses des imprimantes : la sonde n'interroge plus que les adresses déclarée
 
 Fenêtre d'installation sous Windows : les messages de GLPI et les noms des imprimantes trouvées gardent leurs accents.
 
+Sonde relancée sur un réseau déjà déclaré en une seule très grande plage : cette plage du plugin est remplacée par les seules adresses utiles, et ses recherches en attente sont annulées. Une plage ou une tâche créée à la main n'est jamais modifiée.
+
+Installation : une adresse refusée est expliquée dans la fenêtre et gardée sur la fiche de la sonde. Les messages répétés sont regroupés. Les longues listes d'adresses passent aussi dans les fichiers Linux et macOS.
+
+Alertes des consommables : « WARNING » sur un bac de récupération, un tambour, un développeur ou un kit veut dire « niveau inconnu » ; il ne donne plus d'alerte « Presque vide ». Pour un toner, rien ne change. Quand l'imprimante signale un bac plein, une pièce en fin de vie ou à remplacer, l'alerte d'entretien est levée, y compris avec les codes et les textes propres à certaines marques (français, anglais, allemand, espagnol, italien).
+
 Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
 
 ## 1.0.3 — 2026-11-29

@@ -189,6 +189,36 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     }
 
     /**
+     * De quel consommable parle un texte de l'imprimante (libellé, nom du consommable), dans les langues que les marques
+     * emploient : waste, drum, developer, fuserkit, transferkit, maintenancekit, staples, toner ; '' : on ne sait pas.
+     */
+    public static function supplyNature(string $text): string {
+        $text = mb_strtolower($text);
+        return match (true) {
+            preg_match('/waste|r[ée]cup(?!érable|erable)|r[ée]sid|collect(?:ion|or|eur)|toner usag|usagé|resttoner|alttoner|tonersammel|\bscart|di recupero|reciduo/u', $text) === 1 => 'waste',
+            preg_match('/drum|tambour|photo ?cond|imaging unit|image unit|unité d.image|\bopc\b|trommel|bildeinheit|tamburo|tambor/u', $text) === 1 => 'drum',
+            preg_match('/develop|d[ée]velop|entwickler|sviluppo|revelador/u', $text) === 1                    => 'developer',
+            preg_match('/fuser|fusing|fixing|fusion|fixation|\bfour\b|fixier|fusore|fusor/u', $text) === 1 => 'fuserkit',
+            preg_match('/transfer|transfert|belt|courroie|trasferimento/u', $text) === 1                      => 'transferkit',
+            preg_match('/maintenance|wartung|manutenzione|mantenimiento|entretien/u', $text) === 1            => 'maintenancekit',
+            preg_match('/staple|agrafe|heftklammer|graffette|grapas/u', $text) === 1                          => 'staples',
+            preg_match('/toner|\bink\b|\bencre\b|tinte|cartridge|cartouche|ribbon|ruban/u', $text) === 1  => 'toner',
+            default                                                                                          => '',
+        };
+    }
+
+    /**
+     * Un texte de l'imprimante dit-il qu'il faut remplacer, vider, ou bientôt ? (codes « autre » de certaines marques)
+     * Un bourrage « près du four », un capot ou un manque de papier n'en sont pas.
+     */
+    private static function saysReplace(string $text): bool {
+        if (preg_match('/\bjam|bourrage|\bstau|papierstau|inceppa|atasco|door|cover|capot|porte\b|klappe|paper|papier|carta\b|papel/u', mb_strtolower($text)) === 1) {
+            return false;
+        }
+        return preg_match('/replac|end of life|end.of.life|near(?:ly|ing)?\b|almost|\blow\b|worn|exhaust|expired|\bfull\b|empty|remplac|fin de vie|us[ée]e?\b|plein|vider|[ée]puis|bient[ôo]t|presque|ersetz|austausch|tausch|\bvoll|verbraucht|erschöpft|sostitu|esaur|\bpien[oa]\b|reemplaz|sustitu|agotad|\bllen[oa]\b/u', mb_strtolower($text)) === 1;
+    }
+
+    /**
      * Une alerte de la table de l'imprimante, ramenée à ce que Print Gestion en fait. null : bruit (événement de
      * passage, sévérité « changement d'état »), rien à historiser.
      *
@@ -208,6 +238,13 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         $codes = self::getAlertCodes();
         [$category, $label, $family] = $codes[$code] ?? [null, '', 'other'];
         $description = trim((string) ($alert['desc'] ?? ''));
+        // Consommable dont parle l'alerte : sa ligne dans la même lecture ; un bac qui se remplit (classe 4) en est un de récupération.
+        $supply = $group === 11 && isset($supplies[$gindex]) ? $supplies[$gindex] : [];
+        $name   = trim((string) ($supply['desc'] ?? ''));
+        $nature = $group === 11 || $category === null ? (self::supplyNature($name) ?: self::supplyNature($description)) : '';
+        if ((int) ($supply['class'] ?? 0) === 4 && in_array($nature, ['', 'toner'], true)) {
+            $nature = 'waste';
+        }
 
         // Codes génériques (« vide », « plein », « fin de vie ») : le groupe dit de quoi il s'agit.
         if ($group === 8 && in_array($code, [12, 13], true)) {
@@ -218,14 +255,18 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             [$category, $label, $family] = $code === 15
                 ? [self::CAT_BLOCKING, __('Bac de sortie plein', 'printgestion'), 'outfull']
                 : [self::CAT_INFO, __('Bac de sortie presque plein', 'printgestion'), 'outnear'];
-        } elseif ($group === 11 && in_array($code, [14, 15], true)) {
-            [$category, $label, $family] = [self::CAT_MAINTENANCE, $code === 15 ? __('Bac de récupération plein', 'printgestion') : __('Bac de récupération presque plein', 'printgestion'), 'waste'];
+        } elseif ($group === 11 && (in_array($code, [14, 15], true) || ($nature === 'waste' && in_array($code, [12, 13], true)))) {
+            // Bac de récupération : « vide » (12, 13) y veut dire qu'il n'a plus de place.
+            [$category, $label, $family] = [self::CAT_MAINTENANCE, in_array($code, [13, 15], true) ? __('Bac de récupération plein', 'printgestion') : __('Bac de récupération presque plein', 'printgestion'), 'waste'];
+        } elseif ($group === 11 && in_array($code, [12, 13], true) && in_array($nature, ['fuserkit', 'transferkit', 'maintenancekit'], true)) {
+            // Kit « presque vide » ou « vide » : il arrive en fin de vie, aucune alerte toner ne le suit.
+            [$category, $label, $family] = [
+                self::CAT_MAINTENANCE,
+                ($name !== '' ? $name : ($description !== '' ? $description : self::groupLabel($group))) . ' : ' . mb_strtolower($codes[$code === 13 ? 11 : 10][1]),
+                'life',
+            ];
         } elseif ($label !== '' && in_array($code, [9, 10, 11, 12, 13, 16, 17, 18, 22], true)) {
-            $what = '';
-            if ($group === 11 && isset($supplies[$gindex])) {
-                $what = (string) ($supplies[$gindex]['desc'] ?? '');
-            }
-            $what = $what !== '' ? $what : self::groupLabel($group);
+            $what = $name !== '' ? $name : self::groupLabel($group);
             if ($what !== '') {
                 $label = $what . ' : ' . mb_strtolower($label);
             }
@@ -235,6 +276,11 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             // qui doit intervenir, la sévérité si elle bloque.
             $category = $severity === 3 ? self::CAT_BLOCKING : self::CAT_INFO;
             $label    = $description !== '' ? $description : sprintf(__('Alerte %d de l\'imprimante', 'printgestion'), $code);
+            // Pièce à remplacer ou bac à vider, dits par un code propre à la marque : un entretien, comme les codes normalisés.
+            if (in_array($nature, ['waste', 'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit'], true) && self::saysReplace($description)) {
+                $category = self::CAT_MAINTENANCE;
+                $family   = in_array($nature, ['waste', 'drum', 'developer'], true) ? $nature : 'life';
+            }
         }
         // Niveau de formation « technicien » (fieldService) : l'imprimante demande une intervention, quel que soit
         // le code — sauf s'il s'agit d'un consommable ou d'un entretien, qui gardent leur nature.
@@ -672,15 +718,12 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             'developer' => 'developer',
             default     => '',
         };
-        if ($needle === '' && ($event['description'] ?? '') !== null) {
-            $text   = mb_strtolower((string) ($event['description'] ?? '') . ' ' . (string) $event['label']);
-            $needle = match (true) {
-                str_contains($text, 'fuser') || str_contains($text, 'fusion') => 'fuserkit',
-                str_contains($text, 'transfer')                              => 'transferkit',
-                str_contains($text, 'maintenance')                           => 'maintenancekit',
-                str_contains($text, 'drum') || str_contains($text, 'tambour') => 'drum',
-                str_contains($text, 'waste') || str_contains($text, 'récup') => 'wastetoner',
-                default                                                      => '',
+        if ($needle === '') {
+            $nature = self::supplyNature((string) $event['label']) ?: self::supplyNature((string) ($event['description'] ?? ''));
+            $needle = match ($nature) {
+                'waste'   => 'wastetoner',
+                'staples' => '',
+                default   => $nature,
             };
         }
         if ($needle === '') {

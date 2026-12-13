@@ -258,6 +258,17 @@ class PluginPrintgestionCollectsetup {
         return $liste;
     }
 
+    /** Plages nommées une à une dans les messages et le plan, jusqu'à ce nombre ; au-delà, une ligne pour toutes. */
+    const MAX_LISTED = 3;
+
+    /** Les premiers éléments d'une liste, et combien d'autres. */
+    public static function shorten(array $items, int $max = 10): string {
+        $text = implode(', ', array_slice($items, 0, $max));
+        return count($items) > $max
+            ? sprintf(__('%1$s et %2$d de plus', 'printgestion'), $text, count($items) - $max)
+            : $text;
+    }
+
     public static function getMethodLabel(string $method): string {
         return $method === 'networkdiscovery'
             ? __('Découverte réseau', 'printgestion')
@@ -425,6 +436,138 @@ class PluginPrintgestionCollectsetup {
             $ranges[(int) $row['id']] = $row;
         }
         return $ranges;
+    }
+
+    /** Début du nom de tout ce que l'assistant crée dans GLPI Inventory (plages et tâches). */
+    const NAME_PREFIX = 'Print Gestion · ';
+
+    /**
+     * Plage créée par l'assistant quand il n'en faisait qu'une, de la plus petite adresse à la plus grande : des
+     * adresses éloignées donnaient des milliers, voire des milliards d'adresses à interroger. Il n'en crée plus de plus
+     * de MAX_IPS adresses ; celles d'un administrateur ne sont jamais concernées (le nom le dit).
+     */
+    private static function isOversized(array $range): bool {
+        return str_starts_with((string) $range['name'], self::NAME_PREFIX)
+            && $range['end'] - $range['start'] >= PluginPrintgestionRaccordement::MAX_IPS;
+    }
+
+    /** Plages du raccordement à refaire : l'une a été supprimée de GLPI Inventory, ou elle est démesurée. */
+    private static function needsNewRanges(PluginPrintgestionRaccordement $racc): bool {
+        foreach (self::getIds((string) $racc->fields['ipranges']) as $range_id) {
+            $iprange = new PluginGlpiinventoryIPRange();
+            if (!$iprange->getFromDB($range_id)) {
+                return true;
+            }
+            $start = ip2long(trim((string) $iprange->fields['ip_start']));
+            $end   = ip2long(trim((string) $iprange->fields['ip_end']));
+            if ($start !== false && $end !== false
+                && self::isOversized(['name' => $iprange->fields['name'], 'start' => min($start, $end), 'end' => max($start, $end)])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Adresses qu'une plage démesurée servait vraiment, pour ne rien perdre en la remplaçant : celles des autres
+     * raccordements de la sonde qui l'utilisent, et celles des imprimantes connues de l'entité.
+     *
+     * @param array $ranges id => ['start', 'end']
+     * @return int[]
+     */
+    private static function getServedIps(array $ranges, int $entities_id, int $agents_id): array {
+        global $DB;
+
+        $inside = static function (int $ip) use ($ranges): bool {
+            foreach ($ranges as $range) {
+                if ($range['start'] <= $ip && $ip <= $range['end']) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        $ips   = [];
+        $raccs = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'ipranges'],
+            'FROM'   => PluginPrintgestionRaccordement::getTable(),
+            'WHERE'  => ['agents_id' => $agents_id, 'entities_id' => $entities_id, 'NOT' => ['status' => PluginPrintgestionRaccordement::STATUS_ABANDONED]],
+        ]) as $row) {
+            if (array_intersect(self::getIds((string) $row['ipranges']), array_keys($ranges)) !== []) {
+                $raccs[] = (int) $row['id'];
+            }
+        }
+        if ($raccs !== []) {
+            foreach ($DB->request(['SELECT' => ['ip_num'], 'FROM' => PluginPrintgestionRaccordement::IPS_TABLE, 'WHERE' => ['plugin_printgestion_raccordements_id' => $raccs]]) as $row) {
+                $ips[] = (int) $row['ip_num'];
+            }
+        }
+        foreach ($DB->request([
+            'SELECT'     => ['ip.name'],
+            'FROM'       => 'glpi_ipaddresses AS ip',
+            'INNER JOIN' => [Printer::getTable() . ' AS p' => ['ON' => ['ip' => 'mainitems_id', 'p' => 'id']]],
+            'WHERE'      => ['ip.mainitemtype' => Printer::class, 'ip.version' => 4, 'ip.is_deleted' => 0, 'p.entities_id' => $entities_id, 'p.is_deleted' => 0, 'p.is_template' => 0],
+        ]) as $row) {
+            $ip = ip2long(trim((string) $row['name']));
+            if ($ip !== false && $ip > 0) {
+                $ips[] = $ip;
+            }
+        }
+        return array_values(array_unique(array_filter($ips, $inside)));
+    }
+
+    /**
+     * Sort des plages (démesurées, ou supprimées) des tâches de l'assistant pour cette sonde : la cible est retirée,
+     * ce qui attendait la sonde est annulé, et une tâche qui n'a plus d'autre cible est désactivée. La plage reste dans
+     * GLPI Inventory. Une tâche créée par un administrateur n'est pas touchée.
+     */
+    private static function retireRanges(array $range_ids, int $agents_id): void {
+        global $DB;
+
+        foreach (array_keys(self::METHODS) as $method) {
+            foreach (self::getJobs($method) as $job) {
+                if (!self::isOwnJob($job, $agents_id) || array_intersect($range_ids, $job['range_ids']) === []) {
+                    continue;
+                }
+                $targets = array_values(array_filter(
+                    (array) importArrayFromDB((string) $job['targets']),
+                    static fn($target): bool => !is_array($target) || !in_array((int) ($target[self::RANGE_TYPE] ?? 0), $range_ids, true)
+                ));
+                if ($targets !== []) {
+                    $ok = (new PluginGlpiinventoryTaskjob())->update(['id' => (int) $job['id'], 'targets' => exportArrayToDB($targets)]);
+                } else {
+                    $ok = (new PluginGlpiinventoryTask())->update(['id' => (int) $job['plugin_glpiinventory_tasks_id'], 'is_active' => 0]);
+                }
+                if (!$ok) {
+                    throw new DomainException(sprintf(__('la tâche « %s » n\'a pas pu être corrigée', 'printgestion'), $job['task_name']));
+                }
+                foreach ($DB->request([
+                    'SELECT' => ['id'],
+                    'FROM'   => PluginGlpiinventoryTaskjobstate::getTable(),
+                    'WHERE'  => [
+                        'plugin_glpiinventory_taskjobs_id' => (int) $job['id'],
+                        'itemtype'                         => self::RANGE_TYPE,
+                        'items_id'                         => $range_ids,
+                        'state'                            => [
+                            PluginGlpiinventoryTaskjobstate::PREPARED,
+                            PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA,
+                            PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA,
+                        ],
+                    ],
+                ]) as $row) {
+                    $state = new PluginGlpiinventoryTaskjobstate();
+                    if ($state->getFromDB((int) $row['id'])) {
+                        $state->cancel(__('Plage remplacée par Print Gestion.', 'printgestion'));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Job d'une tâche créée par l'assistant, pour cette sonde et elle seule. */
+    private static function isOwnJob(array $job, int $agents_id): bool {
+        return str_starts_with((string) $job['task_name'], self::NAME_PREFIX)
+            && $job['agent_ids'] === [$agents_id] && $job['computer_ids'] === [];
     }
 
     /** Jobs d'une méthode, avec leur tâche, et les plages, imprimantes, agents et postes qu'ils visent. */
@@ -595,7 +738,7 @@ class PluginPrintgestionCollectsetup {
      *                'tasks' => [méthode => ['reuse' => [id => nom], 'create' => ?array]]]
      */
     public static function plan(PluginPrintgestionRaccordement $racc, array $input): array {
-        $plan = ['errors' => [], 'notes' => [], 'credential' => null, 'credential_alt' => null, 'ranges' => [], 'modules' => [], 'tasks' => []];
+        $plan = ['errors' => [], 'notes' => [], 'credential' => null, 'credential_alt' => null, 'ranges' => [], 'retire' => [], 'modules' => [], 'tasks' => []];
         if (!self::isAvailable()) {
             $plan['errors'][] = __('La collecte réseau n\'est pas disponible sur ce serveur (module d\'inventaire réseau absent ou inactif) : prévenez l\'administrateur.', 'printgestion');
             return $plan;
@@ -631,6 +774,7 @@ class PluginPrintgestionCollectsetup {
             || ($computer_id > 0 && in_array($computer_id, $job['computer_ids'], true));
         $candidates = [];
         $others     = [];
+        $oversized  = [];
         foreach (self::getRanges($entities_id) as $range_id => $range) {
             $mine  = false;
             $tasks = [];
@@ -645,8 +789,40 @@ class PluginPrintgestionCollectsetup {
             if (!$mine && !empty($tasks)) {
                 $range['tasks']    = array_values(array_unique($tasks));
                 $others[$range_id] = $range;
+            } elseif (self::isOversized($range)) {
+                // Jamais reprise, même si elle contient les adresses.
+                if ($mine) {
+                    $oversized[$range_id] = $range;
+                }
             } else {
                 $candidates[$range_id] = $range;
+            }
+        }
+        if (!empty($oversized)) {
+            $ips = array_values(array_unique(array_merge($ips, self::getServedIps($oversized, $entities_id, $agents_id))));
+            foreach ($oversized as $range_id => $range) {
+                $plan['retire'][] = $range_id;
+                $plan['notes'][]  = sprintf(
+                    __('La plage « %1$s » couvrait %2$s adresses : elle sort de la collecte de cette sonde, remplacée par les seules adresses utiles.', 'printgestion'),
+                    $range['name'],
+                    number_format($range['end'] - $range['start'] + 1, 0, ',', ' ')
+                );
+                foreach ($jobs as $method_jobs) {
+                    foreach ($method_jobs as $job) {
+                        if ((int) $job['is_active'] === 1 && in_array($range_id, $job['range_ids'], true) && $is_mine($job) && !self::isOwnJob($job, $agents_id)) {
+                            $plan['notes'][] = sprintf(
+                                __('La tâche « %1$s » interroge encore cette plage : elle n\'a pas été créée par Print Gestion, à corriger par l\'administrateur.', 'printgestion'),
+                                $job['task_name']
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Plages du raccordement supprimées de GLPI Inventory depuis : leurs tâches les visent toujours.
+        foreach (self::getIds((string) ($racc->fields['ipranges'] ?? '')) as $range_id) {
+            if (countElementsInTable(PluginGlpiinventoryIPRange::getTable(), ['id' => $range_id]) === 0) {
+                $plan['retire'][] = $range_id;
             }
         }
 
@@ -781,7 +957,9 @@ class PluginPrintgestionCollectsetup {
             getUserName((int) Session::getLoginUserID())
         );
         $events      = [];
-        $created     = [];
+        // Configuration refaite (plage supprimée ou démesurée) : ce que le raccordement avait déjà créé reste à lui.
+        $created     = importArrayFromDB((string) ($racc->fields['created_items'] ?? ''));
+        $created     = is_array($created) ? $created : [];
         $range_ids   = [];
         $tasks       = array_fill_keys(array_keys(self::METHODS), []);
 
@@ -818,7 +996,13 @@ class PluginPrintgestionCollectsetup {
                 $events[] = ['info', sprintf(__('Identifiants SNMP « %s » réutilisés comme deuxième version.', 'printgestion'), $plan['credential_alt']['name'])];
             }
 
+            if (!empty($plan['retire'])) {
+                self::retireRanges(array_map('intval', $plan['retire']), $agents_id);
+            }
+
             $new_range_ids = [];
+            $new_ranges    = [];
+            $range_events  = [];
             foreach ($plan['ranges'] as $range) {
                 $range_id = (int) $range['id'];
                 if ($range['action'] === 'create') {
@@ -832,7 +1016,8 @@ class PluginPrintgestionCollectsetup {
                     self::assertCreated($range_id, __('plage IP', 'printgestion'));
                     $new_range_ids[]             = $range_id;
                     $created[self::RANGE_TYPE][] = $range_id;
-                    $events[] = ['success', sprintf(__('Plage IP « %1$s » créée (%2$s – %3$s, n° %4$d).', 'printgestion'), $range['name'], $range['ip_start'], $range['ip_end'], $range_id)];
+                    $new_ranges[]                = $range['ip_start'] === $range['ip_end'] ? $range['ip_start'] : $range['ip_start'] . '–' . $range['ip_end'];
+                    $range_events[] = ['success', sprintf(__('Plage IP « %1$s » créée (%2$s – %3$s, n° %4$d).', 'printgestion'), $range['name'], $range['ip_start'], $range['ip_end'], $range_id)];
                 } else {
                     $events[] = ['info', sprintf(__('Plage IP « %1$s » réutilisée (%2$s – %3$s, n° %4$d).', 'printgestion'), $range['name'], $range['ip_start'], $range['ip_end'], $range_id)];
                 }
@@ -850,8 +1035,18 @@ class PluginPrintgestionCollectsetup {
                     $link_id = (int) $link->add($link_criteria + ['rank' => $rank]);
                     self::assertCreated($link_id, __('liaison entre la plage et les identifiants SNMP', 'printgestion'));
                     $created[PluginGlpiinventoryIPRange_SNMPCredential::class][] = $link_id;
-                    $events[] = ['success', sprintf(__('Identifiants SNMP n° %1$d liés à la plage n° %2$d (rang %3$d).', 'printgestion'), $lie_id, $range_id, $rank)];
+                    $range_events[] = ['success', sprintf(__('Identifiants SNMP n° %1$d liés à la plage n° %2$d (rang %3$d).', 'printgestion'), $lie_id, $range_id, $rank)];
                 }
+            }
+            // Adresses éparpillées : une plage par groupe, dites en une ligne.
+            if (count($new_ranges) > self::MAX_LISTED) {
+                $events[] = ['success', sprintf(
+                    __('%1$d plages IP créées et liées aux identifiants SNMP : %2$s.', 'printgestion'),
+                    count($new_ranges),
+                    self::shorten($new_ranges)
+                )];
+            } else {
+                $events = array_merge($events, $range_events);
             }
 
             // Les deux modules réseau seulement : l'assistant raccorde aussi des postes existants, qui peuvent faire
@@ -912,7 +1107,7 @@ class PluginPrintgestionCollectsetup {
                     __('Tâche « %1$s » créée et activée (n° %2$d) : plage(s) n° %3$s, sonde n° %4$d.', 'printgestion'),
                     $task_plan['create']['name'],
                     $tasks_id,
-                    implode(', ', $targets),
+                    self::shorten($targets),
                     $agents_id
                 )];
             }
@@ -1103,6 +1298,20 @@ class PluginPrintgestionCollectsetup {
         if (!$agent->getFromDB((int) $racc->fields['agents_id'])) {
             return ['ok' => false, 'events' => [['error', __('La sonde du raccordement n\'existe plus dans GLPI.', 'printgestion')]]];
         }
+        // Plage supprimée, ou démesurée (ancienne version) : la configuration est refaite avec les mêmes identifiants
+        // avant de lancer quoi que ce soit.
+        $events = [];
+        if (self::needsNewRanges($racc)) {
+            $plan = self::plan($racc, ['credential_mode' => 'existing', 'snmpcredentials_id' => (int) $racc->fields['snmpcredentials_id']]);
+            if (!empty($plan['errors'])) {
+                return ['ok' => false, 'events' => array_map(static fn(string $error): array => ['error', $error], $plan['errors'])];
+            }
+            $applied = self::apply($racc, $plan);
+            $events  = array_merge(array_map(static fn(string $note): array => ['info', $note], $plan['notes']), $applied['events']);
+            if (!$applied['ok'] || !$racc->getFromDB((int) $racc->getID())) {
+                return ['ok' => false, 'events' => $events];
+            }
+        }
         $task_ids = self::getTaskIds($racc, 'networkdiscovery');
         if (empty($task_ids)) {
             return ['ok' => false, 'events' => [['error', __('Aucune tâche de découverte enregistrée pour ce raccordement.', 'printgestion')]]];
@@ -1151,10 +1360,10 @@ class PluginPrintgestionCollectsetup {
             )]]];
         }
 
-        return ['ok' => true, 'events' => [
+        return ['ok' => true, 'events' => array_merge($events, [
             ['success', sprintf(_n('Découverte préparée : %d job en attente de la sonde.', 'Découverte préparée : %d jobs en attente de la sonde.', $pending, 'printgestion'), $pending)],
             self::wakeUp($agent, __('la découverte', 'printgestion')),
-        ]];
+        ])];
     }
 
     /**
@@ -1250,8 +1459,17 @@ class PluginPrintgestionCollectsetup {
             'inventory'          => $inventory,
             'discovery_finished' => $finished,
             'discovery_failed'   => $finished && $failed,
-            'discovery_message'  => implode(' ; ', array_filter($messages, 'strlen')),
+            'discovery_message'  => self::groupMessages($messages),
         ];
+    }
+
+    /** Messages des plages, chacun une seule fois avec son nombre : « … (× 12) ». */
+    public static function groupMessages(array $messages): string {
+        $out = [];
+        foreach (array_count_values(array_filter(array_map('strval', $messages), 'strlen')) as $message => $count) {
+            $out[] = $message . ($count > 1 ? sprintf(' (× %d)', $count) : '');
+        }
+        return implode(' ; ', $out);
     }
 
     /**

@@ -230,10 +230,12 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
     /**
      * Le toner d'une cartouche livrée a-t-il quitté son état « presque vide / vide » ? Lecture de l'imprimante après la
      * livraison ET récente (une imprimante muette garde son dernier état, une alerte vieillie n'efface rien), plus
-     * aucun état bas, et — s'il se chiffre maintenant — au moins STATE_INSTALL_MIN_LEVEL %.
+     * aucun état bas, et — s'il se chiffre maintenant — au moins STATE_INSTALL_MIN_LEVEL %. « WARNING » (niveau
+     * inconnu : bac de récupération, tambour) ne prouve rien.
      */
     public static function isStateCleared(string $last_read, string $date_delivered, string $fresh_after, ?string $state, ?array $parsed): bool {
-        if ($last_read === '' || $last_read <= $date_delivered || $last_read < $fresh_after || $state !== null) {
+        if ($last_read === '' || $last_read <= $date_delivered || $last_read < $fresh_after || $state !== null
+            || ($parsed['type'] ?? '') === 'warning') {
             return false;
         }
         return empty($parsed['usable']) || (int) $parsed['value'] >= self::STATE_INSTALL_MIN_LEVEL;

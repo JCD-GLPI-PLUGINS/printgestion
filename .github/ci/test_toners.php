@@ -132,6 +132,13 @@ $check('cartouche d\'agrafes vide, bac plein, kit de fusion : jamais un toner no
         ['code' => 12, 'signature' => 'A:11:7:12:0', 'label' => 'Fuser Kit : presque vide', 'description' => 'Fuser Kit'],
         ['code' => 13, 'signature' => 'A:11:8:13:0', 'label' => 'Consommable : vide', 'description' => ''],
     ]), ['tonerblack' => 'low']);
+$inconnu = static fn(string ...$names): array => array_fill_keys($names, ['type' => 'warning', 'value' => null, 'usable' => false]);
+$check('WARNING du bac de récupération, des tambours, du développeur et des kits : niveau inconnu, jamais « presque vide »',
+    $A::slotStates($inconnu('wastetoner', 'drumblack', 'drumcyan', 'developerblack', 'fuserkit', 'transferkit', 'maintenancekit', 'staples'), []), []);
+$check('WARNING d\'un toner ou d\'une cartouche d\'encre : presque vide', $A::slotStates($inconnu('tonercyan', 'cartridgeblack', 'wastetoner'), []), ['tonercyan' => 'low', 'cartridgeblack' => 'low']);
+$check('tambour en WARNING que l\'imprimante dit vide : vide', $A::slotStates($inconnu('drumblack', 'wastetoner'), [['code' => 13, 'signature' => 'A:11:6:13:0', 'label' => 'Black Drum : vide', 'description' => '']]), ['drumblack' => 'empty']);
+$check('« Toner Collection Unit » n\'est pas un toner', $A::matchEventSlot(['code' => 13, 'label' => 'Toner Collection Unit : vide', 'description' => ''], ['tonerblack']), null);
+$check('bac livré, niveau toujours inconnu : pas de pose constatée', PluginPrintgestionCartridgehistory::isStateCleared('2026-12-02', '2026-12-01', '2026-11-30', null, ['type' => 'warning', 'value' => null, 'usable' => false]), false);
 $check('développeur : par sa couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Cyan Developer : vide', 'description' => ''], ['developerblack', 'developercyan']), 'developercyan');
 $check('développeur unique sans couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Developer : vide', 'description' => ''], ['developer', 'tonerblack']), 'developer');
 $check('« Toner presque vide » (code 1104), libellé muet : le toner noir', $A::matchEventSlot(['code' => 1104, 'label' => 'Consommable', 'description' => ''], ['tonerblack']), 'tonerblack');

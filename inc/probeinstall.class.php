@@ -418,7 +418,7 @@ class PluginPrintgestionProbeinstall {
      * Consigne d'une sonde déjà posée : un seul fichier, lancé une fois sur le PC, qui pose le script de sonde,
      * retire l'ancienne tâche mensuelle et enregistre la sonde. $now : la mise à jour part au premier passage.
      * Windows : .bat (PowerShell après le marqueur, comme le fichier unique d'installation) ; Linux et macOS : .sh.
-     * La clé à usage unique qu'il porte vaut vingt-quatre heures.
+     * La clé à usage unique qu'il porte vaut sept jours.
      *
      * @return array ['ok' => bool, 'errors' => string[], 'content', 'filename', 'content_type']
      */

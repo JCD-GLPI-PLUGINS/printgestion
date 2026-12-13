@@ -1731,7 +1731,21 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if (!empty($plan['credential_alt'])) {
             $line($plan['credential_alt']['action'], sprintf(__('Identifiants SNMP « %s », essayés en second', 'printgestion'), $plan['credential_alt']['name']));
         }
-        foreach ($plan['ranges'] as $range) {
+        // Adresses éparpillées : une plage par groupe, dites en une ligne.
+        $new = array_filter($plan['ranges'], static fn(array $range): bool => $range['action'] === 'create');
+        if (count($new) > PluginPrintgestionCollectsetup::MAX_LISTED) {
+            $line('create', sprintf(
+                __('%1$d plages IP liées aux identifiants SNMP, dans cette entité : %2$s', 'printgestion'),
+                count($new),
+                PluginPrintgestionCollectsetup::shorten(array_map(
+                    static fn(array $range): string => $range['ip_start'] === $range['ip_end'] ? $range['ip_start'] : $range['ip_start'] . '–' . $range['ip_end'],
+                    array_values($new)
+                ))
+            ));
+        } else {
+            $new = [];
+        }
+        foreach (array_diff_key($plan['ranges'], $new) as $range) {
             $line($range['action'], sprintf(__('Plage IP « %1$s » (%2$s – %3$s), dans cette entité', 'printgestion'), $range['name'], $range['ip_start'], $range['ip_end']));
             $line(!empty($range['linked']) ? 'reuse' : 'create', sprintf(__('Liaison de la plage « %s » aux identifiants SNMP', 'printgestion'), $range['name']));
         }
@@ -1882,7 +1896,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         $progress = PluginPrintgestionCollectsetup::getProgress($this);
         if ($progress['discovery_failed']) {
-            [$icon, $class, $text] = ['ti-alert-octagon', 'text-danger', sprintf(__('Découverte en erreur : %s', 'printgestion'), implode(' ; ', $progress['discovery']['errors']) ?: $progress['discovery_message'])];
+            [$icon, $class, $text] = ['ti-alert-octagon', 'text-danger', sprintf(__('Découverte en erreur : %s', 'printgestion'), PluginPrintgestionCollectsetup::groupMessages($progress['discovery']['errors']) ?: $progress['discovery_message'])];
         } elseif ($progress['discovery_finished']) {
             [$icon, $class, $text] = ['ti-circle-check', 'text-success', sprintf(__('Découverte terminée : %s', 'printgestion'), $progress['discovery_message'])];
         } elseif ($progress['discovery']['pending'] > 0) {

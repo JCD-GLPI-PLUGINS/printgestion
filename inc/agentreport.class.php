@@ -55,11 +55,22 @@ class PluginPrintgestionAgentreport {
         }
     }
 
+    /** Liste d'adresses gardée avec le compte rendu : 500 caractères au plus, coupée entre deux adresses et dite coupée. */
+    private static function shortenIps(string $ips): string {
+        $ips = trim((string) preg_replace('/\s+/', ' ', $ips));
+        if (strlen($ips) <= 500) {
+            return $ips;
+        }
+        $debut = substr($ips, 0, 497);
+        $fin   = max((int) strrpos($debut, ','), (int) strrpos($debut, ';'), (int) strrpos($debut, ' '));
+        return rtrim($fin > 0 ? substr($debut, 0, $fin) : $debut, ',; ') . '…';
+    }
+
     /**
      * Enregistre ce que l'installation a fait sur un PC. Un nouveau compte rendu remplace le précédent pour le même
      * PC dans la même entité : ce qui intéresse, c'est la dernière installation, pas leur histoire.
      */
-    public static function record(int $entities_id, string $computer, string $platform, bool $scheduled, bool $removed = false, string $ips = '', int $racc = 0, bool $scan = false, bool $auto = false): bool {
+    public static function record(int $entities_id, string $computer, string $platform, bool $scheduled, bool $removed = false, string $ips = '', int $racc = 0, bool $scan = false, bool $auto = false, bool $local = false): bool {
         $nom = self::normalize($computer);
         if ($nom === '') {
             return false;
@@ -72,7 +83,7 @@ class PluginPrintgestionAgentreport {
             'removed'     => $removed,
             // Adresses déclarées depuis le PC, et le raccordement qu'elles ont créé (0 : aucun). La communauté SNMP,
             // elle, n'est jamais gardée : elle a servi à créer les identifiants dans GLPI, c'est là qu'elle vit.
-            'ips'         => substr($ips, 0, 500),
+            'ips'         => self::shortenIps($ips),
             'racc'        => $racc,
             // Vrai : GLPI Inventory manquait, c'est donc le PC qui scanne tout seul. La fiche doit le dire, sinon on
             // chercherait en vain une plage IP côté serveur.
@@ -80,6 +91,8 @@ class PluginPrintgestionAgentreport {
             // Vrai : aucune adresse saisie sur le PC et GLPI ne connaissait pas encore son réseau — la tâche des
             // raccordements le déclarera d'office dès que l'inventaire du PC sera arrivé (Raccordement::createPendingAutomatic()).
             'auto'        => $auto,
+            // Vrai : le scan devait être fait par le PC (mode local) — un refus ne se reprend pas dans l'assistant.
+            'local'       => $local,
             'at'          => time(),
         ];
         for ($try = 0; $try < self::WRITE_TRIES; $try++) {
@@ -296,6 +309,7 @@ class PluginPrintgestionAgentreport {
             $phrase .= ' ' . match (true) {
                 !empty($report['scan'])           => sprintf(__('Adresses déclarées à l\'installation (%s) : GLPI Inventory étant absent, c\'est ce PC qui balaie le réseau tous les jours et envoie ce qu\'il trouve.', 'printgestion'), $report['ips']),
                 (int) ($report['racc'] ?? 0) > 0  => sprintf(__('Adresses déclarées à l\'installation (%1$s) : raccordement n° %2$d créé.', 'printgestion'), $report['ips'], (int) $report['racc']),
+                !empty($report['local'])          => sprintf(__('Adresses refusées à l\'installation (%s), le scan par ce PC n\'est pas configuré : télécharger un nouveau fichier d\'installation et le relancer avec des adresses correctes.', 'printgestion'), $report['ips']),
                 default                           => sprintf(__('Adresses déclarées à l\'installation (%s), mais le raccordement n\'a pas pu être créé : à reprendre dans l\'assistant Raccordements.', 'printgestion'), $report['ips']),
             };
         }

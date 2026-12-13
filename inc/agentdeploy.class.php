@@ -1491,8 +1491,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '}',
             '',
             '# Une valeur dans une URL, chaque octet encode : espaces et accents d un nom d ordinateur, virgules des',
-            '# adresses, tout ce qu une communaute SNMP peut contenir. Windows fait de meme (EscapeDataString).',
-            'pg_url() { printf "%s" "$1" | od -An -v -tx1 | tr -d " \\n" | sed "s/../%&/g"; }',
+            '# adresses, tout ce qu une communaute SNMP peut contenir. Windows fait de meme (EscapeDataString). Chiffres,',
+            '# points, tirets et virgules restent en clair : une longue liste d adresses tient dans l URL.',
+            'pg_url() { printf "%s" "$1" | od -An -v -tx1 | tr -d " \\n" | sed "s/../%&/g; s/%3\\([0-9]\\)/\\1/g; s/%2e/./g; s/%2d/-/g; s/%2c/,/g"; }',
             '',
             '# Telechargement, avec la barre de curl quand on est en console.',
             'pg_telecharger() {',
@@ -2807,7 +2808,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * un fichier modifié en route n'est jamais installé.
      *
      * Ce que le fichier contient : l'URL de ce serveur, le TAG du client, l'empreinte attendue et **une clé à usage
-     * unique valable vingt-quatre heures**. C'est le seul livrable du plugin qui porte un secret : il se donne au
+     * unique valable sept jours**. C'est le seul livrable du plugin qui porte un secret : il se donne au
      * technicien pour l'intervention, il ne s'archive pas. Le paquet ZIP reste le chemin sans aucun secret.
      *
      * Le contenu est rendu tel quel, sans fichier temporaire : quelques kilo-octets de texte.
