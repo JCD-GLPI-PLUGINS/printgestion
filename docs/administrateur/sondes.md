@@ -229,7 +229,7 @@ Elles gardent leur ancienne tâche de mise à jour mensuelle tant qu'on ne leur 
   tout de suite ;
 - **Poser le script de sonde** : la même chose, sans mise à jour immédiate (elle se fera la nuit).
 
-Ensuite, plus rien à faire sur place. Le fichier porte une clé valable une fois et 24 heures : le régénérer s'il a déjà
+Ensuite, plus rien à faire sur place. Le fichier porte une clé valable une fois et 7 jours : le régénérer s'il a déjà
 servi. Un seul lancement suffit : attendre son message vert. Lancé une seconde fois, il ne casse rien — « Attendez »
 pendant la mise à jour de l'agent, « Ce fichier a déjà servi sur ce PC » ensuite.
 

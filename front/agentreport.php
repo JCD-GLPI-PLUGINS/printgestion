@@ -366,6 +366,11 @@ if ($scan) {
     $suivi   = (string) PluginPrintgestionAgenttoken::createProgress((int) $entry['entities_id'], $computer, $ips, false);
     if ($suivi !== '') {
         $reponse .= ' ' . PluginPrintgestionAgenttoken::getProgressURL($suivi);
+        // L'agent parcourt encore une ancienne plage, que GLPI vient de remplacer : le PC relance son service d'abord. Un
+        // ancien fichier d'installation ignore ce mot.
+        if (PluginPrintgestionCollectsetup::hasStoppedSearch()) {
+            $reponse .= ' RELANCE';
+        }
     }
     PluginPrintgestionLogger::info('agentreport', sprintf(
         'Sonde %1$s : découverte armée, réveil local demandé au PC (raccordement %2$d).',

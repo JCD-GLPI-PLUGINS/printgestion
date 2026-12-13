@@ -122,6 +122,6 @@ Les quatre premières sortent aussitôt si le module `toner` est désactivé, le
 
 Neuf droits de profil : `contrats`, `miseenservice`, `dashboard` (alertes), `expedition`, `validation` (demandes
 d'envoi), `deploiement`, `sage`, `billing` (coût à la page), `config`. À l'installation, seul le profil qui installe
-les reçoit. Deux pages publiques, assumées et bornées par une clé à usage unique de 24 h : `front/agentpull.php`
+les reçoit. Deux pages publiques, assumées et bornées par une clé à usage unique de 7 jours : `front/agentpull.php`
 (l'installeur vient y chercher le MSI de GLPI Agent) et `front/agentreport.php` (compte rendu d'installation).
 Détail : [documentation technique, §8](../DOC_TECHNIQUE.md).
