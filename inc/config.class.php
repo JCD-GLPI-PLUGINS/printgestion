@@ -144,7 +144,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
             . $esc(__('Fiabilité des alertes et des envois', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<h5 class='mb-2'>" . $esc(__('Estimation', 'printgestion')) . "</h5><div class='row g-3 mb-3'>";
         $switch('state_alerts', __('Toner sans pourcentage', 'printgestion'),
-            __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : son état vient de l\'inventaire (WARNING = presque vide) et des alertes de l\'imprimante (toner presque vide, toner vide). « Presque vide » le met à surveiller, « vide » le met en critique ; sans l\'un ni l\'autre, il n\'a pas d\'alerte. Il se commande comme les autres.', 'printgestion'));
+            __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : son état vient de l\'inventaire (WARNING = presque vide, pour un toner seulement : un bac de récupération ou un tambour en WARNING a un niveau inconnu) et des alertes de l\'imprimante (toner presque vide, toner vide). « Presque vide » le met à surveiller, « vide » le met en critique ; sans l\'un ni l\'autre, il n\'a pas d\'alerte. Il se commande comme les autres.', 'printgestion'));
         $switch('install_resets', __('Une pose remet le toner à zéro', 'printgestion'),
             __('Pose détectée ou confirmée (« Marquer posée ») : le cycle de la cartouche repart de la pose, même sans hausse de niveau (puce figée), et sa mise en veille « Ne plus alerter » est levée.', 'printgestion'));
         $switch('suspect_no_auto', __('Estimation douteuse : ni mail ni proposition', 'printgestion'),

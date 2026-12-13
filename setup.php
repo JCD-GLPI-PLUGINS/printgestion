@@ -280,7 +280,7 @@ function plugin_printgestion_addDefaultWhere($itemtype) {
  * La première : front/agentpull.php, par où le fichier unique d'installation vient chercher le MSI officiel avec
  * son jeton temporaire. Le PC d'un client n'a aucun compte GLPI ; sans cette déclaration, GLPI le renverrait vers
  * l'écran de connexion et le fichier unique ne pourrait rien télécharger. Le contrôle d'accès est le jeton
- * lui-même (PluginPrintgestionAgenttoken) : usage unique, vingt-quatre heures, et rien d'autre à la clé que le
+ * lui-même (PluginPrintgestionAgenttoken) : usage unique, sept jours, et rien d'autre à la clé que le
  * binaire public de GLPI Agent.
  */
 function plugin_printgestion_boot() {

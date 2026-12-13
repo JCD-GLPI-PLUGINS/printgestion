@@ -427,7 +427,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             };
         }
         return match (true) {
-            (bool) preg_match('/waste|r[ée]cup|r[ée]sidu/u', $lower)                => 'other',
+            (bool) preg_match('/waste|r[ée]cup|r[ée]sid|collect|resttoner|alttoner|tonersammel/u', $lower) => 'other',
             (bool) preg_match('/drum|tambour|photoconduct|imaging unit/u', $lower) => 'drum',
             (bool) preg_match('/developer|d[ée]velop/u', $lower)                    => 'developer',
             $toner_code                                                             => 'toner',
@@ -474,6 +474,10 @@ class PluginPrintgestionAlert extends CommonDBTM {
      * alertes « consommable » ouvertes (vide, presque vide). Un emplacement chiffré n'en prend aucun : son pourcentage
      * fait foi.
      *
+     * « WARNING » ne vaut « presque vide » que pour un toner. L'agent l'écrit quand l'imprimante répond « niveau
+     * inconnu » (-2), ce que beaucoup de modèles répondent en permanence pour le bac de récupération, les tambours, le
+     * développeur et les kits : ceux-là n'ont d'état que si l'imprimante signale quelque chose.
+     *
      * @param array $levels emplacement => niveau lu (Snmpadapter::getLevels())
      * @param array $events alertes « consommable » ouvertes de l'imprimante
      * @return array emplacement => STATE_LOW | STATE_EMPTY
@@ -481,7 +485,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
     public static function slotStates(array $levels, array $events): array {
         $states = [];
         foreach ($levels as $property => $parsed) {
-            if (empty($parsed['usable']) && ($parsed['type'] ?? '') === 'warning') {
+            if (empty($parsed['usable']) && ($parsed['type'] ?? '') === 'warning' && self::supplyKind((string) $property, true) === 'toner') {
                 $states[(string) $property] = self::STATE_LOW;
             }
         }

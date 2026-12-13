@@ -15,7 +15,7 @@
  * à tout le monde ; sa raison d'être est d'éviter d'ouvrir une URL de téléchargement à l'Internet entier, et de
  * laisser une trace de chaque récupération.
  *
- * Ce qui le referme, au plus tôt des deux : une seule récupération, ou vingt-quatre heures. C'est volontairement
+ * Ce qui le referme, au plus tôt des deux : une seule récupération, ou sept jours. C'est volontairement
  * strict — le fichier est fabriqué au moment où l'on part chez le client, et il ne sert qu'une fois. Un
  * téléchargement interrompu demande donc de régénérer le fichier dans GLPI (un clic) : mieux vaut ce clic qu'un
  * jeton qui traîne, réutilisable, dans un dossier « Téléchargements ».

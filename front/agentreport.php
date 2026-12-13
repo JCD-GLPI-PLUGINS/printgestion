@@ -5,7 +5,7 @@
  *
  * Deuxième et dernière page du plugin joignable sans être connecté (route déclarée dans plugin_printgestion_boot()),
  * pour la même raison que front/agentpull.php : le PC d'un client n'a aucun compte GLPI. La clé est différente de
- * celle du téléchargement, vaut une seule fois et vingt-quatre heures, et n'ouvre rien — elle ne permet que d'écrire
+ * celle du téléchargement, vaut une seule fois et sept jours, et n'ouvre rien — elle ne permet que d'écrire
  * cette ligne-là.
  *
  * Ce qu'on accepte d'elle : un nom de PC et des oui/non. Une seule décision peut en sortir : supprimer la sonde de
@@ -86,6 +86,10 @@ $purge_asked = $removed && in_array($niveau, ['1', '2'], true);
 $ips       = trim((string) ($_GET['ips'] ?? ''));
 $trop_long = strlen($ips) > 4000;
 $refus     = '';
+// Refus de la saisie elle-même : dit au PC même si GLPI ne connaît pas encore la sonde.
+$refus_saisie = $trop_long;
+// Adresses confiées au PC (mode local, ou GLPI Inventory absent).
+$au_pc = false;
 if ($trop_long) {
     $ips   = '';
     $refus = 'ERREUR ' . __('Liste d\'adresses trop longue (4 000 caractères au plus) : à saisir dans GLPI, fiche du client, onglet « Déploiement Agent ».', 'printgestion');
@@ -186,12 +190,14 @@ if (!$removed && $ips !== '') {
         $lues   = PluginPrintgestionRaccordement::parseIps($ips);
         $listes = array_keys($lues['ips']);
         $scan   = empty($lues['errors']) && !empty($listes);
+        $au_pc  = true;
         if (!$scan) {
             $refus = 'ERREUR ' . mb_substr(implode(' ', $lues['errors']), 0, 240);
         } elseif (empty($_GET['plages']) && max($listes) - min($listes) >= PluginPrintgestionRaccordement::MAX_IPS) {
             $scan  = false;
             $refus = 'ERREUR ' . __('Adresses trop éloignées pour ce fichier d\'installation : en télécharger un nouveau dans GLPI.', 'printgestion');
         }
+        $refus_saisie = !$scan;
         if ($scan && $mode_local) {
             PluginPrintgestionLogger::info('agentreport', sprintf(
                 'Sonde %s : scan local demandé depuis le PC — la ToolBox de l\'agent s\'en charge, aucune tâche créée dans GLPI.',
@@ -226,7 +232,7 @@ if (!$removed && $ips === '' && !$trop_long && !$mode_local && PluginPrintgestio
     }
 }
 
-if (!PluginPrintgestionAgentreport::record((int) $entry['entities_id'], $computer, (string) ($entry['platform'] ?? ''), $scheduled, $removed, $ips, $racc, $scan, $attente_auto)) {
+if (!PluginPrintgestionAgentreport::record((int) $entry['entities_id'], $computer, (string) ($entry['platform'] ?? ''), $scheduled, $removed, $ips, $racc, $scan, $attente_auto, $au_pc)) {
     // Nom de PC vide ou configuration non écrite : rien à dire au PC, tout est déjà dans le journal du plugin.
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }
@@ -364,6 +370,11 @@ if ($scan) {
     ));
 }
 
+// Adresses refusées telles quelles : la vraie raison d'abord, sonde connue ou non.
+if ($reponse === '' && $refus_saisie && !$removed && $refus !== '') {
+    $reponse = $refus;
+    PluginPrintgestionLogger::warning('agentreport', sprintf('Sonde %1$s : adresses refusées, rien n\'est configuré — %2$s', $computer, substr($refus, 7)));
+}
 // GLPI ne connaît pas encore la sonde : ni ses modules ni ses imprimantes n'ont pu être réglés. Le PC doit le
 // dire au lieu d'annoncer une fin normale. Un ancien fichier, qui ne connaît pas cette réponse, l'ignore.
 if ($reponse === '' && !$removed && PluginPrintgestionCollectsetup::isAvailable() && $sonde === 0) {

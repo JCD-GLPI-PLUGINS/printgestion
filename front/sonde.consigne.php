@@ -4,7 +4,7 @@
  *
  * 1.0.3 : « maj=1 » pose le script de sonde (mise à jour pilotée par GLPI, relevé d'état des imprimantes) et
  * enregistre la sonde ; « maj=now » fait de même et lance la mise à jour au premier passage. Les deux portent une
- * clé à usage unique de vingt-quatre heures (PluginPrintgestionProbeinstall::buildConsigne()). « maj=0 » reste le
+ * clé à usage unique de sept jours (PluginPrintgestionProbeinstall::buildConsigne()). « maj=0 » reste le
  * fichier d'avant : il retire l'ancienne tâche mensuelle d'un PC qui n'a pas le script de sonde.
  * L'intention est dans l'URL, pas dans un réglage stocké : le bouton dit ce qu'il fabrique. Aucun identifiant ni
  * secret.

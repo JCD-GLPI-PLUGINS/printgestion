@@ -54,7 +54,7 @@ class PluginPrintgestionCartridgefill {
             default                                                       => 'black',
         };
         return match (true) {
-            preg_match('/waste|r[ée]cup|r[ée]sidu|collect|usag|bo[iî]te.*toner|toner.*(box|bottle|container)|bac.*toner/u', $desc) === 1 => 'wastetoner',
+            preg_match('/waste|r[ée]cup|r[ée]sid|resttoner|alttoner|tonersammel|collect|usag|bo[iî]te.*toner|toner.*(box|bottle|container)|bac.*toner/u', $desc) === 1 => 'wastetoner',
             preg_match('/drum|tambour|photo ?cond|\bopc\b|trommel|cylindre/u', $desc) === 1                                     => 'drum' . $color,
             preg_match('/develop|d[ée]velop/u', $desc) === 1                                                                    => 'developer' . $color,
             preg_match('/fixing|fixation|fusion|fixage|\bfour\b/u', $desc) === 1                                                => 'fuserkit',
