@@ -17,10 +17,17 @@ function __($text, $domain = '') { return $text; }
 function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
 
 class CommonGLPI {}
+class CommonDBTM {}
+class PluginPrintgestionSnmpadapter {
+    public static array $levels = [];
+    public static function getLevels(array $ids): array { return [$ids[0] => self::$levels]; }
+}
 
 $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
 require $inc . '/printerstatus.class.php';
 require $inc . '/cartridgefill.class.php';
+require $inc . '/snmpmapping.class.php';
+require $inc . '/alert.class.php';
 $S = 'PluginPrintgestionPrinterstatus';
 $F = 'PluginPrintgestionCartridgefill';
 
@@ -84,7 +91,7 @@ $check('code propre à la marque, allemand', $brand(['sev' => 3, 'code' => 30055
 $check('code « autre », espagnol', $brand(['sev' => 4, 'code' => 2, 'desc' => 'Depósito de tóner residual lleno']), $waste);
 $check('code « autre », italien', $brand(['sev' => 4, 'code' => 2, 'desc' => 'Vaschetta di recupero toner piena']), $waste);
 $check('tambour à remplacer, code « autre »', $brand(['sev' => 4, 'code' => 1, 'desc' => 'Replace Drum']), $drum);
-$check('tambour, hors du groupe consommables', $brand(['sev' => 4, 'grp' => 10, 'code' => 2, 'desc' => 'Drum End Soon : near end of life']), $drum);
+$check('tambour, hors du groupe consommables', $brand(['sev' => 4, 'grp' => 10, 'code' => 2, 'desc' => 'Drum End Soon']), $drum);
 $check('tambour : fin de vie atteinte (1112)', $brand(['sev' => 3, 'code' => 1112]), $drum);
 $check('four « vide » (13) : fin de vie atteinte', $pick($S::classifyAlert(['sev' => 3, 'grp' => 11, 'grpi' => 5, 'code' => 13], [5 => ['desc' => 'Fuser Kit', 'class' => 3]]), ['category', 'label']),
     ['category' => 'maintenance', 'label' => 'Fuser Kit : fin de vie atteinte']);
@@ -96,6 +103,52 @@ $check('agrafes vides (13) : consommable', $brand(['sev' => 4, 'code' => 13], ['
 $check('bourrage près du four, code « autre » : pas un entretien', $brand(['sev' => 3, 'grp' => 13, 'code' => 1, 'desc' => 'Paper jam near fuser'])['category'], 'blocking');
 $check('« Drum calibrating » : simple information', $brand(['sev' => 4, 'grp' => 10, 'code' => 1, 'desc' => 'Drum calibrating'])['category'], 'info');
 $check('bac absent, code « autre » critique : blocage', $brand(['sev' => 3, 'code' => 1, 'desc' => 'Waste toner bottle not installed'])['category'], 'blocking');
+// Textes d'écran des marques, code « autre » : chacun avec la nature et la famille attendues.
+foreach ([
+    ['Belt End Soon', 'maintenance', 'life'], ['Fuser End Soon', 'maintenance', 'life'], ['Trommel wechseln', 'maintenance', 'drum'],
+    ['WT Box End Soon', 'maintenance', 'waste'], ['Replace WT Box', 'maintenance', 'waste'], ['Change fuser unit', 'maintenance', 'life'],
+    ['Order image drum', 'maintenance', 'drum'], ['Change the waste toner container', 'maintenance', 'waste'], ['Prepare new imaging unit', 'maintenance', 'drum'],
+    ['Maintenance required. Code:FK3', 'maintenance', 'life'], ['Trans. Belt life end', 'maintenance', 'life'], ['Imaging Unit End', 'maintenance', 'drum'],
+    ['Maintenance Box is at the end of its service life', 'maintenance', 'life'], ['Replace PCU: Black', 'maintenance', 'drum'],
+    ['Replacement Needed Soon: PCDU (K)', 'maintenance', 'drum'], ['Used toner container is full', 'maintenance', 'waste'],
+    ['Remplacer le module photorécepteur', 'maintenance', 'drum'], ['Black imaging kit low', 'maintenance', 'drum'],
+    ['Toner recovery box full', 'maintenance', 'waste'], ['Waste Cartridge is full. Open the Front Door and replace the Waste Cartridge', 'maintenance', 'waste'],
+    ['Drum must be replaced soon', 'maintenance', 'drum'], ['Waste toner box full. Printing is not possible', 'maintenance', 'waste'],
+    // Ni remplacement ni bac plein : la nature d'avant.
+    ['Non-HP drum in use', 'info', 'other'], ['Cleaning transfer belt. Printing will pause', 'info', 'other'], ['Drum replaced. Initializing', 'info', 'other'],
+    ['Fuser warming up, nearly ready', 'info', 'other'], ['Low temperature: Fusing unit', 'info', 'other'], ['Punch waste box full', 'info', 'other'],
+    ['Replace defective imaging unit [31.40]', 'info', 'other'], ['Replace unsupported fuser', 'info', 'other'], ['Residual paper', 'info', 'other'],
+    ['Drum cover open', 'info', 'other'],
+] as [$text, $category, $family]) {
+    $check("« {$text} »", $pick($S::classifyAlert(['sev' => 4, 'train' => 3, 'grp' => 5, 'code' => 1, 'desc' => $text]), ['category', 'family']), ['category' => $category, 'family' => $family]);
+}
+$check('« Misfeed near fusing unit » : blocage, pas un entretien', $brand(['sev' => 3, 'grp' => 13, 'code' => 40100, 'desc' => 'Misfeed near fusing unit'])['category'], 'blocking');
+$check('panne du four, technicien demandé : intervention', $brand(['sev' => 3, 'train' => 5, 'grp' => 10, 'code' => 1, 'desc' => 'Fuser error. Replace fuser. Call for service'])['category'], 'service');
+$check('bac de perforation plein, finisseur : blocage', $brand(['sev' => 3, 'grp' => 30, 'code' => 2, 'desc' => 'Hole punch waste container is full'])['category'], 'blocking');
+
+// ── Alerter ou non, selon ce que l'inventaire suit déjà ──
+$should = new ReflectionMethod($S, 'shouldAlert');
+$alerts = static function (array $alert, array $levels, array $supply = [], int $hours_ago = 0) use ($S, $should): bool {
+    PluginPrintgestionSnmpadapter::$levels = array_map(static fn(?int $v): array => ['usable' => $v !== null, 'value' => $v, 'type' => $v === null ? 'warning' : 'percent'], $levels);
+    $event   = $S::classifyAlert($alert + ['sev' => 4, 'grp' => 11, 'grpi' => 5], $supply ? [5 => $supply] : []);
+    $tracked = null;
+    return $should->invokeArgs(null, [$event['category'], date('Y-m-d H:i:s', time() - $hours_ago * 3600), 4, 1, $event, &$tracked]);
+};
+$check('bac plein, niveau inconnu : alerte', $alerts(['code' => 1109], ['wastetoner' => null]), true);
+$check('bac plein, niveau chiffré : les alertes toner s\'en chargent', $alerts(['code' => 1109], ['wastetoner' => 3]), false);
+$check('tambour cyan en fin de vie, seul le noir est chiffré : alerte', $alerts(['code' => 11, 'desc' => ''], ['drumblack' => 80, 'drumcyan' => null], ['desc' => 'Cyan Drum']), true);
+$check('tambour cyan en fin de vie (1112), seul le noir est chiffré : alerte', $alerts(['code' => 1112], ['drumblack' => 80, 'drumcyan' => null], ['desc' => 'Cyan Drum']), true);
+$check('tambour cyan chiffré : suivi', $alerts(['code' => 1112], ['drumblack' => null, 'drumcyan' => 8], ['desc' => 'Cyan Drum']), false);
+$check('tambour vide sans emplacement : alerte', $alerts(['code' => 13], ['tonerblack' => 80], ['desc' => 'Black Imaging Unit']), true);
+$check('tambour vide avec emplacement : les alertes toner le disent', $alerts(['code' => 13], ['drumblack' => null], ['desc' => 'Trommel Schwarz']), false);
+$check('toner vide : jamais une alerte de plus', $alerts(['code' => 13], [], ['desc' => 'Black Toner']), false);
+$check('cartouche de nettoyage en fin de vie, toner chiffré : alerte', $alerts(['code' => 11, 'desc' => 'Cleaning Cartridge'], ['tonerblack' => 80]), true);
+$check('pièce suivie à 80 %, l\'imprimante s\'arrête dessus depuis 5 h : alerte', $alerts(['sev' => 3, 'code' => 1, 'desc' => 'Replace imaging unit'], ['drumblack' => 80], [], 5), true);
+$check('la même depuis 1 h : pas encore', $alerts(['sev' => 3, 'code' => 1, 'desc' => 'Replace imaging unit'], ['drumblack' => 80], [], 1), false);
+$overdue = $S::classifyErrorBits('0002')[0];
+$tracked = ['maintenancekit' => true];
+$check('entretien préventif en retard, kit à 60 % : alerte', $should->invokeArgs(null, [$overdue['category'], date('Y-m-d H:i:s'), 4, 1, $overdue, &$tracked]), true);
+
 // Canon en SNMP v1 : bac de récupération et tambours au niveau « inconnu » (-2), aucune alerte, état 0000.
 $canon = [['i' => '1.1', 'class' => 3, 'type' => 3, 'desc' => 'Black Toner', 'max' => 100, 'level' => 84], ['i' => '1.5', 'class' => 4, 'type' => 4, 'desc' => 'Waste Toner', 'max' => 100, 'level' => -2],
     ['i' => '1.6', 'class' => 3, 'type' => 9, 'desc' => 'Black Drum', 'max' => 100, 'level' => -2]];
@@ -127,6 +180,9 @@ $check('« Unité de fixation » : kit de fusion', $F::propertyFor(['type' => 2,
 $check('« Fuser Kit » de type « autre » : déjà rangé par l\'agent, rien', $F::propertyFor(['type' => 1, 'desc' => 'Fuser Kit']), null);
 $check('bac de récupération de type 4 : déjà rangé par l\'agent, rien', $F::propertyFor(['type' => 4, 'desc' => 'Toner Collection Unit']), null);
 $check('toner noir de type 3 : déjà rangé par l\'agent, rien', $F::propertyFor(['type' => 3, 'desc' => 'Black Toner']), null);
+$check('« Black Imaging Unit » : tambour noir', $F::propertyFor(['type' => 1, 'desc' => 'Black Imaging Unit']), 'drumblack');
+$check('« Trommel Gelb » : tambour jaune', $F::propertyFor(['type' => 1, 'desc' => 'Trommel Gelb']), 'drumyellow');
+$check('bac de chutes de perforation : rien', $F::propertyFor(['type' => 1, 'desc' => 'Punch Waste Box']), null);
 $check('description inconnue : rien', $F::propertyFor(['type' => 1, 'desc' => 'Rouleau de prise']), null);
 $check('valeur 40 sur 100 : « 40 »', $F::valueFor(['level' => 40, 'max' => 100]), '40');
 $check('valeur 1500 sur 6000 : « 25 » (comme l\'agent, arrondi par défaut)', $F::valueFor(['level' => 1500, 'max' => 6000]), '25');

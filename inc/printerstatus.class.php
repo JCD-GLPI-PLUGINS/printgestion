@@ -190,32 +190,45 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
 
     /**
      * De quel consommable parle un texte de l'imprimante (libellé, nom du consommable), dans les langues que les marques
-     * emploient : waste, drum, developer, fuserkit, transferkit, maintenancekit, staples, toner ; '' : on ne sait pas.
+     * emploient : waste, drum, developer, fuserkit, transferkit, maintenancekit, cleaning, finisher, toner ; '' : on ne
+     * sait pas. Le bac de chutes de perforation et les agrafes sont au finisseur, jamais le bac de récupération.
      */
     public static function supplyNature(string $text): string {
         $text = mb_strtolower($text);
         return match (true) {
-            preg_match('/waste|r[ée]cup(?!érable|erable)|r[ée]sid|collect(?:ion|or|eur)|toner usag|usagé|resttoner|alttoner|tonersammel|\bscart|di recupero|reciduo/u', $text) === 1 => 'waste',
-            preg_match('/drum|tambour|photo ?cond|imaging unit|image unit|unité d.image|\bopc\b|trommel|bildeinheit|tamburo|tambor/u', $text) === 1 => 'drum',
+            preg_match('/punch|perforat|perforier|locher|foratura|staple|agraf|heftkl|graffett|grapas/u', $text) === 1 => 'finisher',
+            preg_match('/waste|\bwt ?box|used toner|toner us(?:ag)?é|r[ée]cup(?!érable|erable)|recovery (?:box|bottle|container)|collect(?:ion|or|eur)|resttoner|alttoner|tonersammel|t[oó]ner.{0,12}r[ée]sid|r[ée]sid.{0,12}t[oó]ner|toner di scarto|di recupero|ink pad|tampon encreur/u', $text) === 1 => 'waste',
+            preg_match('/drum|tambour|photo ?cond|photo ?r[ée]cept|imag(?:ing|e) (?:unit|kit)|unité d.image|\bopc\b|\bpcd?u\b|trommel|bildeinheit|tamburo|tambor\b|cylindre/u', $text) === 1 => 'drum',
             preg_match('/develop|d[ée]velop|entwickler|sviluppo|revelador/u', $text) === 1                    => 'developer',
-            preg_match('/fuser|fusing|fixing|fusion|fixation|\bfour\b|fixier|fusore|fusor/u', $text) === 1 => 'fuserkit',
-            preg_match('/transfer|transfert|belt|courroie|trasferimento/u', $text) === 1                      => 'transferkit',
+            preg_match('/clean|nettoy|reinigung|pulizia|limpieza/u', $text) === 1                             => 'cleaning',
+            preg_match('/fuser|fusing|fixing|fusion|fixation|\bfour\b|fixier|fusore|fusor/u', $text) === 1    => 'fuserkit',
+            preg_match('/transfer|transfert|belt\b|courroie|trasferimento/u', $text) === 1                    => 'transferkit',
             preg_match('/maintenance|wartung|manutenzione|mantenimiento|entretien/u', $text) === 1            => 'maintenancekit',
-            preg_match('/staple|agrafe|heftklammer|graffette|grapas/u', $text) === 1                          => 'staples',
-            preg_match('/toner|\bink\b|\bencre\b|tinte|cartridge|cartouche|ribbon|ruban/u', $text) === 1  => 'toner',
-            default                                                                                          => '',
+            preg_match('/toner|\bink\b|\bencre\b|tinte|cartridge|cartouche|ribbon|ruban/u', $text) === 1      => 'toner',
+            default                                                                                           => '',
         };
     }
 
     /**
-     * Un texte de l'imprimante dit-il qu'il faut remplacer, vider, ou bientôt ? (codes « autre » de certaines marques)
-     * Un bourrage « près du four », un capot ou un manque de papier n'en sont pas.
+     * Un texte de l'imprimante demande-t-il de remplacer, de vider, ou l'annonce-t-il ? (codes « autre » de certaines
+     * marques). Une panne, un bourrage, une pièce absente ou refusée, un capot ouvert, une pièce qui chauffe ou qu'on
+     * vient de changer n'en sont pas : ces alertes gardent leur nature.
      */
     private static function saysReplace(string $text): bool {
-        if (preg_match('/\bjam|bourrage|\bstau|papierstau|inceppa|atasco|door|cover|capot|porte\b|klappe|paper|papier|carta\b|papel/u', mb_strtolower($text)) === 1) {
+        $text = mb_strtolower($text);
+        // Panne, pièce absente ou refusée, appel au technicien.
+        if (preg_match('/\berror|defect|\bfail|unsupported|incompatib|non.?genuine|\bnot (?:installed|detected|recogni[sz]ed|inserted|present|set|in place|compatible|genuine|supported|available)|missing|call .*service|service call|out of order|erreur|d[ée]faut|d[ée]fectu|panne|absent|manquant|non recon|fehler|defekt|fehlt|nicht (?:erkannt|eingesetzt|installiert|kompatibel)|errore|guast|difettos|mancante|aver[ií]a|\bfalta\b/u', $text) === 1
+            // Bourrage.
+            || preg_match('/\bjam|mis-?feed|double feed|bourrage|stau\b|inceppa|atasco/u', $text) === 1
+            // État de passage : en marche, en chauffe, vient d'être changé.
+            || preg_match('/(?<!be )\breplaced\b|(?<!être )\bremplacée?\b|(?<!be )\bchanged\b|in use\b|warming|initiali[sz]|calibrat|calibrag|\bready\b|temperature|^cleaning (?!unit|kit|cartridge|web|roller|pad)/u', $text) === 1) {
             return false;
         }
-        return preg_match('/replac|end of life|end.of.life|near(?:ly|ing)?\b|almost|\blow\b|worn|exhaust|expired|\bfull\b|empty|remplac|fin de vie|us[ée]e?\b|plein|vider|[ée]puis|bient[ôo]t|presque|ersetz|austausch|tausch|\bvoll|verbraucht|erschöpft|sostitu|esaur|\bpien[oa]\b|reemplaz|sustitu|agotad|\bllen[oa]\b/u', mb_strtolower($text)) === 1;
+        $explicit = preg_match('/\breplace(?:ment)?\b|be replaced|être remplac|remplace[rz]|remplacement|\bfull\b|plein|ersetz|wechsel|austausch|\bvoll|sostitu|\bpien[oa]\b|reemplaz|sustitu|\bllen[oa]\b/u', $text) === 1;
+        if (!$explicit && preg_match('/\b(?:doors?|covers?|capot|porte|klappe|abdeckung|sportello|puerta|cubierta)\b/u', $text) === 1) {
+            return false;
+        }
+        return $explicit || preg_match('/end soon|\bend$|life end|end of (?:(?:its|the) )?(?:service )?life|near(?:ing|ly)? ?(?:the )?(?:end|empty|life|exhaust)|almost|\blow\b|worn|exhaust|expired|\bempty\b|\bchange\b|\bprepare\b|\border\b|maintenance required|fin de vie|\bus(?:é|ée|és|ées)\b|\bvide[rz]?\b|[ée]puis|bient[ôo]t|presque|\bchange[rz]\b|commande[rz]|pr[ée]pare[rz]|tausch|\bleer\b|\bbald\b|verbraucht|erschöpft|esaur|quasi|fine vita|\bcambi(?:ar|are|e)\b|agotad|\bcasi\b|fin de (?:la )?vida/u', $text) === 1;
     }
 
     /**
@@ -245,6 +258,9 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         if ((int) ($supply['class'] ?? 0) === 4 && in_array($nature, ['', 'toner'], true)) {
             $nature = 'waste';
         }
+        if ($group >= 30 && $group <= 33) {
+            $nature = '';   // Finisseur : ni toner, ni tambour, ni bac de récupération de toner.
+        }
 
         // Codes génériques (« vide », « plein », « fin de vie ») : le groupe dit de quoi il s'agit.
         if ($group === 8 && in_array($code, [12, 13], true)) {
@@ -258,7 +274,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         } elseif ($group === 11 && (in_array($code, [14, 15], true) || ($nature === 'waste' && in_array($code, [12, 13], true)))) {
             // Bac de récupération : « vide » (12, 13) y veut dire qu'il n'a plus de place.
             [$category, $label, $family] = [self::CAT_MAINTENANCE, in_array($code, [13, 15], true) ? __('Bac de récupération plein', 'printgestion') : __('Bac de récupération presque plein', 'printgestion'), 'waste'];
-        } elseif ($group === 11 && in_array($code, [12, 13], true) && in_array($nature, ['fuserkit', 'transferkit', 'maintenancekit'], true)) {
+        } elseif ($group === 11 && in_array($code, [12, 13], true) && in_array($nature, ['fuserkit', 'transferkit', 'maintenancekit', 'cleaning'], true)) {
             // Kit « presque vide » ou « vide » : il arrive en fin de vie, aucune alerte toner ne le suit.
             [$category, $label, $family] = [
                 self::CAT_MAINTENANCE,
@@ -276,8 +292,9 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             // qui doit intervenir, la sévérité si elle bloque.
             $category = $severity === 3 ? self::CAT_BLOCKING : self::CAT_INFO;
             $label    = $description !== '' ? $description : sprintf(__('Alerte %d de l\'imprimante', 'printgestion'), $code);
-            // Pièce à remplacer ou bac à vider, dits par un code propre à la marque : un entretien, comme les codes normalisés.
-            if (in_array($nature, ['waste', 'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit'], true) && self::saysReplace($description)) {
+            // Pièce à remplacer ou bac à vider, dits par un code propre à la marque : un entretien, comme les codes
+            // normalisés. L'imprimante demande un technicien (5) : l'intervention passe d'abord.
+            if ($training !== 5 && in_array($nature, ['waste', 'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit', 'cleaning'], true) && self::saysReplace($description)) {
                 $category = self::CAT_MAINTENANCE;
                 $family   = in_array($nature, ['waste', 'drum', 'developer'], true) ? $nature : 'life';
             }
@@ -301,6 +318,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             'label'       => mb_substr($label, 0, 255),
             'description' => $description !== '' ? mb_substr($description, 0, 255) : null,
             'supply'      => $group === 11 ? $gindex : null,
+            'supply_name' => $name,
             'age'         => isset($alert['age']) && is_numeric($alert['age']) ? max(0, (int) $alert['age']) : null,
         ];
     }
@@ -651,7 +669,12 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         foreach ($current as $signature => $event) {
             if (isset($open[$signature])) {
                 $row = $open[$signature];
-                if (empty($row['date_alert']) && empty($row['date_solved']) && self::shouldAlert($row['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
+                // Même emplacement, autre message, ou nature mieux comprise depuis (mise à jour du plugin) : la ligne suit.
+                if (empty($row['date_solved'])
+                    && ((string) $row['category'] !== $event['category'] || (string) $row['label'] !== (string) $event['label'])) {
+                    $DB->update(self::EVENTS, array_intersect_key($event, array_flip(['category', 'severity', 'training', 'label', 'description'])), ['id' => (int) $row['id']]);
+                }
+                if (empty($row['date_alert']) && empty($row['date_solved']) && self::shouldAlert($event['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked)) {
                     $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id, 'date_alert' => $now], ['id' => (int) $row['id']]);
                 } else {
                     $seen[] = (int) $row['id'];
@@ -699,42 +722,68 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         if ($category === self::CAT_BLOCKING) {
             return $begin !== '' && strtotime($begin) <= time() - $block_hours * HOUR_TIMESTAMP;
         }
-        if ($category !== self::CAT_MAINTENANCE) {
+        $part = in_array((int) ($event['code'] ?? 0), [12, 13], true)
+            ? self::supplyNature((string) ($event['supply_name'] ?? '') ?: (string) ($event['description'] ?? ''))
+            : '';
+        $orphan = $category === self::CAT_SUPPLY && in_array($part, ['drum', 'developer'], true);
+        if ($category !== self::CAT_MAINTENANCE && !$orphan) {
             return false;
         }
-        // Niveau chiffré déjà suivi pour ce genre de consommable : les alertes toner s'en chargent.
         if ($tracked === null) {
             $tracked = [];
             foreach (PluginPrintgestionSnmpadapter::getLevels([$printers_id])[$printers_id] ?? [] as $property => $level) {
-                if (!empty($level['usable'])) {
-                    $tracked[] = mb_strtolower((string) $property);
-                }
+                $tracked[mb_strtolower((string) $property)] = !empty($level['usable']);
             }
         }
-        $family = (string) ($event['family'] ?? '');
-        $needle = match ($family) {
+        // Tambour ou développeur « vide » : les alertes toner le disent sur son emplacement ; sans emplacement, rien ne
+        // le dirait.
+        if ($orphan) {
+            return PluginPrintgestionAlert::matchEventSlot($event, array_keys($tracked)) === null;
+        }
+        // État général de l'imprimante (« entretien préventif en retard ») : il ne parle d'aucun consommable suivi.
+        if (($event['source'] ?? '') === 'state') {
+            return true;
+        }
+        // Niveau chiffré déjà suivi pour ce consommable : les alertes toner s'en chargent.
+        $needle = match ((string) ($event['family'] ?? '')) {
             'waste'     => 'wastetoner',
             'drum'      => 'drum',
             'developer' => 'developer',
             default     => '',
         };
-        if ($needle === '') {
+        if ($needle === '' && ($event['description'] ?? '') !== null) {
             $nature = self::supplyNature((string) $event['label']) ?: self::supplyNature((string) ($event['description'] ?? ''));
             $needle = match ($nature) {
-                'waste'   => 'wastetoner',
-                'staples' => '',
-                default   => $nature,
+                'waste'                                                           => 'wastetoner',
+                'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit' => $nature,
+                default                                                           => '',
             };
         }
-        if ($needle === '') {
+        if ($needle === '' || !self::isTracked($needle, $event, $tracked)) {
             return true;
         }
-        foreach ($tracked as $property) {
-            if (str_starts_with($property, $needle)) {
-                return false;
+        // Suivi, mais l'imprimante s'arrête dessus avec un code propre à la marque : un niveau encore haut n'alerterait
+        // jamais. Même délai qu'un blocage.
+        return (int) ($event['severity'] ?? 0) === 3 && !isset(self::getAlertCodes()[(int) ($event['code'] ?? 0)])
+            && self::shouldAlert(self::CAT_BLOCKING, $begin, $block_hours, $printers_id, $event, $tracked);
+    }
+
+    /**
+     * Ce consommable est-il suivi par un niveau chiffré ? Tambour et développeur : celui de la même couleur ; couleur
+     * inconnue, seulement si tous ceux de l'imprimante sont chiffrés.
+     *
+     * @param array $levels emplacement => niveau chiffré ou non
+     */
+    private static function isTracked(string $needle, array $event, array $levels): bool {
+        $slots = array_filter($levels, static fn(string $property): bool => str_starts_with($property, $needle), ARRAY_FILTER_USE_KEY);
+        if (count($slots) > 1 && in_array($needle, ['drum', 'developer'], true)) {
+            $color = PluginPrintgestionSnmpmapping::detectColor(implode(' ', [$event['supply_name'] ?? '', $event['label'] ?? '', $event['description'] ?? '']));
+            if ($color === 'other') {
+                return !in_array(false, $slots, true);
             }
+            $slots = array_filter($slots, static fn(string $property): bool => PluginPrintgestionSnmpmapping::detectColor($property) === $color, ARRAY_FILTER_USE_KEY);
         }
-        return true;
+        return in_array(true, $slots, true);
     }
 
     // ── Alertes pour l'onglet Alertes du module ───────────────────────────────

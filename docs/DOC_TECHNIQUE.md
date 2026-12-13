@@ -2220,7 +2220,8 @@ relevé d'une imprimante dont le numéro de série a changé. `classifyAlert()` 
 (intervention, entretien, blocage, consommable, information), cas des groupes papier (8), sortie (9) et consommables
 (11 : `supplyNature()` lit le nom du consommable ou le texte ; bac de récupération, ou classe 4, « vide » ou « plein » →
 entretien ; kit, four ou courroie « vide » → entretien ; code « autre » dont le texte dit de remplacer ou de vider,
-`saysReplace()` → entretien), niveau de formation 5 (technicien) → intervention, bruit écarté (`NOISE_CODES`, sévérité 5) ;
+`saysReplace()` → entretien, sauf panne, bourrage, pièce absente ou technicien demandé ; groupes 30 à 33, finisseur :
+jamais un toner ni un bac de récupération), niveau de formation 5 (technicien) → intervention, bruit écarté (`NOISE_CODES`, sévérité 5) ;
 `classifyErrorBits()` pour l'état Host-Resources, sans doublon avec une alerte de même famille. `storeReading()` :
 état courant (`printerstates`, `updateOrInsert`), une situation ouverte par signature (`printerevents`, clé unique
 `printers_id` + `signature` + colonne générée `open_lock`), close quand elle n'est plus signalée ; début = maintenant
@@ -2229,7 +2230,9 @@ toner en modification) pose `date_solved` sans toucher `date_end` : la ligne res
 l'imprimante la signale, mais `notSolved()` l'écarte des pastilles, de `listAlerts()`, des sourdines et des tickets
 automatiques, et elle ne passe plus en alerte ; elle se ferme comme les autres, et un nouveau signalement ouvre une ligne
 neuve. Les alertes toner lues sur l'état de l'imprimante ne sont pas concernées. `shouldAlert()` : intervention tout de suite ; blocage après `printer_block_hours` (4 par
-défaut) ; entretien sauf si `Snmpadapter::getLevels()` suit déjà ce consommable. Purge des situations de plus de
+défaut) ; entretien sauf si `Snmpadapter::getLevels()` suit déjà ce consommable, de la même couleur pour un tambour ou un
+développeur (`isTracked()`) ; tambour ou développeur « vide » sans emplacement : alerte. Une ligne déjà ouverte suit la
+nature et le libellé de la dernière lecture, sauf « Solutionné ». Purge des situations de plus de
 365 jours par `PrintgestionSilentProbes`.
 
 **Consommables complétés** (`Cartridgefill`) : un consommable que l'agent ne range pas (type 1 « autre », ou absent

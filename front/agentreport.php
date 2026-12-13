@@ -93,6 +93,13 @@ if ($trop_long) {
     $ips   = '';
     $refus = 'ERREUR ' . __('Liste d\'adresses trop longue (4 000 caractères au plus) : à saisir dans GLPI, fiche du client, onglet « Déploiement Agent ».', 'printgestion');
 }
+// Une adresse fausse est refusée ici, avant les deux chemins (GLPI ou le PC) : sinon une sonde encore inconnue de GLPI
+// recevait « sonde inconnue », et la vraie raison ne se voyait qu'à l'essai suivant.
+$lues = $ips !== '' ? PluginPrintgestionRaccordement::parseIps($ips) : ['ips' => [], 'errors' => []];
+if (!$removed && $ips !== '' && (!empty($lues['errors']) || empty($lues['ips']))) {
+    $refus_saisie = true;
+    $refus        = 'ERREUR ' . mb_substr(implode(' ', $lues['errors'] ?: [__('Aucune adresse lisible.', 'printgestion')]), 0, 240);
+}
 // Fréquence des relevés choisie sur le PC : un code d'une liste fermée, refusé s'il n'en fait pas partie.
 $rythme    = PluginPrintgestionCollectfrequency::parseInstallerChoice((string) ($_GET['freq'] ?? ''));
 $community = substr(trim((string) ($_GET['snmp'] ?? '')), 0, 255);
@@ -170,7 +177,7 @@ if (!$removed && $ips !== '') {
         // La cause exacte, renvoyée au PC. Sans elle, un chevauchement de plages ou une tâche désactivée se
         // terminait par une réponse vide et un « rien à lancer » dans la fenêtre : le technicien repartait sans
         // savoir, et la raison dormait dans le journal du raccordement, côté serveur.
-        if (!$relancer) {
+        if (!$relancer && !$refus_saisie) {
             $cause = trim((string) end($creation['messages']));
             if ($cause !== '') {
                 $refus = 'ERREUR ' . preg_replace('/\s+/', ' ', mb_substr($cause, 0, 240));
@@ -186,13 +193,10 @@ if (!$removed && $ips !== '') {
         // Choisi en local, ou GLPI Inventory absent : c'est l'agent du poste qui planifiera et scannera, et la
         // réponse « SCANS » lui donne les plages et la cadence. Un fichier d'installation d'avant (sans « plages=1 »)
         // ne sait écrire qu'une plage, du minimum au maximum : refusé si elle déborde trop des adresses saisies.
-        $lues   = PluginPrintgestionRaccordement::parseIps($ips);
         $listes = array_keys($lues['ips']);
         $scan   = empty($lues['errors']) && !empty($listes);
         $au_pc  = true;
-        if (!$scan) {
-            $refus = 'ERREUR ' . mb_substr(implode(' ', $lues['errors']), 0, 240);
-        } elseif (empty($_GET['plages']) && max($listes) - min($listes) >= PluginPrintgestionRaccordement::MAX_IPS) {
+        if ($scan && empty($_GET['plages']) && max($listes) - min($listes) >= PluginPrintgestionRaccordement::MAX_IPS) {
             $scan  = false;
             $refus = 'ERREUR ' . __('Adresses trop éloignées pour ce fichier d\'installation : en télécharger un nouveau dans GLPI.', 'printgestion');
         }

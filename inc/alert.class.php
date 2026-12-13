@@ -426,14 +426,14 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 default                              => 'other',
             };
         }
+        $nature = PluginPrintgestionPrinterstatus::supplyNature($text);
         return match (true) {
-            (bool) preg_match('/waste|r[ée]cup|r[ée]sid|collect|resttoner|alttoner|tonersammel/u', $lower) => 'other',
-            (bool) preg_match('/drum|tambour|photoconduct|imaging unit/u', $lower) => 'drum',
-            (bool) preg_match('/developer|d[ée]velop/u', $lower)                    => 'developer',
-            $toner_code                                                             => 'toner',
-            (bool) preg_match('/staple|agrafe|fuser|four\b|fusion|transfer|courroie|belt|maintenance|roller|rouleau|paper|papier|tray|\bbac\b|finisher|finisseur|punch|perfor/u', $lower) => 'other',
-            (bool) preg_match('/toner|\bink\b|\bencre\b|cartouche|cartridge|ribbon|ruban/u', $lower) => 'toner',
-            default                                                                 => 'other',
+            in_array($nature, ['waste', 'finisher'], true)      => 'other',
+            in_array($nature, ['drum', 'developer'], true)      => $nature,
+            $toner_code                                         => 'toner',
+            (bool) preg_match('/roller|rouleau|paper|papier|tray|\bbac\b|finisher|finisseur/u', $lower) => 'other',
+            $nature === 'toner'                                 => 'toner',
+            default                                             => 'other',
         };
     }
 

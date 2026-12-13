@@ -12,9 +12,9 @@ Adresses des imprimantes : la sonde n'interroge plus que les adresses déclarée
 
 Fenêtre d'installation sous Windows : les messages de GLPI et les noms des imprimantes trouvées gardent leurs accents.
 
-Sonde relancée sur un réseau déjà déclaré en une seule très grande plage : cette plage du plugin est remplacée par les seules adresses utiles, et ses recherches en attente sont annulées. Une plage ou une tâche créée à la main n'est jamais modifiée.
+Sonde relancée sur un réseau déjà déclaré en une seule très grande plage : cette plage du plugin est remplacée par les seules adresses utiles, et ses recherches en attente sont annulées. Les imprimantes déjà connues et leurs identifiants SNMP sont gardés. Une plage ou une tâche créée à la main n'est jamais modifiée.
 
-Installation : une adresse refusée est expliquée dans la fenêtre et gardée sur la fiche de la sonde. Les messages répétés sont regroupés. Les longues listes d'adresses passent aussi dans les fichiers Linux et macOS.
+Installation : sous Windows, une adresse mal écrite est signalée dès la page des adresses, avant toute installation, et se corrige sur place. Une adresse refusée par GLPI est expliquée dans la fenêtre et gardée sur la fiche de la sonde. Les messages répétés sont regroupés. Les longues listes d'adresses passent aussi dans les fichiers Linux et macOS.
 
 Alertes des consommables : « WARNING » sur un bac de récupération, un tambour, un développeur ou un kit veut dire « niveau inconnu » ; il ne donne plus d'alerte « Presque vide ». Pour un toner, rien ne change. Quand l'imprimante signale un bac plein, une pièce en fin de vie ou à remplacer, l'alerte d'entretien est levée, y compris avec les codes et les textes propres à certaines marques (français, anglais, allemand, espagnol, italien).
 

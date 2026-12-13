@@ -32,7 +32,7 @@ class PluginPrintgestionSnmpmapping extends CommonDBTM {
      */
     public static function detectColor(string $text): string {
         $lower = mb_strtolower($text);
-        if (str_contains($lower, 'noir') || str_contains($lower, 'black')) {
+        if (preg_match('/noir|black|schwarz|\bnero\b|\bnegro\b/u', $lower) === 1) {
             return 'black';
         }
         if (str_contains($lower, 'cyan')) {
@@ -41,7 +41,7 @@ class PluginPrintgestionSnmpmapping extends CommonDBTM {
         if (str_contains($lower, 'magenta')) {
             return 'magenta';
         }
-        if (str_contains($lower, 'jaune') || str_contains($lower, 'yellow')) {
+        if (preg_match('/jaune|yellow|gelb|giallo|amarillo/u', $lower) === 1) {
             return 'yellow';
         }
         return 'other';

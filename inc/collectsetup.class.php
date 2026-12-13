@@ -470,7 +470,8 @@ class PluginPrintgestionCollectsetup {
 
     /**
      * Adresses qu'une plage démesurée servait vraiment, pour ne rien perdre en la remplaçant : celles des autres
-     * raccordements de la sonde qui l'utilisent, et celles des imprimantes connues de l'entité.
+     * raccordements de la sonde qui l'utilisent, celles des imprimantes connues de l'entité, et celles des entités
+     * parentes que GLPI Inventory relève aussi par cette plage (imprimantes à identifiants SNMP).
      *
      * @param array $ranges id => ['start', 'end']
      * @return int[]
@@ -503,11 +504,14 @@ class PluginPrintgestionCollectsetup {
             }
         }
         foreach ($DB->request([
-            'SELECT'     => ['ip.name'],
+            'SELECT'     => ['ip.name', 'p.entities_id', 'p.snmpcredentials_id'],
             'FROM'       => 'glpi_ipaddresses AS ip',
             'INNER JOIN' => [Printer::getTable() . ' AS p' => ['ON' => ['ip' => 'mainitems_id', 'p' => 'id']]],
-            'WHERE'      => ['ip.mainitemtype' => Printer::class, 'ip.version' => 4, 'ip.is_deleted' => 0, 'p.entities_id' => $entities_id, 'p.is_deleted' => 0, 'p.is_template' => 0],
+            'WHERE'      => ['ip.mainitemtype' => Printer::class, 'ip.version' => 4, 'ip.is_deleted' => 0, 'p.entities_id' => array_values(array_unique(array_map('intval', array_merge([$entities_id], getAncestorsOf('glpi_entities', $entities_id))))), 'p.is_deleted' => 0, 'p.is_template' => 0],
         ]) as $row) {
+            if ((int) $row['entities_id'] !== $entities_id && (int) $row['snmpcredentials_id'] <= 0) {
+                continue;
+            }
             $ip = ip2long(trim((string) $row['name']));
             if ($ip !== false && $ip > 0) {
                 $ips[] = $ip;
@@ -516,10 +520,49 @@ class PluginPrintgestionCollectsetup {
         return array_values(array_unique(array_filter($ips, $inside)));
     }
 
+    /** Identifiants SNMP liés à ces plages, dans l'ordre où ils sont essayés ; ceux qui n'existent plus sont écartés. */
+    private static function getLinkedCredentials(array $range_ids): array {
+        global $DB;
+
+        $ids = [];
+        if ($range_ids === []) {
+            return $ids;
+        }
+        foreach ($DB->request([
+            'SELECT' => ['snmpcredentials_id'],
+            'FROM'   => PluginGlpiinventoryIPRange_SNMPCredential::getTable(),
+            'WHERE'  => ['plugin_glpiinventory_ipranges_id' => $range_ids],
+            'ORDER'  => ['rank', 'id'],
+        ]) as $row) {
+            $id = (int) $row['snmpcredentials_id'];
+            $credential = new SNMPCredential();
+            if ($id > 0 && !in_array($id, $ids, true) && $credential->getFromDB($id) && empty($credential->fields['is_deleted'])) {
+                $ids[] = $id;
+            }
+        }
+        return $ids;
+    }
+
+    /** Une tâche a-t-elle encore une cible, dans l'un ou l'autre de ses jobs (toutes méthodes) ? */
+    private static function taskHasTargets(int $tasks_id): bool {
+        global $DB;
+
+        foreach ($DB->request([
+            'SELECT' => ['targets'],
+            'FROM'   => PluginGlpiinventoryTaskjob::getTable(),
+            'WHERE'  => ['plugin_glpiinventory_tasks_id' => $tasks_id],
+        ]) as $row) {
+            if ((array) importArrayFromDB((string) $row['targets']) !== []) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Sort des plages (démesurées, ou supprimées) des tâches de l'assistant pour cette sonde : la cible est retirée,
-     * ce qui attendait la sonde est annulé, et une tâche qui n'a plus d'autre cible est désactivée. La plage reste dans
-     * GLPI Inventory. Une tâche créée par un administrateur n'est pas touchée.
+     * ce qui attendait la sonde est annulé, et une tâche qui n'a plus aucune cible, dans aucun de ses jobs, est
+     * désactivée. La plage reste dans GLPI Inventory. Une tâche créée par un administrateur n'est pas touchée.
      */
     private static function retireRanges(array $range_ids, int $agents_id): void {
         global $DB;
@@ -533,10 +576,10 @@ class PluginPrintgestionCollectsetup {
                     (array) importArrayFromDB((string) $job['targets']),
                     static fn($target): bool => !is_array($target) || !in_array((int) ($target[self::RANGE_TYPE] ?? 0), $range_ids, true)
                 ));
-                if ($targets !== []) {
-                    $ok = (new PluginGlpiinventoryTaskjob())->update(['id' => (int) $job['id'], 'targets' => exportArrayToDB($targets)]);
-                } else {
-                    $ok = (new PluginGlpiinventoryTask())->update(['id' => (int) $job['plugin_glpiinventory_tasks_id'], 'is_active' => 0]);
+                $tasks_id = (int) $job['plugin_glpiinventory_tasks_id'];
+                $ok       = (new PluginGlpiinventoryTaskjob())->update(['id' => (int) $job['id'], 'targets' => exportArrayToDB($targets)]);
+                if ($ok && $targets === [] && (int) $job['is_active'] === 1 && !self::taskHasTargets($tasks_id)) {
+                    $ok = (new PluginGlpiinventoryTask())->update(['id' => $tasks_id, 'is_active' => 0]);
                 }
                 if (!$ok) {
                     throw new DomainException(sprintf(__('la tâche « %s » n\'a pas pu être corrigée', 'printgestion'), $job['task_name']));
@@ -738,7 +781,7 @@ class PluginPrintgestionCollectsetup {
      *                'tasks' => [méthode => ['reuse' => [id => nom], 'create' => ?array]]]
      */
     public static function plan(PluginPrintgestionRaccordement $racc, array $input): array {
-        $plan = ['errors' => [], 'notes' => [], 'credential' => null, 'credential_alt' => null, 'ranges' => [], 'retire' => [], 'modules' => [], 'tasks' => []];
+        $plan = ['errors' => [], 'notes' => [], 'credential' => null, 'credential_alt' => null, 'ranges' => [], 'retire' => [], 'credentials_kept' => [], 'modules' => [], 'tasks' => []];
         if (!self::isAvailable()) {
             $plan['errors'][] = __('La collecte réseau n\'est pas disponible sur ce serveur (module d\'inventaire réseau absent ou inactif) : prévenez l\'administrateur.', 'printgestion');
             return $plan;
@@ -776,12 +819,14 @@ class PluginPrintgestionCollectsetup {
         $others     = [];
         $oversized  = [];
         foreach (self::getRanges($entities_id) as $range_id => $range) {
-            $mine  = false;
-            $tasks = [];
+            $mine   = false;
+            $active = false;
+            $tasks  = [];
             foreach ($jobs as $method_jobs) {
                 foreach ($method_jobs as $job) {
                     if (in_array($range_id, $job['range_ids'], true)) {
                         $mine    = $mine || $is_mine($job);
+                        $active  = $active || ($is_mine($job) && (int) $job['is_active'] === 1);
                         $tasks[] = (string) $job['task_name'];
                     }
                 }
@@ -790,9 +835,12 @@ class PluginPrintgestionCollectsetup {
                 $range['tasks']    = array_values(array_unique($tasks));
                 $others[$range_id] = $range;
             } elseif (self::isOversized($range)) {
-                // Jamais reprise, même si elle contient les adresses.
-                if ($mine) {
+                // Jamais reprise, même si elle contient les adresses. Ses tâches toutes désactivées : elle ne sert déjà
+                // plus, aucune adresse à reprendre.
+                if ($active) {
                     $oversized[$range_id] = $range;
+                } elseif ($mine) {
+                    $plan['retire'][] = $range_id;
                 }
             } else {
                 $candidates[$range_id] = $range;
@@ -800,6 +848,8 @@ class PluginPrintgestionCollectsetup {
         }
         if (!empty($oversized)) {
             $ips = array_values(array_unique(array_merge($ips, self::getServedIps($oversized, $entities_id, $agents_id))));
+            // Les adresses reprises gardent les identifiants SNMP qui les servaient, essayés après ceux du raccordement.
+            $plan['credentials_kept'] = self::getLinkedCredentials(array_keys($oversized));
             foreach ($oversized as $range_id => $range) {
                 $plan['retire'][] = $range_id;
                 $plan['notes'][]  = sprintf(
@@ -863,7 +913,14 @@ class PluginPrintgestionCollectsetup {
         }
         // Une plage par groupe d'adresses qui se suivent : la sonde n'interroge que les adresses déclarées. Faites
         // d'adresses absentes des plages réutilisables, ces plages n'en chevauchent aucune.
+        $groups = [];
         foreach (PluginPrintgestionRaccordement::groupIps($uncovered) as [$start, $end]) {
+            // Adresses reprises d'un autre raccordement à la suite de celles-ci : jamais plus de MAX_IPS par plage.
+            for (; $start <= $end; $start += PluginPrintgestionRaccordement::MAX_IPS) {
+                $groups[] = [$start, min($end, $start + PluginPrintgestionRaccordement::MAX_IPS - 1)];
+            }
+        }
+        foreach ($groups as [$start, $end]) {
             $plan['ranges'][] = [
                 'action'   => 'create',
                 'id'       => 0,
@@ -1024,8 +1081,12 @@ class PluginPrintgestionCollectsetup {
                 $range_ids[] = $range_id;
 
                 // Les identifiants de la plage, dans l'ordre : le principal, puis son jumeau dans l'autre version.
-                // GLPI Inventory les essaie par rang et garde celui qui répond.
-                foreach (array_filter([$credential_id, $alt_id]) as $lie_id) {
+                // GLPI Inventory les essaie par rang et garde celui qui répond. Une plage du plugin reçoit aussi ceux des
+                // plages qu'elle remplace ; celle d'un administrateur, jamais.
+                $kept = $range['action'] === 'create' || str_starts_with((string) $range['name'], self::NAME_PREFIX)
+                    ? array_map('intval', $plan['credentials_kept'] ?? [])
+                    : [];
+                foreach (array_unique(array_filter(array_merge([$credential_id, $alt_id], $kept))) as $lie_id) {
                     $link_criteria = ['plugin_glpiinventory_ipranges_id' => $range_id, 'snmpcredentials_id' => $lie_id];
                     if (countElementsInTable(PluginGlpiinventoryIPRange_SNMPCredential::getTable(), $link_criteria) > 0) {
                         continue;
