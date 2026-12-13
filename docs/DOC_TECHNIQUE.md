@@ -1389,7 +1389,10 @@ revérifiée à chaque requête (hors périmètre : 404). Lieu, commentaire et c
 
   Existant vérifié **dans l'entité et pour la sonde** : deux clients, ou deux sites d'un client, ont souvent le
   même réseau privé. Plage de l'entité collectée par cette sonde, ou par aucune tâche, qui contient des adresses :
-  réutilisée ; plage collectée par une autre sonde : laissée de côté (note), la sonde aura la sienne ; adresses
+  réutilisée, sauf une plage « Print Gestion · » démesurée (`Collectsetup::isOversized()`) : elle sort des tâches de
+  la sonde (`retireRanges()`), ses travaux en attente sont annulés et de petites plages la remplacent. Si la sonde la
+  parcourait déjà, `front/agentreport.php` répond « RUN adresse RELANCE » et l'installeur relance le service de
+  l'agent ; sans ce mot, jamais ; plage collectée par une autre sonde : laissée de côté (note), la sonde aura la sienne ; adresses
   restantes : une plage par groupe d'adresses qui se suivent (`Raccordement::groupIps()`), jamais une seule du minimum
   au maximum, toutes visées par la même tâche ; tâche de cette
   sonde sur une plage réutilisée : réutilisée si active, refus si désactivée ; nouveaux identifiants identiques à

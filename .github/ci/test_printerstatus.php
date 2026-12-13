@@ -122,6 +122,10 @@ foreach ([
     ['Fuser warming up, nearly ready', 'info', 'other'], ['Low temperature: Fusing unit', 'info', 'other'], ['Punch waste box full', 'info', 'other'],
     ['Replace defective imaging unit [31.40]', 'info', 'other'], ['Replace unsupported fuser', 'info', 'other'], ['Residual paper', 'info', 'other'],
     ['Drum cover open', 'info', 'other'],
+    ['Vérifiez le bac de toner usé', 'info', 'other'], ['Insérez le bac de toner usé', 'info', 'other'], ['Bac de toner usé ouvert', 'info', 'other'],
+    ['Bac de toner usé plein', 'maintenance', 'waste'], ['Remplacer le bac de toner usé', 'maintenance', 'waste'], ['Tambour usé', 'maintenance', 'drum'],
+    ['Memory full. Fax transfer canceled', 'info', 'other'], ['Mémoire pleine. Transfert annulé', 'info', 'other'], ['Transferencia: memoria llena', 'info', 'other'],
+    ['Trasferimento file: disco pieno', 'info', 'other'], ['Replace transfer belt', 'maintenance', 'life'], ['Remplacer le kit de transfert', 'maintenance', 'life'],
 ] as [$text, $category, $family]) {
     $check("« {$text} »", $pick($S::classifyAlert(['sev' => 4, 'train' => 3, 'grp' => 5, 'code' => 1, 'desc' => $text]), ['category', 'family']), ['category' => $category, 'family' => $family]);
 }
@@ -131,10 +135,14 @@ $check('bac de perforation plein, finisseur : blocage', $brand(['sev' => 3, 'grp
 
 // ── Alerter ou non, selon ce que l'inventaire suit déjà ──
 $should = new ReflectionMethod($S, 'shouldAlert');
-$alerts = static function (array $alert, array $levels, array $supply = [], int $hours_ago = 0) use ($S, $should): bool {
+$settle = new ReflectionMethod($S, 'settleOrphan');
+$alerts = static function (array $alert, array $levels, array $supply = [], int $hours_ago = 0) use ($S, $should, $settle): bool {
     PluginPrintgestionSnmpadapter::$levels = array_map(static fn(?int $v): array => ['usable' => $v !== null, 'value' => $v, 'type' => $v === null ? 'warning' : 'percent'], $levels);
     $event   = $S::classifyAlert($alert + ['sev' => 4, 'grp' => 11, 'grpi' => 5], $supply ? [5 => $supply] : []);
     $tracked = null;
+    $event   = $settle->invokeArgs(null, [$event, 1, &$tracked]);
+    // Une alerte porte toujours une nature que les écrans et les tickets savent nommer.
+    $GLOBALS['last_category'] = $event['category'];
     return $should->invokeArgs(null, [$event['category'], date('Y-m-d H:i:s', time() - $hours_ago * 3600), 4, 1, $event, &$tracked]);
 };
 $check('bac plein, niveau inconnu : alerte', $alerts(['code' => 1109], ['wastetoner' => null]), true);
@@ -143,6 +151,9 @@ $check('tambour cyan en fin de vie, seul le noir est chiffré : alerte', $alerts
 $check('tambour cyan en fin de vie (1112), seul le noir est chiffré : alerte', $alerts(['code' => 1112], ['drumblack' => 80, 'drumcyan' => null], ['desc' => 'Cyan Drum']), true);
 $check('tambour cyan chiffré : suivi', $alerts(['code' => 1112], ['drumblack' => null, 'drumcyan' => 8], ['desc' => 'Cyan Drum']), false);
 $check('tambour vide sans emplacement : alerte', $alerts(['code' => 13], ['tonerblack' => 80], ['desc' => 'Black Imaging Unit']), true);
+$check('… sous « Entretien », jamais « Consommable » ni « Blocage »', $last_category, 'maintenance');
+$check('tambour presque vide sans emplacement : alerte', $alerts(['code' => 12, 'desc' => 'Drum low'], ['tonerblack' => 84], ['desc' => 'Imaging Drum HP CF219A']), true);
+$check('tambour cyan vide, seul le noir a un emplacement : alerte', $alerts(['code' => 13], ['drumblack' => 80], ['desc' => 'Drum Cartridge (Cyan)']), true);
 $check('tambour vide avec emplacement : les alertes toner le disent', $alerts(['code' => 13], ['drumblack' => null], ['desc' => 'Trommel Schwarz']), false);
 $check('toner vide : jamais une alerte de plus', $alerts(['code' => 13], [], ['desc' => 'Black Toner']), false);
 $check('cartouche de nettoyage en fin de vie, toner chiffré : alerte', $alerts(['code' => 11, 'desc' => 'Cleaning Cartridge'], ['tonerblack' => 80]), true);

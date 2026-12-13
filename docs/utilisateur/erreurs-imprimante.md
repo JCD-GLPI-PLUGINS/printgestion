@@ -39,9 +39,9 @@ traite toujours dans [Alertes toner](alertes-toner.md).
 | Nature | Ce que c'est | Alerte dans l'onglet Alertes |
 |---|---|---|
 | **Intervention** | L'imprimante demande un technicien (panne, erreur moteur, « appelez le service ») | Tout de suite |
-| **Entretien** | Bac de récupération plein, tambour, kit de maintenance ou de fusion à changer | Tout de suite, sauf si le niveau de ce consommable est déjà suivi dans [Alertes toner](alertes-toner.md) |
+| **Entretien** | Bac de récupération plein, tambour, développeur, kit de maintenance ou de fusion à changer | Tout de suite, sauf si le niveau de ce consommable est déjà suivi dans [Alertes toner](alertes-toner.md) |
 | **Blocage** | Bourrage, capot ouvert, plus de papier, bac de sortie plein | Si cela dure plus de 4 heures (réglage de l'administrateur) |
-| **Consommable** | Toner bas ou vide | Non : c'est le travail d'[Alertes toner](alertes-toner.md) |
+| **Consommable** | Toner, tambour ou développeur bas ou vide, suivi dans Alertes toner | Non : c'est le travail d'[Alertes toner](alertes-toner.md) |
 | **Information** | Papier bientôt épuisé, bac de sortie presque plein… | Non |
 
 Un bourrage que quelqu'un dégage dans l'heure reste ainsi dans l'historique, sans déranger personne. Ce qui dure, ou ce
@@ -67,8 +67,9 @@ autres lignes. Une note sous le tableau dit ce qui a été ajouté.
 
 ![L'onglet Cartouches, avec les lignes ajoutées par la sonde](../images/cartouches_ajoutees.png)
 
-**« WARNING »** à la place d'un pourcentage : l'imprimante ne donne pas de niveau chiffré pour ce consommable, elle
-dit seulement qu'il est bas. La note explique alors ce qu'elle signale en même temps (« Bac de récupération presque
-plein depuis 1 j »).
+**« WARNING »** à la place d'un pourcentage : l'imprimante ne donne pas de niveau chiffré pour ce consommable. Pour un
+toner, il est traité comme presque vide. Pour un bac de récupération, un tambour, un développeur ou un kit, le niveau
+est inconnu : rien à faire tant que l'imprimante ne signale rien. La note dit ce qu'elle signale en même temps (« Bac de
+récupération presque plein depuis 1 j »).
 
 ![« WARNING » expliqué sous le tableau des cartouches](../images/cartouches_warning.png)
