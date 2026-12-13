@@ -42,6 +42,10 @@ class PluginPrintgestionCartridgefill {
         if ($desc === '') {
             return null;
         }
+        // Finisseur : le bac de chutes de perforation n'est pas le bac de récupération de toner.
+        if (preg_match('/punch|perforat/u', $desc) === 1) {
+            return null;
+        }
         // Ce que l'agent range déjà : type connu, ou description maintenance / fuser / transfer.
         if (($type !== 1 && in_array($type, self::AGENT_TYPES, true))
             || preg_match('/maintenance|fuser|transfer/', $desc) === 1) {
@@ -50,12 +54,12 @@ class PluginPrintgestionCartridgefill {
         $color = match (true) {
             str_contains($desc, 'cyan')                                   => 'cyan',
             str_contains($desc, 'magenta')                                => 'magenta',
-            str_contains($desc, 'yellow') || str_contains($desc, 'jaune') => 'yellow',
+            preg_match('/yellow|jaune|gelb|giallo|amarillo/u', $desc) === 1 => 'yellow',
             default                                                       => 'black',
         };
         return match (true) {
-            preg_match('/waste|r[ée]cup|r[ée]sid|resttoner|alttoner|tonersammel|collect|usag|bo[iî]te.*toner|toner.*(box|bottle|container)|bac.*toner/u', $desc) === 1 => 'wastetoner',
-            preg_match('/drum|tambour|photo ?cond|\bopc\b|trommel|cylindre/u', $desc) === 1                                     => 'drum' . $color,
+            preg_match('/waste|\bwt ?box|r[ée]cup|r[ée]sid|resttoner|alttoner|tonersammel|collect|usag|bo[iî]te.*toner|toner.*(box|bottle|container)|bac.*toner/u', $desc) === 1 => 'wastetoner',
+            preg_match('/drum|tambour|photo ?cond|photo ?r[ée]cept|imag(?:ing|e) (?:unit|kit)|unité d.image|bildeinheit|\bopc\b|\bpcd?u\b|trommel|cylindre|tamburo|tambor\b/u', $desc) === 1                                     => 'drum' . $color,
             preg_match('/develop|d[ée]velop/u', $desc) === 1                                                                    => 'developer' . $color,
             preg_match('/fixing|fixation|fusion|fixage|\bfour\b/u', $desc) === 1                                                => 'fuserkit',
             preg_match('/belt|courroie|transfert/u', $desc) === 1                                                               => 'transferkit',

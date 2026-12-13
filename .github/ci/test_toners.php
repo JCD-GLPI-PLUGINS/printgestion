@@ -21,10 +21,11 @@ function __($text, $domain = '') { return $text; }
 function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
 eval('namespace Glpi\Search; interface DefaultSearchRequestInterface {}');
 class CommonDBTM {}
+class CommonGLPI {}
 class Html { static function convDate($d) { return implode('/', array_reverse(explode('-', (string) $d))); } }
 
 $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
-foreach (['tonerreading', 'snmpmapping', 'alert', 'alertview', 'prioritymute', 'delivery', 'publicclient', 'publictracking', 'cartridgehistory', 'expedition'] as $name) {
+foreach (['tonerreading', 'snmpmapping', 'printerstatus', 'alert', 'alertview', 'prioritymute', 'delivery', 'publicclient', 'publictracking', 'cartridgehistory', 'expedition'] as $name) {
     require_once $inc . '/' . $name . '.class.php';
 }
 
@@ -137,9 +138,14 @@ $check('WARNING du bac de récupération, des tambours, du développeur et des k
     $A::slotStates($inconnu('wastetoner', 'drumblack', 'drumcyan', 'developerblack', 'fuserkit', 'transferkit', 'maintenancekit', 'staples'), []), []);
 $check('WARNING d\'un toner ou d\'une cartouche d\'encre : presque vide', $A::slotStates($inconnu('tonercyan', 'cartridgeblack', 'wastetoner'), []), ['tonercyan' => 'low', 'cartridgeblack' => 'low']);
 $check('tambour en WARNING que l\'imprimante dit vide : vide', $A::slotStates($inconnu('drumblack', 'wastetoner'), [['code' => 13, 'signature' => 'A:11:6:13:0', 'label' => 'Black Drum : vide', 'description' => '']]), ['drumblack' => 'empty']);
+foreach (['Trommel Schwarz' => 'drumblack', 'Photo Conductor Unit Black' => 'drumblack', 'Bildeinheit Cyan' => 'drumcyan', 'Image Unit Cyan' => 'drumcyan', 'Toner Gelb' => 'toneryellow'] as $name => $slot) {
+    $check("« {$name} » vide : {$slot}", $A::matchEventSlot(['code' => 13, 'label' => $name . ' : vide', 'description' => ''], ['drumblack', 'drumcyan', 'tonerblack', 'toneryellow']), $slot);
+}
 $check('« Toner Collection Unit » n\'est pas un toner', $A::matchEventSlot(['code' => 13, 'label' => 'Toner Collection Unit : vide', 'description' => ''], ['tonerblack']), null);
 $check('bac livré, niveau toujours inconnu : pas de pose constatée', PluginPrintgestionCartridgehistory::isStateCleared('2026-12-02', '2026-12-01', '2026-11-30', null, ['type' => 'warning', 'value' => null, 'usable' => false]), false);
 $check('développeur : par sa couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Cyan Developer : vide', 'description' => ''], ['developerblack', 'developercyan']), 'developercyan');
+$check('développeur unique, nommé noir par l\'inventaire', $A::matchEventSlot(['code' => 13, 'label' => 'Developer : vide', 'description' => ''], ['developerblack', 'tonerblack']), 'developerblack');
+$check('« Replace toner. Clean printer » : le toner, vide', $A::matchEventSlot(['code' => 13, 'label' => 'Black Toner : vide', 'description' => 'Replace toner. Clean printer'], ['tonerblack']), 'tonerblack');
 $check('développeur unique sans couleur', $A::matchEventSlot(['code' => 13, 'label' => 'Developer : vide', 'description' => ''], ['developer', 'tonerblack']), 'developer');
 $check('« Toner presque vide » (code 1104), libellé muet : le toner noir', $A::matchEventSlot(['code' => 1104, 'label' => 'Consommable', 'description' => ''], ['tonerblack']), 'tonerblack');
 $check('toner que l\'inventaire ne remonte pas : son nom d\'inventaire, pour se commander',
