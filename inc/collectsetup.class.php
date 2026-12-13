@@ -565,8 +565,7 @@ class PluginPrintgestionCollectsetup {
      * désactivée. La plage reste dans GLPI Inventory. Une tâche créée par un administrateur n'est pas touchée.
      */
     private static function retireRanges(array $range_ids, int $agents_id): void {
-        global $DB;
-
+        $stopped = false;
         foreach (array_keys(self::METHODS) as $method) {
             foreach (self::getJobs($method) as $job) {
                 if (!self::isOwnJob($job, $agents_id) || array_intersect($range_ids, $job['range_ids']) === []) {
@@ -584,27 +583,60 @@ class PluginPrintgestionCollectsetup {
                 if (!$ok) {
                     throw new DomainException(sprintf(__('la tâche « %s » n\'a pas pu être corrigée', 'printgestion'), $job['task_name']));
                 }
-                foreach ($DB->request([
-                    'SELECT' => ['id'],
-                    'FROM'   => PluginGlpiinventoryTaskjobstate::getTable(),
-                    'WHERE'  => [
-                        'plugin_glpiinventory_taskjobs_id' => (int) $job['id'],
-                        'itemtype'                         => self::RANGE_TYPE,
-                        'items_id'                         => $range_ids,
-                        'state'                            => [
-                            PluginGlpiinventoryTaskjobstate::PREPARED,
-                            PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA,
-                            PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA,
-                        ],
-                    ],
-                ]) as $row) {
-                    $state = new PluginGlpiinventoryTaskjobstate();
-                    if ($state->getFromDB((int) $row['id'])) {
-                        $state->cancel(__('Plage remplacée par Print Gestion.', 'printgestion'));
-                    }
-                }
+                $targeted = ['itemtype' => self::RANGE_TYPE, 'items_id' => $range_ids];
+                self::cancelJobstates($targeted + ['state' => PluginGlpiinventoryTaskjobstate::PREPARED], (int) $job['id'], __('Plage remplacée par Print Gestion.', 'printgestion'));
+                $sent    = self::cancelJobstates($targeted + ['state' => self::getSentStates()], (int) $job['id'], __('Plage remplacée par Print Gestion.', 'printgestion'));
+                $stopped = $stopped || ($method === 'networkdiscovery' && $sent > 0);
             }
         }
+        if (!$stopped) {
+            return;
+        }
+        // La sonde parcourait une de ces plages : sur le PC, l'installeur relance son service, ce qui coupe aussi ses
+        // autres découvertes en cours. Annulées ici, elles sont préparées à nouveau au lieu de finir en erreur.
+        foreach (self::getJobs('networkdiscovery') as $job) {
+            if (self::isOwnJob($job, $agents_id)) {
+                self::cancelJobstates(['agents_id' => $agents_id, 'state' => self::getSentStates()], (int) $job['id'], __('Découverte relancée par Print Gestion.', 'printgestion'));
+            }
+        }
+        self::$search_stopped = true;
+    }
+
+    /** Travail déjà remis à la sonde, pas encore terminé. Pas une constante : GLPI Inventory peut être absent. */
+    private static function getSentStates(): array {
+        return [
+            PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA,
+            PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA,
+        ];
+    }
+
+    /** Annule des travaux d'un job ; renvoie leur nombre. */
+    private static function cancelJobstates(array $criteria, int $jobs_id, string $reason): int {
+        global $DB;
+
+        $count = 0;
+        foreach ($DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => PluginGlpiinventoryTaskjobstate::getTable(),
+            'WHERE'  => $criteria + ['plugin_glpiinventory_taskjobs_id' => $jobs_id],
+        ]) as $row) {
+            $state = new PluginGlpiinventoryTaskjobstate();
+            if ($state->getFromDB((int) $row['id'])) {
+                $state->cancel($reason);
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    private static bool $search_stopped = false;
+
+    /**
+     * Pendant cette requête, une découverte que la sonde parcourait déjà a-t-elle été annulée ? Elle ne le sait pas : son
+     * service est à relancer sur le PC (compte rendu d'installation, mot « RELANCE »).
+     */
+    public static function hasStoppedSearch(): bool {
+        return self::$search_stopped;
     }
 
     /** Job d'une tâche créée par l'assistant, pour cette sonde et elle seule. */
@@ -853,7 +885,7 @@ class PluginPrintgestionCollectsetup {
             foreach ($oversized as $range_id => $range) {
                 $plan['retire'][] = $range_id;
                 $plan['notes'][]  = sprintf(
-                    __('La plage « %1$s » couvrait %2$s adresses : elle sort de la collecte de cette sonde, remplacée par les seules adresses utiles.', 'printgestion'),
+                    __('La plage « %1$s » couvrait %2$s adresses : elle sort de la collecte de cette sonde, remplacée par les seules adresses utiles. Si la sonde est encore en train de la parcourir, redémarrer son PC.', 'printgestion'),
                     $range['name'],
                     number_format($range['end'] - $range['start'] + 1, 0, ',', ' ')
                 );

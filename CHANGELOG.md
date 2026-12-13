@@ -12,7 +12,7 @@ Adresses des imprimantes : la sonde n'interroge plus que les adresses déclarée
 
 Fenêtre d'installation sous Windows : les messages de GLPI et les noms des imprimantes trouvées gardent leurs accents.
 
-Sonde relancée sur un réseau déjà déclaré en une seule très grande plage : cette plage du plugin est remplacée par les seules adresses utiles, et ses recherches en attente sont annulées. Les imprimantes déjà connues et leurs identifiants SNMP sont gardés. Une plage ou une tâche créée à la main n'est jamais modifiée.
+Sonde relancée sur un réseau déjà déclaré en une seule très grande plage : cette plage du plugin est remplacée par les seules adresses utiles, et ses recherches en attente sont annulées. Les imprimantes déjà connues et leurs identifiants SNMP sont gardés. Une plage ou une tâche créée à la main n'est jamais modifiée. Le fichier d'installation, relancé sur le PC, arrête aussi une ancienne recherche encore en cours ; depuis GLPI, redémarrer le PC de la sonde si elle y est encore occupée.
 
 Installation : sous Windows, une adresse mal écrite est signalée dès la page des adresses, avant toute installation, et se corrige sur place. Une adresse refusée par GLPI est expliquée dans la fenêtre et gardée sur la fiche de la sonde. Les messages répétés sont regroupés. Les longues listes d'adresses passent aussi dans les fichiers Linux et macOS.
 
