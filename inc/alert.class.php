@@ -454,6 +454,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
             return null;
         }
         $raw_color = PluginPrintgestionSnmpmapping::detectColor($text);
+        if ($raw_color === 'other' && $kind === 'drum' && preg_match('/\bcolou?r\b|couleur|\bfarb|\bcolore\b/iu', $text) === 1) {
+            return null;   // « Tambour couleur » : on ne sait pas lequel, et ce n'est pas le noir.
+        }
         // Toner et tambour sans couleur dite : le noir. Développeur : sa couleur, ou aucune (développeur unique).
         $color = $raw_color === 'other' && $kind !== 'developer' ? 'black' : $raw_color;
         foreach ($properties as $property) {
