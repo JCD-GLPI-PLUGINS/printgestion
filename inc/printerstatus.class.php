@@ -202,7 +202,9 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             preg_match('/develop|d[ée]velop|entwickler|sviluppo|revelador/u', $text) === 1                    => 'developer',
             preg_match('/clean(?:ing|er)? ?(?:unit|kit|cartridge|web|roller|pad|blade|assembly)|(?:belt|fuser|roller|drum) cleaner|(?:unité|kit|cartouche|rouleau|module|bande|lame|tampon) de nettoyage|reinigungs(?:einheit|kit|kartusche|rolle|walze|vlies|band|klinge)|(?:unità|kit|cartuccia|rullo|nastro) (?:di|per la) pulizia|(?:unidad|kit|cartucho|rodillo|cinta) de limpieza/u', $text) === 1 => 'cleaning',
             preg_match('/fuser|fusing|fixing|fusion|fixation|\bfour\b|fixier|fusore|fusor/u', $text) === 1    => 'fuserkit',
-            preg_match('/transfer|transfert|belt\b|courroie|trasferimento/u', $text) === 1                    => 'transferkit',
+            // « Transfert » d'un fax ou d'un fichier : pas le kit de transfert.
+            preg_match('/transfer|transfert|belt\b|courroie|trasferimento/u', $text) === 1
+                && preg_match('/\bfax|memor|m[ée]moire|speicher|\bdis[ck]|disque|festplatte|\bfiles?\b|fichier|\bdatei|archivo|\bscan|mail|network|r[ée]seau|netzwerk|\bdata\b|donn[ée]es|\bdaten|\bdat[oi]s?\b/u', $text) !== 1 => 'transferkit',
             preg_match('/maintenance|wartung|manutenzione|mantenimiento|entretien/u', $text) === 1            => 'maintenancekit',
             preg_match('/toner|\bink\b|\bencre\b|tinte|cartridge|cartouche|ribbon|ruban/u', $text) === 1      => 'toner',
             default                                                                                           => '',
@@ -215,7 +217,8 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
      * vient de changer n'en sont pas : ces alertes gardent leur nature.
      */
     private static function saysReplace(string $text): bool {
-        $text = mb_strtolower($text);
+        // « Toner usé » est le nom du bac, pas l'annonce d'une pièce usée.
+        $text = (string) preg_replace('/\btoners? usés?\b/u', 'toner', mb_strtolower($text));
         // « Plein ou absent » : beaucoup de modèles ne distinguent pas les deux. Il faut s'en occuper.
         if (preg_match('/\bfull or (?:is )?(?:not |missing)|(?:not installed|missing) or (?:is )?full\b|plein ou (?:absent|manquant|non )|(?:absent|manquant|non install[ée]) ou plein/u', $text) === 1) {
             return true;
@@ -614,12 +617,18 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 // Consommables que l'agent ne range pas : rangés seulement quand la table de l'imprimante a changé.
                 $supplies = (array) ($reading['supplies'] ?? []);
                 $hash     = $hashes && !empty($reading['ok']) ? sha1((string) json_encode($supplies)) : null;
+                // Avant l'état : une pièce rangée ici a son emplacement, les alertes toner la suivent.
+                if (!empty($reading['ok']) && ($hash === null || $hash !== (string) ($states[$id]['supplies_hash'] ?? ''))) {
+                    try {
+                        PluginPrintgestionCartridgefill::apply($id, $supplies);
+                    } catch (Throwable $e) {
+                        $hash = null;   // à refaire au prochain relevé
+                        PluginPrintgestionLogger::error('printerstatus', sprintf('Consommables de l\'imprimante %d non rangés.', $id), $e);
+                    }
+                }
                 self::storeReading($printer, $agents_id, $reading, $block, $states[$id] ?? null, $open[$id] ?? [], $seen, $hash);
                 if (!empty($reading['ok'])) {
                     $read++;
-                    if ($hash === null || $hash !== (string) ($states[$id]['supplies_hash'] ?? '')) {
-                        PluginPrintgestionCartridgefill::apply($id, $supplies);
-                    }
                 }
             } catch (Throwable $e) {
                 PluginPrintgestionLogger::error('printerstatus', sprintf('Relevé d\'état de l\'imprimante %d non rangé.', $id), $e);
@@ -682,6 +691,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
         $tracked = null;
         foreach ($current as $signature => $event) {
+            $event = self::settleOrphan($event, $id, $tracked);
             // Ligne ouverte avant que les messages d'un même code soient distingués : le même message garde sa ligne.
             $base = (string) ($event['base'] ?? $signature);
             if ($base !== $signature && !isset($open[$signature]) && isset($open[$base])
@@ -740,6 +750,31 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
     }
 
+    /** Emplacements de l'imprimante : nom => niveau chiffré ou non. Lus une fois par relevé. */
+    private static function loadTracked(int $printers_id, ?array &$tracked): array {
+        if ($tracked === null) {
+            $tracked = [];
+            foreach (PluginPrintgestionSnmpadapter::getLevels([$printers_id])[$printers_id] ?? [] as $property => $level) {
+                $tracked[mb_strtolower((string) $property)] = !empty($level['usable']);
+            }
+        }
+        return $tracked;
+    }
+
+    /**
+     * Tambour ou développeur « vide » ou « presque vide » : les alertes toner le disent sur son emplacement. Sans
+     * emplacement, rien ne le dirait : c'est un entretien, avec son alerte. L'emplacement arrive ensuite : la ligne
+     * redevient un consommable au relevé suivant.
+     */
+    private static function settleOrphan(array $event, int $printers_id, ?array &$tracked): array {
+        if ($event['category'] !== self::CAT_SUPPLY || !in_array((int) ($event['code'] ?? 0), [12, 13], true)
+            || !in_array(self::supplyNature((string) ($event['supply_name'] ?? '') ?: (string) ($event['description'] ?? '')), ['drum', 'developer'], true)
+            || PluginPrintgestionAlert::matchEventSlot($event, array_keys(self::loadTracked($printers_id, $tracked))) !== null) {
+            return $event;
+        }
+        return ['category' => self::CAT_MAINTENANCE, 'orphan' => true] + $event;
+    }
+
     /**
      * Faut-il en faire une alerte ? Intervention : oui. Entretien : oui, sauf si le niveau de ce consommable est déjà
      * suivi par les alertes toner. Blocage : au-delà du seuil. Le reste : non.
@@ -751,24 +786,13 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         if ($category === self::CAT_BLOCKING) {
             return $begin !== '' && strtotime($begin) <= time() - $block_hours * HOUR_TIMESTAMP;
         }
-        $part = in_array((int) ($event['code'] ?? 0), [12, 13], true)
-            ? self::supplyNature((string) ($event['supply_name'] ?? '') ?: (string) ($event['description'] ?? ''))
-            : '';
-        $orphan = $category === self::CAT_SUPPLY && in_array($part, ['drum', 'developer'], true);
-        if ($category !== self::CAT_MAINTENANCE && !$orphan) {
+        if ($category !== self::CAT_MAINTENANCE) {
             return false;
         }
-        if ($tracked === null) {
-            $tracked = [];
-            foreach (PluginPrintgestionSnmpadapter::getLevels([$printers_id])[$printers_id] ?? [] as $property => $level) {
-                $tracked[mb_strtolower((string) $property)] = !empty($level['usable']);
-            }
+        if (!empty($event['orphan'])) {
+            return true;
         }
-        // Tambour ou développeur « vide » : les alertes toner le disent sur son emplacement ; sans emplacement, rien ne
-        // le dirait.
-        if ($orphan) {
-            return PluginPrintgestionAlert::matchEventSlot($event, array_keys($tracked)) === null;
-        }
+        self::loadTracked($printers_id, $tracked);
         // État général de l'imprimante (« entretien préventif en retard ») : il ne parle d'aucun consommable suivi.
         if (($event['source'] ?? '') === 'state') {
             return true;
