@@ -1,8 +1,8 @@
 # Print Gestion
 
-![Documentation](https://img.shields.io/badge/documentation-en%20ligne-1f6feb?style=for-the-badge) ![GLPI](https://img.shields.io/badge/GLPI-11%20%7C%2012-0e8a16) ![Licence](https://img.shields.io/badge/licence-GPL%20v3%2B-6e7781)
+[![Documentation](https://img.shields.io/badge/documentation-en%20ligne-1f6feb?style=for-the-badge)](https://jcd-glpi-plugins.github.io/printgestion/) ![GLPI](https://img.shields.io/badge/GLPI-11%20%7C%2012-0e8a16) ![Licence](https://img.shields.io/badge/licence-GPL%20v3%2B-6e7781)
 
-> 📖 **Documentation complète : dossier `docs/` de la branche `GLPI_11`**
+> 📖 **Documentation complète : [lire la documentation](https://jcd-glpi-plugins.github.io/printgestion/)**
 >
 > Guide utilisateur pas à pas, guide administrateur et documentation développeur, avec des captures.
 
@@ -23,8 +23,8 @@ Print Gestion est un plugin pour GLPI qui suit un parc d'imprimantes sous contra
 
 | GLPI | Branche | Version du plugin | Téléchargement |
 |---|---|---|---|
-| 12.0.x | `GLPI_12` | 1.0.3 | `printgestion-1.0.3_glpi12` |
-| 11.0.x | `GLPI_11` | 1.0.3 | `printgestion-1.0.3_glpi11` |
+| 12.0.x | `GLPI_12` | 1.0.4 | `printgestion-1.0.4_glpi12` |
+| 11.0.x | `GLPI_11` | 1.0.4 | `printgestion-1.0.4_glpi11` |
 
 Prenez la version qui correspond à votre GLPI : une version prévue pour une série de GLPI ne s'installe pas sur une autre.
 La 1.0.1 est la première version stable, la même sur les deux séries ; elle succède aux bêtas (1.0.0_beta1 à
@@ -48,9 +48,9 @@ Pour une mise à jour, les droits et les réglages, suivez le guide administrate
 
 ## Documentation
 
-- Guide utilisateur (branche `GLPI_11`, `docs/utilisateur/index.md`) : toners, demandes d'envoi, colis, mail de courtoisie, coût à la page, contrats
-- Guide administrateur (branche `GLPI_11`, `docs/administrateur/index.md`) : installation, droits, réglages, clients, lieux et cartouches, tâches automatiques, dépannage
-- Documentation développeur (branche `GLPI_11`, `docs/developpeur/index.md`) : fonctionnement interne, maintenance, tests, versions
+- [Guide utilisateur](https://jcd-glpi-plugins.github.io/printgestion/utilisateur/) : toners, demandes d'envoi, colis, mail de courtoisie, coût à la page, contrats
+- [Guide administrateur](https://jcd-glpi-plugins.github.io/printgestion/administrateur/) : installation, droits, réglages, clients, lieux et cartouches, tâches automatiques, dépannage
+- [Documentation développeur](https://jcd-glpi-plugins.github.io/printgestion/developpeur/) : fonctionnement interne, maintenance, tests, versions
 - [Journal des modifications](CHANGELOG.md)
 
 ## Licence
