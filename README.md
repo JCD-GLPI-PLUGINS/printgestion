@@ -1,8 +1,8 @@
 # Print Gestion
 
-[![Documentation](https://img.shields.io/badge/documentation-en%20ligne-1f6feb?style=for-the-badge)](docs/index.md) ![GLPI](https://img.shields.io/badge/GLPI-11%20%7C%2012-0e8a16) ![Licence](https://img.shields.io/badge/licence-GPL%20v3%2B-6e7781)
+[![Documentation](https://img.shields.io/badge/documentation-en%20ligne-1f6feb?style=for-the-badge)](https://jcd-glpi-plugins.github.io/printgestion/) ![GLPI](https://img.shields.io/badge/GLPI-11%20%7C%2012-0e8a16) ![Licence](https://img.shields.io/badge/licence-GPL%20v3%2B-6e7781)
 
-> 📖 **Documentation complète : [lire la documentation](docs/index.md)**
+> 📖 **Documentation complète : [lire la documentation](https://jcd-glpi-plugins.github.io/printgestion/)**
 >
 > Guide utilisateur pas à pas, guide administrateur et documentation développeur, avec des captures.
 
@@ -45,13 +45,13 @@ intervention, entretien) et celles des sondes elles-mêmes, et permet de ne plus
 2. Décompressez-la dans le dossier `plugins` de GLPI : le dossier doit s'appeler `printgestion`.
 3. Dans GLPI, ouvrez **Configuration > Plugins**, cliquez sur **Installer**, puis sur **Activer**.
 
-Pour une mise à jour, les droits et les réglages, suivez le [guide administrateur](docs/administrateur/index.md).
+Pour une mise à jour, les droits et les réglages, suivez le [guide administrateur](https://jcd-glpi-plugins.github.io/printgestion/administrateur/).
 
 ## Documentation
 
-- [Guide utilisateur](docs/utilisateur/index.md) : toners, demandes d'envoi, colis, mail de courtoisie, coût à la page, contrats
-- [Guide administrateur](docs/administrateur/index.md) : installation, droits, réglages, clients, lieux et cartouches, tâches automatiques, dépannage
-- [Documentation développeur](docs/developpeur/index.md) : fonctionnement interne, maintenance, tests, versions
+- [Guide utilisateur](https://jcd-glpi-plugins.github.io/printgestion/utilisateur/) : toners, demandes d'envoi, colis, mail de courtoisie, coût à la page, contrats
+- [Guide administrateur](https://jcd-glpi-plugins.github.io/printgestion/administrateur/) : installation, droits, réglages, clients, lieux et cartouches, tâches automatiques, dépannage
+- [Documentation développeur](https://jcd-glpi-plugins.github.io/printgestion/developpeur/) : fonctionnement interne, maintenance, tests, versions
 - [Journal des modifications](CHANGELOG.md)
 
 ## Licence
