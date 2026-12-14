@@ -489,12 +489,8 @@ class PluginPrintgestionConfig extends CommonDBTM {
         foreach ($roles as $role => $label) {
             $mode        = (string)($config->fields['mode_' . $role] ?? 'group');
             $group_value = (int)($config->fields['group_' . $role] ?? 0);
-            // NB: la colonne emails_X stocke une liste CSV d'IDs users GLPI
-            $users_raw   = (string)($config->fields['emails_' . $role] ?? '');
-            $users_ids   = array_values(array_filter(
-                array_map('intval', preg_split('/[,;\s]+/', $users_raw) ?: []),
-                fn($id) => $id > 0
-            ));
+            // NB: la colonne emails_X stocke en CSV des IDs d'utilisateurs GLPI et des adresses tapées, mêlés
+            $chosen      = self::splitRoleRecipients($config->fields['emails_' . $role] ?? '');
 
             $use_users = ($mode === 'emails'); // 'emails' = legacy name, signifie "users directs"
             $group_div = "printgestion-{$role}-group";
@@ -515,7 +511,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
                 . ($use_users ? ' checked' : '')
                 . " onchange=\"printgestionToggleMode('{$role}', this.checked)\">";
             echo "<label class='form-check-label' for='{$switch_id}'>"
-                . __('Utiliser des utilisateurs directs (sinon : groupe GLPI)', 'printgestion') . "</label>";
+                . __('Utiliser des utilisateurs ou des adresses directes (sinon : groupe GLPI)', 'printgestion') . "</label>";
             echo "</div>";
 
             // Panneau : groupe GLPI
@@ -531,20 +527,11 @@ class PluginPrintgestionConfig extends CommonDBTM {
                 . "</small>";
             echo "</div>";
 
-            // Panneau : users GLPI directs (User::dropdown multiple — select2 natif)
-            // NB: en mode multiple, User::dropdown attend le tableau d'IDs dans `value`
-            // (singulier), pas `values` — écrase `values` avec `value ?? []` ligne 4261.
+            // Panneau : utilisateurs GLPI et adresses tapées, dans le même champ (comme le demandeur d'un ticket)
             echo "<div id='{$users_div}' style='display:" . ($use_users ? 'block' : 'none') . "'>";
-            User::dropdown([
-                'name'                => 'emails_' . $role,
-                'value'               => $users_ids,
-                'multiple'            => true,
-                'right'               => 'all',
-                'display_emptychoice' => false,
-                'width'               => '100%',
-            ]);
+            echo self::renderRoleRecipientsField($role, $chosen);
             echo "<small class='text-muted d-block mt-1'>"
-                . __('Choisir un ou plusieurs utilisateurs GLPI. Leur email par défaut sera utilisé.', 'printgestion')
+                . __('Choisir des utilisateurs GLPI (leur email par défaut sera utilisé) ou taper une adresse puis Entrée.', 'printgestion')
                 . "</small>";
             echo "</div>";
 
@@ -555,24 +542,38 @@ class PluginPrintgestionConfig extends CommonDBTM {
                     : "<span class='text-success'>" . htmlspecialchars(implode(', ', $resolved), ENT_QUOTES, 'UTF-8') . "</span>")
                 . "</small>";
 
+            // Achats et Planification reçoivent le fichier Gesconso : GLPI ne le joint à une adresse qui n'est celle
+            // d'aucun utilisateur que si son propre réglage le permet. Dit ici, jamais changé par le plugin.
+            $without = $use_users && in_array($role, ['achat', 'planif'], true)
+                ? PluginPrintgestionBillingschedule::addressesWithoutAttachment(['emails' => implode(',', $chosen['emails']['valid'])])
+                : [];
+            if ($without !== []) {
+                echo "<small class='d-block mt-1'><i class='ti ti-alert-triangle text-orange me-1' aria-hidden='true'></i>"
+                    . htmlspecialchars(sprintf(__('Fichier Gesconso non joint pour %s', 'printgestion'), implode(', ', $without)), ENT_QUOTES, 'UTF-8') . ' '
+                    . PluginPrintgestionUi::hint(sprintf(
+                        __('Le mail part bien, mais GLPI ne joint pas de fichier à une adresse qui n\'est celle d\'aucun utilisateur. Pour le joindre : mettre à « Oui » « %1$s » (Configuration → Notifications → %2$s). Ce réglage vaut pour toutes les notifications de GLPI.', 'printgestion'),
+                        __('Add documents into notifications sent to anonymous users'),
+                        NotificationMailingSetting::getTypeName()
+                    ))
+                    . "</small>";
+            }
+
             echo "</div></div>"; // row
             echo "</div>"; // rôle
         }
 
         // Les circuits : la notification de chacun, son état, son gabarit, ses destinataires — lus dans GLPI.
         echo "<h5 class='mb-2'>" . __('Notifications du plugin', 'printgestion') . "</h5>";
-        echo "<p class='text-muted small'>" . __('Chaque envoi du plugin est une notification native : cliquer sur son nom pour changer le gabarit, les destinataires ou l\'activer. Le fichier Gesconso joint aux commandes est le document archivé de la commande.', 'printgestion') . "</p>";
+        echo "<p class='text-muted small'>" . __('Chaque envoi du plugin est une notification native : cliquer sur son nom pour changer le gabarit ou les destinataires. L\'interrupteur l\'active ou la coupe, enregistré tout de suite. Le fichier Gesconso joint aux commandes est le document archivé de la commande.', 'printgestion') . "</p>";
         $entries = [];
-        foreach (PluginPrintgestionNotify::describeCircuits() as $circuit) {
+        foreach (PluginPrintgestionNotify::describeCircuits() as $event => $circuit) {
             $n         = $circuit['notification'];
             $entries[] = [
                 'circuit'      => $circuit['label'],
                 'notification' => $n === null
                     ? "<span class='text-danger'>" . __('absente : relancer « Mettre à jour » du plugin', 'printgestion') . "</span>"
                     : "<a href='" . htmlspecialchars(Notification::getFormURLWithID((int) $n['id']), ENT_QUOTES, 'UTF-8') . "'>" . htmlspecialchars((string) $n['name'], ENT_QUOTES, 'UTF-8') . "</a>",
-                'state'        => $n === null ? '' : ((int) $n['is_active'] === 1
-                    ? "<span class='badge bg-green text-green-fg'>" . __('Active', 'printgestion') . "</span>"
-                    : "<span class='badge bg-secondary text-secondary-fg'>" . __('Inactive', 'printgestion') . "</span>"),
+                'state'        => $n === null ? '' : self::renderNotificationSwitch($event, $n),
                 'template'     => $n === null || empty($n['templates_id'])
                     ? '—'
                     : "<a href='" . htmlspecialchars(NotificationTemplate::getFormURLWithID((int) $n['templates_id']), ENT_QUOTES, 'UTF-8') . "'>" . htmlspecialchars((string) $n['template'], ENT_QUOTES, 'UTF-8') . "</a>",
@@ -604,6 +605,92 @@ function printgestionToggleMode(role, useUsers) {
     if (u) u.style.display = useUsers ? 'block' : 'none';
     if (h) h.value = useUsers ? 'emails' : 'group';
 }
+// Interrupteurs du tableau des notifications : enregistrés tout de suite, sans recharger la page ni perdre la saisie en
+// cours. L'écran montre toujours l'état que GLPI a enregistré. Ici et non dans printgestion.js, que le navigateur garde
+// en cache d'une copie du plugin à l'autre : l'interrupteur bougerait sans rien enregistrer.
+(function () {
+    document.querySelectorAll('input[data-pg-notification]').forEach(function (input) {
+        var show = function (on) {
+            input.checked = on;
+            var label = input.parentElement.querySelector('.form-check-label');
+            if (label) { label.textContent = input.getAttribute(on ? 'data-pg-on' : 'data-pg-off'); }
+        };
+        input.addEventListener('change', function () {
+            var wanted = input.checked;
+            var headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' };
+            var csrf = document.querySelector('meta[property="glpi:csrf_token"]'); // GLPI 11 ; absent de GLPI 12
+            if (csrf) { headers['X-Glpi-Csrf-Token'] = csrf.content; }
+            input.disabled = true;
+            fetch(input.getAttribute('data-pg-url'), {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: headers,
+                body: 'id=' + encodeURIComponent(input.getAttribute('data-pg-notification'))
+                    + '&event=' + encodeURIComponent(input.getAttribute('data-pg-event'))
+                    + '&active=' + (wanted ? '1' : '0')
+            }).then(function (response) {
+                return response.json();
+            }).then(function (data) {
+                if (!data || data.ok !== true) { throw new Error('refused'); }
+                show(data.active === true);
+            }).catch(function () {
+                show(!wanted);
+                if (typeof glpi_toast_error === 'function') { glpi_toast_error(input.getAttribute('data-pg-error')); }
+            }).then(function () {
+                input.disabled = false;
+            });
+        });
+    });
+})();
+(function () {
+    var $ = window.jQuery;
+    if (!$ || !$.fn.select2) { return; }
+    var isEmail = function (text) { return /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(text); };
+    document.querySelectorAll('select[data-pg-recipients]').forEach(function (field) {
+        var picking = false;
+        $(field).select2({
+            width: '100%',
+            multiple: true,
+            tags: true,
+            tokenSeparators: [',', ';', ' '],
+            placeholder: field.getAttribute('data-pg-placeholder'),
+            createTag: function (params) {
+                var term = (params.term || '').trim();
+                return isEmail(term) ? { id: term, text: term } : null;
+            },
+            ajax: {
+                url: field.getAttribute('data-pg-url'),
+                type: 'POST',
+                dataType: 'json',
+                delay: 250,
+                data: function (params) {
+                    return {
+                        searchText: params.term || '', right: 'all', entity_restrict: -1, display_emptychoice: 0,
+                        page: params.page || 1, page_limit: 20, _idor_token: field.getAttribute('data-pg-token')
+                    };
+                },
+                processResults: function (data) {
+                    var found = ((data && data.results) || []).filter(function (r) { return parseInt(r.id, 10) > 0; })
+                        .map(function (r) { return { id: String(r.id), text: r.text }; });
+                    return { results: found, pagination: { more: found.length >= 20 } };
+                }
+            }
+        });
+        // Adresse tapée puis clic ailleurs (sur « Sauvegarder », par exemple) sans Entrée : gardée, pas effacée.
+        $(field).on('select2:selecting', function () { picking = true; });
+        $(field).on('select2:closing', function () {
+            var box = $(field).next('.select2-container').find('.select2-search__field');
+            var term = String(box.val() || '').trim();
+            var known = Array.prototype.some.call(field.options, function (o) { return o.selected && o.value.toLowerCase() === term.toLowerCase(); });
+            if (!picking && isEmail(term) && !known) {
+                box.val('');
+                field.add(new Option(term, term, true, true));
+                $(field).trigger('change');
+            }
+            picking = false;
+        });
+    });
+})();
 </script>
 HTML;
 
@@ -919,6 +1006,64 @@ HTML;
             'with_csrf' => false,
         ]);
         return true;
+    }
+
+    /**
+     * Destinataires d'un rôle tels qu'ils sont enregistrés ou envoyés par le formulaire : identifiants d'utilisateurs de
+     * GLPI et adresses tapées, mêlés.
+     *
+     * @param array|string|null $raw liste, ou CSV de la colonne emails_X
+     * @return array ['users' => int[], 'emails' => ['valid' => string[], 'invalid' => string[]]]
+     */
+    public static function splitRoleRecipients($raw): array {
+        return PluginPrintgestionBillingschedule::splitRecipients(
+            is_array($raw) ? $raw : (preg_split('/[,;\s]+/u', (string) $raw, -1, PREG_SPLIT_NO_EMPTY) ?: [])
+        );
+    }
+
+    /**
+     * Champ des destinataires directs d'un rôle : recherche parmi les utilisateurs de GLPI (point d'entrée natif
+     * ajax/getDropdownUsers.php, avec son jeton), ou adresse tapée. Mis en forme par le script de la carte.
+     */
+    private static function renderRoleRecipientsField(string $role, array $chosen): string {
+        global $CFG_GLPI;
+
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $html = "<select multiple class='form-select' name='emails_" . $esc($role) . "[]' data-pg-recipients='1'"
+            . " aria-label='" . $esc(__('Destinataires', 'printgestion')) . "'"
+            . " data-pg-url='" . $esc(($CFG_GLPI['root_doc'] ?? '') . '/ajax/getDropdownUsers.php') . "'"
+            . " data-pg-token='" . $esc(Session::getNewIDORToken(User::class, ['right' => 'all', 'entity_restrict' => -1])) . "'"
+            . " data-pg-placeholder='" . $esc(__('Nom d\'un utilisateur ou adresse de messagerie', 'printgestion')) . "'>";
+        foreach ($chosen['users'] as $users_id) {
+            $html .= "<option value='" . (int) $users_id . "' selected>" . $esc(getUserName((int) $users_id)) . '</option>';
+        }
+        foreach ($chosen['emails']['valid'] as $email) {
+            $html .= "<option value='" . $esc($email) . "' selected>" . $esc($email) . '</option>';
+        }
+        return $html . '</select>';
+    }
+
+    /**
+     * État d'une notification du plugin : un interrupteur enregistré tout de suite (ajax/notification_state.php) pour
+     * qui a le droit natif de la modifier, sinon l'état seul. Sans « name » : jamais envoyé avec le formulaire.
+     */
+    private static function renderNotificationSwitch(string $event, array $row): string {
+        $on     = (int) $row['is_active'] === 1;
+        $labels = [__('Inactive', 'printgestion'), __('Active', 'printgestion')];
+        if (!self::canUpdate() || !(new Notification())->can((int) $row['id'], UPDATE)) {
+            return $on
+                ? "<span class='badge bg-green text-green-fg'>" . $labels[1] . '</span>'
+                : "<span class='badge bg-secondary text-secondary-fg'>" . $labels[0] . '</span>';
+        }
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        return "<label class='form-check form-switch mb-0 text-nowrap'>"
+            . "<input type='checkbox' class='form-check-input' role='switch'" . ($on ? ' checked' : '')
+            . " aria-label='" . $esc($row['name']) . "' data-track-changes=''"
+            . " data-pg-notification='" . (int) $row['id'] . "' data-pg-event='" . $esc($event) . "'"
+            . " data-pg-url='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/ajax/notification_state.php') . "'"
+            . " data-pg-on='" . $esc($labels[1]) . "' data-pg-off='" . $esc($labels[0]) . "'"
+            . " data-pg-error='" . $esc(__('État non enregistré : recharger la page, puis réessayer.', 'printgestion')) . "'>"
+            . "<span class='form-check-label'>" . $esc($labels[$on ? 1 : 0]) . '</span></label>';
     }
 
     /**

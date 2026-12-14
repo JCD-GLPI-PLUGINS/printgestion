@@ -139,8 +139,7 @@ if (isset($_POST['activate_contract_alerts'])) {
 
     $config = PluginPrintgestionConfig::getInstance();
 
-    // Helper : normalise une liste d'IDs users GLPI (depuis User::dropdown multi)
-    // → stocke en CSV dans la colonne emails_X (nom legacy).
+    // Helper : normalise une liste d'IDs (sélecteur multiple) → CSV.
     $normalize_user_ids = function ($raw): string {
         if (is_array($raw)) {
             $items = $raw;
@@ -155,6 +154,16 @@ if (isset($_POST['activate_contract_alerts'])) {
             }
         }
         return implode(',', array_values($valid));
+    };
+
+    // Destinataires directs d'un rôle : utilisateurs GLPI et adresses tapées, mêlés en CSV dans emails_X. Une adresse
+    // mal écrite est refusée et dite ; le reste est enregistré.
+    $normalize_recipients = function ($raw): string {
+        $chosen = PluginPrintgestionConfig::splitRoleRecipients($raw);
+        foreach ($chosen['emails']['invalid'] as $bad) {
+            Session::addMessageAfterRedirect(htmlspecialchars(sprintf(__('Adresse refusée : %s.', 'printgestion'), $bad), ENT_QUOTES, 'UTF-8'), true, ERROR);
+        }
+        return implode(',', array_merge($chosen['users'], $chosen['emails']['valid']));
     };
 
     $allowed_modes = ['group', 'emails'];
@@ -177,9 +186,9 @@ if (isset($_POST['activate_contract_alerts'])) {
         'mode_planif'            => $mode_planif,
         'mode_achat'             => $mode_achat,
         'mode_commercial'        => $mode_commercial,
-        'emails_planif'          => $normalize_user_ids($_POST['emails_planif']     ?? ''),
-        'emails_achat'           => $normalize_user_ids($_POST['emails_achat']      ?? ''),
-        'emails_commercial'      => $normalize_user_ids($_POST['emails_commercial'] ?? ''),
+        'emails_planif'          => $normalize_recipients($_POST['emails_planif']     ?? ''),
+        'emails_achat'           => $normalize_recipients($_POST['emails_achat']      ?? ''),
+        'emails_commercial'      => $normalize_recipients($_POST['emails_commercial'] ?? ''),
         // Gabarits et destinataires des circuits : sur les notifications natives (Configuration → Notifications).
         'default_pages_per_cartridge' => max(100, (int)($_POST['default_pages_per_cartridge'] ?? 5000)),
         // Anti-double-envoi
@@ -208,7 +217,7 @@ if (isset($_POST['activate_contract_alerts'])) {
         // beta5 : rôle Technicien (destinataire du « Transférer » d'Alertes toner), comme les trois autres rôles.
         'group_technicien'       => (int)($_POST['group_technicien'] ?? 0) ?: null,
         'mode_technicien'        => in_array($_POST['mode_technicien'] ?? 'group', $allowed_modes, true) ? $_POST['mode_technicien'] : 'group',
-        'emails_technicien'      => $normalize_user_ids($_POST['emails_technicien'] ?? ''),
+        'emails_technicien'      => $normalize_recipients($_POST['emails_technicien'] ?? ''),
         // beta5 : relevé demandé au client par mail (imprimantes sans sonde, sous contrat) et délai avant « à appeler ».
         'enable_clientreading'     => ((int)($_POST['enable_clientreading'] ?? 0) === 1) ? 1 : 0,
         'clientreading_days'       => max(7, min(365, (int)($_POST['clientreading_days'] ?? 30))),
