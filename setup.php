@@ -305,7 +305,7 @@ function plugin_version_printgestion() {
         'version'      => PLUGIN_PRINTGESTION_VERSION,
         'author'       => 'REINERT Joris',
         'license'      => 'GPLv3+',
-        'homepage'     => 'https://jcd-forgejo.francecentral.cloudapp.azure.com/GLPI_PLUGIN_JORIS/printgestion/src/branch/GLPI_11/docs/index.md',
+        'homepage'     => 'https://jcd-glpi-plugins.github.io/printgestion/',
         // Vérifié par GLPI avant l'installation (Plugin::checkVersions) : version de GLPI, version de PHP, extensions.
         // PhpSpreadsheet (fichiers Gesconso, imports Sage) est fourni par GLPI lui-même : rien à déclarer.
         // GLPI Inventory n'est pas déclaré en dépendance dure : les modules contrats, toner et coût fonctionnent sans lui ;
