@@ -262,7 +262,10 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
    notification native).
 2. Plugin → Configuration → carte **« Rôles & notifications »** : adresses résolues de chaque rôle (rouge si
    aucune) et tableau « Notifications du plugin » — active ?, gabarit, destinataires ; chaque ligne mène à la
-   notification native.
+   notification native, et l'interrupteur de la colonne « État » l'active ou la coupe. Un rôle se compose d'un groupe
+   GLPI, ou d'utilisateurs et d'adresses tapées (colonne `emails_<rôle>` : identifiants et adresses en CSV). Une
+   adresse qui n'est celle d'aucun utilisateur reçoit le mail sans pièce jointe, sauf si GLPI l'autorise
+   (`attach_documents_to_notifications_for_anonymous`).
 3. Notification absente du tableau → relancer « Mettre à jour » (`Notify::install()` la recrée) ; inactive →
    l'activer dans Configuration → Notifications ; échec d'envoi → `files/_log/mail-error.log` et
    `printgestion.log`.

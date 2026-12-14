@@ -18,6 +18,8 @@ Installation : sous Windows, une adresse mal écrite est signalée dès la page 
 
 Alertes des consommables : « WARNING » sur un bac de récupération, un tambour, un développeur ou un kit veut dire « niveau inconnu » ; il ne donne plus d'alerte « Presque vide ». Pour un toner, rien ne change. Quand l'imprimante signale un bac plein, une pièce en fin de vie ou à remplacer, l'alerte d'entretien est levée, y compris avec les codes et les textes propres à certaines marques (français, anglais, allemand, espagnol, italien).
 
+Configuration, « Rôles & notifications » : avec « utilisateurs ou adresses directes », le champ accepte aussi des adresses de messagerie tapées, en plus des utilisateurs GLPI. Une adresse mal écrite est refusée avec un message. Dans « Notifications du plugin », un interrupteur active ou coupe chaque notification sans quitter l'écran.
+
 Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
 
 ## 1.0.3 — 2026-11-29

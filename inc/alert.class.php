@@ -1189,20 +1189,20 @@ class PluginPrintgestionAlert extends CommonDBTM {
 
     /**
      * Utilisateurs GLPI d'un rôle (planif / achat / commercial) : identifiant, nom, adresse par défaut, langue.
-     * Selon la configuration : mode « group », les membres du groupe GLPI ; mode « emails », les utilisateurs choisis
-     * (la colonne `emails_X` stocke leurs identifiants en CSV). Ce sont les destinataires « Rôle … (Print Gestion) »
-     * des notifications natives du plugin, résolus au moment de l'envoi.
+     * Selon la configuration : mode « group », les membres du groupe GLPI ; mode « emails », les utilisateurs choisis et
+     * les adresses tapées (la colonne `emails_X` mêle identifiants et adresses en CSV). Ce sont les destinataires
+     * « Rôle … (Print Gestion) » des notifications natives du plugin, résolus au moment de l'envoi.
      */
     public static function resolveUsersForRole(string $role): array {
         $config = PluginPrintgestionConfig::getInstance();
         $mode   = (string)($config->fields['mode_' . $role] ?? 'group');
 
         if ($mode === 'emails') {
-            $raw = (string)($config->fields['emails_' . $role] ?? '');
-            if ($raw === '') {
-                return [];
-            }
-            return self::resolveUsers(array_map('intval', preg_split('/[,;\s]+/u', $raw) ?: []));
+            $chosen = PluginPrintgestionConfig::splitRoleRecipients($config->fields['emails_' . $role] ?? '');
+            return PluginPrintgestionBillingschedule::recipientsOf([
+                'users'  => implode(',', $chosen['users']),
+                'emails' => implode(',', $chosen['emails']['valid']),
+            ]);
         }
         return self::resolveUsersOfGroup((int)($config->fields['group_' . $role] ?? 0));
     }
