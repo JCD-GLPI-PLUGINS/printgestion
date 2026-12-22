@@ -78,16 +78,9 @@ PluginPrintgestionMenu::showTabBar('dp_probes');
 if ($agent !== null) {
     PluginPrintgestionAgentsetting::showDetail($agent);
 } else {
-    // PC des sondes marqués d'office (statut « PC sonde », mention) : la liste montre l'état à jour.
-    if (Session::haveRight('plugin_printgestion_deploiement', UPDATE)) {
-        try {
-            PluginPrintgestionProbe::markAll();
-        } catch (Throwable $e) {
-            PluginPrintgestionLogger::error('sonde', 'Marquage des PC de sonde interrompu à l\'affichage de la liste.', $e);
-        }
-    }
-    // Vues fraîches (quinze minutes au plus), puis l'onglet : tuiles, liste native des sondes.
-    PluginPrintgestionCollectview::rebuildIfStale();
+    // Le dernier calcul, jamais refait dans la page : trop vieux, il est demandé à la tâche minute et l'écran se met
+    // à jour seul. Les PC des sondes sont marqués par la tâche des raccordements (toutes les 10 minutes).
+    PluginPrintgestionCollectview::requestIfStale();
     PluginPrintgestionCollectview::showPage('sondes');
 }
 echo "</div>";

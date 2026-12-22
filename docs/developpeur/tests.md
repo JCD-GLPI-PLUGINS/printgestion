@@ -1,7 +1,7 @@
 ---
 title: Tests et CI
 parent: Documentation développeur
-nav_order: 3
+nav_order: 7
 ---
 
 # Tests et CI
@@ -41,6 +41,14 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_billing_counters.php` | 1.0.3 : pages d'une période tirées des relevés (relevé sans couleur, remise à zéro, fautes de frappe, petite baisse, saut anormal, période coupée, client de chaque jour), tarifs datés et contrat retenu, prix du contrat au prorata des jours |
 | `test_toners.php` | 1.0.3 : estimation des toners (cycle depuis la pose, rendement du modèle pour une imprimante neuve, estimation qui vieillit), toner sans pourcentage, masquages retirés, recalcul demandé servi par un calcul commencé après |
 | `test_livraison.php` | 1.0.3, base simulée : pose sur une commande encore en attente, « Marquer posée », masquages, mails d'une commande envoyés une seule fois, livraison annoncée avant le départ |
+| `test_entityscope.php` | 1.0.4 : ce que GLPI Inventory relève depuis une plage (entité de la plage et ses entités mères), position d'une entité par rapport à une autre et ses libellés, arbre d'entités abîmé |
+| `test_regle.php` | 1.0.4, base simulée : couverture des sondes alignée sur GLPI Inventory, raison d'une sonde à zéro, « Relever quand même » (garde-fous, ajout, retrait) ; sonde dans MAIRIEEXEMPLE, imprimantes dans l'entité sœur CABINETDEMO |
+| `test_probemove.php` | 1.0.4 : déplacement d'une sonde — noms des plages et des tâches, décision de l'étape TAG, job propre à la sonde, entité proposée, empreinte de l'aperçu |
+| `test_sonde.php` | 1.0.4 : rattachement d'une clé à son agent (nom court, deviceid, jamais depuis la racine), texte envoyé au journal du PC, journal rapatrié du plus récent au plus ancien |
+| `test_textes.php` | 1.0.4 : version de GLPI Inventory (bloquante, note, validée), vérification d'un raccordement, « Découverte lancée » terminée, « Ramener ici » et ses refus |
+| `test_grosparc.php` | 1.0.4 : couverture servie ou recalculée, contrôle du schéma, journal résumé, tâches sans cible repoussées, quota d'installeurs |
+| `test_parcpages.php` | 1.0.4 : purge par paquets, clés d'installation bornées, pages Sondes et Imprimantes collectées (calcul à refaire, relais de l'écran) |
+| `test_sonde_script.pl` | 1.0.4, en Perl : le script de sonde joué avec une horloge simulée (attente d'étalement, pose pendant l'attente, bilan de la veille, fin du relevé) |
 
 Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif (voir le
 [guide administrateur](../administrateur/index.md)) : alertes, demandes, envois, mails (aperçu des gabarits :
@@ -56,7 +64,7 @@ Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif
 
 1. Numéro dans `setup.php` (`PLUGIN_PRINTGESTION_VERSION`) ; le schéma garde sa propre version
    (`PluginPrintgestionSchema::VERSION`).
-2. Section du `CHANGELOG.md` ; la release GitHub la reprend.
+2. Section du `CHANGELOG.md` ; la release la reprend.
 3. Pousser, attendre la CI verte, créer la release : étiquettes `printgestion-<version>_glpi11` et
    `printgestion-<version>_glpi12`, même numéro sur les deux branches.
 

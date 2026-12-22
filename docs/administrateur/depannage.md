@@ -1,7 +1,7 @@
 ---
 title: Dépannage
 parent: Guide administrateur
-nav_order: 7
+nav_order: 8
 ---
 
 # Dépannage
@@ -33,6 +33,17 @@ nav_order: 7
 | Fichier de sonde : « Attendez », « Ce fichier a déjà servi » | Lancé deux fois | Rien : la sonde est en place, ou sa mise à jour finit seule |
 | Fichier de sonde : « GLPI Agent n'est pas installé sur ce PC » | Le fichier ne pose que le script | Prendre le fichier d'installation de l'entité (onglet *Déploiement Agent*) |
 | Installation ou retrait : « Windows Installer est occupé », « La sonde termine son passage » | Mise à jour de l'agent ou de Windows en cours | Laisser la fenêtre ouverte : la suite reprend seule, cinq minutes au plus |
+| Une sonde ne relève aucune imprimante (« Imprimantes collectées par cette sonde (0) ») | La carte dit pourquoi : pas de plage IP, pas de tâche d'inventaire réseau active, imprimantes dans une autre entité, sans identifiant SNMP, ou jamais trouvées | Suivre la raison donnée ; imprimantes dans une autre entité : [cas pratique](#cas-pratique--sonde-installée-depuis-la-mauvaise-entité) ci-dessous |
+| Raccordement : imprimantes « Dans une autre entité » (orange) | Sonde installée depuis une autre entité que celle des imprimantes, ou fiches rangées ailleurs avant le raccordement | **Déplacer la sonde vers « … »**, ou **Relever ces N imprimantes dans leur entité actuelle** : [Une sonde et ses entités](sonde-entite.md) |
+| Carte *Sonde responsable* : « Vue par la sonde « … », pas relevée » | L'imprimante est dans une entité sœur, fille ou sans lien avec les plages de la sonde | **Déplacer la sonde…**, sinon **Relever quand même…** ([Une sonde et ses entités](sonde-entite.md)) |
+| Déplacement de sonde : « La situation a changé depuis l'aperçu » | Quelque chose a bougé entre l'aperçu et le clic (inventaire, autre administrateur) | Relire l'aperçu, puis relancer : rien n'est parti |
+| « Déplacement interrompu : reprendre » sur la page d'une sonde | Une étape a échoué (blocage, droit, écriture refusée) | Ouvrir le suivi, lever la cause dite, **Reprendre à cette étape** ; ou **Oublier ce déplacement** (rien n'est défait) |
+| Relever quand même : imprimante « écartée » | Corbeille, numéro de série vide, générique ou en double, pas d'identifiant SNMP, déjà relevée par une autre sonde, entité qui transfère d'office | La raison est sur la ligne : la lever (numéro de série, identifiant SNMP), ou déplacer la sonde |
+| « Script enregistré à hh:mm, rattachement au prochain passage » (bleu) | Le script a été posé avant le premier inventaire du PC : GLPI ne connaît pas encore son agent | Rien : il se rattache dès que GLPI crée l'agent, au plus tard au passage suivant |
+| Carte « Clé de sonde refusée » sur une sonde | Le PC appelle avec une clé inconnue de ce GLPI (sonde retirée puis revenue, base restaurée) | Vérifier l'adresse du PC, puis **Adopter** ([Les sondes](sondes.md)) |
+| GLPI Inventory « pas encore confirmée par un relevé » (note bleue) | Version plus récente que celle validée avec Print Gestion | Rien : la note part au premier relevé de niveaux réussi avec cette version |
+| Page Sondes ou Imprimantes collectées en retard sur un changement | Elles montrent le dernier calcul, fait par la tâche de chaque minute | **Recalculer maintenant** ; si rien ne vient, vérifier le cron système (tâche `PrintgestionRebuildAlerts`) |
+| « Beaucoup de fichiers d'installation en cours : … clé(s) plus ancienne(s), encore valide(s), ont été oubliée(s) » | Très nombreux fichiers d'installation générés en peu de temps | Régénérer les fichiers faits avant la date donnée |
 | « Sans nouvelles depuis le… » sur une sonde | PC éteint, script de sonde retiré, ou GLPI injoignable depuis ce PC | Voir avec le client ; sur le PC, journal `C:\ProgramData\PrintGestion\sonde.log` (`/var/log/printgestion-sonde.log` sous Linux et macOS) ; au besoin **Reposer le script de sonde** |
 | « Crypt::Rijndael perl module needs to be installed » sur une imprimante suivie par une sonde Linux (erreur de la sonde « Module Perl absent du PC ») | Imprimante en SNMP v3 chiffré (AES) : GLPI Agent n'installe pas ce module | Sur le PC : `sudo apt install libcrypt-rijndael-perl` (ou `perl-Crypt-Rijndael`) |
 | Sonde « Erreur rencontrée » : *GLPI Agent ne répond pas sur ce PC* | Service GLPI Agent arrêté | Le relancer (Windows : Services, « GLPI Agent » ; Linux : `sudo systemctl start glpi-agent`) ; l'erreur se referme au passage suivant |
@@ -61,3 +72,55 @@ nav_order: 7
 
 La [documentation de maintenance](../DOC_MAINTENANCE.md) détaille chacun de ces cas, ainsi que le déploiement des
 sondes, la fréquence des relevés et l'import Sage.
+
+## Cas pratique : sonde installée depuis la mauvaise entité
+
+Les noms sont fictifs. Sous l'entité REVENDEUR DEMO, un client a deux entités sœurs : **CABINETDEMO** et
+**CABINETDEMO SIEGE**. Ses 12 imprimantes et leur contrat sont dans CABINETDEMO SIEGE. Le technicien a pris le
+fichier d'installation dans l'onglet *Déploiement Agent* de **CABINETDEMO**. Le PC, l'agent, la clé, les plages IP,
+les tâches et le raccordement sont donc dans CABINETDEMO.
+
+**Ce que l'on voit :**
+- le raccordement trouve les 12 imprimantes, mais les classe **Dans une autre entité** (entité sœur), avec le
+  bandeau orange ;
+- la page de la sonde dit « Imprimantes collectées par cette sonde (0) » et la raison : « 12 imprimantes vues dans
+  ses plages sont dans … > CABINETDEMO SIEGE (entité sœur) : depuis une plage de … > CABINETDEMO, GLPI Inventory ne
+  relève que cette entité et ses entités mères. » ;
+- sur chaque imprimante, la carte *Sonde responsable* dit « Vue par la sonde « … », pas relevée » ;
+- dans l'onglet *Déploiement Agent* de CABINETDEMO SIEGE, la carte *Déplacer une sonde* dit que la sonde a trouvé
+  12 imprimantes d'ici et propose **La faire venir ici** ;
+- sur le PC, `sonde.log` : « Etat : … GLPI ne me confie aucune imprimante : 12 imprimante(s) hors de portee :
+  imprimantes dans l entite … (entite soeur), plages dans l entite … ».
+
+**Pourquoi :** depuis une plage IP, GLPI Inventory ne relève que les imprimantes de l'entité de la plage et de ses
+entités mères. Une entité sœur n'en fait pas partie. La découverte, elle, trouve les imprimantes quelle que soit
+leur entité : elles sont vues, jamais relevées.
+
+**Que faire :**
+1. Dans le bandeau du raccordement, cliquez **Déplacer la sonde vers « … > CABINETDEMO SIEGE »** (ou **La faire
+   venir ici** depuis CABINETDEMO SIEGE).
+2. Lisez l'aperçu. Levez les blocages s'il y en a. Si la sonde relève aussi des imprimantes de CABINETDEMO,
+   l'aperçu le dit : elles ne le seront plus depuis CABINETDEMO SIEGE.
+3. Lancez. Les six étapes rangent dans CABINETDEMO SIEGE le TAG, le PC, l'agent, les plages, les tâches et les
+   données de Print Gestion, puis relancent les relevés.
+4. Attendez la sonde. Le suivi dit ce qu'il reste à attendre : le prochain contact de la sonde avec GLPI, et
+   l'« Inventaire immédiat », que le script de sonde passe à son prochain passage (30 minutes au plus). Sans script
+   de sonde, il faut attendre le prochain contact de la sonde. Sa page compte alors ses imprimantes. Les adresses du
+   raccordement passent de « Trouvée, niveaux en attente » à « Trouvée » à sa vérification suivante (**Vérifier le
+   raccordement** dans le suivi, ou seul pendant les 24 heures qui suivent le déplacement).
+
+Si la sonde doit rester dans CABINETDEMO (elle sert aussi ce site) : **Relever ces 12 imprimantes dans leur entité
+actuelle** (moins de 12 si certaines sont écartées, la page dit pourquoi). Elles sont relevées dans CABINETDEMO
+SIEGE, où elles restent.
+
+**À ne pas faire :**
+- **Ramener ici** les imprimantes dans CABINETDEMO : elles quitteraient l'entité de leur contrat (facturation,
+  tickets). Le plugin ne le propose pas vers une entité sœur ;
+- poser le même TAG sur les deux entités ;
+- décocher « Restreindre la portée à l'entité de la tâche » dans GLPI Inventory : la tâche viserait aussi les
+  imprimantes d'autres clients qui ont les mêmes adresses ;
+- supprimer l'agent ou les tâches pour repartir de zéro ;
+- ranger les plages dans REVENDEUR DEMO : depuis là, les entités filles ne sont pas relevées non plus.
+
+Pour une nouvelle sonde, prenez toujours le fichier d'installation dans l'onglet *Déploiement Agent* de **l'entité
+où sont les imprimantes**.

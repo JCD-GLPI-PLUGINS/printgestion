@@ -484,31 +484,43 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
      * de fin n'est pas touchée. Dernier relevé introuvable (journaux des travaux purgés par GLPI Inventory) : une date
      * de début déjà posée dans le futur est gardée telle quelle.
      *
+     * Gros parc : une tâche due sans aucune cible (plage sans équipement, aucune sonde) n'a rien à préparer, et GLPI
+     * Inventory la reprenait chaque minute, sans fin (taskscheduler). Vue due, sans travail préparé ni en cours, à
+     * deux passages séparés d'au moins IDLE_DELAY, avec un passage du planificateur entre les deux : sa date de début
+     * est repoussée d'une période de sa fréquence, deux heures au plus (idleDecision(), idleDeferral()). Une cible
+     * ajoutée par un raccordement, « Ramener ici » ou « Relever quand même » la relâche aussitôt (releaseTasks()).
+     *
      * @param ?int[] $entities_ids seulement les tâches de ces entités ; null : toutes
-     * @return array ['tasks', 'deferred' (date posée), 'released' (date effacée), 'running', 'manual']
+     * @return array ['tasks', 'deferred' (date posée), 'released' (date effacée), 'running', 'manual', 'idle' (sans
+     *               cible, repoussée)]
      */
     public static function applySchedule(?array $entities_ids = null): array {
         global $DB;
 
-        $stats = ['tasks' => 0, 'deferred' => 0, 'released' => 0, 'running' => 0, 'manual' => 0];
+        $stats = ['tasks' => 0, 'deferred' => 0, 'released' => 0, 'running' => 0, 'manual' => 0, 'idle' => 0];
         $tasks = self::getManagedTasks($entities_ids);
 
-        // Travaux en cours et fin du dernier relevé de chaque travail, en deux requêtes pour toutes les tâches : ce
-        // passage revient toutes les 15 minutes et lisait deux fois par tâche (deux tâches par client raccordé).
-        $running_jobs = [];
-        $end_by_job   = [];
-        $all_jobs     = array_values(array_unique(array_merge(...array_values(array_map(static fn(array $task) => array_map('intval', (array) $task['jobs']), $tasks)))));
+        // Travaux en cours ou préparés, et fin du dernier relevé de chaque travail, en deux requêtes pour toutes les
+        // tâches : ce passage revient toutes les 15 minutes et lisait deux fois par tâche (deux tâches par client).
+        $running_jobs  = [];
+        $prepared_jobs = [];
+        $end_by_job    = [];
+        $all_jobs      = array_values(array_unique(array_merge(...array_values(array_map(static fn(array $task) => array_map('intval', (array) $task['jobs']), $tasks)))));
         foreach (array_chunk($all_jobs, 1000) as $chunk) {
             foreach ($DB->request([
-                'SELECT'   => ['plugin_glpiinventory_taskjobs_id AS jobs_id'],
+                'SELECT'   => ['plugin_glpiinventory_taskjobs_id AS jobs_id', 'state'],
                 'DISTINCT' => true,
                 'FROM'     => PluginGlpiinventoryTaskjobstate::getTable(),
                 'WHERE'    => [
                     'plugin_glpiinventory_taskjobs_id' => $chunk,
-                    'state'                            => [PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA, PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA],
+                    'state'                            => [PluginGlpiinventoryTaskjobstate::PREPARED, PluginGlpiinventoryTaskjobstate::SERVER_HAS_SENT_DATA, PluginGlpiinventoryTaskjobstate::AGENT_HAS_SENT_DATA],
                 ],
             ]) as $row) {
-                $running_jobs[(int) $row['jobs_id']] = true;
+                if ((int) $row['state'] === PluginGlpiinventoryTaskjobstate::PREPARED) {
+                    $prepared_jobs[(int) $row['jobs_id']] = true;
+                } else {
+                    $running_jobs[(int) $row['jobs_id']] = true;
+                }
             }
             foreach ($DB->request([
                 'SELECT'     => [
@@ -529,6 +541,10 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
             }
         }
 
+        $idle      = self::readIdleTasks();
+        $idle_seen = [];
+        $now       = time();
+        $scheduler = false;
         foreach ($tasks as $tasks_id => $task) {
             $stats['tasks']++;
             if ($task['datetime_end'] !== null) {
@@ -539,11 +555,13 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
                 continue;
             }
             // Relevé transmis à la sonde et pas encore rendu : on attend sa fin.
-            $running = false;
-            $last    = ['last_end' => null];
+            $running  = false;
+            $prepared = false;
+            $last     = ['last_end' => null];
             foreach ($task['jobs'] as $jobs_id) {
-                $running = $running || isset($running_jobs[(int) $jobs_id]);
-                $end     = $end_by_job[(int) $jobs_id] ?? null;
+                $running  = $running || isset($running_jobs[(int) $jobs_id]);
+                $prepared = $prepared || isset($prepared_jobs[(int) $jobs_id]);
+                $end      = $end_by_job[(int) $jobs_id] ?? null;
                 if ($end !== null && ($last['last_end'] === null || strcmp($end, $last['last_end']) > 0)) {
                     $last['last_end'] = $end;
                 }
@@ -570,6 +588,13 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
                 }
             }
             $current = $task['datetime_start'] !== null ? (string) $task['datetime_start'] : null;
+            // Date posée ici parce que la tâche n'avait aucune cible : gardée jusqu'à son échéance (sinon « relevé dû »
+            // l'effacerait au passage suivant, et GLPI Inventory la reprendrait chaque minute).
+            $memo = $idle[(int) $tasks_id] ?? null;
+            if ($memo !== null && $current !== null && ($memo['until'] ?? '') === $current && strtotime($current) > $now) {
+                $idle_seen[(int) $tasks_id] = $memo;
+                continue;
+            }
             // Dernier relevé introuvable : GLPI Inventory efface les journaux des travaux au bout de delete_task jours
             // (tâche cleantaskjob, 20 jours par défaut), avant l'échéance d'une cadence plus longue. Une date de début
             // déjà posée dans le futur reste telle quelle : l'effacer ferait partir le relevé avant sa date.
@@ -577,6 +602,24 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
                 continue;
             }
             if ($desired === null && ($current === null || strtotime($current) <= time())) {
+                // Due : GLPI Inventory la prépare. Rien de préparé, rien en cours, à deux passages de suite séparés par
+                // un passage du planificateur : elle n'a aucune cible, sa date de début est repoussée.
+                if ((int) $task['is_active'] !== 1) {
+                    continue;
+                }
+                if ($scheduler === false) {
+                    $scheduler = self::getSchedulerLastRun();
+                }
+                $decision = self::idleDecision($prepared, $last['last_end'] !== null ? (int) strtotime((string) $last['last_end']) : null, $memo, $scheduler, $now);
+                if ($decision['action'] === 'defer') {
+                    $until = date('Y-m-d H:i:s', $now + self::idleDeferral((int) self::getForEntity((int) $task['entities_id'])['hours']));
+                    // Écriture directe (voir assertInventoryTaskColumns), comme plus bas.
+                    $DB->update(PluginGlpiinventoryTask::getTable(), ['datetime_start' => $until], ['id' => $tasks_id]);
+                    $idle_seen[(int) $tasks_id] = ['since' => $decision['since'], 'until' => $until];
+                    $stats['idle']++;
+                } elseif ($decision['action'] === 'watch') {
+                    $idle_seen[(int) $tasks_id] = ['since' => $decision['since'], 'until' => null];
+                }
                 continue;
             }
             if ($desired !== null && $current !== null && abs(strtotime($desired) - strtotime($current)) < MINUTE_TIMESTAMP) {
@@ -587,7 +630,97 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
             $DB->update(PluginGlpiinventoryTask::getTable(), ['datetime_start' => $desired], ['id' => $tasks_id]);
             $desired === null ? $stats['released']++ : $stats['deferred']++;
         }
+        // Mémoire des tâches sans cible : celles de ce passage (les tâches qui ne sont plus concernées s'en vont). Un
+        // passage limité à quelques entités garde celle des autres.
+        if ($entities_ids !== null) {
+            $idle_seen += array_diff_key($idle, $tasks);
+        }
+        self::writeIdleTasks($idle_seen);
         return $stats;
+    }
+
+    /** Attente minimale entre les deux constats d'une tâche due sans rien de préparé (secondes). */
+    const IDLE_DELAY = 600;
+
+    /**
+     * Report d'une tâche sans cible, au plus (secondes) : une plage qui se peuple ensuite (découverte suivante, fiches
+     * ramenées dans l'entité, règles, transfert à la main) est relevée dans les deux heures, pas à la fin d'une
+     * période entière de la fréquence (un jour par défaut, jusqu'à un an) ; GLPI Inventory ne la reprend plus chaque
+     * minute pour autant.
+     */
+    const IDLE_DEFER_MAX = 7200;
+
+    /** Report d'une tâche sans cible : une période de la fréquence (une heure au moins), IDLE_DEFER_MAX au plus. */
+    public static function idleDeferral(int $frequency_hours): int {
+        return min(max(1, $frequency_hours) * 3600, self::IDLE_DEFER_MAX);
+    }
+
+    /** Mémoire des tâches dues sans cible (cache GLPI) : tasks_id => ['since' => int, 'until' => ?string]. */
+    const IDLE_KEY = 'printgestion_idle_tasks';
+
+    /**
+     * Tâche due vue sans travail préparé ni en cours, sans base : 'watch' (premier constat, ou quelque chose a bougé
+     * depuis : à revoir), 'defer' (toujours rien, au moins IDLE_DELAY après le premier constat et après un passage du
+     * planificateur de GLPI Inventory : aucune cible, date de début à repousser), 'none' (travaux préparés : rien à
+     * faire, mémoire oubliée).
+     *
+     * @param ?int   $last_end  fin du dernier relevé (horodatage) ou null
+     * @param ?array $memo      constat précédent ['since' => int, 'until' => ?string] ou null
+     * @param ?int   $scheduler dernier passage du planificateur (taskscheduler) ou null s'il n'a jamais tourné
+     * @return array ['action' => 'none'|'watch'|'defer', 'since' => int]
+     */
+    public static function idleDecision(bool $prepared, ?int $last_end, ?array $memo, ?int $scheduler, int $now): array {
+        if ($prepared) {
+            return ['action' => 'none', 'since' => 0];
+        }
+        $since = (int) ($memo['since'] ?? 0);
+        // Premier constat, ancien report terminé (date échue), ou relevé rendu depuis : on recommence à observer.
+        if ($since <= 0 || ($memo['until'] ?? null) !== null || ($last_end !== null && $last_end >= $since) || $since > $now) {
+            return ['action' => 'watch', 'since' => $now];
+        }
+        if ($now - $since >= self::IDLE_DELAY && $scheduler !== null && $scheduler > $since) {
+            return ['action' => 'defer', 'since' => $since];
+        }
+        return ['action' => 'watch', 'since' => $since];
+    }
+
+    /** Dernier passage de la tâche « taskscheduler » de GLPI Inventory (horodatage), null si absente ou jamais passée. */
+    private static function getSchedulerLastRun(): ?int {
+        global $DB;
+
+        $cron = $DB->request([
+            'SELECT' => ['lastrun'],
+            'FROM'   => CronTask::getTable(),
+            'WHERE'  => ['itemtype' => 'PluginGlpiinventoryTask', 'name' => 'taskscheduler'],
+            'LIMIT'  => 1,
+        ])->current();
+        return is_array($cron) && !empty($cron['lastrun']) ? (int) strtotime((string) $cron['lastrun']) : null;
+    }
+
+    private static function readIdleTasks(): array {
+        global $GLPI_CACHE;
+
+        try {
+            $idle = $GLPI_CACHE->get(self::IDLE_KEY);
+        } catch (Throwable $e) {
+            return [];
+        }
+        return is_array($idle) ? $idle : [];
+    }
+
+    private static function writeIdleTasks(array $idle): void {
+        global $GLPI_CACHE;
+
+        try {
+            if (empty($idle)) {
+                $GLPI_CACHE->delete(self::IDLE_KEY);
+            } else {
+                // Plus long que la plus longue fréquence proposée : la date posée reste reconnue jusqu'à son échéance.
+                $GLPI_CACHE->set(self::IDLE_KEY, $idle, 40 * DAY_TIMESTAMP);
+            }
+        } catch (Throwable $e) {
+            // Sans cache : la tâche sans cible est revue aux passages suivants (date posée effacée puis reposée).
+        }
     }
 
     /** Date de début effacée (déclenchement de l'assistant) : les jobs peuvent être préparés tout de suite. */
@@ -733,17 +866,18 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         }
         $stats = self::applySchedule();
         if ($task instanceof CronTask) {
-            $task->addVolume($stats['deferred'] + $stats['released']);
+            $task->addVolume($stats['deferred'] + $stats['released'] + $stats['idle']);
             $task->log(sprintf(
-                'Tâches : %d — date de début repoussée : %d — relevé dû : %d — en cours : %d — date de fin réglée à la main : %d',
+                'Tâches : %d — date de début repoussée : %d — relevé dû : %d — en cours : %d — date de fin réglée à la main : %d — sans aucune cible, repoussée : %d',
                 $stats['tasks'],
                 $stats['deferred'],
                 $stats['released'],
                 $stats['running'],
-                $stats['manual']
+                $stats['manual'],
+                $stats['idle']
             ));
         }
-        return $stats['deferred'] + $stats['released'] > 0 ? 1 : 0;
+        return $stats['deferred'] + $stats['released'] + $stats['idle'] > 0 ? 1 : 0;
     }
 
     // ── Affichage ─────────────────────────────────────────────────────────────

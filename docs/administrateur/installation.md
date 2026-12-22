@@ -13,9 +13,13 @@ nav_order: 1
 | GLPI | 11.0.x (la série 11.1 est refusée) | 12.0.x |
 | PHP | 8.2 ou plus, extensions zip, mbstring, intl | 8.3 ou plus, mêmes extensions |
 | Base | MariaDB 10.6 ou MySQL 8 (minimum de GLPI) | idem |
-| GLPI Inventory | série 1.6, pour le module de collecte | série 1.7 |
+| GLPI Inventory | série 1.6, pour le module de collecte (validée 1.6.12) | série 1.7 (validée 1.7.0) |
 | GLPI Agent (sondes) | 1.20 validée ; toute autre version est contrôlée avant d'être servie | idem |
 | Facultatif | Plugin Gestion (bons de livraison signés), clés API GLS, identifiants MBE | idem |
+
+Une version de GLPI Inventory plus récente que la version validée ne bloque rien. L'administrateur voit une note
+bleue, et la carte *Santé de la configuration* dit « pas encore confirmée par un relevé ». La note disparaît dès
+qu'une sonde a relevé des niveaux avec cette version (1.0.4).
 
 ## Installer
 
@@ -40,7 +44,8 @@ en reçoit la version nouvelle d'elle-même ; son lanceur, lui, se renouvelle av
 
 Sur un GLPI déjà en 1.0.3, des fichiers plus récents de la même version complètent la base d'eux-mêmes, à la première
 page ouverte : tables et colonnes nouvelles, notification des sondes en erreur, tâche des tickets automatiques,
-gabarits de mail. Chacune de ces reprises n'est faite qu'une fois par base : une notification ou une tâche que vous
+gabarits de mail. La 1.0.4 n'ajoute ni table ni colonne ; ses gabarits des mails des sondes (un mail par entité)
+remplacent d'eux-mêmes ceux qui n'ont jamais été modifiés. Chacune de ces reprises n'est faite qu'une fois par base : une notification ou une tâche que vous
 supprimez ensuite n'est pas recréée chaque jour. Le journal `printgestion.log` dit si quelque chose n'a pas pu être
 posé (droits de la base) ; ce qui a échoué est refait au contrôle suivant.
 

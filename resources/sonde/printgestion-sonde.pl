@@ -23,6 +23,14 @@
 # introuvable, script arrete net), le lanceur le signale lui-meme. Signaler une erreur ne fait jamais echouer le
 # passage : chaque ecriture de la file est protegee.
 #
+# Gros parc : un passage lance a son heure (:07, :37) attend de 0 a 10 minutes, toujours la meme duree pour une sonde
+# (tiree de sa cle), pour que les sondes n'appellent pas GLPI toutes a la meme minute. Il attend avant de lire sa cle
+# et son etat : une pose faite pendant l'attente est prise en compte, et l'interrompt.
+#
+# Le journal (sonde.log) reste court : un ennui qui dure (GLPI injoignable, sonde refusee, agent arrete) s'y ecrit a
+# son debut, puis une fois par jour, et son retour a la normale ; l'etat que GLPI voit (agent, entite, imprimantes
+# suivies, raison d'un zero) seulement quand il change ; un bilan de la veille au premier passage du jour.
+#
 # Aucun mot de passe dans ce fichier. La cle de la sonde est dans sonde.key, lisible par le seul compte systeme ; le
 # dossier de la sonde n'est modifiable que par le systeme et les administrateurs.
 # Les messages du journal sont en ASCII : il se lit dans n'importe quelle console.
@@ -48,7 +56,7 @@ use JSON::PP;
 use Digest::SHA;
 use POSIX ();
 
-use constant SONDE_VERSION => 3;
+use constant SONDE_VERSION => 4;
 
 # Chemins de l'agent poses par setup.pm (Windows, macOS) : son dossier d'etat (vardir).
 our %setup;
@@ -62,6 +70,9 @@ my $KEY  = File::Spec->catfile($DIR, 'sonde.key');
 my $STATE = File::Spec->catfile($DIR, 'etat.json');
 my $QUEUE = File::Spec->catfile($DIR, 'erreurs.json');
 my $WORK = File::Spec->catdir($DIR, 'maj');
+# Telechargement de l'installeur en cours (de la creation du dossier maj a l'ecriture de maj.json) : le fichier
+# d'installation de GLPI ne touche a rien tant qu'elle est la, ni tant que maj.json attend le lanceur.
+my $DOWNLOAD_MARK = File::Spec->catfile($WORK, 'telechargement.encours');
 my $SCRIPT = File::Spec->catfile($DIR, 'printgestion-sonde.pl');
 my $NEW    = "$SCRIPT.new";
 # Marque posee par le lanceur quand il a remis l'ancien script en place apres l'arret net d'une nouvelle version.
@@ -80,6 +91,21 @@ my $AGENT_PORT     = 62354;
 my $FAILURES_SIGNAL = 3;
 # Morceaux du releve : GLPI en donne la taille ; sinon celle-ci.
 my $CHUNK_DEFAULT  = 100;
+# Etalement des passages (gros parc) : chaque sonde decale son passage de 0 a 10 minutes, toujours de la meme duree
+# (tiree de sa cle), pour que des centaines de PC n'appellent pas GLPI a la meme minute. Les passages sont prevus a
+# :07 et :37 (tache Windows, cron Linux) ; jamais plus de 10 minutes apres : la verification de nuit (heure 3) ne
+# change pas d'heure et le passage suivant ne se chevauche pas avec celui-ci.
+my $SPREAD_MAX  = 600;
+my $SLOT_MINUTE = 7;
+# Fin du releve d'un passage lance a son heure, comptee depuis cette heure : la meme qu'avant l'etalement (20 minutes),
+# les commandes (5 minutes) finissent donc toujours avant le passage suivant (30 minutes). Une sonde decalee de
+# 10 minutes lit un peu moins d'imprimantes par passage ; les autres attendent le suivant (roulement).
+my $PASS_END    = 20 * 60;
+
+# Ce que ce passage a fait, ajoute au bilan du jour (etat.json) a la fin du passage.
+my %TALLY;
+# Heure limite du releve pour un passage lance a son heure (0 : aucune, seulement $STATUS_BUDGET).
+my $status_deadline = 0;
 
 my $JSON = JSON::PP->new->utf8->canonical;
 
@@ -106,6 +132,140 @@ sub logline {
         print $fh "[$stamp] $text\n";
         close $fh;
     }
+}
+
+# Date et heure locales d'un horodatage, pour le journal.
+sub stamp {
+    my ($time) = @_;
+    return POSIX::strftime('%Y-%m-%d %H:%M', localtime($time // time));
+}
+
+# Decalage de l'heure du PC sur UTC (UTC+01:00), calcule sans module : le bilan dit dans quelle heure le journal est
+# ecrit (strftime %z ne le donne pas sous Windows).
+sub tz_offset {
+    my $now = time;
+    my @l = localtime $now;
+    my @g = gmtime $now;
+    my $days = $l[7] - $g[7];
+    $days = -1 if $days > 1;    # 31 decembre a l'heure du PC, 1er janvier en UTC
+    $days = 1 if $days < -1;    # 1er janvier a l'heure du PC, 31 decembre en UTC
+    my $minutes = $days * 1440 + ($l[2] - $g[2]) * 60 + ($l[1] - $g[1]);
+    return sprintf('UTC%s%02d:%02d', $minutes < 0 ? '-' : '+', int(abs($minutes) / 60), abs($minutes) % 60);
+}
+
+# Un ennui qui dure (GLPI injoignable, sonde refusee, agent arrete) : une ligne a son debut, puis un rappel par jour
+# au plus, au lieu d'une ligne a chaque passage qui chasserait le reste du journal. Compteurs dans etat.json.
+sub trouble_on {
+    my ($state, $name, $text) = @_;
+    my $now = time;
+    $state->{"${name}_passages"} = ($state->{"${name}_passages"} // 0) + 1;
+    if (!$state->{"${name}_depuis"}) {
+        $state->{"${name}_depuis"} = $now;
+        $state->{"${name}_note"}   = $now;
+        logline("$text.");
+    } elsif (abs($now - ($state->{"${name}_note"} // 0)) >= 86400) {
+        $state->{"${name}_note"} = $now;
+        logline(sprintf('Toujours : %s (depuis le %s, %d passages).', $text, stamp($state->{"${name}_depuis"}), $state->{"${name}_passages"}));
+    }
+    return;
+}
+
+# Fin d'un ennui : une ligne qui dit combien de passages il a dure. Rien s'il n'y en avait pas.
+sub trouble_off {
+    my ($state, $name, $text) = @_;
+    my $since = delete $state->{"${name}_depuis"};
+    my $count = delete $state->{"${name}_passages"};
+    delete $state->{"${name}_note"};
+    logline(sprintf('%s apres %d passage(s) (depuis le %s).', $text, $count // 1, stamp($since))) if $since;
+    return;
+}
+
+# ---------------------------------------------------------------- etalement des passages
+
+# Secondes depuis l'heure prevue du passage en cours (:07 ou :37, heure du PC).
+sub slot_elapsed {
+    my ($time) = @_;
+    my @t = localtime $time;
+    return (($t[1] - $SLOT_MINUTE) % 30) * 60 + $t[0];
+}
+
+# Decalage propre a cette sonde, de 0 a $SPREAD_MAX secondes : tire de sa cle, le meme a chaque passage.
+sub spread_offset {
+    my ($key) = @_;
+    return hex(substr(Digest::SHA::sha256_hex("etalement:$key"), 0, 6)) % ($SPREAD_MAX + 1);
+}
+
+# Attente avant ce passage : seulement dans les 10 minutes qui suivent :07 et :37 (heure du PC), et jamais au-dela de
+# son decalage. Le script ne sait pas qui l'a lance : un lancement au demarrage du PC ou a la main dans ces 10 minutes
+# attend aussi, a toute autre minute il part tout de suite. Pas d'attente juste apres l'enregistrement (le premier
+# passage apres la pose part tout de suite). macOS : launchd ne lance pas a heure fixe, rien a etaler.
+sub spread_wait {
+    my ($key, $state, $now) = @_;
+    return 0 if $MAC || !$state->{last_hello};
+    return 0 if $state->{enrolled_at} && abs($now - $state->{enrolled_at}) < 3600;
+    my $into = slot_elapsed($now);
+    return 0 if $into > $SPREAD_MAX;
+    my $wait = spread_offset($key) - $into;
+    return $wait > 0 ? $wait : 0;
+}
+
+# L'attente elle-meme, par pas de 5 secondes : une pose faite pendant l'attente (fichier d'installation relance,
+# consigne) l'interrompt, et le passage part tout de suite avec la nouvelle cle. La pose ecrit enrolled_at en dernier,
+# apres la cle : sa presence dit que tout est en place. La tache Windows (IgnoreNew) ignore le lancement demande par la
+# pose tant que ce passage attend : c'est lui qui le fait.
+sub spread_sleep {
+    my ($until, $start) = @_;
+    # Jamais plus de $SPREAD_MAX secondes de sommeil en tout, quoi que fasse l'horloge du PC : reculee pendant l'attente
+    # (synchronisation de l'heure), elle ne doit pas garder ce passage, et son verrou, des heures durant.
+    my $rounds = int($SPREAD_MAX / 5) + 1;
+    while ($rounds-- > 0) {
+        my $left = $until - time;
+        last if $left <= 0;
+        sleep($left > 5 ? 5 : $left);
+        my $enrolled = read_json($STATE)->{enrolled_at} // 0;
+        return 'pose' if !ref $enrolled && $enrolled =~ /^\d+$/ && $enrolled >= $start;
+    }
+    return 'fin';
+}
+
+# ---------------------------------------------------------------- bilan et etat
+
+# Bilan de la veille : une ligne au premier passage d'un nouveau jour (heure du PC). Les compteurs sont dans
+# etat.json, ajoutes a la fin de chaque passage.
+sub daily_summary {
+    my ($state, $key) = @_;
+    my $today = POSIX::strftime('%Y-%m-%d', localtime);
+    my $b = ref $state->{bilan} eq 'HASH' ? $state->{bilan} : {};
+    return if ($b->{date} // '') eq $today;
+    if ($b->{date} && ($b->{passages} // 0) > 0) {
+        my $offset = spread_offset($key);
+        logline(sprintf('Bilan du %s : %d passage(s), GLPI joint %d fois, %d releve(s) d etat (%d lecture(s) reussie(s) sur %d), %d commande(s), %d erreur(s) mise(s) en file ; heure du PC %s, %s, script %d.',
+            $b->{date}, $b->{passages} // 0, $b->{joint} // 0, $b->{releves} // 0, $b->{lues} // 0, $b->{lectures} // 0,
+            $b->{commandes} // 0, $b->{erreurs} // 0, tz_offset(),
+            $MAC ? 'passages a intervalle fixe (macOS)' : sprintf('passages decales de %d min %02d s', int($offset / 60), $offset % 60), SONDE_VERSION));
+    }
+    $state->{bilan} = { date => $today };
+    return;
+}
+
+# Ce que GLPI sait de la sonde (reponse de GLPI 1.0.4 et plus) : une ligne quand cela change, numeros seulement.
+sub note_state {
+    my ($state, $etat) = @_;
+    return unless ref $etat eq 'HASH';
+    my %e = map { $_ => (defined $etat->{$_} && !ref $etat->{$_} ? $etat->{$_} : '') } qw(agent entite suivies raison texte);
+    my $sig = join '|', @e{qw(agent entite suivies raison)};
+    return if $sig eq ($state->{etat_sig} // '');
+    $state->{etat_sig} = $sig;
+    my $where = $e{entite} =~ /^\d+$/ ? " (entite GLPI $e{entite})" : '';
+    (my $why = $e{texte}) =~ s/[.\s]+$//;
+    if ($e{agent} !~ /^[1-9]\d*$/) {
+        logline("Etat : agent GLPI de ce PC pas encore connu$where : rien a relever tant que GLPI ne l a pas rattache (premier inventaire du PC).");
+    } elsif ($e{raison} ne '' || $e{suivies} !~ /^[1-9]\d*$/) {
+        logline("Etat : agent GLPI $e{agent}$where ; GLPI ne me confie aucune imprimante" . ($why ne '' ? " : $why" : '') . '.');
+    } else {
+        logline("Etat : agent GLPI $e{agent}$where ; $e{suivies} imprimante(s) suivie(s).");
+    }
+    return;
 }
 
 # ---------------------------------------------------------------- fichiers
@@ -229,6 +389,7 @@ sub error_text {
 # repart vide, une file non ecrite ne fait perdre que cette erreur-la (elle reste dans le journal).
 sub queue_error {
     my ($source, $code, $message, $details) = @_;
+    $TALLY{erreurs}++;
     eval {
         $message = error_text($message);
         $details = error_text($details);
@@ -259,7 +420,10 @@ sub flush_queue {
     my ($code, $data, $status) = eval { api('report', { events => $queue }, cfg => $cfg, key => $key) };
     if ($data && $data->{ok} && ($data->{received} // -1) == scalar @$queue) {
         unlink $QUEUE;
-        logline(sprintf('%d erreur(s) de la sonde transmise(s) a GLPI.', scalar @$queue));
+        # Une ligne seulement quand des erreurs attendaient d'un passage precedent (GLPI de retour) : une erreur de ce
+        # passage-ci, envoyee aussitot (agent arrete qui dure), a deja sa ligne d'ennui et compte dans le bilan du jour.
+        logline(sprintf('%d erreur(s) de la sonde transmise(s) a GLPI.', scalar @$queue))
+            if grep { ref $_ eq 'HASH' && ($_->{first} // 0) =~ /^\d+$/ && ($_->{first} // 0) < $^T } @$queue;
         return 1;
     }
     return 0;
@@ -410,15 +574,18 @@ sub request {
     my $content = $opt{file} ? '' : ($res->decoded_content(charset => 'none') // '');
     # Telechargement coupe en route : LWP garde le code 200 mais le note dans ces en-tetes.
     my $aborted = ($res->header('X-Died') // '') ne '' || ($res->header('Client-Aborted') // '') ne '';
-    return ($res->code, $content, $res->status_line, $aborted);
+    # Reponse faite par LWP lui-meme (connexion impossible, delai depasse) : GLPI n'a rien repondu.
+    my $internal = ($res->header('Client-Warning') // '') eq 'Internal response' ? 1 : 0;
+    return ($res->code, $content, $res->status_line, $aborted, $internal);
 }
 
 # Appel de la page de GLPI : la reponse est du JSON, refus compris (" cle refusee ").
 sub api {
     my ($action, $payload, %opt) = @_;
-    my ($code, $body, $status) = request('POST', $action, $payload, %opt);
+    my ($code, $body, $status, undef, $internal) = request('POST', $action, $payload, %opt);
     my $data = $body =~ /^\s*\{/ ? eval { $JSON->decode($body) } : undef;
-    if (ref $data ne 'HASH' && $body ne '' && !$non_json_logged) {
+    # GLPI injoignable : rien a lire, la cause est dans la ligne d'ennui du passage (une seule pour toute la coupure).
+    if (ref $data ne 'HASH' && $body ne '' && !$internal && !$non_json_logged) {
         # Une page de maintenance, une redirection vers la connexion, un avertissement PHP avant le JSON : le debut de
         # la reponse dit lequel.
         my $start = substr($body, 0, 200);
@@ -723,21 +890,53 @@ sub cmd_enroll {
     # La verification de version part d'ici : le premier passage ne met pas a jour un agent en retard. Ce sera la
     # nuit, ou tout de suite si GLPI le demande (bouton "Mettre a jour maintenant", consigne "et mettre a jour").
     my $state = read_json($STATE);
-    $state->{last_check} = time;
-    $state->{enroll_sha} = $token_sha;
+    $state->{last_check}  = time;
+    $state->{enroll_sha}  = $token_sha;
+    # Le premier passage apres la pose n'attend pas son tour d'etalement ; la ligne d'etat repart de zero.
+    $state->{enrolled_at} = time;
+    delete $state->{etat_sig};
     write_json($STATE, $state);
-    logline('Sonde enregistree aupres de GLPI (' . $cfg->{endpoint} . ').');
+    # GLPI 1.0.4 et plus dit dans quelle entite la sonde est enregistree et si l'agent du PC est deja connu : de quoi
+    # comprendre sans GLPI une sonde rangee chez le mauvais client. Numeros seulement.
+    my $where = '';
+    if (defined $data->{entite} && !ref $data->{entite} && $data->{entite} =~ /^\d+$/) {
+        my $agent = defined $data->{agent} && !ref $data->{agent} ? $data->{agent} : '';
+        $where = ' : entite GLPI ' . $data->{entite} . ', '
+            . ($agent =~ /^[1-9]\d*$/ ? "agent GLPI $agent" : 'agent GLPI de ce PC pas encore connu (rattache a son premier inventaire)');
+    }
+    logline('Sonde enregistree aupres de GLPI (' . $cfg->{endpoint} . ")$where.");
     print "OK\n";
     return 0;
 }
 
 sub cmd_run {
+    # Une marque de telechargement encore la vient d'un passage arrete net (PC eteint) : ce passage-ci tient le verrou,
+    # aucun autre ne telecharge. Sans elle, un fichier d'installation lance pendant l'attente croirait a tort a une mise
+    # a jour en cours.
+    clear_download_mark();
+    # Etalement d'abord : un passage lance a son heure attend son tour (0 a 10 minutes selon la sonde) AVANT de lire son
+    # etat pour de bon. Pendant l'attente, une pose peut remplacer la cle et etat.json : la cle, l'etat et le bilan de
+    # la veille se lisent apres. Avant l'attente, seulement de quoi la calculer, sans rien ecrire. L'heure de depart
+    # (avant l'attente) fixe la fin du releve ; l'heure de nuit se lit apres l'attente (03:07 + 10 min = 3 h).
+    my $start = time;
+    my $wait  = eval {
+        my ($cfg0, $key0) = load_identity();
+        $cfg0->{endpoint} && $key0 =~ /^[0-9a-f]{64}$/ ? spread_wait($key0, read_json($STATE), $start) : 0;
+    } // 0;
+    spread_sleep($start + $wait, $start) if $wait > 0;
+    $status_deadline = !$MAC && slot_elapsed($start) <= $SPREAD_MAX ? $start - slot_elapsed($start) + $PASS_END : 0;
     my ($cfg, $key) = load_identity();
     if (!$cfg->{endpoint} || $key !~ /^[0-9a-f]{64}$/) {
-        logline('Sonde non enregistree (sonde.cfg ou sonde.key absent) : rien a faire.');
+        my $orphan = read_json($STATE);
+        trouble_on($orphan, 'sans_cle', 'Sonde non enregistree (sonde.cfg ou sonde.key absent) : rien a faire');
+        write_json($STATE, $orphan);
         return 0;
     }
     my $state = read_json($STATE);
+    trouble_off($state, 'sans_cle', 'Cle de la sonde de nouveau presente');
+    $TALLY{passages} = 1;
+    # Bilan de la veille, au premier passage du jour.
+    daily_summary($state, $key);
     # Droits du dossier : reposes a chaque passage, chaque fichier repris une fois par jour, et au premier passage de
     # chaque version de ce script (une version precedente a pu ne pas le faire). Note seulement quand c'est fait.
     my $script_sha = sha_file($SCRIPT);
@@ -762,11 +961,17 @@ sub cmd_run {
     $state->{run_start} = time;
     my $files_ok = write_json($STATE, $state) ? 1 : 0;
     queue_error('script', 'fichiers', "etat.json non ecrit dans $DIR", "$!") unless $files_ok;
-    my $rc = run_pass($cfg, $key, $state, $previous_ok, $files_ok);
-    # Fin normale du passage (mise a jour confiee au lanceur comprise) : notee pour le passage suivant.
+    my $rc = eval { run_pass($cfg, $key, $state, $previous_ok, $files_ok) };
+    my $error = $@;
+    # Fin du passage (mise a jour confiee au lanceur comprise) : notee pour le passage suivant si elle est normale, et
+    # ce qu'il a fait ajoute au bilan du jour dans tous les cas.
     my $end = read_json($STATE);
-    $end->{run_end} = time;
+    $end->{run_end} = time if defined $rc;
+    my $b = ref $end->{bilan} eq 'HASH' ? $end->{bilan} : { date => POSIX::strftime('%Y-%m-%d', localtime) };
+    $b->{$_} = ($b->{$_} // 0) + $TALLY{$_} foreach grep { $TALLY{$_} } keys %TALLY;
+    $end->{bilan} = $b;
     write_json($STATE, $end);
+    die $error unless defined $rc;
     return $rc;
 }
 
@@ -816,8 +1021,10 @@ sub run_pass {
     my $agent_up = agent_reachable();
     if (defined $agent_up && !$agent_up) {
         my ($ip, $port) = agent_address();
-        logline("GLPI Agent ne repond pas sur son interface locale ($ip:$port, service arrete ?) : signale a GLPI.");
+        trouble_on($state, 'agent_ko', "GLPI Agent ne repond pas sur son interface locale ($ip:$port, service arrete ?) : signale a GLPI");
         queue_error('agent', 'injoignable', "GLPI Agent ne repond pas sur $ip:$port", '');
+    } elsif (defined $agent_up) {
+        trouble_off($state, 'agent_ko', 'GLPI Agent repond de nouveau');
     }
 
     # Les erreurs en attente d'abord : GLPI les recoit avant d'apprendre que ce passage-ci se passe bien.
@@ -825,14 +1032,17 @@ sub run_pass {
 
     my %extra = (night => $night, previous_ok => $previous_ok, files_ok => $files_ok);
     $extra{agent_up} = $agent_up if defined $agent_up;
+    # Verification de nuit : a 3 h, heure du PC (catchup 0, quelle que soit l'heure du serveur : autre fuseau), ou
+    # rattrapage d'une nuit manquee (catchup 1). Champ facultatif : un GLPI plus ancien l'ignore.
+    $extra{catchup} = $hour == $NIGHT_HOUR ? 0 : 1 if $night;
     my ($code, $hello, $status) = api('hello', hello_payload($cfg, %extra), cfg => $cfg, key => $key);
     if (!$hello) {
         # Refus net (page absente, module coupe) ou GLPI injoignable : a dire a GLPI quand la liaison revient.
         if ($code =~ /^4\d\d$/ && $code != 403) {
-            logline("GLPI refuse l'appel de la sonde ($status).");
+            trouble_on($state, 'glpi_ko', "GLPI refuse l'appel de la sonde ($status)");
             queue_error('connexion', 'refus', $status, "code $code");
         } else {
-            logline("GLPI n'a pas repondu correctement ($status) : rien n'est fait, nouvel essai au prochain passage.");
+            trouble_on($state, 'glpi_ko', "GLPI n'a pas repondu correctement ($status) : rien n'est fait, nouvel essai au prochain passage");
             queue_error('connexion', 'injoignable', $status, "code $code");
         }
         # Plusieurs passages de suite : le lanceur essaie de le dire par ses propres moyens (PowerShell, curl), qui
@@ -842,12 +1052,19 @@ sub run_pass {
         write_json($STATE, $state);
         return $state->{hello_failures} >= $FAILURES_SIGNAL ? 251 : 0;
     }
+    # GLPI a repondu : la liaison est revenue.
+    trouble_off($state, 'glpi_ko', 'GLPI de nouveau joignable');
+    $state->{hello_failures} = 0;
     if (!$hello->{ok}) {
-        logline('GLPI refuse cette sonde (' . ($hello->{error} // 'sans motif') . ") : cle retiree dans GLPI, ou sonde a reinstaller.");
+        trouble_on($state, 'refusee', 'GLPI refuse cette sonde (' . ($hello->{error} // 'sans motif')
+            . ') : cle retiree dans GLPI, ou sonde a reinstaller ; un administrateur peut aussi l adopter depuis la fiche de la sonde');
+        write_json($STATE, $state);
         return 0;
     }
-    $state->{hello_failures} = 0;
+    trouble_off($state, 'refusee', 'GLPI accepte de nouveau cette sonde');
+    $TALLY{joint}++;
     $state->{last_hello} = $now;
+    note_state($state, $hello->{etat});
     # Ce que la verification de nuit a conclu, meme quand il n'y a rien a faire : le journal le dit.
     my %check = (
         uptodate    => 'GLPI Agent ' . agent_version() . ' est dans la version du parc : rien a faire.',
@@ -952,8 +1169,13 @@ sub send_status {
     my @readings;
     my %modules;
     my $begin = time;
+    # Fin du releve : $STATUS_BUDGET au plus ; pour un passage a son heure, assez tot pour que le passage finisse avant
+    # le suivant, etalement compris ; jamais moins de 5 minutes.
+    my $stop = $begin + $STATUS_BUDGET;
+    $stop = $status_deadline if $status_deadline && $status_deadline < $stop;
+    $stop = $begin + 300 if $stop < $begin + 300;
     foreach my $printer (@printers) {
-        if (time - $begin > $STATUS_BUDGET) {
+        if (time > $stop) {
             push @readings, { id => $printer->{id}, ip => $printer->{ip}, ok => JSON::PP::false, error => 'temps du releve depasse, imprimante non lue' };
             next;
         }
@@ -984,6 +1206,9 @@ sub send_status {
                 "morceau $part sur $parts");
         }
     }
+    $TALLY{releves}++;
+    $TALLY{lues}     += $read;
+    $TALLY{lectures} += scalar @printers;
     logline(sprintf('Releve d etat : %d imprimante(s) lue(s) sur %d en %d s, %s.', $read, scalar @printers, time - $begin,
         $sent_all ? ($parts > 1 ? "recu par GLPI en $parts morceaux" : 'recu par GLPI') : "NON recu en entier par GLPI ($sent_ok morceau(x) sur $parts, $last_status)"));
     return 1;
@@ -1026,6 +1251,7 @@ sub prepare_update {
     # echec precedent, ou fichier venu d'ailleurs) n'y reste.
     File::Path::remove_tree($WORK) if -d $WORK;
     mkdir $WORK;
+    write_file($DOWNLOAD_MARK, time . "\n");
     my $file = File::Spec->catfile($WORK, $update->{file});
     logline("Mise a jour de GLPI Agent $from vers $target : telechargement depuis le serveur GLPI.");
     my ($c, undef, $st, $aborted) = request('GET', 'installer', undef, cfg => $cfg, key => $key, file => $file, timeout => 1800);
@@ -1040,7 +1266,8 @@ sub prepare_update {
         ($reason, $msg) = ('checksum', 'empreinte differente de celle verifiee par GLPI : fichier refuse');
     }
     if ($reason ne '') {
-        unlink $file;
+        # Rien a garder : le dossier maj s'en va avec sa marque.
+        File::Path::remove_tree($WORK);
         logline("Mise a jour vers $target abandonnee : $msg.");
         my (undef, $answer) = api('result', { from => $from, to => $target, outcome => 'failed', reason => $reason, status => ($reason eq 'download' ? $st : $msg), message => $msg }, cfg => $cfg, key => $key);
         queue_error('maj', 'compte_rendu', "mise a jour vers $target abandonnee : $msg", '') unless $answer && $answer->{ok};
@@ -1081,8 +1308,22 @@ sub prepare_update {
         queue_error('maj', 'compte_rendu', "mise a jour vers $target abandonnee : commande d installation non ecrite", $error) unless $answer && $answer->{ok};
         return 0;
     }
+    # maj.json prend le relais de la marque : l'installation attend le lanceur.
+    unlink $DOWNLOAD_MARK;
     logline("Installeur $update->{file} verifie (taille et SHA-256) : installation lancee par le lanceur.");
     return 10;
+}
+
+# Marque de telechargement laissee par un passage arrete net : retiree, et avec elle le dossier maj quand aucune
+# installation n'y attend son compte rendu (pas de maj.json) : il ne contient que l'installeur a moitie telecharge.
+sub clear_download_mark {
+    return unless -e $DOWNLOAD_MARK;
+    if (-f File::Spec->catfile($WORK, 'maj.json')) {
+        unlink $DOWNLOAD_MARK;
+    } else {
+        File::Path::remove_tree($WORK);
+    }
+    return;
 }
 
 # Compte rendu apres l'installation, joue par le lanceur : la version que l'agent porte maintenant fait foi.
@@ -1167,6 +1408,10 @@ sub cmd_result {
         unlink File::Spec->catfile($WORK, 'installeur.log');
     }
     unlink map { File::Spec->catfile($WORK, $_) } qw(maj.json code.txt commande.cmd commande.sh);
+    # Dossier vide (mise a jour reussie) : il s'en va, rien n'y attend plus. Un dossier maj qui reste ferait croire au
+    # fichier d'installation, relance pendant un passage, qu'une mise a jour est en cours. Apres un echec, l'installeur
+    # garde le retient (rmdir ne retire qu'un dossier vide).
+    rmdir $WORK;
     return 0;
 }
 
@@ -1277,9 +1522,12 @@ sub run_command {
     }
     if ($cmd eq 'journal') {
         my @lines = tail_lines($LOG, 300);
+        # Juste apres une rotation du journal (1 Mo), ses lignes precedentes sont dans .old : completees jusqu'a 300.
+        my @old = @lines < 300 && -f "$LOG.old" ? tail_lines("$LOG.old", 300 - scalar @lines) : ();
         my $err = File::Spec->catfile($DIR, 'sonde.err');
         my @errs = -s $err ? tail_lines($err, 40) : ();
         my $text = join("\n", "== $LOG (300 dernieres lignes)", @lines,
+            @old ? ('', "== $LOG.old (lignes precedentes)", @old) : (),
             @errs ? ('', "== $err", @errs) : ());
         return (1, error_text($text), '');
     }
@@ -1336,6 +1584,7 @@ sub run_commands {
             ($ok, $output, $error) = eval { run_command($command) };
             ($ok, $output, $error) = (0, '', 'commande interrompue : ' . ($@ // '')) unless defined $ok;
         }
+        $TALLY{commandes}++;
         # Textes de Windows (reseau, services) en cp1252 : ramenes en texte lisible par GLPI.
         my (undef, $answer) = api('cmdresult', { id => $command->{id}, ok => $ok ? JSON::PP::true : JSON::PP::false,
             output => substr(error_text($output // ''), 0, 2_000_000), error => substr(error_text($error // ''), 0, 250) }, cfg => $cfg, key => $key);

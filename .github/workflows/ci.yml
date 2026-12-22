@@ -122,6 +122,44 @@ jobs:
       # envoyés une seule fois, livraison avant le départ, emplacement renommé, rythme du suivi public.
       - name: Toner → livraison, écritures (tests sans base)
         run: php .github/ci/test_livraison.php inc
+      # Déplacer une sonde vers une autre entité : noms des plages et des tâches, décision du TAG, TAG vide, jobs propres à la
+      # sonde, entité proposée, empreinte de l'aperçu, réglages du transfert natif (rien de supprimé).
+      - name: Déplacer une sonde, règles (tests sans base)
+        run: php .github/ci/test_probemove.php inc
+      # 1.0.4 : règle d'entité unique — ce que GLPI Inventory relève depuis une plage (entité de la plage et ses
+      # entités mères), position d'une entité vue d'une autre (même, mère, fille, sœur), libellés, arbre abîmé.
+      - name: Règle d'entité de l'inventaire réseau (tests sans base)
+        run: php .github/ci/test_entityscope.php inc
+      # 1.0.4 sur la base simulée : couverture des sondes alignée sur GLPI Inventory, raison d'une sonde sans
+      # imprimante à relever, carte « Sonde responsable », « Relever quand même » (garde-fous, ajout, retrait, page).
+      - name: Sonde responsable et relever quand même (tests sans base)
+        run: php .github/ci/test_regle.php inc
+      # 1.0.4 : nom court d'un PC (rattachement de la clé de sonde à son agent, jamais un homonyme : deviceid comparé,
+      # pas de recherche dans les sous-entités depuis la racine), texte envoyé au journal du PC, journal rapatrié du plus
+      # récent au plus ancien, révision et modules du script de sonde.
+      - name: Clé et journal des sondes (tests sans base)
+        run: php .github/ci/test_sonde.php inc
+      # 1.0.4 : script de sonde joué dans un dossier jetable (perl du système, modules de base, horloge simulée) :
+      # attente d'étalement avant toute lecture de la clé et de l'état, pose pendant l'attente, bilan de la veille écrit
+      # une fois, marque de téléchargement, dossier maj retiré après une mise à jour réussie, champ « catchup ».
+      - name: Script de sonde, ordre d'un passage (tests sans base)
+        run: perl .github/ci/test_sonde_script.pl resources/sonde/printgestion-sonde.pl
+      # 1.0.4 : version de GLPI Inventory confirmée par un relevé réel, vérification qui n'écrit que ce qui change,
+      # raccordement terminé quand plus rien n'attend, « Ramener ici » jamais vers une entité sœur ni quand un contrat,
+      # un lieu ou des cartouches resteraient derrière, ligne « Collecte » rouge seulement quand rien ne peut remonter.
+      - name: Textes et raccordement (tests sans base)
+        run: php .github/ci/test_textes.php inc
+      # Gros parc (2 500 imprimantes, 300 sondes) : couverture servie sans calcul pendant les vagues, contrôle du schéma
+      # sous verrou, lignes du journal limitées et vagues, journal de GLPI Inventory sans LIKE, tâches sans cible
+      # repoussées (deux heures au plus), quota des installeurs (rattrapage de jour d'une sonde en retard de
+      # vérification), budget de temps du relevé, panne du cron et notifications groupées (résumé seulement si une
+      # notification couvre l'entité commune).
+      - name: Gros parc, décisions du serveur (tests sans base)
+        run: php .github/ci/test_grosparc.php inc
+      # 1.0.4 : purge par paquets (fin, durée, jamais de boucle sans fin), clés et comptes rendus bornés en nombre et en
+      # taille, vue des sondes à recalculer et relais de l'écran quand la tâche minute ne passe pas.
+      - name: Pages du parc, purges et rangements bornés (tests sans base)
+        run: php .github/ci/test_parcpages.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

@@ -2,13 +2,14 @@
 /**
  * Ce que le plugin sait de chaque agent GLPI en tant que sonde, matérialisé pour le moteur de recherche natif.
  *
- * Sonde ou non (inventaire réseau installé, ou au moins une imprimante collectée), sans contact, conformité de
- * version, imprimantes collectées, mise à jour automatique déclarée par l'installation, dernier inventaire réseau
- * réussi : autant de choses que la fiche native de l'Agent ne connaît pas, calculées ici une ligne par agent, toutes
- * entités confondues (lecture toujours sous la restriction d'entité native). Les colonnes s'ajoutent à la liste
- * native des Agents (hook getAddSearchOptionsNew) comme à celle du module (PluginPrintgestionSonde).
+ * Sonde ou non (PluginPrintgestionProbe::getProbeAgentIds() : script de sonde, imprimante collectée, raccordement),
+ * sans contact, conformité de version, imprimantes collectées, mise à jour automatique déclarée par l'installation,
+ * dernier inventaire réseau réussi : autant de choses que la fiche native de l'Agent ne connaît pas, calculées ici une
+ * ligne par agent, toutes entités confondues (lecture toujours sous la restriction d'entité native). Les colonnes
+ * s'ajoutent à la liste native des Agents (hook getAddSearchOptionsNew) comme à celle du module (PluginPrintgestionSonde).
  *
- * Recalculée avec la vue des imprimantes (PluginPrintgestionCollectview::rebuild()), dont elle tire les dates.
+ * Recalculée avec la vue des imprimantes (PluginPrintgestionCollectview::rebuild()), dont elle tire les dates : les
+ * deux vues sont remplacées ensemble, dans une seule transaction.
  */
 class PluginPrintgestionAgentview extends CommonDBTM {
 
@@ -48,18 +49,34 @@ class PluginPrintgestionAgentview extends CommonDBTM {
         PluginPrintgestionProbeevent::ensureSchema();
     }
 
+    /** Nombre d'agents rangés par le dernier remplacement de la vue (replaceRows()). */
+    private static int $last_count = 0;
+
     /**
-     * Recalcule la vue : une ligne par agent de GLPI, sonde ou non.
+     * Recalcule la vue des sondes. Elle tire ses dates de celle des imprimantes : les deux sont recalculées et
+     * remplacées ensemble (PluginPrintgestionCollectview::rebuild(), verrou et transaction).
      *
-     * @param ?array $analysis résultat de Collect::analyze(false), ou null pour le calculer ici
+     * @param ?array $analysis résultat de Collect::analyze(false), ou null pour le calculer
+     * @return int agents rangés ; 0 si un autre calcul des vues était déjà en cours (rien n'a été écrit)
      */
     public static function rebuild(?array $analysis = null): int {
+        self::$last_count = 0;
+        PluginPrintgestionCollectview::rebuild($analysis);
+        return self::$last_count;
+    }
+
+    /**
+     * Lignes de la vue, une par agent de GLPI, sonde ou non — rien n'est écrit ici. Tout ce qui peut toucher au
+     * schéma (ensureTable(), colonnes 1.0.3) est fait avant : l'écriture suit dans une transaction, où une
+     * modification de schéma validerait tout d'un coup.
+     *
+     * @param array $analysis résultat de Collect::analyze(false)
+     * @return array ['records' => lignes sans date_compute, 'versions' => pour trackVersions()]
+     */
+    public static function prepare(array $analysis): array {
         global $DB;
 
         self::ensureTable();
-        if ($analysis === null) {
-            $analysis = PluginPrintgestionCollect::analyze(false);
-        }
         $coverage = PluginPrintgestionAgentsetting::getCoverage();
         $probes   = PluginPrintgestionAgentalert::getProbes(false, $coverage);
         $settings = PluginPrintgestionAgentsetting::getSettingsFor(array_keys($probes));
@@ -104,11 +121,8 @@ class PluginPrintgestionAgentview extends CommonDBTM {
         // 1.0.3 : erreurs ouvertes des sondes, lues en une fois (jamais une requête par agent).
         $errors   = PluginPrintgestionProbeevent::ensureSchema() ? PluginPrintgestionProbeevent::getAllOpen() : null;
 
-        $now      = date('Y-m-d H:i:s');
-        $count    = 0;
         $versions = [];
         $records  = [];
-        $DB->truncate(self::getTable());
         foreach ($DB->request([
             'SELECT' => ['id', 'entities_id', 'last_contact', 'version', 'itemtype', 'items_id'],
             'FROM'   => Agent::getTable(),
@@ -140,7 +154,6 @@ class PluginPrintgestionAgentview extends CommonDBTM {
                 'printers_count'         => count($coverage[$agents_id] ?? []),
                 'update_declared'        => $declared,
                 'last_network_inventory' => $last_inventory[$agents_id] ?? null,
-                'date_compute'           => $now,
             ];
             if ($errors !== null) {
                 $record += PluginPrintgestionProbeevent::viewFields($errors[$agents_id] ?? []);
@@ -152,17 +165,41 @@ class PluginPrintgestionAgentview extends CommonDBTM {
                 'entities_id'    => (int) $agent['entities_id'],
                 'last_inventory' => $last_inventory[$agents_id] ?? null,
             ];
-            $count++;
         }
+        return ['records' => $records, 'versions' => $versions];
+    }
+
+    /**
+     * Remplace toutes les lignes de la vue. À appeler dans la transaction de l'appelant
+     * (PluginPrintgestionCollectview::rebuild()) : DELETE et non TRUNCATE, qui validerait la transaction en cours et
+     * laisserait voir une vue vide.
+     *
+     * @param array  $records lignes de prepare()
+     * @param string $now     date du calcul, posée sur chaque ligne
+     */
+    public static function replaceRows(array $records, string $now): void {
+        global $DB;
+
+        foreach ($records as &$record) {
+            $record['date_compute'] = $now;
+        }
+        unset($record);
+        $DB->delete(self::getTable(), [1]);
         // Par paquets de 500 lignes, et non une requête par sonde.
         PluginPrintgestionSchema::insertBulk(self::getTable(), $records);
-        // Sondes passées à une autre version de GLPI Agent : relèvent-elles encore ? Jamais bloquant pour la vue.
+        self::$last_count = count($records);
+    }
+
+    /**
+     * Sondes passées à une autre version de GLPI Agent : relèvent-elles encore ? Après l'écriture de la vue (la
+     * vue n'attend pas ce suivi), jamais bloquant pour elle.
+     */
+    public static function trackVersions(array $versions): void {
         try {
             PluginPrintgestionAgentversion::track($versions);
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('agentversion', 'Suivi des versions des sondes non mis à jour.', $e);
         }
-        return $count;
     }
 
     /** Sondes des entités de l'utilisateur : total, sans contact, à mettre à jour, plus récentes que le parc. */

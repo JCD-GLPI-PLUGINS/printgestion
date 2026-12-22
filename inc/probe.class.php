@@ -155,6 +155,53 @@ class PluginPrintgestionProbe {
         return array_keys($ids);
     }
 
+    /** Agents porteurs d'une clé de sonde ou utilisés par Print Gestion : lus au plus une fois par minute et par processus. */
+    private static ?array $declared_ids = null;
+    private static int $declared_at = 0;
+
+    /**
+     * Définition unique d'une sonde, pour la liste des sondes, ses tuiles et les alertes « sonde sans contact » : agent
+     * qui porte le script de sonde (clé de sonde), qui collecte au moins une imprimante (couverture), ou qu'un
+     * raccordement ou une tâche de collecte Print Gestion utilise (isUsedByPrintgestion : une sonde en panne, qui ne
+     * collecte plus rien, reste dans la liste).
+     *
+     * 1.0.4 : le module « inventaire réseau » de l'agent n'est plus un critère. GLPI Agent installé en paquet complet
+     * sur un poste l'a sans être une sonde : sur un gros parc, ces postes remplissaient la liste et ses alertes.
+     * Le marquage des PC (markAll) garde sa propre règle, plus stricte (isProbeAgent).
+     *
+     * @param array $coverage agents_id => imprimantes collectées (Agentalert::getCachedCoverage())
+     * @return int[] identifiants des agents, triés
+     */
+    public static function getProbeAgentIds(array $coverage): array {
+        global $DB;
+
+        if (self::$declared_ids === null || self::$declared_at < time() - MINUTE_TIMESTAMP) {
+            $ids   = array_fill_keys(self::getUsedAgentIds(), true);
+            $table = PluginPrintgestionProbekey::getTable();
+            if ($DB->tableExists($table)) {
+                foreach ($DB->request([
+                    'SELECT'   => ['agents_id'],
+                    'DISTINCT' => true,
+                    'FROM'     => $table,
+                    'WHERE'    => ['agents_id' => ['>', 0]],
+                ]) as $row) {
+                    $ids[(int) $row['agents_id']] = true;
+                }
+            }
+            self::$declared_ids = $ids;
+            self::$declared_at  = time();
+        }
+        $ids = self::$declared_ids;
+        foreach (array_keys($coverage) as $agents_id) {
+            if ((int) $agents_id > 0) {
+                $ids[(int) $agents_id] = true;
+            }
+        }
+        $ids = array_keys($ids);
+        sort($ids);
+        return $ids;
+    }
+
     /** Sonde portée par cet ordinateur (ligne de glpi_agents), ou null. */
     public static function findAgentOfComputer(int $computers_id): ?array {
         global $DB;
@@ -280,8 +327,8 @@ class PluginPrintgestionProbe {
     }
 
     /**
-     * Marque tous les PC sondes qui ne le sont pas encore (tâche automatique, écrans des sondes). Une erreur sur une
-     * sonde n'arrête pas les autres.
+     * Marque tous les PC sondes qui ne le sont pas encore (tâche automatique des raccordements, toutes les 10 minutes ;
+     * plus à l'affichage de la liste des sondes depuis 1.0.4). Une erreur sur une sonde n'arrête pas les autres.
      *
      * @return int fiches modifiées
      */
@@ -295,8 +342,8 @@ class PluginPrintgestionProbe {
         if ($agents === []) {
             return 0;
         }
-        // PC déjà en règle (type, statut, mention) lus en une requête : ce passage revient toutes les 10 minutes et à
-        // chaque liste des sondes ; il relisait chaque agent et chaque ordinateur (3 requêtes par sonde).
+        // PC déjà en règle (type, statut, mention) lus en une requête : ce passage revient toutes les 10 minutes ; il
+        // relisait chaque agent et chaque ordinateur (3 requêtes par sonde).
         $state    = $state ?? PluginPrintgestionAgentsetting::getProbeStateId();
         $type     = self::getTypeId();
         $in_order = [];

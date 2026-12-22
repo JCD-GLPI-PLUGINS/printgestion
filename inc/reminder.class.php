@@ -33,9 +33,9 @@ class PluginPrintgestionReminder extends CommonGLPI {
             case 'PrintgestionProposeDemandes':
                 return ['description' => __('Print Gestion - Proposition des demandes d\'envoi à partir des alertes toner', 'printgestion')];
             case 'PrintgestionTemoinCron':
-                return ['description' => __('Print Gestion - Témoin du cron système : ne fait rien d\'autre que dater son passage (mode CLI seulement)', 'printgestion')];
+                return ['description' => __('Print Gestion - Témoin du cron système : date son passage, pour repérer une panne du cron et ne pas compter ses trous comme des sondes muettes (mode CLI seulement)', 'printgestion')];
             case 'PrintgestionRebuildAlerts':
-                return ['description' => __('Print Gestion - Recalcul des alertes toner demandé depuis l\'écran (ne fait rien sans demande)', 'printgestion')];
+                return ['description' => __('Print Gestion - Couverture des sondes tenue à jour (toutes les 10 min), ligne des relevés d\'état de la demi-heure, recalculs demandés depuis les écrans (alertes toner, sondes et imprimantes collectées)', 'printgestion')];
         }
         return [];
     }
@@ -44,6 +44,16 @@ class PluginPrintgestionReminder extends CommonGLPI {
      * Cron 1 : snapshot SNMP + détection changements cartouches + bootstrap natif.
      */
     static function cronPrintgestionSnapshotReadings(?CronTask $task = null) {
+        // Journal des raccordements au-delà d'un an : effacé par paquets, que le module des alertes soit allumé ou non
+        // (les raccordements sont ceux du module Déploiement Agent).
+        try {
+            $purged = PluginPrintgestionPurge::purgeRaccordementLogs();
+            if ($task !== null && $purged > 0) {
+                $task->log(sprintf('Journal des raccordements : %1$d ligne(s) de plus de %2$d jours effacée(s).', $purged, PluginPrintgestionPurge::RACCORDEMENT_LOG_DAYS));
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('raccordement', 'Purge du journal des raccordements interrompue, reprise au prochain passage.', $e);
+        }
         if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
             return 0; // module désactivé → aucune ressource consommée
         }
@@ -165,30 +175,88 @@ class PluginPrintgestionReminder extends CommonGLPI {
     /**
      * Recalcul des alertes demandé depuis l'écran : la demande est posée par la page (Alertview::requestRebuild()),
      * le calcul se fait ici, hors de toute page. Sans demande, la tâche ne lit qu'une clé de cache.
+     *
+     * Gros parc (même numéro, aucune tâche nouvelle à enregistrer) : cette tâche de chaque minute tient aussi à jour la
+     * couverture des sondes (PluginPrintgestionAgentalert::preheatCoverage(), recalculée toutes les 10 minutes ou après
+     * un changement), pour que ni les sondes ni les écrans ne la calculent pendant une vague ; et elle écrit la ligne
+     * des relevés d'état de la demi-heure écoulée (PluginPrintgestionLogger::flushStatusWave()).
      */
     static function cronPrintgestionRebuildAlerts(?CronTask $task = null) {
+        $result = 0;
+        $error  = false;
+        if (PluginPrintgestionConfig::isFeatureEnabled('deploiement')) {
+            try {
+                $started = microtime(true);
+                $probes  = PluginPrintgestionAgentalert::preheatCoverage();
+                if ($probes !== null) {
+                    $result = 1;
+                    if ($task !== null) {
+                        $task->log(sprintf('Couverture des sondes recalculée : %1$d sonde(s), %2$.1f s.', $probes, microtime(true) - $started));
+                    }
+                }
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('agentalert', 'Couverture des sondes non recalculée par la tâche de chaque minute : refaite au passage suivant.', $e);
+            }
+            PluginPrintgestionLogger::flushStatusWave();
+            // Vues « Sondes » et « Imprimantes collectées » demandées par leur écran : servies ici, après la couverture
+            // (dont elles partent), avant le test du module des alertes, dont elles ne dépendent pas. Jamais dans la page.
+            $views = null;
+            try {
+                $views = PluginPrintgestionCollectview::processRequest();
+            } catch (Throwable $e) {
+                $error = true;
+                PluginPrintgestionLogger::error('collectview', 'Recalcul demandé des vues Sondes et Imprimantes collectées interrompu : les écrans gardent le calcul précédent.', $e);
+            }
+            if ($views !== null) {
+                $result = 1;
+                if ($task !== null) {
+                    $task->addVolume($views);
+                    $task->log(sprintf('Sondes et imprimantes collectées recalculées à la demande : %d imprimante(s).', $views));
+                }
+            }
+        }
+        if ($error) {
+            $result = -1;
+        }
         if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
-            return 0;
+            return $result;
         }
         $done = PluginPrintgestionAlertview::processRequest();
         if ($done === null) {
-            return 0;
+            return $result;
         }
         if ($task !== null) {
             $task->addVolume($done);
             $task->log(sprintf('Alertes recalculées à la demande : %d toner(s).', $done));
         }
-        return 1;
+        return $error ? -1 : 1;
     }
 
     /**
      * Témoin du cron système. Née en mode CLI, sans autre mode possible, toutes les minutes : sans cron système
      * elle ne tourne jamais et ne coûte rien ; avec, sa dernière exécution prouve en quelques minutes que le cron
-     * système passe (carte « Santé de la configuration »). Elle ne fait rien d'autre.
+     * système passe (carte « Santé de la configuration »). Elle note aussi son passage dans le cache GLPI, ce qui date
+     * les pannes du cron (délai de grâce des alertes d'imprimantes muettes) ; rien d'autre.
      */
     static function cronPrintgestionTemoinCron(?CronTask $task = null) {
+        // Gros parc : un trou de plus d'une heure depuis le passage précédent est une panne du cron, notée pour le délai
+        // de grâce des alertes d'imprimantes muettes (PluginPrintgestionAgentalert::noteCronHeartbeat()).
+        $outage = null;
+        try {
+            $outage = PluginPrintgestionAgentalert::noteCronHeartbeat();
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('cron', 'Passage du témoin du cron non noté.', $e);
+        }
         if ($task !== null) {
             $task->log(__('Passage du cron système constaté.', 'printgestion'));
+            if ($outage !== null) {
+                $task->log(sprintf(
+                    __('Reprise après une panne du cron (%1$s → %2$s) : nouvelles alertes d\'imprimantes muettes retenues jusqu\'au %3$s.', 'printgestion'),
+                    date('Y-m-d H:i', (int) $outage['start']),
+                    date('Y-m-d H:i', (int) $outage['end']),
+                    date('Y-m-d H:i', PluginPrintgestionAgentalert::getCronGraceUntil($outage))
+                ));
+            }
         }
         return 1;
     }
@@ -324,7 +392,9 @@ class PluginPrintgestionReminder extends CommonGLPI {
                 'options'   => ['state' => CronTask::STATE_WAITING],
             ],
             // Recalcul des alertes demandé depuis l'écran (« Recalculer maintenant », « Rafraîchir », première
-            // visite) : chaque minute, ne fait rien sans demande. Le calcul ne tourne jamais pendant une page.
+            // visite) : chaque minute, ne fait rien sans demande. Le calcul ne tourne jamais pendant une page. Tient
+            // aussi à jour la couverture des sondes (toutes les 10 minutes), la ligne des relevés d'état, et sert les vues
+            // « Sondes » et « Imprimantes collectées » (PluginPrintgestionCollectview::processRequest()).
             [
                 'itemtype'  => self::class,
                 'name'      => 'PrintgestionRebuildAlerts',
