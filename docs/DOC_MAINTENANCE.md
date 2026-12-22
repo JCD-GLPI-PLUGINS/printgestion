@@ -1312,7 +1312,7 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 - [ ] Écran du module Déploiement : le technicien (droit Déploiement seul) voit l'état et l'action ; commandes, propriétés, chemins de menu, noms de règles et versions seulement pour l'administrateur (`PluginPrintgestionUi::statusLine()`, `adminDetails()`, `infoButton()`, `data-pg-admin`).
 - [ ] Toute nouvelle table de données client porte `entities_id` / `is_recursive`, posés à l'écriture par `PluginPrintgestionEntityscope`.
 - [ ] Règle d'entité des sondes touchée (couverture, carte « Sonde responsable », résultats du raccordement) : passer par `PluginPrintgestionEntityscope` (`inventoryReaches()`, `probeReaches()`, `relation()`), jamais une règle à part ; `test_entityscope.php` et `test_regle.php`.
-- [ ] Déplacement de sonde modifié (`inc/probemove.class.php`) : un déplacement complet au banc (aperçu comparé à la base, six étapes, suivi), une reprise après une erreur provoquée, et `test_probemove.php`.
+- [ ] Déplacement de sonde modifié (`inc/probemove.class.php`) : un déplacement complet au banc (aperçu comparé à la base, six étapes, suivi), une reprise après une erreur provoquée, un retour en arrière refusé, `test_probemove.php` et `test_probemove_run.php`.
 - [ ] Sonde macOS (pas de Mac au banc), environ 20 minutes : fiche de la sonde → « Poser le script de sonde et mettre à
       jour » (macOS), `sudo sh <fichier>` sur le Mac → « OK », sans « Bootstrap failed: 5 » ;
       `sudo launchctl print system/com.printgestion.sonde` : `program` = `/var/lib/printgestion/printgestion-sonde`

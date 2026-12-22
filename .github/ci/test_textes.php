@@ -318,15 +318,31 @@ $check('fiches dans l\'entité racine seulement : la racine est une cible comme 
 // « Déplacer la sonde vers … » jamais quand la sonde perdrait des imprimantes qu'elle relève déjà, là avant le raccordement.
 require $inc . '/entityscope.class.php';
 $anc    = static fn(int $e): array => [0 => [], 2 => [0], 3 => [2, 0], 4 => [2, 0], 5 => [0]][$e] ?? [];
-$kept   = static fn(int $range, int $entity, bool $before, int $n): array => array_fill(0, $n, ['range_entity' => $range, 'printer_entity' => $entity, 'existed_before' => $before]);
+$rows   = static function (int $range, int $entity, bool $read, bool $before, int $n, int $from = 1): array {
+    return array_map(static fn(int $id): array => ['id' => $id, 'read' => $read, 'range_entity' => $range, 'printer_entity' => $entity, 'existed_before' => $before], range($from, $from + $n - 1));
+};
+$balance = static fn(array $r, int $target): array => $R::moveBalance($r, $target, $anc);
+$kept    = static fn(array $r, int $target): int => $R::keptByPrinters($balance($r, $target));
+$losing  = static fn(array $r, int $target): bool => $R::isLosingMove($balance($r, $target));
 // Après le déplacement de CABINETDEMO vers CABINETDEMO SIEGE : les 12 copieurs de SIEGE sont relevés, les 3 fiches créées
 // dans CABINETDEMO par le TAG pendant la mauvaise période ne le sont plus.
-$check('sonde déjà déplacée : y retourner perdrait les 12 copieurs relevés, bouton jamais proposé', $R::lostByMove($kept(4, 4, true, 12), 3, $anc), 12);
+$after = array_merge($rows(4, 4, true, true, 12), $rows(4, 3, false, false, 3, 50));
+$check('sonde déjà déplacée : y retourner perdrait les 12 copieurs relevés pour 3, jamais proposé et refusé', [$balance($after, 3), $kept($after, 3), $losing($after, 3)], [['lost' => 12, 'before' => 12, 'gained' => 3], 12, true]);
 // Avant le déplacement : seules les 3 fiches créées par le TAG sont relevées dans CABINETDEMO.
-$check('sonde dans la mauvaise entité : les fiches créées par son TAG ne la retiennent pas', $R::lostByMove($kept(3, 3, false, 3), 4, $anc), 0);
-$check('fiches d\'une entité mère relevées : toujours à portée depuis l\'entité sœur', $R::lostByMove($kept(3, 2, true, 2), 4, $anc), 0);
-$check('fiche relevée par cible directe (hors des plages) : sa cible la garde, pas comptée', $R::lostByMove($kept(4, 5, true, 1), 3, $anc), 0);
-$check('rien de relevé : rien de perdu', $R::lostByMove([], 3, $anc), 0);
+$first = array_merge($rows(3, 3, true, false, 3), $rows(3, 4, false, true, 12, 50));
+$check('sonde dans la mauvaise entité : les fiches créées par son TAG ne la retiennent pas', [$balance($first, 4), $kept($first, 4), $losing($first, 4)], [['lost' => 3, 'before' => 0, 'gained' => 12], 0, false]);
+$check('sonde qui ne relève rien, 34 imprimantes dans la sœur : proposé, accepté', [$kept($rows(3, 4, false, true, 34), 4), $losing($rows(3, 4, false, true, 34), 4)], [0, false]);
+// Nouveau client : 40 fiches créées au bon endroit par la sonde, une seule trouvée dans l'entité sœur.
+$fresh = array_merge($rows(3, 3, true, false, 40), $rows(3, 4, false, true, 1, 90));
+$check('une fiche ailleurs, 40 créées et relevées ici : pas proposé (possible à la main, l\'aperçu prévient)', [$kept($fresh, 4), $losing($fresh, 4)], [40, false]);
+$check('40 fiches d\'avant la sonde relevées ici, une ailleurs : ni proposé, ni accepté', [$kept($rows(3, 3, true, true, 40), 4), $losing(array_merge($rows(3, 3, true, true, 40), $rows(3, 4, false, true, 1, 90)), 4)], [40, true]);
+// Une imprimante d'avant la sonde et relevée ici, 12 dans la sœur : pas proposé, mais l'aperçu reste possible.
+$mixed = array_merge($rows(3, 3, true, true, 1), $rows(3, 4, false, true, 12, 50));
+$check('une imprimante d\'avant la sonde relevée ici : pas proposé, l\'aperçu le permet encore', [$kept($mixed, 4), $losing($mixed, 4)], [1, false]);
+$check('fiches d\'une entité mère relevées : toujours à portée depuis l\'entité sœur', $balance($rows(3, 2, true, true, 2), 4), ['lost' => 0, 'before' => 0, 'gained' => 0]);
+$check('fiche relevée par cible directe (hors des plages) : sa cible la garde, pas comptée', $balance($rows(4, 5, true, true, 1), 3), ['lost' => 0, 'before' => 0, 'gained' => 0]);
+$check('même imprimante dans deux raccordements : comptée une fois', $balance(array_merge($rows(3, 3, true, true, 2), $rows(3, 3, true, true, 2)), 4)['lost'], 2);
+$check('rien de relevé : rien de perdu', [$kept([], 3), $losing([], 3)], [0, false]);
 
 // Lecture : par lots de 500 numéros, modèles écartés dans la requête — quelques requêtes pour tout un tableau.
 class SerialDB {

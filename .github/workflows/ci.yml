@@ -126,6 +126,10 @@ jobs:
       # sonde, entité proposée, empreinte de l'aperçu, réglages du transfert natif (rien de supprimé).
       - name: Déplacer une sonde, règles (tests sans base)
         run: php .github/ci/test_probemove.php inc
+      # Le déplacement joué en entier sur la base simulée : ordre des étapes, refus sans rien écrire, arrêt à la première
+      # erreur, reprise, oubli, coupure à chacune des écritures (TAG jamais sur deux entités), retour refusé.
+      - name: Déplacer une sonde, exécution (tests sans base)
+        run: php .github/ci/test_probemove_run.php inc
       # 1.0.4 : règle d'entité unique — ce que GLPI Inventory relève depuis une plage (entité de la plage et ses
       # entités mères), position d'une entité vue d'une autre (même, mère, fille, sœur), libellés, arbre abîmé.
       - name: Règle d'entité de l'inventaire réseau (tests sans base)
@@ -139,6 +143,16 @@ jobs:
       # récent au plus ancien, révision et modules du script de sonde.
       - name: Clé et journal des sondes (tests sans base)
         run: php .github/ci/test_sonde.php inc
+      # Clés de sonde sur la base simulée : enregistrement, passage du script, clé qui suit l'agent, « Adopter ».
+      - name: Clés de sonde, écritures (tests sans base)
+        run: php .github/ci/test_sonde_cle.php inc
+      # « Ramener ici » / « Restaurer » appliqués ou refusés, et purges par paquets : ce qui est vraiment écrit.
+      - name: Raccordement et purges, écritures (tests sans base)
+        run: php .github/ci/test_ecritures.php inc
+      # Doublons de numéro de série : « Remonter à nouveau », restauration native, « Restaurer » ; imprimantes que la
+      # sonde perdrait ; fiche active prise avant celle de la corbeille par l'inventaire.
+      - name: Doublons et sonde déjà en place (tests sans base)
+        run: php .github/ci/test_doublons.php inc
       # 1.0.4 : script de sonde joué dans un dossier jetable (perl du système, modules de base, horloge simulée) :
       # attente d'étalement avant toute lecture de la clé et de l'état, pose pendant l'attente, bilan de la veille écrit
       # une fois, marque de téléchargement, dossier maj retiré après une mise à jour réussie, champ « catchup ».

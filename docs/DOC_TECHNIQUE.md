@@ -2673,6 +2673,10 @@ règles différentes d'avant ont disparu.
   confiée qu'à une sonde qui l'a vue : ligne trouvée, sans niveaux ou en attente de niveaux dans un raccordement non
   abandonné de cette sonde, ou import fait par cet agent (`getSightings()`). Sinon la plage d'un client ramasserait
   les imprimantes de la racine qui ont la même adresse privée.
+- Imprimante d'une entité fille, à une adresse de la plage, qu'aucune sonde ne relève : hors de la couverture, mais
+  gardée à part (`computeCoverage($below)`, cache `below`). Le script de la sonde lit son état
+  (`Agentalert::getScriptPrinters()`) et son alerte « jamais inventoriée » reste ouverte. Couverture inconnue (calcul
+  en cours ailleurs, aucune copie : `isCoverageUnknown()`) : la sonde ne reçoit ni liste vide ni « Etat ».
 - `relation($from, $to)` : `same`, `ancestor`, `descendant`, `sister`, `other` (position de `to` vue de `from`) ;
   `relationLabel()` (« même entité », « entité mère », « entité fille », « entité sœur », « autre entité », au
   pluriel au besoin) et `relationAscii()` pour le PC.
@@ -2756,8 +2760,13 @@ ce qui était préparé pour l'imprimante. `countEligible()` et `getUrl()` serve
   si toutes les fiches du groupe ont le bouton (`after_adoptable`, `trash_restorable`, `trash_up_restorable`).
 - `countLostByMove()` : imprimantes que les raccordements de la sonde relèvent par leurs plages, déjà dans GLPI avant le
   raccordement, et hors de portée depuis la cible. Plus de zéro : aucun écran ne propose d'aller vers cette cible
-  (bandeau, « Relever quand même », carte « Sonde responsable », « La faire venir ici »). Le choix d'une entité à la main
-  (« Déplacer vers une autre entité… ») reste possible : l'aperçu dit ce qui ne sera plus relevé.
+  (bandeau, « Relever quand même », carte « Sonde responsable », « La faire venir ici »).
+- `getMoveBalance()` / `moveBalance()` (calcul seul, testé sans base) : `lost` (relevées, hors de portée depuis la
+  cible), `before` (celles des `lost` d'avant le raccordement), `gained` (« Dans une autre entité », à portée de la
+  cible). `isLosingMove()` : `before` > 0 et `lost` >= `gained` → `Probemove::planBalance()` bloque l'étape 1, à
+  l'aperçu comme au lancement (« transférez-les d'abord »). Fiches créées par le raccordement seul (`before` = 0) : pas
+  proposé si `lost` >= `gained`, mais possible à la main (« Déplacer vers une autre entité… ») ; l'aperçu dit ce qui ne
+  sera plus relevé.
 - « Ramener ici » : `Transfer::moveItems()` (options du profil « complete », lieu gardé), entité relue.
   `adoptRefusal()` : `sister` (toujours : fiche rangée dans une entité sœur), `other` et `descendant` (fiche d'avant
   le raccordement), `ancestor` (fiche d'avant le raccordement ; à la corbeille, restaurée sur place), `duplicate`
@@ -2853,8 +2862,10 @@ sortie vidée à 30 jours ; `expire()` seulement dans la tâche des raccordement
   demi-heure ; carte Santé : rotation native `circularlogs`.
 - Budget de temps dépassé (`Printerstatus`) : une imprimante non essayée garde son état et ses alertes, et passe en
   tête du relevé suivant.
-- Panne du cron (`Agentalert`, `cron_outage`) : coupure de plus d'une heure datée par le témoin ; ensuite aucune
-  alerte « imprimante muette » pendant au moins 24 h, temps de panne hors délai. `notifyPending()` /
+- Panne du cron (`Agentalert`, `cron_outage`) : coupure de plus d'une heure datée par le témoin, temps de panne hors
+  délai. Six heures perdues ou plus (`CRON_GRACE_MIN`) : ensuite aucune alerte « imprimante muette » pendant au moins
+  24 h (`graceUntil()`). Arrêts qui se répètent (`mergeOutage()`) : même épisode, 3 jours de grâce au plus
+  (`CRON_GRACE_MAX`). `notifyPending()` /
   `planNotifications()` : un mail par entité ; au-delà de 10 entités, un résumé à l'entité commune seulement si
   `Notification::getNotificationsByEventAndType()` y trouve une notification active. Balises nouvelles :
   `##FOREACHprobes##` (`##probe.name##`, `##probe.entity##`, `##probe.host##`, `##probe.version##`,
@@ -2875,7 +2886,9 @@ sortie vidée à 30 jours ; `expire()` seulement dans la tâche des raccordement
   `RACCORDEMENT_LOG_DAYS` (365) par `PrintgestionSnapshotReadings`, module toner allumé ou non.
 
 **Tests sans base ajoutés** (déclarés dans `ci.yml`) : `test_entityscope.php`, `test_regle.php` (scénario
-MAIRIEEXEMPLE / CABINETDEMO sur une base simulée), `test_probemove.php`, `test_sonde.php`, `test_textes.php`,
+MAIRIEEXEMPLE / CABINETDEMO sur une base simulée), `test_probemove.php`, `test_probemove_run.php` (six étapes, coupure
+à chaque écriture, reprise),
+`test_sonde_cle.php`, `test_ecritures.php`, `test_doublons.php`, `test_sonde.php`, `test_textes.php`,
 `test_grosparc.php`, `test_parcpages.php`, et `test_sonde_script.pl` (script de sonde joué avec une horloge simulée).
 
 **Branche GLPI 11** : `affectedRows()` au lieu de `getAffectedRows()` (purges, clés d'installation, règle d'entité),
@@ -3241,7 +3254,10 @@ d'état d'un bloc).
   la requête). Jamais d'exception : tout échec rend « 0 ».
 - **Deux hooks obligatoires** pour tout plugin déclaré sur `RuleImportAsset` : `ruleImportAsset_addGlobalCriteria`
   (GLPI remplace ses critères globaux par ce qu'il rend : rendus tels quels) et `ruleImportAsset_getSqlRestriction`
-  (fusionné par `array_merge_recursive` dans la recherche d'un équipement existant, sans contrôle : tableau vide).
+  (fusionné par `array_merge_recursive` dans la recherche d'un équipement existant, sans contrôle : un tableau, vide
+  sauf pour `Printer`, où il ne porte que `ORDER` `is_deleted`, `id`). Deux fiches au même numéro : GLPI prend la
+  première ligne rendue, corbeille comprise, et la ressort ; avec l'ordre, la fiche active passe devant. Lu seulement
+  si le filtre des découvertes est allumé (`use_rules`).
   Sans l'un ou l'autre, tous les imports de tous les agents casseraient (critères globaux perdus, ou erreur 500 vue au
   banc).
 - **Pourquoi l'identité ne lit ni le type de l'agent ni le type du PC** : pendant une découverte, `Agent::handleAgent()`
@@ -3554,7 +3570,7 @@ même module toner coupé ; `PrintgestionRaccordements` ferme les raccordements 
 raccordements fermés qui attendent des niveaux, confirme la version de GLPI Inventory et seul fait `expire()` des
 commandes ; `PrintgestionCollectSchedule` repousse les tâches sans cible ; `PrintgestionTemoinCron` note les pannes du
 cron système (plus d'une heure sans passage) et `PrintgestionSilentProbes` n'alerte plus sur les imprimantes muettes
-pendant 24 h après la reprise. Aucune tâche nouvelle.
+pendant 24 h après la reprise d'une panne d'au moins 6 h. Aucune tâche nouvelle.
 
 Les 4 premières tâches sortent immédiatement (`return 0`) si la feature `toner` est désactivée, les 3 du module
 Déploiement Agent si la feature `deploiement` l'est. Toutes sont enregistrées par `Reminder::install()`, sauf `PrintgestionEntityScope` (`Entityscope::install()`), qui

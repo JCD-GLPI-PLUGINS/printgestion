@@ -37,6 +37,35 @@ class FakeResult implements IteratorAggregate {
 }
 
 class FakeDB {
+    /**
+     * Coupure simulée : à la n-ième écriture ($cut_at, 0 = jamais), 'erreur' (cette requête lève une erreur SQL, comme
+     * DBmysql::doQuery(), les suivantes passent) ou 'perdue' (connexion perdue ou arrêt net : tout échoue jusqu'à revive()).
+     */
+    public int $cut_at      = 0;
+    public string $cut_mode = 'erreur';
+    public int $writes      = 0;
+    private bool $lost      = false;
+
+    private function query(bool $write = true): void {
+        if ($write && !$this->lost && ++$this->writes === $this->cut_at) {
+            $this->lost = $this->cut_mode === 'perdue';
+            throw new RuntimeException('MySQL query error (coupure simulée)');
+        }
+        if ($this->lost) {
+            throw new RuntimeException('MySQL server has gone away (coupure simulée)');
+        }
+    }
+
+    /** Base de nouveau joignable : ce qui n'était pas validé est perdu, comme après une déconnexion. */
+    public function revive(): void {
+        if ($this->lost && $this->in_transaction) {
+            $this->tables         = $this->snapshot;
+            $this->in_transaction = false;
+        }
+        $this->lost   = false;
+        $this->cut_at = 0;
+    }
+
     public array $tables = [];
     private array $snapshot = [];
     private bool $in_transaction = false;
@@ -89,8 +118,9 @@ class FakeDB {
             }
             if ($key === 'OR') {
                 $any = false;
-                foreach ($value as $sub) {
-                    $any = $any || self::matches($row, is_array($sub) ? $sub : [$sub], $base);
+                // Critères nommés (['a' => 1, 'b' => 2]) ou groupes sans nom ([['a' => 1], ['b' => 2]]).
+                foreach ($value as $field => $sub) {
+                    $any = $any || self::matches($row, is_int($field) ? (array) $sub : [$field => $sub], $base);
                 }
                 if (!$any) {
                     return false;
@@ -98,6 +128,20 @@ class FakeDB {
                 continue;
             }
             $actual = self::value($row, (string) $key, $base);
+            // null : « IS NULL », comme DBmysqlIterator — une chaîne vide n'est pas « aucune valeur ».
+            if ($value === null) {
+                if ($actual !== null) {
+                    return false;
+                }
+                continue;
+            }
+            if (is_array($value) && count($value) === 2 && array_is_list($value) && $value[0] === 'LIKE') {
+                $like = '/^' . str_replace(['%', '_'], ['.*', '.'], preg_quote((string) $value[1], '/')) . '$/isu';
+                if ($actual === null || preg_match($like, (string) $actual) !== 1) {
+                    return false;
+                }
+                continue;
+            }
             if (is_array($value) && count($value) === 2 && in_array($value[0], ['>', '>=', '<', '<=', '<>', '!='], true) && array_is_list($value)) {
                 [$op, $operand] = $value;
                 $ok = match ($op) {
@@ -115,6 +159,7 @@ class FakeDB {
     }
 
     public function request(array $criteria): FakeResult {
+        $this->query(false);
         [$from, $base] = self::parseTable((string) $criteria['FROM']);
         $combined      = array_map(static fn(array $r) => [$base => $r], $this->tables[$from] ?? []);
         foreach (['INNER JOIN', 'LEFT JOIN'] as $type) {
@@ -146,6 +191,30 @@ class FakeDB {
                     ? (self::value($b, $f, $base) ?? 0) <=> (self::value($a, $f, $base) ?? 0)
                     : (self::value($a, $f, $base) ?? 0) <=> (self::value($b, $f, $base) ?? 0));
             }
+        }
+        // Agrégats : 'COUNT' / 'MAX' => « champ AS nom », sur tout ou par 'GROUPBY' (un champ simple par groupe).
+        $select = (array) ($criteria['SELECT'] ?? []);
+        if (isset($select['COUNT']) || isset($select['MAX'])) {
+            $groups = [];
+            foreach ($combined as $row) {
+                $key            = array_map(static fn($f) => self::value($row, (string) $f, $base), (array) ($criteria['GROUPBY'] ?? []));
+                $groups[json_encode($key)][] = $row;
+            }
+            if ($groups === [] && empty($criteria['GROUPBY'])) {
+                $groups = [[]];
+            }
+            $rows = [];
+            foreach ($groups as $group) {
+                $out = [];
+                foreach ($select as $fn => $expr) {
+                    [$field, $name] = array_pad(preg_split('/\s+AS\s+/i', (string) $expr), 2, null);
+                    $name ??= self::field($field);
+                    $values = array_map(static fn(array $r) => self::value($r, $field, $base), $group);
+                    $out[$name] = match ($fn) { 'COUNT' => count($values), 'MAX' => $values === [] ? null : max($values), default => $values[0] ?? null };
+                }
+                $rows[] = $out;
+            }
+            return new FakeResult($rows);
         }
         // Projection : « a.* », « a.champ AS nom », « champ » ; sans SELECT, la ligne de la table de base.
         $rows = [];
@@ -194,6 +263,7 @@ class FakeDB {
     }
 
     public function insert(string $table, array $row): bool {
+        $this->query();
         $this->next_id[$table] ??= 1 + max([0, ...array_map(static fn($r) => (int) $r['id'], $this->tables[$table] ?? [])]);
         $row['id'] ??= $this->next_id[$table]++;
         $before                 = $this->tables[$table] ?? [];
@@ -211,6 +281,9 @@ class FakeDB {
     public function insertId(): int { return $this->last_id; }
 
     public function update(string $table, array $data, array $where): bool {
+        $this->query();
+        // DBmysql : la chaîne 'NULL' s'écrit NULL.
+        $data   = array_map(static fn($v) => $v === 'NULL' ? null : $v, $data);
         $before = $this->tables[$table] ?? [];
         // Lignes réellement modifiées, comme MariaDB (getAffectedRows) : une réservation atomique se teste ainsi.
         $this->affected_rows = 0;
@@ -230,7 +303,10 @@ class FakeDB {
     }
 
     public function delete(string $table, array $where): bool {
+        $this->query();
+        $before               = count($this->tables[$table] ?? []);
         $this->tables[$table] = array_values(array_filter($this->tables[$table] ?? [], static fn(array $r) => !self::matches($r, $where)));
+        $this->affected_rows  = $before - count($this->tables[$table]);
         return true;
     }
     public function tableExists(string $table): bool { return isset($this->tables[$table]); }
@@ -264,6 +340,7 @@ class CommonDBTM {
     const TABLES = [
         'PluginPrintgestionDemande'     => 'glpi_plugin_printgestion_demandes',
         'PluginPrintgestionDemandeline' => 'glpi_plugin_printgestion_demandelines',
+        'PluginPrintgestionRaccordement' => 'glpi_plugin_printgestion_raccordements',
     ];
     public static function getTable($classname = null) { return self::TABLES[$classname ?? static::class] ?? 'glpi_' . strtolower((string) ($classname ?? static::class)) . 's'; }
     public function getType() { return static::class; }
@@ -324,7 +401,11 @@ class MassiveAction {
 }
 class Session {
     public static bool $can_update = true;
-    static function haveRight($right, $value) { return self::$can_update; }
+    /** Droits refusés un par un : ['transfer', …]. */
+    public static array $denied = [];
+    static function haveRight($right, $value) { return self::$can_update && !in_array($right, self::$denied, true); }
+    static function getCurrentTime() { return $_SESSION['glpi_currenttime']; }
+    static function isMultiEntitiesMode() { return true; }
     static function getLoginUserID() { return 7; }
     static function addMessageAfterRedirect($message, $check = false, $type = 0) {}
     // Même cloisonnement que getEntitiesRestrictCriteria() : entité 99 = hors périmètre.
@@ -337,11 +418,18 @@ class Html {
     static function hidden($name, $options = []) { return ''; }
     static function closeForm($display = true) { return ''; }
 }
-class Dropdown { static function getDropdownName($table, $id) { return "$table#$id"; } }
+class Dropdown {
+    /** Nom complet quand la table du test en porte un, sinon « table#id ». */
+    static function getDropdownName($table, $id) {
+        global $DB;
+        return (string) (array_column($DB->tables[$table] ?? [], 'completename', 'id')[$id] ?? "$table#$id");
+    }
+}
 class Location { static function getTable() { return 'glpi_locations'; } }
 class PluginPrintgestionSchema {
     static function createIfMissing(string $table): void { global $DB; $DB->tables[$table] ??= []; }
     static function ensureEnumValue(string $table, string $column, string $value, string $definition): void {}
+    static function ensureLate(bool $force = false): bool { return true; }
 }
 /**
  * Configuration : valeurs posées par le test dans $values, sinon les défauts du code — ceux de TONER_SETTINGS lus dans
@@ -380,6 +468,17 @@ class PluginPrintgestionLogger {
     static function warning($channel, $message) {}
     static function info($channel, $message) {}
     static function duration(...$args) {}
+    /** Verrous tenus ($locks) et verrous d'un autre utilisateur ($foreign) : GET_LOCK sans attente. */
+    public static array $locks = [];
+    public static array $foreign = [];
+    static function lock(string $name): bool {
+        if (in_array($name, self::$foreign, true)) { return false; }
+        self::$locks[$name] = (self::$locks[$name] ?? 0) + 1;
+        return true;
+    }
+    static function releaseLock(string $name): void {
+        if (isset(self::$locks[$name]) && --self::$locks[$name] <= 0) { unset(self::$locks[$name]); }
+    }
 }
 class PluginPrintgestionSecurity {
     static function canAccessRow(array $row): bool { return (int) ($row['entities_id'] ?? 0) !== 99; }
@@ -489,6 +588,9 @@ function fake_reset(): void {
         'glpi_plugin_printgestion_purchaseorders' => [],
     ];
     Session::$can_update                  = true;
+    Session::$denied                      = [];
+    PluginPrintgestionLogger::$locks      = [];
+    PluginPrintgestionLogger::$foreign    = [];
     PluginPrintgestionGuard::$manual      = [];
     PluginPrintgestionAlertview::$rebuilt = [];
     PluginPrintgestionLogger::$errors     = [];

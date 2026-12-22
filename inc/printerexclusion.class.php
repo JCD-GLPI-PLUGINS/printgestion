@@ -436,6 +436,11 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         }
         // Une autre fiche, hors corbeille, porte son numéro de série : la règle part, l'imprimante reste à la corbeille.
         $twin = $exists && (int) $printer->fields['is_deleted'] === 1 && self::isActiveTwin($printer);
+        if ($twin && !PluginPrintgestionProbefilter::isSettingOn()) {
+            // Filtre des découvertes coupé : sans l'ordre « fiche active d'abord » (hook.php), l'inventaire pourrait
+            // ressortir celle-ci de la corbeille.
+            return ['ok' => false, 'message' => sprintf(__('« %s » reste exclue : une autre fiche, hors corbeille, porte le même numéro de série. Supprimez d\'abord celle-ci définitivement (corbeille des imprimantes), puis « Remonter à nouveau ».', 'printgestion'), (string) $row['name'])];
+        }
         // Règle et ligne d'abord : la restauration ci-dessous appelle onPrinterRestore, qui n'a alors plus rien à faire.
         self::deleteRule((int) $row['rules_id']);
         $DB->delete(self::TABLE, ['id' => (int) $row['id']]);

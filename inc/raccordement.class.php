@@ -2678,22 +2678,19 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     }
 
     /**
-     * Imprimantes que les raccordements de cette sonde relèvent déjà par leurs plages (Trouvée, Sans niveaux, niveaux en
-     * attente ; fiche hors corbeille, à portée de l'entité du raccordement), déjà dans GLPI avant le raccordement, et
-     * qu'elle ne relèverait plus depuis $target. « Déplacer la sonde vers … » n'est jamais proposé tant qu'il y en a :
-     * la sonde a déjà rejoint des imprimantes qui étaient là avant elle (le bouton la renverrait dans la mauvaise
-     * entité). Les fiches créées par le raccordement lui-même ne retiennent pas la sonde : posée dans la mauvaise
-     * entité, son TAG les y a rangées. Une requête.
+     * Ce qu'un déplacement de cette sonde vers $target changerait, d'après ses raccordements : moveBalance(). Une requête.
+     *
+     * @return array{lost: int, before: int, gained: int}
      */
-    public static function countLostByMove(int $agents_id, int $target): int {
+    public static function getMoveBalance(int $agents_id, int $target): array {
         global $DB;
 
         if ($agents_id <= 0 || $target < 0) {
-            return 0;
+            return ['lost' => 0, 'before' => 0, 'gained' => 0];
         }
         $rows = [];
         foreach ($DB->request([
-            'SELECT'     => ['r.entities_id AS range_entity', 'r.date_configured', 'r.date_triggered', 'r.date_creation', 'p.entities_id AS printer_entity', 'p.date_creation AS printer_creation'],
+            'SELECT'     => ['i.items_id', 'i.result', 'r.entities_id AS range_entity', 'r.date_configured', 'r.date_triggered', 'r.date_creation', 'p.entities_id AS printer_entity', 'p.date_creation AS printer_creation'],
             'FROM'       => self::IPS_TABLE . ' AS i',
             'INNER JOIN' => [
                 self::getTable() . ' AS r'    => ['ON' => ['i' => 'plugin_printgestion_raccordements_id', 'r' => 'id']],
@@ -2703,37 +2700,75 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 'r.agents_id'  => $agents_id,
                 'r.status'     => [self::STATUS_TRIGGERED, self::STATUS_CLOSED],
                 'i.itemtype'   => Printer::class,
-                'i.result'     => ['found', 'no_levels', 'waiting_inventory'],
+                'i.result'     => ['found', 'no_levels', 'waiting_inventory', 'wrong_entity'],
                 'p.is_deleted' => 0,
             ],
         ]) as $row) {
             // Même limite que le bandeau (getCreationBoundary()) : configuration, sinon déclenchement, sinon création.
             $boundary = (string) ($row['date_configured'] ?: ($row['date_triggered'] ?: $row['date_creation']));
             $rows[]   = [
+                'id'             => (int) $row['items_id'],
+                'read'           => (string) $row['result'] !== 'wrong_entity',
                 'range_entity'   => (int) $row['range_entity'],
                 'printer_entity' => (int) $row['printer_entity'],
                 'existed_before' => self::existedBefore($row['printer_creation'], $boundary),
             ];
         }
-        return self::lostByMove($rows, $target, [PluginPrintgestionEntityscope::class, 'getAncestors']);
+        return self::moveBalance($rows, $target, [PluginPrintgestionEntityscope::class, 'getAncestors']);
     }
 
     /**
-     * countLostByMove(), le calcul seul (testé sans base). $rows : range_entity, printer_entity, existed_before ;
-     * $ancestors : entité => ses entités mères (PluginPrintgestionEntityscope::getAncestors()).
+     * getMoveBalance(), le calcul seul (testé sans base). $rows : id (imprimante), read (relevée par ses plages : Trouvée,
+     * Sans niveaux, niveaux en attente), range_entity, printer_entity, existed_before ; $ancestors : entité => ses entités
+     * mères (PluginPrintgestionEntityscope::getAncestors()).
+     *
+     * @return array{lost: int, before: int, gained: int} imprimantes relevées qui ne le seraient plus depuis $target ;
+     *         parmi elles, celles d'avant le raccordement ; imprimantes hors de portée qui y seraient à portée
      */
-    public static function lostByMove(array $rows, int $target, callable $ancestors): int {
-        $lost = 0;
+    public static function moveBalance(array $rows, int $target, callable $ancestors): array {
+        $lost   = [];
+        $before = [];
+        $gained = [];
         foreach ($rows as $row) {
+            $id     = (int) $row['id'];
             $range  = (int) $row['range_entity'];
             $entity = (int) $row['printer_entity'];
-            if (!empty($row['existed_before'])
-                && PluginPrintgestionEntityscope::reachesFromAncestors($range, $ancestors($range), $entity)
-                && !PluginPrintgestionEntityscope::reachesFromAncestors($target, $ancestors($target), $entity)) {
-                $lost++;
+            $now    = PluginPrintgestionEntityscope::reachesFromAncestors($range, $ancestors($range), $entity);
+            $then   = PluginPrintgestionEntityscope::reachesFromAncestors($target, $ancestors($target), $entity);
+            if (!empty($row['read']) && $now && !$then) {
+                $lost[$id] = true;
+                if (!empty($row['existed_before'])) {
+                    $before[$id] = true;
+                }
+            } elseif (!$now && $then) {
+                $gained[$id] = true;
             }
         }
-        return $lost;
+        return ['lost' => count($lost), 'before' => count($before), 'gained' => count($gained)];
+    }
+
+    /**
+     * Déplacement à refuser : la sonde relève des imprimantes qui étaient là avant elle, et en perdrait autant qu'elle en
+     * gagnerait, ou plus (la renvoyer d'où elle vient). Des fiches créées par le raccordement seul ne suffisent pas : une
+     * sonde posée dans la mauvaise entité, la bonne étant encore vide, doit pouvoir être déplacée à la main.
+     */
+    public static function isLosingMove(array $balance): bool {
+        return $balance['before'] > 0 && $balance['lost'] >= $balance['gained'];
+    }
+
+    /**
+     * Imprimantes qui retiennent la sonde là où elle est : « Déplacer la sonde vers … » et « La faire venir ici » ne sont
+     * jamais proposés tant qu'il y en a. Déjà dans GLPI avant le raccordement et relevées : la sonde les a rejointes, le
+     * bouton la renverrait dans la mauvaise entité. Les fiches créées par le raccordement (rangées là par son TAG) ne la
+     * retiennent que si elles sont au moins aussi nombreuses que celles qu'elle irait relever.
+     */
+    public static function countLostByMove(int $agents_id, int $target): int {
+        return self::keptByPrinters(self::getMoveBalance($agents_id, $target));
+    }
+
+    /** countLostByMove(), le calcul seul. */
+    public static function keptByPrinters(array $balance): int {
+        return $balance['before'] > 0 || $balance['lost'] >= $balance['gained'] ? $balance['lost'] : 0;
     }
 
     /**
