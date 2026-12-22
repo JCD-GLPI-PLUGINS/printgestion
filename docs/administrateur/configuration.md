@@ -24,6 +24,12 @@ client** (demandes en attente, imprimantes sans contact). Une autre suit les **s
 sondes en erreur, sondes sans nouvelles depuis trois jours, sondes encore sur l'ancien mécanisme de mise à jour (voir
 [Les sondes](sondes.md)). Une sonde que GLPI n'a pas encore reliée à son agent y figure sous le nom de son PC.
 
+Depuis la 1.0.4, la carte signale aussi les PC qui appellent avec une **clé de sonde refusée** (« Adopter » sur la
+fiche de leur sonde), ne compte plus dans l'« ancien mécanisme » une sonde dont le script attend son rattachement,
+et dit pour GLPI Inventory « Actif, version … : pas encore confirmée par un relevé » tant qu'aucune sonde n'a relevé
+de niveaux avec une version plus récente que la version validée. La ligne du journal du plugin dit comment il est
+tourné (journaux circulaires de GLPI, tâche `circularlogs`).
+
 ## Modules
 
 ![Activation des modules](../images/admin_modules.png)
@@ -247,8 +253,13 @@ défaut : ce qu'une sonde trouve en balayant le réseau n'entre dans GLPI **que 
 - Pour faire entrer quand même un équipement trouvé par une sonde : ajoutez-le à la main, ou installez-lui son propre
   agent. Décocher la case fait de nouveau tout importer, chez tous les clients.
 
-Une **sonde**, pour le plugin, est un agent qu'il utilise : celui d'un raccordement, ou celui d'une tâche de collecte
-créée par Print Gestion. Un agent installé autrement n'en est jamais une, même s'il fait de la découverte réseau.
+Une **sonde**, pour cette règle, est un agent que le plugin utilise : celui d'un raccordement, ou celui d'une tâche
+de collecte créée par Print Gestion. Un agent installé autrement n'en est jamais une, même s'il fait de la découverte
+réseau.
+
+Depuis la 1.0.4, la page **Sondes**, ses alertes et les onglets de sonde de la fiche *Agent* comptent aussi un agent
+qui a une clé de sonde ou qui collecte au moins une imprimante. La règle d'import et le type « Sonde imprimantes » du
+PC gardent la règle ci-dessus.
 
 ### Reconnaître un PC sonde dans le parc
 
@@ -354,7 +365,7 @@ Ce que fait la sonde selon la fiche qu'elle trouve :
 |---|---|
 | Même numéro de série, saisie à la main | Fiche reprise, pas de doublon ; la saisie reste, la sonde complète |
 | Déjà remontée par une sonde | Mise à jour de la même fiche ; un champ modifié à la main ensuite est verrouillé par GLPI |
-| Même numéro, dans une autre entité | Fiche reprise, elle reste dans son entité ; le raccordement le signale et propose de la ramener |
+| Même numéro, dans une autre entité | Fiche reprise, elle reste dans son entité ; le raccordement la classe « Dans une autre entité » et dit quoi faire : déplacer la sonde, relever quand même, ou la ramener si elle est arrivée avec le raccordement ([Une sonde et ses entités](sonde-entite.md)) |
 | Même numéro, à la corbeille | Fiche reprise mais toujours à la corbeille, donc sans relevé ; le raccordement la restaure si on la ramène |
 | Sans numéro de série, ou un numéro différent (faute de frappe) | Pas reconnue : **seconde fiche créée**, le seul cas de doublon |
 | Deux fiches avec ce numéro | Une seule est reprise ; *Imprimantes collectées → Numéros de série en double* les liste, à corriger |

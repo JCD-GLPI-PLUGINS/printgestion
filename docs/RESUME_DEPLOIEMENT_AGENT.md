@@ -10,6 +10,12 @@ nav_order: 3
 > cron) : un script de sonde, piloté par GLPI, met l'agent à jour la nuit et relève l'état des imprimantes. Voir
 > [DOC_TECHNIQUE.md](DOC_TECHNIQUE.md), section « 1.0.3 : script de sonde, état des imprimantes, consommables
 > complétés ». Ce résumé garde l'état du module à sa livraison.
+>
+> **Depuis la 1.0.4**, une sonde installée depuis la mauvaise entité se range avec **Déplacer la sonde et tout ce qui
+> va avec** (TAG, ordinateur, agent, plages, tâches, données de Print Gestion), et une imprimante d'une autre entité se
+> relève avec **Relever quand même**. Le statut « Mauvaise entité » s'appelle « Dans une autre entité ». Voir
+> [DOC_TECHNIQUE.md](DOC_TECHNIQUE.md), section « 1.0.4 : sonde dans la bonne entité, clé et journal des sondes, gros
+> parc ».
 
 Plugin Print Gestion **1.6.4**, livré sur le serveur (`789cef2`). Rien n'est modifié dans GLPI lui-même : tout est dans le plugin.
 Phases 1 à 6, puis les corrections après relecture (points 1 à 5), terminées et testées sur l'instance de test avec une sonde
@@ -39,7 +45,7 @@ simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du 
 | 2. `.bat` Windows : un seul fichier à lancer | Oui | `INSTALLER-GLPI-AGENT.bat` est le seul exécutable du dossier (tout le reste est descendu dans `fichiers/`) : il ouvre une **fenêtre** qui rappelle le client, le TAG et le serveur et propose la mise à jour automatique (**décochée** par défaut), puis lance le MSI officiel avec ses propriétés, puis pose la tâche si la case était cochée. Sans PowerShell, la question revient en console (20 s, non par défaut). Le LISEZMOI dit en première ligne qu'il n'y a qu'un fichier à lancer. |
 | 2 bis. Un seul fichier par système | Oui | Les **trois boutons existants** (Windows, Linux, macOS) servent chacun un seul fichier, rien à extraire : il ouvre une fenêtre, télécharge l'installeur officiel depuis le serveur GLPI, **vérifie son SHA-256** et installe — sous macOS il choisit même le paquet selon la puce, pose local.cfg et relance le service. Chacun porte une **clé à usage unique valable 7 jours** (`front/agentpull.php`, page sans session) : à donner au technicien pour l'intervention, pas à archiver. Les archives complètes, sans clé, restent dans le panneau replié pour les antivirus récalcitrants. |
 | 3. Alerte « imprimante qui ne remonte plus » sur les relevés toner | Dépendance notée | À faire avec le moteur d'alertes, après les données du pilote : aujourd'hui un niveau inchangé est écarté et la date d'un relevé n'est pas celle d'une vraie lecture. Noté dans la doc technique et dans le code. |
-| 4. Prérequis bloquants en tête de l'assistant | Oui | GLPI Inventory installé, activé, en version prise en charge (1.6.x, validée avec 1.6.10), tâche `taskscheduler` programmée : tout est vérifié avant la première étape, message avec le chemin à suivre, plus d'erreur PHP. |
+| 4. Prérequis bloquants en tête de l'assistant | Oui | GLPI Inventory installé, activé, en version prise en charge (à la livraison : 1.6.x, validée avec 1.6.10 ; depuis la 1.0.4 : validée 1.7.0 sur GLPI 12, 1.6.12 sur GLPI 11, une version plus récente ne donne qu'une note pour l'administrateur, et un point « jamais confirmé par le réel » dans la carte Santé), tâche `taskscheduler` programmée : tout est vérifié avant la première étape, message avec le chemin à suivre, plus d'erreur PHP. |
 | 5. Avertissement « Nettoyer les agents » | Oui | Dans le bloc natif : l'action supprime l'agent et son historique ; en rouge si le réglage l'applique avec un délai. |
 
 ## Vos demandes → ce qui est fait
@@ -71,9 +77,9 @@ simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du 
 |---|---|---|
 | Prérequis de GLPI Inventory | Oui | Vérifiés en tête, avant l'étape 1 (correction 4) |
 | 1. Agent présent : contact récent, PC hôte, module Network inventory, bouton statut | Oui | Absence de `feat_NETINV` dite explicitement ; bouton statut natif ; geste sur place `http://127.0.0.1:62354` si GLPI ne joint pas la sonde (NAT) |
-| 2. IP ou plage, lieu hiérarchique, commentaire, contrat, en attente | Oui | « FC Metz > Bâtiment B > … » crée la hiérarchie dans l'entité ; rien n'est appliqué à ce stade |
+| 2. IP ou plage, lieu hiérarchique, commentaire, contrat, en attente | Oui | « Mairie > Bâtiment B > … » crée la hiérarchie dans l'entité ; rien n'est appliqué à ce stade |
 | 3. Credential SNMP, plage IP, modules, tâches et jobs, sans doublon | Oui | Existant réutilisé, une plage par groupe d'adresses qui se suivent, tout ou rien ; format des jobs copié d'un job créé à la main |
-| 4. Déclencher et vérifier par IP (trouvée / pas de SNMP / mauvaise entité / sans niveaux) | Oui | Mauvaise entité : message clair et rappel du transfert manuel |
+| 4. Déclencher et vérifier par IP (trouvée / pas de SNMP / dans une autre entité / sans niveaux) | Oui | Dans une autre entité : message clair ; à la livraison, rappel du transfert manuel ; depuis la 1.0.4, boutons « Déplacer la sonde » et « Relever ces imprimantes dans leur entité actuelle » |
 | 5. Lieu, commentaire, contrat seulement sur les imprimantes remontées + verrou | Oui | Vérifié : l'inventaire SNMP écrase le lieu, donc verrou natif posé |
 | Journal horodaté consultable | Oui | Un journal par raccordement, avec la fréquence des relevés retenue |
 

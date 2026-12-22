@@ -270,15 +270,16 @@ class PluginPrintgestionTonerreading extends CommonDBTM {
 
     /**
      * Purge les relevés de plus de $days jours (par défaut RETENTION_DAYS) : de quoi tracer l'année en cours et la
-     * comparer à la précédente dans le graphique des cartouches (PluginPrintgestionTonerchart).
+     * comparer à la précédente dans le graphique des cartouches (PluginPrintgestionTonerchart). Par paquets (index
+     * reading_date) : après une longue coupure de la tâche, le rattrapage ne bloque pas la table.
+     *
+     * @return int relevés effacés
      */
     public static function purgeOld(int $days = self::RETENTION_DAYS): int {
-        global $DB;
         $cutoff = date('Y-m-d H:i:s', strtotime("-{$days} days"));
-        $result = $DB->delete(self::getTable(), [
+        return PluginPrintgestionPurge::deleteInBatches(self::getTable(), [
             'reading_date' => ['<', $cutoff],
-        ]);
-        return (int)$result;
+        ], 'tonerreading');
     }
 
     static function install(Migration $migration) { return true; }

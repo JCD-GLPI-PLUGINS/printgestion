@@ -562,7 +562,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
      * Relevé d'une sonde : chaque lecture est rangée (état courant, historique, consommables manquants à l'inventaire).
      * Une imprimante que la sonde ne suit pas, ou dont le numéro de série a changé (adresse IP réattribuée), est écartée.
      *
-     * @return array ['printers' => int, 'read' => int, 'refused' => int]
+     * @return array ['printers' => int (lectures reçues), 'read' => int, 'refused' => int, 'skipped' => int (pas essayées : budget de temps)]
      */
     public static function receive(array $probe, array $readings): array {
         global $DB;
@@ -602,11 +602,19 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         $seen    = [];
         $read    = 0;
         $refused = 0;
+        $skipped = 0;
         $block   = self::getBlockHours();
         foreach ($readings as $reading) {
             $id = (int) ($reading['id'] ?? 0);
             if (!isset($printers[$id]) || !is_array($reading)) {
                 $refused++;
+                continue;
+            }
+            // Pas essayée par la sonde (budget de temps du relevé dépassé) : rien de neuf sur l'imprimante. Ni son état
+            // (« n'a pas répondu ») ni sa date de relevé ne bougent : ses erreurs et alertes restent affichées, et elle
+            // passe en tête du relevé suivant au lieu de rester en fin de liste à chaque passage. Comptée comme reçue.
+            if (self::isSkippedReading($reading)) {
+                $skipped++;
                 continue;
             }
             $printer = $printers[$id];
@@ -641,7 +649,19 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         foreach (array_chunk($seen, 500) as $chunk) {
             $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id], ['id' => $chunk]);
         }
-        return ['printers' => count($readings), 'read' => $read, 'refused' => $refused];
+        return ['printers' => count($readings), 'read' => $read, 'refused' => $refused, 'skipped' => $skipped];
+    }
+
+    /**
+     * Lecture que la sonde n'a pas faite faute de temps : drapeau « skipped » (scripts à venir), ou texte du budget
+     * dépassé du script 3 (PluginPrintgestionLogger::SKIPPED_TEXT). Une imprimante essayée sans réponse n'en est pas une.
+     */
+    public static function isSkippedReading(array $reading): bool {
+        if (!empty($reading['ok'])) {
+            return false;
+        }
+        return !empty($reading['skipped'])
+            || trim((string) ($reading['error'] ?? '')) === PluginPrintgestionLogger::SKIPPED_TEXT;
     }
 
     /**
@@ -1287,7 +1307,8 @@ JS;
 
     /**
      * Tâche quotidienne (PluginPrintgestionReminder) : historique de plus de douze mois effacé ; ligne ouverte que
-     * l'imprimante ne confirme plus depuis une semaine (muette) fermée à sa dernière confirmation.
+     * l'imprimante ne confirme plus depuis une semaine (muette) fermée à sa dernière confirmation. Par paquets
+     * (PluginPrintgestionPurge) : un rattrapage après une longue coupure ne bloque pas la table des relevés d'état.
      */
     public static function purge(): int {
         global $DB;
@@ -1295,12 +1316,12 @@ JS;
         if (!$DB->tableExists(self::EVENTS)) {
             return 0;
         }
-        $DB->update(self::EVENTS, ['date_end' => new \Glpi\DBAL\QueryExpression($DB::quoteName('date_seen'))], [
+        $closed = PluginPrintgestionPurge::updateInBatches(self::EVENTS, ['date_end' => new \Glpi\DBAL\QueryExpression($DB::quoteName('date_seen'))], [
             'date_end'  => null,
             'date_seen' => ['<', date('Y-m-d H:i:s', time() - self::STALE_OPEN_DAYS * DAY_TIMESTAMP)],
-        ]);
-        $closed = (int) $DB->affectedRows();
-        $DB->delete(self::EVENTS, ['date_end' => ['<', date('Y-m-d H:i:s', time() - self::RETENTION_DAYS * DAY_TIMESTAMP)]]);
-        return $closed + (int) $DB->affectedRows();
+        ], 'printerstatus');
+        return $closed + PluginPrintgestionPurge::deleteInBatches(self::EVENTS, [
+            'date_end' => ['<', date('Y-m-d H:i:s', time() - self::RETENTION_DAYS * DAY_TIMESTAMP)],
+        ], 'printerstatus');
     }
 }

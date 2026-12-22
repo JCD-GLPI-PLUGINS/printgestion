@@ -14,7 +14,9 @@ paquets, raccordement des imprimantes) est décrit dans la
 La même sonde se retrouve dans la fiche **Agent** de GLPI (Administration → Inventaire → Agents, avec le droit Agent),
 en trois onglets sous les onglets natifs : **Sonde Print Gestion** (version, mise à jour, imprimantes collectées),
 **Erreurs de la sonde** et **Commandes à distance**. Le nombre sur l'onglet compte les erreurs encore ouvertes et les
-commandes pas encore rendues (si GLPI affiche les nombres sur les onglets).
+commandes pas encore rendues (si GLPI affiche les nombres sur les onglets). Depuis la 1.0.4, ces onglets ne
+s'affichent que sur un agent qui est une sonde : il a une clé de sonde, il collecte au moins une imprimante, ou un
+raccordement ou une tâche de collecte de Print Gestion s'en sert.
 
 ![La fiche Agent de GLPI : onglets Sonde Print Gestion, Erreurs de la sonde et Commandes à distance](../images/agent_onglets_sonde.png)
 
@@ -31,6 +33,11 @@ sur place.
 | Chaque nuit à 3 h (ou au premier passage suivant, si le PC était éteint) | Il demande la version du parc. Si l'agent est en retard et que la mise à jour automatique est posée, il télécharge l'installeur **depuis le serveur GLPI**, contrôle sa taille et son empreinte, l'installe quand l'agent ne travaille pas, puis rend compte. |
 | Toutes les heures (réglable par client) | Il lit l'état des imprimantes que la sonde suit : erreurs, alertes, écran, consommables. Voir [Les erreurs d'une imprimante](../utilisateur/erreurs-imprimante.md). |
 | Quand vous le demandez | Il joue la commande choisie sur la page de la sonde (voir [Commandes à distance](#commandes-à-distance)). |
+
+**Passages étalés** (1.0.4) : à son heure, chaque sonde attend de 0 à 10 minutes avant son passage, un décalage
+propre à chaque sonde. Les sondes d'un gros parc n'appellent donc pas GLPI toutes à la même seconde. Un lancement au
+démarrage du PC ou à la main attend aussi s'il tombe dans ces 10 minutes ; à toute autre minute, il part tout de
+suite. Pas d'attente au premier passage, dans l'heure qui suit la pose, ni sous macOS.
 
 Sur le PC : tâche planifiée **Print Gestion - sonde** (Windows, compte SYSTEM), fichier
 `/etc/cron.d/printgestion-sonde` (Linux), service `com.printgestion.sonde` (macOS : premier passage lancé à la pose,
@@ -57,6 +64,18 @@ pas de passage au démarrage du Mac). Journal du script : `C:\ProgramData\PrintG
 - **Agent supprimé dans GLPI** (à la main ou par le nettoyage des agents anciens) : la sonde n'est pas perdue. Si le
   PC revient, son script retrouve le nouvel agent au passage suivant, sans réinstallation. Une sonde sans agent et
   muette depuis 30 jours est oubliée.
+- **Sonde posée avant le premier inventaire du PC** (1.0.4) : le script est rattaché à son agent dès que GLPI crée
+  cet agent, sans attendre le passage suivant. En attendant, la fiche dit en bleu « Script enregistré à hh:mm,
+  rattachement au prochain passage ». Le rattachement se fait par l'identifiant du PC ; par le nom, dans l'entité exacte
+  du fichier d'installation, ou dans une de ses sous-entités pour un PC apparu dans GLPI après la pose de la sonde
+  (une heure de marge) ; jamais depuis la racine. La clé suit ensuite l'entité de son agent.
+- **Clé de sonde refusée** (1.0.4) : un PC qui appelle avec une clé que ce GLPI ne connaît pas (sonde retirée puis
+  revenue, base restaurée) est signalé dans la carte *Santé de la configuration* et sur la fiche de sa sonde, carte
+  **Clé de sonde refusée**. **Adopter** fait de cette clé celle de la sonde : son prochain passage est accepté, rien
+  à lancer sur le PC. Vérifiez l'adresse affichée : c'est celle du PC qui appelle. Il faut le droit de configuration
+  du plugin et *Collecte SNMP / Déploiement Agent* en modification.
+
+  ![La carte Clé de sonde refusée, avec le bouton Adopter](../images/sonde_cle_refusee.png)
 - **Mail facultatif** : une sonde en erreur arrive toujours dans l'onglet [Alertes](../utilisateur/alertes.md) (carte
   « Sonde en difficulté »), comme une sonde sans nouvelles depuis trois jours. Elle peut aussi prévenir par mail (voir
   [Être prévenu d'une sonde en erreur](#être-prévenu-dune-sonde-en-erreur)) et ouvrir un ticket
@@ -82,9 +101,13 @@ colonne **Dernière vérification** dit où en est sa mise à jour :
 | **Pas encore vérifiée** | Le script vient d'être posé : la première vérification se fait la nuit (ou tout de suite si l'agent est déjà à jour). |
 | **Ancien mécanisme** | La sonde a été installée avant la 1.0.3 : elle n'a pas le script (voir plus bas). |
 
+Sur un gros parc, les pages **Sondes** et **Imprimantes collectées** montrent le dernier calcul, fait en arrière-plan
+par la tâche de chaque minute, et se mettent à jour seules quand il change. **Recalculer maintenant** le demande tout
+de suite. Une page restée plus de 75 minutes sans calcul en demande un d'elle-même.
+
 ## La fiche d'une sonde
 
-![La carte Version et mise à jour d'une sonde](../images/sonde_fiche_maj.png)
+![La fiche d'une sonde : boutons Déplacer vers une autre entité… et Suivi du dernier déplacement, carte Version et mise à jour](../images/sonde_fiche_maj.png)
 
 - **Mettre à jour maintenant** : la sonde s'en charge à son prochain passage (30 minutes au plus), sans attendre la
   nuit. Le résultat s'affiche ici quelques minutes plus tard.
@@ -93,7 +116,14 @@ colonne **Dernière vérification** dit où en est sa mise à jour :
 - **Reposer le script de sonde** : fabrique un fichier à lancer une fois sur le PC, si le script en a disparu (PC
   réinstallé, nettoyage trop zélé). C'est aussi lui qui pose le lanceur le plus récent (retour en arrière automatique,
   emplacement sous Linux et macOS) sur une sonde posée avant : le script, lui, se met à jour seul.
+- **Dernier passage du script** (1.0.4) : date et adresse du PC. Un PC éteint la nuit se distingue ainsi d'une tâche
+  arrêtée, bien avant les trois jours de « Sans nouvelles ».
 - La dernière ligne dit quand la sonde a relevé l'état des imprimantes, et combien ont répondu.
+- **Déplacer vers une autre entité…** (1.0.4) : pour une sonde installée depuis la mauvaise entité. Après un
+  déplacement, **Suivi du dernier déplacement** rouvre son suivi. Voir [Une sonde et ses entités](sonde-entite.md).
+- **Imprimantes collectées par cette sonde (0)** : la carte dit pourquoi (1.0.4). Aucune plage IP, aucune tâche
+  d'inventaire réseau active, imprimantes dans une autre entité, sans identifiant SNMP, ou jamais trouvées. Le nom
+  d'une entité hors de vos droits est masqué.
 
 ## Le relevé des erreurs des imprimantes
 
@@ -143,12 +173,33 @@ Sur la page de la sonde, la carte **Commandes à distance** fait travailler le P
 | **En cours sur le PC** | Le PC l'a prise. Sans résultat au bout d'une heure : **En échec** (« aucun résultat du PC »). |
 | **Faite** / **En échec** | Le résultat, ou la raison de l'échec, en fin de ligne. |
 
-- Cinq commandes au plus en attente pour une même sonde ; les résultats sont gardés 30 jours.
+- Cinq commandes au plus en attente pour une même sonde. Les commandes sont gardées douze mois, leur résultat
+  30 jours ; les plus anciennes sont repliées sous la carte (1.0.4).
+- Chaque demande et chaque issue s'écrivent aussi dans l'onglet **Historique** de l'agent (1.0.4).
+- **Rapatrier le journal** montre les lignes du plus récent au plus ancien, avec celles de l'ancien journal (`.old`)
+  juste après une rotation.
 - **Inventaire immédiat** en échec « GLPI Agent refuse la demande (403) » : le réglage `httpd-trust` de l'agent doit
   autoriser l'adresse locale du PC (127.0.0.1).
 - La carte n'apparaît qu'une fois le script de sonde posé sur le PC.
 - **Il vous faut :** *Collecte SNMP / Déploiement Agent → Lecture* pour voir la carte et les résultats, *Mettre à jour*
   pour envoyer une commande.
+
+## Le journal de la sonde
+
+Sur le PC, `C:\ProgramData\PrintGestion\sonde.log` (Windows) ou `/var/log/printgestion-sonde.log` (Linux, macOS).
+Depuis la 1.0.4, il se lit sans GLPI, même pour une sonde rangée chez le mauvais client. Il donne les entités et
+l'agent par leur numéro, jamais par leur nom.
+
+| Ligne | Quand | Exemple |
+|---|---|---|
+| Enregistrement | À la pose du script | « Sonde enregistree aupres de GLPI (…) : entite GLPI 12, agent GLPI 48. » |
+| État | Quand ce que GLPI dit de la sonde change | « Etat : agent GLPI 48 (entite GLPI 12) ; 14 imprimante(s) suivie(s). » ou « … ; GLPI ne me confie aucune imprimante : 12 imprimante(s) hors de portee : imprimantes dans l entite 13 (entite soeur), plages dans l entite 12. » |
+| Bilan | Au premier passage du jour | « Bilan du … : 48 passage(s), GLPI joint 48 fois, … ; heure du PC …, passages decales de 4 min 10 s, script 4. » |
+| Ennui | Au début d'un ennui (GLPI injoignable, sonde refusée, GLPI Agent arrêté), puis une fois par jour | « Toujours : … (depuis le …, 52 passages). » |
+| Retour | Quand l'ennui cesse | « GLPI accepte de nouveau cette sonde apres 52 passage(s) (depuis le …). » |
+
+Les numéros d'entité et d'agent sont ceux de GLPI : *Administration → Entités* et *Administration → Inventaire →
+Agents*, colonne ID. **Rapatrier le journal** (commandes à distance) en rapporte les 300 dernières lignes.
 
 ## Les erreurs d'une sonde
 

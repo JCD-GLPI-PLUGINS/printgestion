@@ -17,6 +17,12 @@ Elle n'a probablement pas de relevé : regardez le compteur **Sans relevé** d'[
 elle n'a pas de sonde, faites des [relevés manuels](releve-manuel.md) : un par mois suffit pour qu'elle ne soit plus
 comptée « sans relevé ».
 
+**Une imprimante est bien vue par la sonde, mais n'a jamais de niveaux.**
+Ouvrez sa fiche, carte **Sonde responsable (Print Gestion)**. « Vue par la sonde « … », pas relevée » : la sonde
+est rangée dans une autre entité que l'imprimante (souvent une entité voisine du même client), et GLPI ne la laisse
+pas la relever. Votre administrateur déplace la sonde, ou la fait relever quand même
+([Une sonde et ses entités](../administrateur/sonde-entite.md)).
+
 **Le menu « Commander » ou « Mettre en demande d'envoi » n'apparaît pas sur une ligne.**
 Le toner est déjà pris en charge : une cartouche est déjà en route ou déjà demandée (colonne **Pris en charge**).
 C'est voulu : le plugin évite d'envoyer deux fois la même cartouche.

@@ -449,7 +449,8 @@ class PluginPrintgestionReadingrequest extends CommonDBTM {
         $closed   = self::closeAnswered($now);
         $requests = self::sendRequests($now);
         $overdue  = self::sendOverdue($now);
-        $DB->delete(self::getTable(), ['date_sent' => ['<', date('Y-m-d H:i:s', strtotime($now) - self::RETENTION_DAYS * DAY_TIMESTAMP)]]);
+        // Demandes anciennes : par paquets (PluginPrintgestionPurge).
+        PluginPrintgestionPurge::deleteInBatches(self::getTable(), ['date_sent' => ['<', date('Y-m-d H:i:s', strtotime($now) - self::RETENTION_DAYS * DAY_TIMESTAMP)]], 'readingrequest');
 
         if ($task !== null) {
             $task->addVolume($requests['sent']);

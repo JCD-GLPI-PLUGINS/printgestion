@@ -25,10 +25,10 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 | **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et cartes « Erreur d'imprimante » de l'onglet Alertes | Ne plus alerter (toners et erreurs d'imprimante), *Solutionné* dans l'historique d'une imprimante, réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
 | **Expéditions** | Écran Expéditions et onglet Alertes (envois) | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |
 | **Demandes d'envoi** | Lire les demandes | Modifier, valider, annuler, **envoyer aux Achats**, **Commander** depuis les alertes | — |
-| **Collecte SNMP / Déploiement Agent** | Sondes, installeurs ; cartes « Sonde en difficulté » de l'onglet Alertes ; carte *Commandes à distance* d'une sonde et ses résultats | Raccorder des imprimantes ; **Mettre à jour maintenant**, couper ou poser la mise à jour automatique d'une sonde, poser le script de sonde, ne plus alerter sur une sonde, **envoyer une commande à distance** | Supprimer définitivement : retirer une sonde |
+| **Collecte SNMP / Déploiement Agent** | Sondes, installeurs ; cartes « Sonde en difficulté » de l'onglet Alertes ; carte *Commandes à distance* d'une sonde et ses résultats | Raccorder des imprimantes ; **Mettre à jour maintenant**, couper ou poser la mise à jour automatique d'une sonde, poser le script de sonde, ne plus alerter sur une sonde, **envoyer une commande à distance** ; **déplacer une sonde** et **relever quand même** (avec les droits GLPI ci-dessous) | Supprimer définitivement : retirer une sonde |
 | **Référentiel Sage** | Voir le référentiel | Importer les fichiers Sage et les consommables compatibles d'un fournisseur | — |
 | **Coût à la page** | Écran Facturation, onglet *Coût à la page* de l'imprimante | — | Créer : export Excel (tout, ou les lignes cochées) |
-| **Configuration** | Voir la configuration | La modifier, dont les tickets automatiques et, avec *Collecte SNMP / Déploiement Agent → Mettre à jour*, le rythme du relevé des erreurs d'un client | — |
+| **Configuration** | Voir la configuration | La modifier, dont les tickets automatiques et, avec *Collecte SNMP / Déploiement Agent → Mettre à jour*, le rythme du relevé des erreurs d'un client et **Adopter** une clé de sonde refusée | — |
 
 > **À savoir**
 > L'onglet Alertes s'ouvre avec **Expéditions**, **Alertes toner** ou **Collecte SNMP / Déploiement Agent** en
@@ -49,6 +49,11 @@ Le plugin s'appuie sur les objets de GLPI ; leurs droits natifs s'appliquent :
 - **Cartouches** (modification) pour qui tient le référentiel des cartouches ; (création) en plus pour importer les
   consommables compatibles d'un fournisseur, qui crée les cartouches manquantes. La capacité d'un consommable se
   corrige avec les mêmes droits que ses emplacements (Cartouches en modification et Configuration du plugin) ;
+- **Déplacer une sonde** (1.0.4) : Entités, Ordinateurs et Agents (modification), Transférer (lecture, onglet
+  Administration du profil) ; dans GLPI Inventory, Plages IP et Tâches (modification). Les entités de départ et
+  d'arrivée doivent être dans l'entité active (sinon **Passer en structure complète**). Voir
+  [Une sonde et ses entités](sonde-entite.md) ;
+- **Relever quand même** (1.0.4) : Imprimantes (modification), l'entité de l'imprimante dans le profil ;
 - l'**entité** : chacun ne voit que les imprimantes, demandes et expéditions des entités de son profil.
 
 ## Profils types

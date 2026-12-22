@@ -16,7 +16,8 @@
  *   a=sonde      le script de sonde lui-même, quand une version plus récente existe
  *
  * Toute demande refusée répond la même chose, sans détail : 403 pour une clé inconnue, 404 pour le reste. Chaque refus
- * laisse une ligne dans le journal du plugin. Les erreurs de la sonde, elles, ne font jamais échouer une réponse :
+ * laisse une ligne dans le journal du plugin (une clé inconnue : une ligne par clé et par heure au plus, avec le nombre
+ * de refus entre deux ; elle peut être adoptée depuis la fiche de la sonde). Les erreurs de la sonde, elles, ne font jamais échouer une réponse :
  * leur enregistrement est à part, et « report » répond toujours en JSON, même s'il n'a rien pu écrire (le PC garde
  * alors sa file et la renvoie au passage suivant).
  */
@@ -80,23 +81,30 @@ if ($action === 'enroll') {
     if ($entry === null) {
         return $refuse(403, 'Enregistrement de sonde refusé : clé à usage unique inconnue, expirée ou déjà utilisée.');
     }
-    $key     = PluginPrintgestionProbekey::enroll($entry, $payload, $from);
+    $key     = PluginPrintgestionProbekey::enroll($entry, $payload, $from, $info);
     if ($key === null) {
         return $refuse(404, 'Enregistrement de sonde refusé : nom du PC absent ou ligne non écrite.');
     }
     PluginPrintgestionLogger::info('probe', sprintf(
-        'Sonde %1$s (%2$s, entité %3$d) enregistrée : mise à jour automatique %4$s.',
+        'Sonde %1$s (%2$s, entité %3$d, %4$s) enregistrée : mise à jour automatique %5$s.',
         (string) ($payload['computer'] ?? ''),
         (string) ($payload['platform'] ?? ''),
         (int) $entry['entities_id'],
+        (int) ($info['agents_id'] ?? 0) > 0 ? sprintf('agent %d', (int) $info['agents_id']) : 'agent pas encore connu',
         !empty($payload['auto']) ? 'posée' : 'laissée au technicien'
     ));
-    return new JsonResponse(['ok' => true, 'key' => $key]);
+    // Script 4 : l'entité et l'agent trouvés, pour la ligne d'enregistrement du journal du PC (numéros seulement). Un
+    // ancien script ne lit que la clé.
+    return new JsonResponse(['ok' => true, 'key' => $key, 'entite' => (int) ($info['entities_id'] ?? 0), 'agent' => (int) ($info['agents_id'] ?? 0)]);
 }
 
-$probe = PluginPrintgestionProbekey::authenticate(trim((string) ($_SERVER['HTTP_X_PRINTGESTION_KEY'] ?? '')));
+$header_key = trim((string) ($_SERVER['HTTP_X_PRINTGESTION_KEY'] ?? ''));
+$probe      = PluginPrintgestionProbekey::authenticate($header_key);
 if ($probe === null) {
-    return $refuse(403, sprintf('Appel de sonde « %s » refusé : clé inconnue (sonde retirée, ou clé d\'une autre installation).', $action_log));
+    // Clé inconnue : une ligne de journal par clé et par heure au plus ; le passage d'un PC (hello) dit son nom, pour
+    // que la clé puisse être adoptée depuis la fiche de sa sonde. Même réponse qu'avant pour le PC.
+    PluginPrintgestionProbekey::noteRefused($header_key, $action_log, $action === 'hello' && $method === 'POST' ? $body(65536) : [], $from);
+    return new JsonResponse(['ok' => false, 'error' => 'cle refusee'], 403);
 }
 
 switch ($action) {
@@ -124,6 +132,8 @@ switch ($action) {
         $part  = max(1, min($parts, (int) ($payload['part'] ?? 1)));
         if ($part < $parts) {
             PluginPrintgestionProbekey::touch($probe);
+            // Gros parc (parcsrv) : écarts de ce morceau, lignes limitées par sonde.
+            PluginPrintgestionLogger::statusReceived($probe, $summary, null);
             return new JsonResponse(['ok' => true] + $summary);
         }
         $total = isset($payload['total']) ? max(0, (int) $payload['total']) : $summary['printers'];
@@ -131,15 +141,8 @@ switch ($action) {
         PluginPrintgestionProbekey::recordStatus($probe, $total, $read);
         // Relevé reçu : ses erreurs se referment ; un module Perl absent du PC est une erreur de la sonde.
         PluginPrintgestionProbeevent::onStatus($probe, $readings, isset($payload['modules']) && is_array($payload['modules']) ? $payload['modules'] : null);
-        PluginPrintgestionLogger::info('probe', sprintf(
-            'Sonde %1$s : relevé d\'état reçu, %2$d imprimante(s) lue(s) sur %3$d%4$s, %5$d s sur le PC%6$s.',
-            (string) $probe['computer'],
-            $read,
-            $total,
-            $summary['refused'] > 0 ? sprintf(', %d écartée(s)', $summary['refused']) : '',
-            (int) ($payload['seconds'] ?? 0),
-            $parts > 1 ? sprintf(', en %d morceaux', $parts) : ''
-        ));
+        // Gros parc (parcsrv) : plus de ligne par relevé ; une ligne par vague de relevés (demi-heure), et les écarts.
+        PluginPrintgestionLogger::statusReceived($probe, $summary, ['total' => $total, 'read' => $read, 'seconds' => (int) ($payload['seconds'] ?? 0), 'parts' => $parts]);
         return new JsonResponse(['ok' => true] + $summary);
 
     case 'result':

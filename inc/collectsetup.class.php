@@ -40,12 +40,25 @@ class PluginPrintgestionCollectsetup {
 
     /**
      * Versions de GLPI Inventory : 1.6.0 minimum (« GLPI v11 compatibility »), bloquant en dessous ; validée avec
-     * 1.6.10 ; au-delà, et à partir de la série 1.7.0 (GLPIINVENTORY_MAX_VERSION), simple avertissement
-     * (checkVersion()).
+     * 1.6.12 (GLPI 11), première de la série suivante 1.7.0 (GLPIINVENTORY_MAX_VERSION). Une version plus récente
+     * que la validée n'est jamais bloquante : une note pour les administrateurs, jusqu'au premier relevé de niveaux
+     * réussi fait sous cette version par une tâche Print Gestion, vu par la vérification d'un raccordement ou par la
+     * tâche automatique des raccordements (markInventoryVersionValidated(), dans glpi_configs) — elle revient avec la
+     * version suivante.
+     * Branche GLPI 12 : validée 1.7.0, série suivante 1.8.0.
      */
     const GLPIINVENTORY_MIN_VERSION    = '1.6.0';
     const GLPIINVENTORY_MAX_VERSION    = '1.7.0';
-    const GLPIINVENTORY_TESTED_VERSION = '1.6.10';
+    const GLPIINVENTORY_TESTED_VERSION = '1.6.12';
+
+    /** Clé de glpi_configs (contexte plugin:printgestion) : versions de GLPI Inventory confirmées par un relevé réel. */
+    const KEY_INVENTORY_VALIDATED = 'glpiinventory_validated_versions';
+
+    /**
+     * Clé de glpi_configs : version pas encore confirmée, avec la date où Print Gestion l'a vue la première fois et le
+     * dernier état de job de GLPI Inventory d'alors (JSON). Seul un relevé postérieur la confirme.
+     */
+    const KEY_INVENTORY_SEEN = 'glpiinventory_seen_version';
 
     /** Prérequis de GLPI Inventory, calculés une fois par requête. */
     private static ?array $prerequisites = null;
@@ -74,7 +87,11 @@ class PluginPrintgestionCollectsetup {
      * Tâche automatique qui n'a pas tourné récemment : avertissement seulement, la découverte lancée par
      * l'assistant partant quand même.
      *
-     * @return array ['blocking' => string[], 'warnings' => string[], 'version' => string]
+     * « unverified » : version plus récente que la validée et pas encore confirmée par un relevé réel — une note
+     * pour les administrateurs, ni bloquante ni avertissement. « seen » : date de sa première détection, notée une
+     * fois dans glpi_configs ; seuls les relevés d'après la confirment.
+     *
+     * @return array ['blocking' => string[], 'warnings' => string[], 'unverified' => string, 'seen' => string, 'version' => string, 'installed' => bool]
      */
     public static function getPrerequisites(): array {
         if (self::$prerequisites !== null) {
@@ -83,7 +100,7 @@ class PluginPrintgestionCollectsetup {
         // « installed » : le plugin est-il au moins posé sur ce GLPI ? Absent, c'est un choix — les sondes
         // scanneront en local. Posé mais inutilisable, c'est une panne. Les deux empêchent le pilotage, mais ne se
         // disent pas de la même façon à l'écran.
-        $out    = ['blocking' => [], 'warnings' => [], 'version' => '', 'installed' => false];
+        $out    = ['blocking' => [], 'warnings' => [], 'unverified' => '', 'seen' => '', 'version' => '', 'installed' => false];
         $plugin = new Plugin();
         if (!$plugin->getFromDBbyDir('glpiinventory') || (int) $plugin->fields['state'] === Plugin::NOTINSTALLED) {
             $out['blocking'][] = sprintf(
@@ -111,11 +128,22 @@ class PluginPrintgestionCollectsetup {
             return self::$prerequisites = $out;
         }
 
-        $version_check   = self::checkVersion($out['version']);
-        $out['blocking'] = array_merge($out['blocking'], $version_check['blocking']);
-        $out['warnings'] = array_merge($out['warnings'], $version_check['warnings']);
+        // Liste des versions confirmées lue seulement pour une version plus récente que la validée (une lecture de moins
+        // par page dans le cas courant).
+        $version_check     = self::checkVersion(
+            $out['version'],
+            version_compare($out['version'], self::GLPIINVENTORY_TESTED_VERSION, '>') ? self::getValidatedInventoryVersions() : []
+        );
+        $out['blocking']   = array_merge($out['blocking'], $version_check['blocking']);
+        $out['unverified'] = $version_check['unverified'];
         if (!self::isAvailable()) {
             $out['blocking'][] = __('GLPI Inventory est actif mais ses classes sont introuvables (fichiers incomplets dans plugins/glpiinventory) : remettre les fichiers de la version installée.', 'printgestion');
+        } elseif ($out['unverified'] !== '') {
+            try {
+                $out['seen'] = self::noteVersionSeen($out['version'])[0]['date'];
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('raccordement', sprintf('GLPI Inventory %s : date de première détection non notée, reprise au prochain affichage.', $out['version']), $e);
+            }
         }
         $cron = new CronTask();
         if (!$cron->getFromDBbyName('PluginGlpiinventoryTask', 'taskscheduler')) {
@@ -137,29 +165,208 @@ class PluginPrintgestionCollectsetup {
 
     /**
      * Borne de version de GLPI Inventory : plus ancienne que la version minimale = bloquant (l'assistant y crée
-     * plages IP et tâches dans un format absent des anciennes versions) ; plus récente que la version validée,
-     * nouvelle série comprise = avertissement seulement, pour ne jamais bloquer les techniciens à la sortie
-     * d'une version de GLPI Inventory. Une version que GLPI juge incompatible n'est pas chargée : bloquée plus haut.
+     * plages IP et tâches dans un format absent des anciennes versions). Plus récente que la version validée,
+     * nouvelle série comprise : jamais bloquant ni avertissement, pour ne pas arrêter les techniciens à la sortie
+     * d'une version de GLPI Inventory ; une note « unverified » pour les administrateurs, tant qu'aucun relevé réel
+     * ne l'a confirmée ($validated : getValidatedInventoryVersions()). Une version que GLPI juge incompatible n'est
+     * pas chargée : bloquée plus haut.
      *
-     * @return array ['blocking' => string[], 'warnings' => string[]]
+     * @return array ['blocking' => string[], 'unverified' => string]
      */
-    public static function checkVersion(string $version): array {
-        $out = ['blocking' => [], 'warnings' => []];
+    public static function checkVersion(string $version, array $validated = []): array {
+        $out = ['blocking' => [], 'unverified' => ''];
         if (version_compare($version, self::GLPIINVENTORY_MIN_VERSION, '<')) {
             $out['blocking'][] = sprintf(
                 __('GLPI Inventory %1$s est trop ancien pour l\'assistant, qui y crée les plages IP et les tâches des sondes : le mettre à jour en %2$s ou plus récent (Configuration → Plugins).', 'printgestion'),
                 $version,
                 self::GLPIINVENTORY_MIN_VERSION
             );
-        } elseif (version_compare($version, self::GLPIINVENTORY_TESTED_VERSION, '>')) {
-            $out['warnings'][] = sprintf(
-                __('GLPI Inventory %1$s est plus récent que la version validée avec Print Gestion (%2$s)%3$s : le raccordement reste possible, vérifiez le premier de bout en bout (plage, tâche, imprimantes remontées).', 'printgestion'),
+        } elseif (version_compare($version, self::GLPIINVENTORY_TESTED_VERSION, '>') && !in_array($version, $validated, true)) {
+            $out['unverified'] = sprintf(
+                version_compare($version, self::GLPIINVENTORY_MAX_VERSION, '>=')
+                    ? __('GLPI Inventory %1$s ouvre une nouvelle série, après la %2$s validée avec Print Gestion. Le raccordement reste possible : cette note disparaît dès qu\'une sonde aura relevé des niveaux sous cette version.', 'printgestion')
+                    : __('GLPI Inventory %1$s est plus récent que la %2$s validée avec Print Gestion. Le raccordement reste possible : cette note disparaît dès qu\'une sonde aura relevé des niveaux sous cette version.', 'printgestion'),
                 $version,
-                self::GLPIINVENTORY_TESTED_VERSION,
-                version_compare($version, self::GLPIINVENTORY_MAX_VERSION, '>=') ? __(', nouvelle série', 'printgestion') : ''
+                self::GLPIINVENTORY_TESTED_VERSION
             );
         }
         return $out;
+    }
+
+    /**
+     * Versions de GLPI Inventory confirmées sur ce serveur : la version validée avec Print Gestion, plus celles
+     * qu'un relevé réussi a confirmées (glpi_configs, contexte plugin:printgestion).
+     *
+     * @return string[]
+     */
+    public static function getValidatedInventoryVersions(): array {
+        $raw  = Config::getConfigurationValue(PluginPrintgestionSchema::CONFIG_CONTEXT, self::KEY_INVENTORY_VALIDATED);
+        $list = json_decode((string) $raw, true);
+        $list = is_array($list) ? array_values(array_filter($list, static fn($v) => is_string($v) && preg_match('/^\d+(\.\d+){1,3}$/', $v))) : [];
+        $list[] = self::GLPIINVENTORY_TESTED_VERSION;
+        $list   = array_values(array_unique($list));
+        usort($list, 'version_compare');
+        return $list;
+    }
+
+    /**
+     * Note la version installée de GLPI Inventory comme confirmée ($how : ce qui la confirme, pour le journal).
+     * Déjà confirmée, ou pas plus récente que la validée : rien n'est écrit. Vrai si elle vient d'être ajoutée.
+     */
+    public static function markInventoryVersionValidated(string $version, string $how): bool {
+        if (!preg_match('/^\d+(\.\d+){1,3}$/', $version) || !version_compare($version, self::GLPIINVENTORY_TESTED_VERSION, '>')) {
+            return false;
+        }
+        $list = self::getValidatedInventoryVersions();
+        if (in_array($version, $list, true)) {
+            return false;
+        }
+        $list[] = $version;
+        usort($list, 'version_compare');
+        Config::setConfigurationValues(PluginPrintgestionSchema::CONFIG_CONTEXT, [self::KEY_INVENTORY_VALIDATED => json_encode(array_values($list))]);
+        self::$prerequisites = null;
+        PluginPrintgestionLogger::info('raccordement', sprintf('GLPI Inventory %1$s confirmé par un relevé réel : %2$s.', $version, $how));
+        return true;
+    }
+
+    /**
+     * Repère d'une version pas encore confirmée ($stored : valeur lue dans glpi_configs) : celui déjà noté pour cette
+     * version, sinon un nouveau, daté de $now, après le dernier état de job $last_jobstate. Sans base.
+     *
+     * @return array{0: array{version: string, date: string, after: int}, 1: bool} repère, vrai s'il est à écrire
+     */
+    public static function versionMark($stored, string $version, string $now, int $last_jobstate): array {
+        $mark = is_string($stored) ? json_decode($stored, true) : null;
+        if (is_array($mark) && ($mark['version'] ?? null) === $version
+            && is_string($mark['date'] ?? null) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $mark['date'])
+            && is_int($mark['after'] ?? null) && $mark['after'] >= 0) {
+            return [['version' => $version, 'date' => $mark['date'], 'after' => $mark['after']], false];
+        }
+        return [['version' => $version, 'date' => $now, 'after' => max(0, $last_jobstate)], true];
+    }
+
+    /**
+     * Repère d'une version plus récente que la validée, pas encore confirmée : lu dans glpi_configs, noté la première
+     * fois qu'elle est vue (maintenant, après le dernier état de job de GLPI Inventory). Seuls les relevés d'après
+     * peuvent la confirmer.
+     *
+     * @return array{0: array{version: string, date: string, after: int}, 1: bool} repère, vrai s'il vient d'être noté
+     */
+    public static function noteVersionSeen(string $version): array {
+        global $DB;
+
+        [$mark, $write] = self::versionMark(
+            Config::getConfigurationValue(PluginPrintgestionSchema::CONFIG_CONTEXT, self::KEY_INVENTORY_SEEN),
+            $version,
+            (string) Session::getCurrentTime(),
+            0
+        );
+        if ($write) {
+            $last          = $DB->request(['SELECT' => ['id'], 'FROM' => PluginGlpiinventoryTaskjobstate::getTable(), 'ORDER' => ['id DESC'], 'LIMIT' => 1])->current();
+            $mark['after'] = (int) ($last['id'] ?? 0);
+            Config::setConfigurationValues(PluginPrintgestionSchema::CONFIG_CONTEXT, [self::KEY_INVENTORY_SEEN => json_encode($mark)]);
+            PluginPrintgestionLogger::info('raccordement', sprintf('GLPI Inventory %s vu pour la première fois : confirmé au premier relevé de niveaux qui suivra.', $version));
+        }
+        return [$mark, $write];
+    }
+
+    /**
+     * Lignes d'un raccordement qui prouvent un relevé fait sous la version installée : imprimante relevée (« found »),
+     * dont le dernier relevé est réussi et daté d'après la première détection de la version ($since). Un relevé
+     * d'avant la mise à jour, ou en erreur malgré des niveaux anciens, ne prouve rien. Sans base.
+     *
+     * @param array $results  résultats de classify() de la vérification
+     * @param array $inventory getRuns() de l'inventaire réseau : 'done' et 'ok_dates' par « Printer::id »
+     */
+    public static function countVersionProofs(array $results, array $inventory, string $since): int {
+        if ($since === '') {
+            return 0;
+        }
+        $proofs = 0;
+        foreach ($results as $result) {
+            $key = Printer::class . '::' . (int) ($result['items_id'] ?? 0);
+            if (($result['result'] ?? '') === 'found' && ($inventory['done'][$key] ?? null) === true
+                && (string) ($inventory['ok_dates'][$key] ?? '') >= $since) {
+                $proofs++;
+            }
+        }
+        return $proofs;
+    }
+
+    /**
+     * Même confirmation sans raccordement, pour la tâche automatique des raccordements tant que la note est affichée :
+     * sans elle, la note resterait jusqu'au prochain raccordement alors que les relevés quotidiens réussissent. Preuve :
+     * journal « OK » d'inventaire réseau d'une imprimante, dans un job d'une tâche Print Gestion, daté d'après la
+     * première détection de la version, l'imprimante ayant des niveaux dans GLPI. Requête bornée par la clé primaire
+     * des états de job, 20 imprimantes lues au plus.
+     *
+     * @return bool vrai si la version vient d'être confirmée
+     */
+    public static function confirmInventoryVersion(string $version, string $how): bool {
+        global $DB;
+
+        if (!preg_match('/^\d+(\.\d+){1,3}$/', $version) || !version_compare($version, self::GLPIINVENTORY_TESTED_VERSION, '>')) {
+            return false;
+        }
+        [$mark, $written] = self::noteVersionSeen($version);
+        if ($written) {
+            // Notée à l'instant : aucun relevé ne peut encore la confirmer.
+            return false;
+        }
+        $job_ids = [];
+        foreach (self::getJobs('networkinventory') as $job) {
+            if (str_starts_with((string) $job['task_name'], self::NAME_PREFIX)) {
+                $job_ids[] = (int) $job['id'];
+            }
+        }
+        if ($job_ids === []) {
+            return false;
+        }
+        $printer_ids = [];
+        foreach ($DB->request([
+            'SELECT'     => ['s.items_id'],
+            'DISTINCT'   => true,
+            'FROM'       => PluginGlpiinventoryTaskjobstate::getTable() . ' AS s',
+            'INNER JOIN' => [
+                PluginGlpiinventoryTaskjoblog::getTable() . ' AS l' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']],
+            ],
+            'WHERE'      => [
+                's.id'                               => ['>', $mark['after']],
+                's.plugin_glpiinventory_taskjobs_id' => $job_ids,
+                's.itemtype'                         => Printer::class,
+                'l.state'                            => PluginGlpiinventoryTaskjoblog::TASK_OK,
+                'l.date'                             => ['>=', $mark['date']],
+            ],
+            'LIMIT'      => 20,
+        ]) as $row) {
+            $printer_ids[] = (int) $row['items_id'];
+        }
+        if ($printer_ids === [] || countElementsInTable('glpi_printers_cartridgeinfos', ['printers_id' => $printer_ids]) === 0) {
+            return false;
+        }
+        return self::markInventoryVersionValidated($version, sprintf('%1$s, relevé réussi depuis le %2$s', $how, $mark['date']));
+    }
+
+    /**
+     * Ligne d'une adresse à réécrire après la vérification : résultat, équipement ou entité changés, ou jamais
+     * vérifiée. Sinon rien n'est écrit, et date_check garde la date où ce résultat a été constaté.
+     */
+    public static function ipRowChanged(array $row, array $result): bool {
+        if (($row['date_check'] ?? null) === null || (string) $row['date_check'] === '') {
+            return true;
+        }
+        foreach (['result', 'itemtype', 'items_id', 'items_entities_id'] as $key) {
+            $before = $row[$key] ?? null;
+            $after  = $result[$key] ?? null;
+            if ($key === 'items_id') {
+                $before = (int) $before;
+                $after  = (int) $after;
+            }
+            if (($before === null) !== ($after === null) || (string) $before !== (string) $after) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -198,8 +405,9 @@ class PluginPrintgestionCollectsetup {
             }
         }
         if ($supprimes > 0) {
-            // Plages IP et tâches supprimées : la couverture des sondes en cache est périmée.
+            // Plages IP et tâches supprimées : la couverture des sondes en cache est périmée, la raison du zéro aussi.
             PluginPrintgestionAgentalert::invalidateCoverageCache();
+            PluginPrintgestionEntityscope::forgetZeroReason((int) $racc->fields['agents_id']);
         }
         PluginPrintgestionLogger::info('collectsetup', sprintf(
             'Raccordement %1$d : %2$d objet(s) de collecte supprimé(s) — ce que l\'assistant avait créé.',
@@ -1231,8 +1439,10 @@ class PluginPrintgestionCollectsetup {
             }
             return ['ok' => false, 'events' => [['error', sprintf(__('Configuration annulée, rien n\'a été gardé : %s.', 'printgestion'), $reason)]]];
         }
-        // Plages IP et tâches créées : la couverture des sondes en cache (écrans Agent, Sondes) est périmée.
+        // Plages IP et tâches créées : la couverture des sondes en cache (écrans Agent, Sondes) est périmée, la raison
+        // du zéro imprimante de cette sonde aussi (écran et journal du PC).
         PluginPrintgestionAgentalert::invalidateCoverageCache();
+        PluginPrintgestionEntityscope::forgetZeroReason($agents_id);
         return ['ok' => true, 'events' => $events];
     }
 
@@ -1312,7 +1522,8 @@ class PluginPrintgestionCollectsetup {
             );
         }
         return sprintf(
-            __('Rien à faire à distance : %1$s partira toute seule, au plus tard le %2$s — la sonde appelle GLPI au moins toutes les %3$d h.', 'printgestion'),
+            // Sans « toute seule » : %1$s est « la découverte » ou « le relevé des niveaux », l'accord serait faux une fois sur deux.
+            __('Rien à faire à distance : %1$s partira au plus tard le %2$s — la sonde appelle GLPI au moins toutes les %3$d h.', 'printgestion'),
             $what,
             Html::convDateTime($next['deadline']),
             $next['hours']
@@ -1464,12 +1675,13 @@ class PluginPrintgestionCollectsetup {
      * ([[Printer::8]]), jobs encore en attente.
      *
      * @return array ['done' => ["Type::id" => bool], 'messages' => ["Type::id" => texte],
-     *                'errors' => ["Type::id" => texte], 'seen' => ["Type::id" => true], 'pending' => int]
+     *                'errors' => ["Type::id" => texte], 'ok_dates' => ["Type::id" => date du dernier journal réussi,
+     *                effacée par une erreur plus récente], 'seen' => ["Type::id" => true], 'pending' => int]
      */
     private static function getRuns(array $jobs_ids, int $agents_id, string $since): array {
         global $DB;
 
-        $runs = ['done' => [], 'messages' => [], 'errors' => [], 'seen' => [], 'denied' => [], 'pending' => 0];
+        $runs = ['done' => [], 'messages' => [], 'errors' => [], 'ok_dates' => [], 'seen' => [], 'denied' => [], 'pending' => 0];
         if (empty($jobs_ids) || $since === '') {
             return $runs;
         }
@@ -1492,7 +1704,7 @@ class PluginPrintgestionCollectsetup {
             return $runs;
         }
         foreach ($DB->request([
-            'SELECT' => ['plugin_glpiinventory_taskjobstates_id', 'state', 'comment'],
+            'SELECT' => ['plugin_glpiinventory_taskjobstates_id', 'state', 'comment', 'date'],
             'FROM'   => PluginGlpiinventoryTaskjoblog::getTable(),
             'WHERE'  => [
                 'plugin_glpiinventory_taskjobstates_id' => array_keys($jobstates),
@@ -1516,8 +1728,10 @@ class PluginPrintgestionCollectsetup {
                 $runs['messages'][$key] = $comment;
                 if ($log_state === PluginGlpiinventoryTaskjoblog::TASK_ERROR) {
                     $runs['errors'][$key] = $comment;
+                    unset($runs['ok_dates'][$key]);
                 } else {
                     unset($runs['errors'][$key]);
+                    $runs['ok_dates'][$key] = (string) $log['date'];
                 }
             }
         }
@@ -1613,15 +1827,21 @@ class PluginPrintgestionCollectsetup {
                     $events[] = self::wakeUp($agent, __('le relevé des niveaux', 'printgestion'));
                 }
             } else {
-                $events[] = ['warning', __('Découverte terminée, mais aucun équipement à relever : rien n\'a répondu en SNMP avec ces identifiants dans l\'entité.', 'printgestion')];
+                // Deux causes possibles, et la seconde est la plus fréquente : rien n'a répondu en SNMP, ou les
+                // imprimantes ont répondu mais leurs fiches sont dans une entité que la plage ne couvre pas (GLPI
+                // Inventory ne relève que l'entité de la tâche et ses entités parentes). Le tableau dit laquelle.
+                $events[] = ['warning', __('Découverte terminée, aucun relevé de niveaux préparé : rien n\'a répondu en SNMP avec ces identifiants, ou les imprimantes trouvées sont rangées dans une entité que cette plage ne couvre pas (voir le tableau).', 'printgestion')];
             }
             $progress = self::getProgress($racc);
         }
 
-        $keys  = array_keys($progress['discovery']['seen'] + $progress['inventory']['seen'] + $progress['inventory']['done']);
-        $by_ip  = self::getItemsByIp($keys);
-        $denied = $progress['discovery']['denied'] ?? [];
-        $now    = Session::getCurrentTime();
+        $keys    = array_keys($progress['discovery']['seen'] + $progress['inventory']['seen'] + $progress['inventory']['done']);
+        $by_ip   = self::getItemsByIp($keys);
+        $seen    = self::getSeenPrinters($progress['discovery']['seen'], $by_ip, $entities_id, $agents_id, (int) $racc->getID());
+        $denied  = $progress['discovery']['denied'] ?? [];
+        $now     = Session::getCurrentTime();
+        $found   = 0;
+        $results = [];
         foreach ($racc->getIps() as $row) {
             $items = $by_ip[(string) $row['ip']] ?? [];
             // Rien dans GLPI à cette adresse, mais la sonde y a vu un équipement refusé à l'import : il répond.
@@ -1632,11 +1852,33 @@ class PluginPrintgestionCollectsetup {
                 $entities_id,
                 $items,
                 $progress['discovery_finished'] && !$progress['discovery_failed'],
-                $progress['inventory']['done']
+                $progress['inventory']['done'],
+                $agents_id,
+                $seen
             );
-            $DB->update(PluginPrintgestionRaccordement::IPS_TABLE, $result + ['date_check' => $now], ['id' => (int) $row['id']]);
+            if ($result['result'] === 'found') {
+                $found++;
+                $results[] = $result;
+            }
+            // Gros parc : seules les lignes qui changent sont écrites ; date_check reste la date du constat.
+            if (self::ipRowChanged($row, $result)) {
+                $DB->update(PluginPrintgestionRaccordement::IPS_TABLE, $result + ['date_check' => $now], ['id' => (int) $row['id']]);
+            }
         }
         $racc->update(['id' => (int) $racc->getID(), 'date_verified' => $now]);
+
+        // Imprimantes relevées, version de GLPI Inventory plus récente que la validée : confirmée seulement par un relevé
+        // réussi fait sous elle (celui de ces lignes peut dater d'avant la mise à jour, ou être en erreur malgré des
+        // niveaux anciens) ; la note des administrateurs s'efface alors, et reviendra avec la version suivante. La tâche
+        // automatique des raccordements fait le même contrôle sans raccordement (confirmInventoryVersion()).
+        $prerequisites = self::getPrerequisites();
+        if ($found > 0 && $prerequisites['unverified'] !== '') {
+            $proofs = self::countVersionProofs($results, $progress['inventory'], (string) ($prerequisites['seen'] ?? ''));
+            $how    = sprintf('raccordement n°%1$d, %2$d imprimante(s) relevée(s) depuis le %3$s', (int) $racc->getID(), $proofs, (string) ($prerequisites['seen'] ?? ''));
+            if ($proofs > 0 && self::markInventoryVersionValidated($prerequisites['version'], $how)) {
+                $events[] = ['info', sprintf(__('GLPI Inventory %s : premier relevé réussi, version confirmée avec Print Gestion.', 'printgestion'), $prerequisites['version'])];
+            }
+        }
         return ['events' => $events];
     }
 
@@ -1725,16 +1967,56 @@ class PluginPrintgestionCollectsetup {
     }
 
     /**
+     * Imprimantes que la sonde voit vraiment sur son réseau : citées par la découverte de ce raccordement depuis le
+     * déclenchement, ou vues par ailleurs (autre raccordement de la sonde, import par elle : Entityscope::getSightings())
+     * — la preuve qu'exige une imprimante d'une entité mère (Entityscope::probeReaches()). Les autres raccordements ne
+     * sont lus que s'il y a une imprimante d'une entité mère à prouver.
+     *
+     * @return array<int, true> printers_id => true
+     */
+    private static function getSeenPrinters(array $discovery_seen, array $by_ip, int $entities_id, int $agents_id, int $raccordements_id): array {
+        $seen = [];
+        foreach (array_keys($discovery_seen) as $key) {
+            [$itemtype, $id] = array_pad(explode('::', (string) $key, 2), 2, '0');
+            if ($itemtype === Printer::class && (int) $id > 0) {
+                $seen[(int) $id] = true;
+            }
+        }
+        $ask = [];
+        foreach ($by_ip as $items) {
+            foreach ($items as $item) {
+                if ($item['itemtype'] === Printer::class && !isset($seen[(int) $item['id']])
+                    && PluginPrintgestionEntityscope::isStrictAncestor($entities_id, (int) $item['entities_id'])) {
+                    $ask[(int) $item['id']] = (int) $item['id'];
+                }
+            }
+        }
+        if ($ask !== []) {
+            $seen += PluginPrintgestionEntityscope::getSightings(array_values($ask), null, $raccordements_id)[$agents_id] ?? [];
+        }
+        return $seen;
+    }
+
+    /**
      * Résultat d'une adresse à partir des équipements que la sonde y a trouvés depuis le déclenchement.
      *
+     * @param array $seen imprimantes que la sonde voit vraiment (getSeenPrinters())
      * @return array colonnes result, itemtype, items_id, items_entities_id de la table des adresses
      */
-    private static function classify(int $entities_id, array $items, bool $discovery_finished, array $inventory_done): array {
+    private static function classify(int $entities_id, array $items, bool $discovery_finished, array $inventory_done, int $agents_id = 0, array $seen = []): array {
         $printer   = null;
         $other     = null;
         $unmanaged = null;
         foreach ($items as $item) {
             if ($item['itemtype'] === Printer::class) {
+                // Imprimante d'une entité mère que cette sonde n'a jamais vue : citée seulement par un relevé que GLPI
+                // Inventory lui a confié d'office, son adresse étant dans la plage. Ce n'est pas la preuve que l'appareil
+                // est sur ce réseau (adresses privées répétées d'un client à l'autre) : écartée de cette adresse.
+                if (!isset($seen[(int) $item['id']])
+                    && PluginPrintgestionEntityscope::isStrictAncestor($entities_id, (int) $item['entities_id'])
+                    && !PluginPrintgestionEntityscope::isDirectTarget((int) $item['id'], $entities_id, $agents_id)) {
+                    continue;
+                }
                 $printer ??= $item;
             } elseif ($item['itemtype'] === Unmanaged::class) {
                 $unmanaged ??= $item;
@@ -1751,9 +2033,15 @@ class PluginPrintgestionCollectsetup {
         ];
 
         if ($printer !== null) {
-            // Répond, mais la fiche est ailleurs : autre entité, ou corbeille. Les deux empêchent le relevé, et
-            // les deux se corrigent d'un clic — ce n'est pas un problème de réseau.
-            if ($printer['entities_id'] !== $entities_id || !empty($printer['is_deleted'])) {
+            // Répond, mais la fiche est hors de portée de l'inventaire réseau : corbeille, ou entité que GLPI Inventory
+            // ne relève pas depuis les plages de ce raccordement (règle unique : Entityscope::probeReaches — la même
+            // que la couverture des sondes et la carte « Sonde responsable » ; une imprimante d'une entité mère vue par
+            // la sonde est relevée). Relevée quand même par cible directe (PluginPrintgestionDirecttarget) de cette sonde : elle
+            // est à portée — une cible posée pour une autre sonde de l'entité ne compte pas. Ce n'est pas un problème
+            // de réseau.
+            $reached = PluginPrintgestionEntityscope::probeReaches($entities_id, (int) $printer['entities_id'], isset($seen[(int) $printer['id']]))
+                || PluginPrintgestionEntityscope::isDirectTarget((int) $printer['id'], $entities_id, $agents_id);
+            if (!empty($printer['is_deleted']) || !$reached) {
                 $result['result'] = 'wrong_entity';
             } elseif (isset($inventory_done[Printer::class . '::' . $printer['id']])) {
                 $result['result'] = countElementsInTable('glpi_printers_cartridgeinfos', ['printers_id' => $printer['id']]) > 0 ? 'found' : 'no_levels';

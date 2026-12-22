@@ -75,6 +75,9 @@ class PluginPrintgestionProbeinstall {
             '    <CalendarTrigger>',
             '      <StartBoundary>2026-01-01T00:07:00</StartBoundary>',
             '      <Enabled>true</Enabled>',
+            // 1.0.4 : départ tiré au hasard dans les dix minutes (gros parc : les PC n'appellent pas GLPI à la même
+            // minute). Le script, lui, ne décale jamais au-delà de dix minutes après l'heure prévue.
+            '      <RandomDelay>PT10M</RandomDelay>',
             '      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>',
             '      <Repetition><Interval>PT30M</Interval><Duration>P1D</Duration><StopAtDurationEnd>false</StopAtDurationEnd></Repetition>',
             '    </CalendarTrigger>',
@@ -135,7 +138,10 @@ class PluginPrintgestionProbeinstall {
                 '    if (Test-Path -LiteralPath (Join-Path $pgDir "maj\maj.json")) { break }',
                 '    Start-Sleep -Seconds 2',
                 '  }',
-                '  if ($pgPasse -and (Test-Path -LiteralPath (Join-Path $pgDir "maj"))) {',
+                // 1.0.4 : le dossier maj seul ne dit rien (un passage peut seulement attendre son tour d'étalement, et le
+                // dossier restait après une mise à jour réussie) ; installeur en téléchargement ou installation confiée
+                // au lanceur, oui.
+                '  if ($pgPasse -and ((Test-Path -LiteralPath (Join-Path $pgDir "maj\maj.json")) -or (Test-Path -LiteralPath (Join-Path $pgDir "maj\telechargement.encours")))) {',
                 '    $script:sonde_encours = $true',
                 '    throw ' . self::psq(self::updatingText()),
                 '  }',
@@ -303,7 +309,9 @@ class PluginPrintgestionProbeinstall {
                 '  # rendu sont dans le dossier maj, l effacer annulerait l installation. Rien n est touche, rien n est consomme.',
                 '  pg_i=0',
                 '  while [ $pg_i -lt 15 ] && [ ! -f ' . $dir . '/maj/maj.json ] && ps -A -o args= 2>/dev/null | grep -F ' . self::UNIX_LAUNCHER . ' | grep -qv grep; do sleep 2; pg_i=$((pg_i+1)); done',
-                '  if [ -d ' . $dir . '/maj ] && ps -A -o args= 2>/dev/null | grep -F ' . self::UNIX_LAUNCHER . ' | grep -qv grep; then',
+                // 1.0.4 : installeur en téléchargement ou installation confiée au lanceur, pas le dossier maj seul (voir
+                // buildWindowsPoseLines()).
+                '  if { [ -f ' . $dir . '/maj/maj.json ] || [ -f ' . $dir . '/maj/telechargement.encours ]; } && ps -A -o args= 2>/dev/null | grep -F ' . self::UNIX_LAUNCHER . ' | grep -qv grep; then',
                 '    pg_sonde=encours',
                 '    pg_sortie=' . self::shq(self::updatingText()),
                 '    pg_journal "        $pg_sortie"',
