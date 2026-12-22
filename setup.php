@@ -68,6 +68,10 @@ function plugin_init_printgestion() {
         $PLUGIN_HOOKS['item_restore']['printgestion'] = [
             'Printer' => [PluginPrintgestionPrinterexclusion::class, 'onPrinterRestore'],
         ];
+        // 1.0.4 : sauf quand une autre fiche, hors corbeille, porte son numéro de série (doublon) : restauration refusée.
+        $PLUGIN_HOOKS['pre_item_restore']['printgestion'] = [
+            'Printer' => [PluginPrintgestionPrinterexclusion::class, 'onPrinterPreRestore'],
+        ];
         // Imprimante saisie à la main reprise par l'inventaire (même numéro de série) : ce qui a été saisi (nom,
         // lieu de livraison, modèle, fabricant, n° d'inventaire, contact) est gardé par des verrous natifs, au lieu
         // d'être écrasé par les valeurs SNMP au premier passage. Quels que soient les modules actifs.

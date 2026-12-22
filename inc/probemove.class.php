@@ -3092,8 +3092,9 @@ class PluginPrintgestionProbemove {
 
     /**
      * Bloc de l'onglet « Déploiement Agent » d'une entité : ses sondes (déplacer, ou reprendre), et les sondes
-     * d'ailleurs qui ont trouvé des imprimantes rangées ici (« Dans une autre entité ») — les faire venir. Rien à
-     * montrer : pas de bloc.
+     * d'ailleurs qui ont trouvé des imprimantes rangées ici (« Dans une autre entité ») — les faire venir, jamais quand
+     * la sonde y perdrait des imprimantes qu'elle relève déjà (sonde déjà déplacée, vue depuis son ancienne entité). Rien
+     * à montrer : pas de bloc.
      */
     public static function showForEntity(Entity $entity): void {
         global $DB;
@@ -3117,13 +3118,15 @@ class PluginPrintgestionProbemove {
             }
             // Sondes d'ailleurs dont le raccordement a trouvé des imprimantes rangées ici.
             $from_elsewhere = [];
+            $raccordements  = [];
             foreach ($DB->request([
-                'SELECT'     => ['r.agents_id', 'r.entities_id'],
+                'SELECT'     => ['r.id', 'r.agents_id', 'r.entities_id'],
                 'FROM'       => PluginPrintgestionRaccordement::IPS_TABLE . ' AS i',
                 'INNER JOIN' => [PluginPrintgestionRaccordement::getTable() . ' AS r' => ['ON' => ['i' => 'plugin_printgestion_raccordements_id', 'r' => 'id']]],
                 'WHERE'      => ['i.result' => 'wrong_entity', 'i.items_entities_id' => $id, 'r.agents_id' => ['>', 0], 'NOT' => ['r.entities_id' => $id]],
             ]) as $row) {
                 $from_elsewhere[(int) $row['agents_id']] = ($from_elsewhere[(int) $row['agents_id']] ?? 0) + 1;
+                $raccordements[(int) $row['agents_id']]  = max($raccordements[(int) $row['agents_id']] ?? 0, (int) $row['id']);
             }
 
             $rows = [];
@@ -3151,13 +3154,27 @@ class PluginPrintgestionProbemove {
                 if (!$agent->getFromDB($agents_id)) {
                     continue;
                 }
-                $name   = PluginPrintgestionAgentsetting::getHostName($agent->fields);
+                $name = PluginPrintgestionAgentsetting::getHostName($agent->fields);
+                $name = $name !== '' ? $name : (string) $agent->fields['name'];
+                // La sonde relève déjà des imprimantes là où elle est, et les perdrait ici : jamais « La faire venir ici ».
+                if (PluginPrintgestionRaccordement::countLostByMove($agents_id, $id) > 0) {
+                    $rows[] = PluginPrintgestionUi::statusRow('info', sprintf(_n(
+                        'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimante d\'ici. Elle en relève déjà d\'autres là où elle est : la garder là-bas, et relever celle-ci en plus.',
+                        'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimantes d\'ici. Elle en relève déjà d\'autres là où elle est : la garder là-bas, et relever celles-ci en plus.',
+                        $count,
+                        'printgestion'
+                    ), $name, self::entityName(self::detectSource($agent)), $count),
+                        PluginPrintgestionDirecttarget::countEligible($raccordements[$agents_id]) > 0
+                            ? "<a class='btn btn-sm btn-outline-primary' href='" . $esc(PluginPrintgestionDirecttarget::getUrl($raccordements[$agents_id])) . "'><i class='ti ti-target-arrow me-1'></i>" . $esc(__('Relever quand même…', 'printgestion')) . "</a>"
+                            : '');
+                    continue;
+                }
                 $rows[] = PluginPrintgestionUi::statusRow('warning', sprintf(_n(
                     'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimante d\'ici : elle ne la relèvera pas tant qu\'elle n\'est pas ici.',
                     'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimantes d\'ici : elle ne les relèvera pas tant qu\'elle n\'est pas ici.',
                     $count,
                     'printgestion'
-                ), $name !== '' ? $name : (string) $agent->fields['name'], self::entityName(self::detectSource($agent)), $count),
+                ), $name, self::entityName(self::detectSource($agent)), $count),
                     "<a class='btn btn-sm btn-primary' href='" . $esc(self::getMoveUrl($agents_id, $id)) . "'><i class='ti ti-arrows-exchange me-1'></i>" . $esc(__('La faire venir ici', 'printgestion')) . "</a>");
             }
             if ($rows === []) {

@@ -14,9 +14,10 @@
  * et ne compte plus dans la couverture des sondes.
  *
  * « Remonter à nouveau » (liste des imprimantes exclues) retire la règle et sort l'imprimante de la corbeille ; la
- * restaurer depuis la corbeille de GLPI fait de même (crochet item_restore). « Remonter à nouveau » est refusé quand
- * une autre fiche hors corbeille porte son numéro de série : ce serait un doublon. La purger garde la règle : c'est
- * bien qu'elle ne revienne pas.
+ * restaurer depuis la corbeille de GLPI fait de même (crochet item_restore). Quand une autre fiche hors corbeille porte
+ * son numéro de série, la sortir de la corbeille ferait un doublon : « Remonter à nouveau » retire alors la règle seule
+ * (elle bloquait aussi l'autre fiche) et la laisse à la corbeille, et la restauration native est refusée (crochet
+ * pre_item_restore). La purger garde la règle : c'est bien qu'elle ne revienne pas.
  *
  * Droits : Collecte SNMP / Déploiement en modification, et le droit natif de mettre cette imprimante à la corbeille.
  */
@@ -187,7 +188,10 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         return is_array($row) ? $row : null;
     }
 
-    /** Numéro de série comparé comme la base : majuscules et espaces finaux ignorés. */
+    /**
+     * Numéro de série comparé au plus près de la base : majuscules et espaces finaux ignorés. Espaces de tête,
+     * tabulations et accents ne sont pas rapprochés : un doublon peut être manqué, jamais inventé.
+     */
     public static function serialKey(string $serial): string {
         return mb_strtolower(rtrim($serial));
     }
@@ -233,7 +237,9 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
 
     /**
      * Fiches en doublon : parmi $serials (id => numéro de série), celles dont le numéro est porté par une AUTRE imprimante
-     * hors corbeille. Les restaurer ou les transférer ferait deux fiches actives pour un même appareil.
+     * hors corbeille. Les restaurer ou les transférer ferait deux fiches actives pour un même appareil. Un numéro vide
+     * ou générique (isGenericSerial() : 0000000000, UNKNOWN…) ne fait jamais un doublon : des appareils différents le
+     * portent.
      *
      * @param array $holders getSerialHolders()
      * @return array<int, true>
@@ -242,7 +248,7 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         $twins = [];
         foreach ($serials as $id => $serial) {
             $serial = trim((string) $serial);
-            if ($serial === '') {
+            if ($serial === '' || self::isGenericSerial($serial)) {
                 continue;
             }
             foreach ($holders[self::serialKey($serial)] ?? [] as $holder_id => $deleted) {
@@ -269,7 +275,8 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
     private static function ruleComment(): string {
         return 'Règle gérée par Print Gestion (Collecte SNMP / Déploiement Agent → Imprimantes collectées → Imprimantes exclues). '
             . 'Cette imprimante ne doit plus être importée ni mise à jour par l\'inventaire : « Remonter à nouveau » ou la '
-            . 'restauration de l\'imprimante retire la règle.';
+            . 'restauration de l\'imprimante retire la règle (restauration refusée si une autre fiche hors corbeille porte '
+            . 'le même numéro de série).';
     }
 
     /** La règle d'une exclusion, posée en tête des règles d'import. @return int identifiant, 0 en cas d'échec */
@@ -406,7 +413,9 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
 
     /**
      * « Remonter à nouveau » : règle retirée, imprimante sortie de la corbeille si elle y est encore. Une imprimante
-     * purgée entre-temps revient comme neuve à la découverte suivante.
+     * purgée entre-temps revient comme neuve à la découverte suivante. Une autre fiche, hors corbeille, porte son numéro
+     * de série : la règle part (elle refusait aussi l'inventaire de cette autre fiche), l'imprimante reste à la
+     * corbeille — la sortir ferait un doublon.
      *
      * @return array ['ok' => bool, 'message' => string]
      */
@@ -425,14 +434,13 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         if ($exists && !$printer->can((int) $row['printers_id'], DELETE)) {
             return ['ok' => false, 'message' => __('Il faut aussi le droit de sortir cette imprimante de la corbeille.', 'printgestion')];
         }
-        if ($exists && (int) $printer->fields['is_deleted'] === 1 && self::isActiveTwin($printer)) {
-            return ['ok' => false, 'message' => self::getTwinRefusalText()];
-        }
+        // Une autre fiche, hors corbeille, porte son numéro de série : la règle part, l'imprimante reste à la corbeille.
+        $twin = $exists && (int) $printer->fields['is_deleted'] === 1 && self::isActiveTwin($printer);
         // Règle et ligne d'abord : la restauration ci-dessous appelle onPrinterRestore, qui n'a alors plus rien à faire.
         self::deleteRule((int) $row['rules_id']);
         $DB->delete(self::TABLE, ['id' => (int) $row['id']]);
         $restored = false;
-        if ($exists && (int) $printer->fields['is_deleted'] === 1) {
+        if ($exists && (int) $printer->fields['is_deleted'] === 1 && !$twin) {
             $restored = (bool) $printer->restore(['id' => (int) $row['printers_id']]);
         }
         PluginPrintgestionAgentalert::invalidateCoverageCache();
@@ -441,11 +449,16 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
             (int) $row['printers_id'],
             (string) $row['name'],
             (int) $row['rules_id'],
-            $exists ? ($restored ? ', sortie de la corbeille' : '') : ', imprimante purgée entre-temps',
+            $exists ? ($restored ? ', sortie de la corbeille' : ($twin ? ', laissée à la corbeille : une autre fiche hors corbeille porte le même numéro de série' : '')) : ', imprimante purgée entre-temps',
             getUserName((int) Session::getLoginUserID())
         ));
         if ($exists) {
-            self::history((int) $row['printers_id'], __('Print Gestion : remonte de nouveau par l\'inventaire (règle d\'import retirée).', 'printgestion'));
+            self::history((int) $row['printers_id'], $twin
+                ? __('Print Gestion : règle d\'import retirée ; laissée à la corbeille, une autre fiche porte le même numéro de série.', 'printgestion')
+                : __('Print Gestion : remonte de nouveau par l\'inventaire (règle d\'import retirée).', 'printgestion'));
+        }
+        if ($twin) {
+            return ['ok' => true, 'message' => sprintf(__('« %s » : règle retirée, l\'appareil peut de nouveau remonter. Cette fiche reste à la corbeille : une autre fiche, hors corbeille, porte le même numéro de série (la sortir ferait un doublon).', 'printgestion'), (string) $row['name'])];
         }
         return ['ok' => true, 'message' => $exists
             ? sprintf(__('« %s » remontera de nouveau : règle retirée, imprimante sortie de la corbeille. Le prochain inventaire de la sonde la met à jour.', 'printgestion'), (string) $row['name'])
@@ -458,9 +471,32 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         return self::findActiveTwins($serials, self::getSerialHolders($serials)) !== [];
     }
 
-    /** Pourquoi « Remonter à nouveau » est refusé, en une phrase (bulle, message). */
-    private static function getTwinRefusalText(): string {
-        return __('Pas de « Remonter à nouveau » : une autre fiche, hors corbeille, porte le même numéro de série (la sortir de la corbeille ferait un doublon).', 'printgestion');
+    /** Ce que fait « Remonter à nouveau » pour un doublon, en une phrase (bulle de la liste). */
+    private static function getTwinReadmitText(): string {
+        return __('Une autre fiche, hors corbeille, porte le même numéro de série : « Remonter à nouveau » retire la règle, qui bloque aussi cette autre fiche, et laisse celle-ci à la corbeille (la sortir ferait un doublon).', 'printgestion');
+    }
+
+    /**
+     * Crochet pre_item_restore : une imprimante exclue ne sort pas de la corbeille de GLPI quand une autre fiche, hors
+     * corbeille, porte son numéro de série — ce serait un doublon, et onPrinterRestore() retirerait sa règle. Restauration
+     * annulée comme GLPI le prévoit (input vidé), avec un message. Les autres imprimantes ne sont pas concernées.
+     */
+    public static function onPrinterPreRestore(CommonDBTM $printer): void {
+        try {
+            if (!$printer instanceof Printer || self::findForPrinter((int) $printer->getID()) === null || !self::isActiveTwin($printer)) {
+                return;
+            }
+        } catch (Throwable $e) {
+            // Lecture en échec : la restauration native suit son cours, comme sans le plugin.
+            PluginPrintgestionLogger::warning('exclusion', sprintf('Imprimante %d : doublon non vérifié avant sa restauration.', (int) $printer->getID()), $e);
+            return;
+        }
+        $printer->input = false;
+        PluginPrintgestionLogger::info('exclusion', sprintf('Imprimante exclue %d « %s » : restauration refusée, une autre fiche hors corbeille porte le même numéro de série.', (int) $printer->getID(), (string) ($printer->fields['name'] ?? '')));
+        Session::addMessageAfterRedirect(htmlspecialchars(sprintf(
+            __('« %s » reste à la corbeille : une autre fiche, hors corbeille, porte le même numéro de série (ce serait un doublon). « Remonter à nouveau » (Imprimantes exclues) retire sa règle sans la restaurer.', 'printgestion'),
+            (string) ($printer->fields['name'] ?? '')
+        ), ENT_QUOTES, 'UTF-8'), false, ERROR);
     }
 
     /** Crochet item_restore : une imprimante exclue, restaurée depuis la corbeille de GLPI, remonte de nouveau. */
@@ -718,7 +754,8 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
                 }
             }
         }
-        // « Remonter à nouveau » refusé (readmit()) quand une autre fiche, hors corbeille, porte le même numéro de série.
+        // Une autre fiche, hors corbeille, porte le même numéro de série : « Remonter à nouveau » retire la règle seule
+        // (readmit()), la bulle le dit.
         $twins   = self::findActiveTwins($trashed, self::getSerialHolders($trashed));
         $entries = [];
         foreach ($rows as $row) {
@@ -728,13 +765,11 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
                 ? "<a href='" . $esc(Printer::getFormURLWithID((int) $row['printers_id'])) . "'>" . $esc($row['name']) . "</a>" . ((int) $printer->fields['is_deleted'] === 1 ? " <span class='text-muted small'>" . $esc(__('(corbeille)', 'printgestion')) . "</span>" : '')
                 : $esc($row['name']) . " <span class='text-muted small'>" . $esc(__('(purgée)', 'printgestion')) . "</span>";
             $action = '';
-            if ($can_edit && isset($twins[(int) $row['printers_id']])) {
-                $action = "<button type='button' class='btn btn-sm btn-outline-primary' disabled><i class='ti ti-eye me-1'></i>" . $esc(__('Remonter à nouveau', 'printgestion')) . "</button>"
-                    . PluginPrintgestionUi::hint(self::getTwinRefusalText());
-            } elseif ($can_edit) {
+            if ($can_edit) {
                 $action = "<form method='post' action='" . $esc(self::getPageURL()) . "' class='d-inline'>" . Html::hidden('id', ['value' => (int) $row['id']])
                     . "<button type='submit' name='readmit' value='1' data-pg-submit-once='1' class='btn btn-sm btn-outline-primary'><i class='ti ti-eye me-1'></i>" . $esc(__('Remonter à nouveau', 'printgestion')) . "</button>"
-                    . Html::closeForm(false);
+                    . Html::closeForm(false)
+                    . (isset($twins[(int) $row['printers_id']]) ? PluginPrintgestionUi::hint(self::getTwinReadmitText()) : '');
             }
             $entries[] = [
                 'printer' => $name,

@@ -30,6 +30,10 @@ if (!empty($source['printers_id'])) {
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     // Jeton CSRF déjà validé par CheckCsrfListener avant ce fichier.
     Session::checkRight('plugin_printgestion_deploiement', UPDATE);
+    // Règle d'import posée puis imprimante à la corbeille (ou l'inverse) : jamais coupé entre les deux par la limite
+    // de temps de PHP (30 s par défaut) sur un serveur lent, ni par un onglet fermé.
+    @set_time_limit(0);
+    ignore_user_abort(true);
     if (isset($_POST['exclude']) && $printer !== null) {
         $result = PluginPrintgestionPrinterexclusion::exclude($printer);
         Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
