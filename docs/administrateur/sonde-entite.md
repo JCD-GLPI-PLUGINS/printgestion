@@ -107,7 +107,8 @@ Après le passage de la sonde, **Vérifier le raccordement** met ses adresses à
 ![Le suivi d'un déplacement terminé : six étapes « Fait », puis Ce qu'il reste à attendre](../images/sonde_deplacer_suivi.png)
 
 **Si une étape échoue.** Tout s'arrête là. La page de la sonde affiche **Déplacement interrompu : reprendre**.
-Levez la cause, puis **Reprendre à cette étape**. **Oublier ce déplacement** efface le suivi sans rien défaire. Si
+Levez la cause, puis **Reprendre à cette étape**. **Oublier ce déplacement** efface le suivi sans rien défaire ; s'il
+ne manquait que la dernière étape, ouvrez ensuite le raccordement et cliquez **Vérifier le raccordement**. Si
 la situation a changé depuis l'aperçu, rien ne part : « La situation a changé depuis l'aperçu : relisez-le, puis
 relancez ».
 
@@ -119,11 +120,21 @@ relancez ».
   appareils branchés, tickets venus d'ailleurs) et dit quoi faire ;
 - il ne remet pas les logiciels du PC. Le transfert retire les liens posés par l'inventaire (logiciels, appareils
   branchés) ; l'inventaire suivant remet ce qu'il remonte encore, sauf les logiciels : un PC sonde ne les remonte
-  plus. Les logiciels et les appareils eux-mêmes restent où ils sont.
+  plus. Les logiciels et les appareils eux-mêmes restent où ils sont. Un écran inventorié avec le PC reste donc dans
+  l'ancienne entité : transférez-le à la main, sinon GLPI refait son lien à chaque inventaire. Aucun effet sur les
+  relevés.
 
 **Le PC a été transféré à la main** (transfert natif de GLPI : action « Ajouter à la liste de transfert » dans
 *Parc → Ordinateurs*, puis *Administration → Règles → Transférer*) ? Le message orange « Le PC … porte une sonde Print
 Gestion » donne le lien **Terminer le déplacement de la sonde** : le reste suit.
+
+**La sonde relève déjà des imprimantes là où elle est ?** Si elles étaient dans GLPI avant elle et qu'elle devait les
+perdre en venant, ni le bandeau, ni la carte de l'entité, ni la fiche de l'imprimante ne proposent de la déplacer. La
+carte de l'entité dit de la garder là-bas et propose **Relever quand même…**.
+
+**Revenir en arrière est refusé.** Quand la sonde perdrait autant d'imprimantes qu'elle en gagnerait, ou plus, le
+déplacement est bloqué, même demandé à la main : une sonde bien placée n'est pas renvoyée là d'où elle vient. Si ces
+imprimantes doivent vraiment changer d'entité, transférez-les d'abord (action native de GLPI), puis revenez.
 
 **Droits :** *Collecte SNMP / Déploiement Agent* en modification ; dans GLPI, Entités, Ordinateurs et Agents en
 modification, **Transférer** en lecture (onglet Administration du profil ; l'aperçu l'appelle « Transfert ») ; dans
@@ -160,8 +171,11 @@ peuvent être relevées **dans leur entité actuelle**.
 
 **Ramener ici** (raccordement, étape 4) déplace la **fiche de l'imprimante** dans l'entité du raccordement, par le
 transfert natif de GLPI. Il sert pour une fiche **arrivée avec le raccordement** au mauvais endroit (règle
-d'affectation, TAG). Une fiche à la corbeille de l'entité a son propre bouton, **Restaurer**. « Ramener ici » n'est
-jamais proposé :
+d'affectation, TAG). Une fiche à la corbeille de l'entité a son propre bouton, **Restaurer**. Quand le geste serait une
+erreur, le plugin le bloque : pas de bouton, et la demande est refusée si elle part quand même (page restée ouverte).
+« Ramener ici » est bloqué :
+- quand une autre fiche, hors corbeille, porte le même numéro de série : ce serait un doublon (« Restaurer » aussi est
+  bloqué) ;
 - pour une fiche rangée dans une entité sœur : « la fiche y est sans doute à sa place. C'est la collecte qui doit
   la rejoindre » ;
 - pour une fiche qui existait avant le raccordement dans une entité mère, fille ou sans lien ;
@@ -169,5 +183,5 @@ jamais proposé :
   ou quand des cartouches sont enregistrées sur l'imprimante.
 
 La bulle dit pourquoi. Pour une sonde installée depuis la mauvaise entité, **ne ramenez pas les imprimantes** : elles
-quitteraient leur contrat. Déplacez la sonde. Le cas pratique complet est dans le
+quitteraient leur contrat, et le plugin le refuse. Déplacez la sonde. Le cas pratique complet est dans le
 [dépannage](depannage.md#cas-pratique--sonde-installée-depuis-la-mauvaise-entité).

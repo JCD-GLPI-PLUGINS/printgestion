@@ -193,6 +193,10 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
                 $needs = self::getCommands()[(string) $row['command']][1] ?? false;
                 if ($needs) {
                     $printer = PluginPrintgestionPrinterstatus::getProbePrinter((int) $probe['agents_id'], (int) $row['printers_id']);
+                    if ($printer === null && PluginPrintgestionAgentalert::isCoverageUnknown()) {
+                        // Couverture en cours de calcul : commande gardée, remise au passage suivant.
+                        continue;
+                    }
                     if ($printer === null) {
                         $DB->update(self::TABLE, ['status' => self::STATUS_FAILED, 'error' => __('imprimante plus suivie par cette sonde', 'printgestion'),
                             'date_done' => self::now(), 'date_mod' => self::now()], ['id' => (int) $row['id']]);
@@ -386,7 +390,7 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
     private static function getPrinterChoices(int $agents_id): array {
         global $DB;
 
-        $ids = array_keys(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []);
+        $ids = array_keys(PluginPrintgestionAgentalert::getScriptPrinters($agents_id));
         if ($ids === []) {
             return [];
         }

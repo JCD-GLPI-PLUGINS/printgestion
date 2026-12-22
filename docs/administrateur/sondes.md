@@ -260,6 +260,9 @@ la corbeille — son historique reste.
 
 - **Imprimantes collectées → Imprimantes exclues** : la liste, et **Remonter à nouveau** pour revenir en arrière
   (restaurer l'imprimante depuis la corbeille de GLPI fait de même, même plugin désactivé à ce moment-là).
+- Une autre fiche, hors corbeille, porte le même numéro de série ? **Remonter à nouveau** retire la règle (elle bloquait
+  aussi l'autre fiche) et laisse celle-ci à la corbeille : la sortir ferait un doublon. Pour la même raison, GLPI refuse
+  alors de la restaurer.
 - Il faut le droit *Collecte SNMP / Déploiement Agent* en modification, et celui de mettre l'imprimante à la corbeille.
   Si GLPI refuse la mise à la corbeille, rien n'est changé.
 - L'imprimante est reconnue par son numéro de série ; un numéro de série « bidon » (trop court, « 00000 »,

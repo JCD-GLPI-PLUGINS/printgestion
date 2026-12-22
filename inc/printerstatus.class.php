@@ -410,22 +410,23 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
 
     /**
      * Imprimantes qu'une sonde doit relever : celles qu'elle suit déjà (couverture des tâches et plages, dernier
-     * inventaire réseau), avec leur adresse et leurs identifiants SNMP — ceux que l'inventaire a retenus.
+     * inventaire réseau) et celles des entités filles de ses plages (Agentalert::getScriptPrinters()), avec leur adresse et leurs identifiants SNMP — ceux que l'inventaire a retenus.
      *
      * Avec $max_age : seulement celles dont le dernier relevé (réussi ou non) date de plus de $max_age secondes, les
      * jamais lues puis les moins récemment lues d'abord, $limit au plus. Un passage lit ce qu'il peut, le suivant
      * reprend où il s'est arrêté : une sonde qui suit tout un site ne dépasse jamais son temps, et aucune imprimante
      * n'attend plus que les autres.
      *
-     * @param ?bool $none vrai en sortie si la sonde ne suit aucune imprimante (rien à relever, jamais)
+     * @param ?bool $none vrai en sortie si la sonde ne suit aucune imprimante (rien à relever, jamais) ; faux si sa
+     *                    couverture est encore inconnue (calcul en cours)
      */
     public static function getPrintersForProbe(int $agents_id, ?int $max_age = null, int $limit = 0, ?bool &$none = null): array {
         global $DB;
 
         $none = false;
-        $ids  = array_keys(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []);
+        $ids  = array_keys(PluginPrintgestionAgentalert::getScriptPrinters($agents_id));
         if (empty($ids)) {
-            $none = true;
+            $none = !PluginPrintgestionAgentalert::isCoverageUnknown();
             return [];
         }
         $printers = [];
@@ -479,7 +480,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     public static function getProbePrinter(int $agents_id, int $printers_id): ?array {
         global $DB;
 
-        if ($printers_id <= 0 || !isset(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id][$printers_id])) {
+        if ($printers_id <= 0 || !isset(PluginPrintgestionAgentalert::getScriptPrinters($agents_id)[$printers_id])) {
             return null;
         }
         $row = $DB->request(['SELECT' => ['id', 'snmpcredentials_id'], 'FROM' => Printer::getTable(),
@@ -568,7 +569,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         global $DB;
 
         $agents_id = (int) $probe['agents_id'];
-        $allowed   = $agents_id > 0 ? (PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []) : [];
+        $allowed   = $agents_id > 0 ? PluginPrintgestionAgentalert::getScriptPrinters($agents_id) : [];
         $ids       = [];
         foreach ($readings as $reading) {
             $id = (int) ($reading['id'] ?? 0);

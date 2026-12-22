@@ -239,24 +239,7 @@ class PluginPrintgestionDirecttarget {
 
         // Numéros de série : nombre de fiches qui les portent, corbeille comprise, modèles exclus — ce que lit la règle
         // d'import « by serial ». Comparaison de la base (majuscules et espaces finaux ignorés), recomptée ici pareil.
-        $normalize = static fn(string $serial): string => mb_strtolower(rtrim($serial));
-        $serials   = [];
-        foreach ($printers as $row) {
-            $serial = trim((string) $row['serial']);
-            if ($serial !== '') {
-                $serials[$serial] = true;
-            }
-        }
-        $holders = [];
-        foreach (array_chunk(array_keys($serials), 500) as $chunk) {
-            foreach ($DB->request([
-                'SELECT' => ['id', 'serial'],
-                'FROM'   => Printer::getTable(),
-                'WHERE'  => ['serial' => $chunk, 'is_template' => 0],
-            ]) as $row) {
-                $holders[$normalize((string) $row['serial'])][(int) $row['id']] = true;
-            }
-        }
+        $holders = PluginPrintgestionPrinterexclusion::getSerialHolders(array_column($printers, 'serial'));
 
         // Identifiants SNMP existants (corbeille des identifiants comprise, comme GLPI Inventory).
         $credentials = [];
@@ -310,7 +293,7 @@ class PluginPrintgestionDirecttarget {
                 $transfers_id       = (int) Entity::getUsedConfig('transfers_strategy', $entity, 'transfers_id', 0);
                 $transfers[$entity] = $transfers_id > 0 && countElementsInTable(Transfer::getTable(), ['id' => $transfers_id]) > 0;
             }
-            $count         = count($holders[$normalize($c['serial'])] ?? []);
+            $count         = count($holders[PluginPrintgestionPrinterexclusion::serialKey($c['serial'])] ?? []);
             $c['reason']   = match (true) {
                 $c['deleted']                                             => __('À la corbeille.', 'printgestion'),
                 !Session::haveAccessToEntity($entity)                     => __('Son entité est hors de vos droits.', 'printgestion'),
@@ -355,7 +338,9 @@ class PluginPrintgestionDirecttarget {
             if ($c === null) {
                 $refused[] = sprintf(__('n° %d : pas vue par cette sonde, ou déjà relevée par ses plages', 'printgestion'), $printers_id);
             } elseif ($c['state'] === self::REFUSED) {
-                $refused[] = sprintf('%s : %s', $c['name'] !== '' ? $c['name'] : sprintf(__('n° %d', 'printgestion'), $printers_id), $c['reason']);
+                // Imprimante d'une entité hors des droits : son numéro seul, comme à l'écran (printerLabel()).
+                $named     = $c['name'] !== '' && Session::haveAccessToEntity((int) $c['entities_id']);
+                $refused[] = sprintf('%s : %s', $named ? $c['name'] : sprintf(__('n° %d', 'printgestion'), $printers_id), $c['reason']);
             } elseif ($c['state'] === self::ELIGIBLE) {
                 $accepted[$printers_id] = $c;
             }
@@ -639,7 +624,9 @@ class PluginPrintgestionDirecttarget {
         }
         if (count($outside) === 1) {
             $target = (int) array_key_first($outside);
-            if ($target !== $entities_id && PluginPrintgestionProbemove::canMove($agents_id, $target)) {
+            // Jamais quand la sonde y perdrait des imprimantes qu'elle relève déjà (Raccordement::countLostByMove()).
+            if ($target !== $entities_id && PluginPrintgestionRaccordement::countLostByMove($agents_id, $target) === 0
+                && PluginPrintgestionProbemove::canMove($agents_id, $target)) {
                 echo "<div class='d-flex align-items-start gap-2 border-start border-primary border-3 ps-2 py-1 mb-3'><i class='ti ti-arrows-move text-primary fs-2'></i><div>"
                     . "<div class='fw-bold'>" . $esc(sprintf(__('Mieux : déplacer la sonde vers %s', 'printgestion'), PluginPrintgestionEntityscope::entityLabel($target))) . "</div>"
                     . "<div class='text-muted small'>" . $esc(__('Ses plages et ses tâches suivent : ces imprimantes seront relevées normalement, sans exception à suivre.', 'printgestion')) . "</div>"

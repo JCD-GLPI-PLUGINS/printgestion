@@ -86,6 +86,8 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     const STATUS_CLOSED    = 'closed';
     const STATUS_ABANDONED = 'abandoned';
     public static array $logs = [];
+    public static int $lost = 0;
+    static function countLostByMove(int $agents_id, int $target): int { return self::$lost; }
     static function getTable($classname = null) { return 'glpi_plugin_printgestion_raccordements'; }
     static function getPageURL(?int $id = null, ?int $entities_id = null, int $step = 0): string { return '/front/raccordement.php?id=' . $id; }
     public function addLog(int $step, string $level, string $message): void { self::$logs[] = [$step, $level, $message]; }
@@ -275,6 +277,20 @@ regle_reset();
 $DB->tables['glpi_plugin_glpiinventory_tasks'][0]['is_active'] = 0;
 $check('tâche d\'inventaire désactivée : rien', $coverage_of(50), []);
 
+// ── Entités filles : hors de GLPI Inventory, mais lues par le script de la sonde ─
+regle_reset();
+$below_of = static function (): array {
+    $below = null;
+    PluginPrintgestionAgentsetting::computeCoverage($below);
+    return $below;
+};
+$check('entité fille, à une adresse de la plage : donnée au script de la sonde, sans entrer dans la couverture', $below_of(), [50 => [107 => true], 56 => [110 => true]]);
+PluginPrintgestionCollect::$dates = [107 => ['snmp' => '2026-11-06 08:00:00', 'discovery' => null, 'agents_id' => 51]];
+$check('déjà relevée par une autre sonde : pas donnée en plus', $below_of(), [56 => [110 => true]]);
+regle_reset();
+$DB->tables['glpi_plugin_glpiinventory_tasks'][0]['is_active'] = 0;
+$check('tâche désactivée : rien', $below_of(), [56 => [110 => true]]);
+
 // ── Pourquoi une sonde n'a rien à relever ─────────────────────────────────────
 regle_reset();
 PluginPrintgestionAgentalert::$coverage = PluginPrintgestionAgentsetting::computeCoverage();
@@ -343,6 +359,10 @@ $check('d\'abord déplacer la sonde vers son entité, puis « Relever quand mêm
     str_contains($html, 'probemove.php?agents_id=50&amp;entities_id=3'),
     strpos($html, 'Déplacer la sonde') !== false && strpos($html, 'Déplacer la sonde') < (int) strpos($html, 'Relever quand même'),
 ], [true, true]);
+PluginPrintgestionRaccordement::$lost = 12;
+$html = $card(101);
+$check('la sonde y perdrait des imprimantes déjà relevées : « Déplacer la sonde » pas proposé, « Relever quand même » si', [str_contains($html, 'Déplacer la sonde'), str_contains($html, 'Relever quand même')], [false, true]);
+PluginPrintgestionRaccordement::$lost = 0;
 $html = $card(105);
 $check('imprimante de l\'entité de la sonde : relevée, aucune ligne d\'état', [str_contains($html, 'PCSONDE-50'), str_contains($html, 'pas relevée'), str_contains($html, 'hors de son entité')], [true, false, false]);
 $html = $card(108);
@@ -448,6 +468,9 @@ $check('page : déplacement de la sonde proposé d\'abord, vers CABINETDEMO', [
 PluginPrintgestionProbemove::$can = false;
 $check('déplacement non permis : pas proposé', str_contains($render(), 'Déplacer la sonde'), false);
 PluginPrintgestionProbemove::$can = true;
+PluginPrintgestionRaccordement::$lost = 12;
+$check('la sonde perdrait des imprimantes déjà relevées : déplacement pas proposé sur la page', str_contains($render(), 'Déplacer la sonde'), false);
+PluginPrintgestionRaccordement::$lost = 0;
 
 // ── Retrait ───────────────────────────────────────────────────────────────────
 $result = $D::remove($racc, 101);
@@ -465,6 +488,27 @@ $racc->getFromDB(7);
 // Nouvelle base dans la même requête : relecture, sans le résultat gardé pour la requête.
 $D::getCandidates($racc, true);
 $check('tâche d\'inventaire de la sonde désactivée : écartée, rien écrit', [$D::countEligible(7), $D::add($racc, [101])['ok'], $DB->row('glpi_plugin_glpiinventory_taskjobs', 20)['targets']], [0, false, '[{"PluginGlpiinventoryIPRange":"1"}]']);
+
+// ── Revérifié au moment d'écrire, et jamais plus que demandé ──────────────────
+regle_reset();
+$racc = new PluginPrintgestionRaccordement();
+$racc->getFromDB(7);
+$range_only = '[{"PluginGlpiinventoryIPRange":"1"}]';
+$was        = $D::getCandidates($racc, true)[101]['state'];
+$DB->insert('glpi_printers', ['serial' => $DB->row('glpi_printers', 101)['serial'], 'is_deleted' => 0] + $DB->row('glpi_printers', 101));
+$DB->tables['glpi_printers'][array_key_last($DB->tables['glpi_printers'])]['id'] = 1101;
+$check('doublon de numéro de série apparu depuis l\'affichage : ajout refusé, rien écrit', [$was, $D::add($racc, [101])['ok'], $DB->row('glpi_plugin_glpiinventory_taskjobs', 20)['targets']], [$D::ELIGIBLE, false, $range_only]);
+
+regle_reset();
+$DB->update('glpi_plugin_glpiinventory_taskjobs', ['targets' => '[{"PluginGlpiinventoryIPRange":"1"},{"Printer":"101"},{"Printer":"104"}]'], ['id' => 20]);
+$D::getCandidates($racc, true);
+$check('retrait d\'une cible : la plage et l\'autre cible restent', [$D::remove($racc, 101)['ok'], json_decode($DB->row('glpi_plugin_glpiinventory_taskjobs', 20)['targets'], true)],
+    [true, [['PluginGlpiinventoryIPRange' => '1'], ['Printer' => '104']]]);
+$E::resetInventoryCache();
+$active = $E::isDirectTarget(104, 2);
+$DB->tables['glpi_plugin_glpiinventory_tasks'][0]['is_active'] = 0;
+$E::resetInventoryCache();
+$check('cible directe d\'une tâche désactivée : ne compte pas comme relevée', [$active, $E::isDirectTarget(104, 2)], [true, false]);
 
 echo $FAILURES === 0 ? "\nTout est bon.\n" : "\n$FAILURES échec(s).\n";
 exit($FAILURES === 0 ? 0 : 1);

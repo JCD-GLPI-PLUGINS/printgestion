@@ -174,11 +174,34 @@ $check('imprimante essayée sans réponse, ou lue : pas « non essayée »', [
 // ── Panne du cron ────────────────────────────────────────────────────────────────────────────────
 $start  = $now - 3 * DAY_TIMESTAMP;
 $outage = $A::mergeOutage(null, $start, $now, $A::CRON_GRACE);
-$check('panne notée : début, reprise, temps perdu', $outage, ['start' => $start, 'end' => $now, 'lost' => 3 * DAY_TIMESTAMP]);
+$check('panne notée : début, reprise, temps perdu', $outage, ['start' => $start, 'end' => $now, 'lost' => 3 * DAY_TIMESTAMP, 'first' => $now]);
 $check('délai de grâce : un contact des agents + 2 h après la reprise, 24 h au moins', [$A::graceUntil($outage, 12) - $now, $A::graceUntil($outage, 24) - $now, $A::graceUntil($outage, 48) - $now], [DAY_TIMESTAMP, 26 * HOUR_TIMESTAMP, 50 * HOUR_TIMESTAMP]);
 $again = $A::mergeOutage($outage, $now + 2 * HOUR_TIMESTAMP, $now + 4 * HOUR_TIMESTAMP, $A::CRON_GRACE);
-$check('nouvelle panne pendant le délai de grâce : même épisode, temps perdu additionné', $again, ['start' => $start, 'end' => $now + 4 * HOUR_TIMESTAMP, 'lost' => 3 * DAY_TIMESTAMP + 2 * HOUR_TIMESTAMP]);
+$check('nouvelle panne pendant le délai de grâce : même épisode, temps perdu additionné', $again, ['start' => $start, 'end' => $now + 4 * HOUR_TIMESTAMP, 'lost' => 3 * DAY_TIMESTAMP + 2 * HOUR_TIMESTAMP, 'first' => $now]);
 $check('panne bien plus tard : nouvel épisode', $A::mergeOutage($outage, $now + 10 * DAY_TIMESTAMP, $now + 10 * DAY_TIMESTAMP + 7200, $A::CRON_GRACE)['lost'], 7200);
+// Cron coupé $stop secondes chaque nuit pendant 60 jours : combien de contrôles de 8 h peuvent encore ouvrir une alerte ?
+$open_days = static function (int $stop, int $every = 1, ?int $big_at = null) use ($A): array {
+    $midnight = 1767225600;
+    $outage   = null;
+    $open     = [];
+    for ($day = 0; $day < 60; $day++) {
+        $base = $midnight + $day * DAY_TIMESTAMP;
+        $long = $big_at === $day ? 2 * DAY_TIMESTAMP : 0;
+        if ($stop + $long >= $A::CRON_GAP && ($day % $every === 0 || $long > 0)) {
+            $outage = $A::mergeOutage($outage, $base - $long, $base + $stop, $A::CRON_GRACE);
+        }
+        if ($outage === null || $A::graceUntil($outage, 24) <= $base + 8 * HOUR_TIMESTAMP) {
+            $open[] = $day;
+        }
+    }
+    return $open;
+};
+$check('arrêt de 65 min chaque nuit, ou une nuit sur deux : aucune alerte retenue', [count($open_days(3900)), count($open_days(3900, 2))], [60, 60]);
+$check('cron coupé 7 h 30 chaque nuit : alertes retenues les premiers jours seulement', [count($open_days(7 * HOUR_TIMESTAMP + 1800)) >= 55, count($open_days(7 * HOUR_TIMESTAMP + 1800)) < 60], [true, true]);
+$check('vraie panne de deux jours après un mois d\'arrêts de nuit : délai de grâce ce jour-là', [in_array(30, $open_days(3900, 1, 30), true), in_array(40, $open_days(3900, 1, 30), true)], [false, true]);
+$check('arrêt de 5 h : seulement décompté, pas de délai de grâce', $A::graceUntil($A::mergeOutage(null, $now - 5 * HOUR_TIMESTAMP, $now, $A::CRON_GRACE), 24), $now);
+$check('panne notée par une version précédente (sans « first ») : même délai', $A::graceUntil(['start' => $start, 'end' => $now, 'lost' => 3 * DAY_TIMESTAMP], 24), $now + 26 * HOUR_TIMESTAMP);
+
 $later  = $now + 2 * DAY_TIMESTAMP;
 $cutoff = $later - 3 * DAY_TIMESTAMP;
 $check('seuil « muette » décalé du temps de panne compris dans la fenêtre', $A::shiftCutoff($cutoff, $outage, $later), $cutoff - ($now - $cutoff));

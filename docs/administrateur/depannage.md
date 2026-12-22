@@ -100,7 +100,8 @@ leur entité : elles sont vues, jamais relevées.
 1. Dans le bandeau du raccordement, cliquez **Déplacer la sonde vers « … > CABINETDEMO SIEGE »** (ou **La faire
    venir ici** depuis CABINETDEMO SIEGE).
 2. Lisez l'aperçu. Levez les blocages s'il y en a. Si la sonde relève aussi des imprimantes de CABINETDEMO,
-   l'aperçu le dit : elles ne le seront plus depuis CABINETDEMO SIEGE.
+   l'aperçu le dit : elles ne le seront plus depuis CABINETDEMO SIEGE. Si ces imprimantes étaient dans GLPI avant la
+   sonde, les boutons de l'étape 1 n'apparaissent pas : gardez la sonde où elle est (voir « Relever » plus bas).
 3. Lancez. Les six étapes rangent dans CABINETDEMO SIEGE le TAG, le PC, l'agent, les plages, les tâches et les
    données de Print Gestion, puis relancent les relevés.
 4. Attendez la sonde. Le suivi dit ce qu'il reste à attendre : le prochain contact de la sonde avec GLPI, et
@@ -115,7 +116,7 @@ SIEGE, où elles restent.
 
 **À ne pas faire :**
 - **Ramener ici** les imprimantes dans CABINETDEMO : elles quitteraient l'entité de leur contrat (facturation,
-  tickets). Le plugin ne le propose pas vers une entité sœur ;
+  tickets). Le plugin le bloque depuis une entité sœur : pas de bouton, et la demande est refusée ;
 - poser le même TAG sur les deux entités ;
 - décocher « Restreindre la portée à l'entité de la tâche » dans GLPI Inventory : la tâche viserait aussi les
   imprimantes d'autres clients qui ont les mêmes adresses ;
