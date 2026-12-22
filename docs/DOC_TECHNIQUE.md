@@ -2242,7 +2242,7 @@ relevé d'une imprimante dont le numéro de série a changé. `classifyAlert()` 
 (11 : `supplyNature()` lit le nom du consommable ou le texte ; bac de récupération, ou classe 4, « vide » ou « plein » →
 entretien ; kit, four ou courroie « vide » → entretien ; code « autre » dont le texte dit de remplacer ou de vider,
 `saysReplace()` → entretien, sauf panne, bourrage, pièce absente ou technicien demandé ; groupes 30 à 33, finisseur :
-jamais un toner ni un bac de récupération), niveau de formation 5 (technicien) → intervention, bruit écarté (`NOISE_CODES`, sévérité 5) ;
+jamais un toner ni un bac de récupération), niveau de formation 5 (technicien) → intervention, bruit écarté (`NOISE_CODES`) ; règles par marque plus bas ;
 `classifyErrorBits()` pour l'état Host-Resources, sans doublon avec une alerte de même famille. `storeReading()` :
 état courant (`printerstates`, `updateOrInsert`), une situation ouverte par signature (`printerevents`, clé unique
 `printers_id` + `signature` + colonne générée `open_lock`), close quand elle n'est plus signalée ; début = maintenant
@@ -2256,6 +2256,31 @@ développeur (`isTracked()`) ; tambour ou développeur « vide » sans emplaceme
 nature et le libellé de la dernière lecture, sauf « Solutionné ». Code absent de `getAlertCodes()` : la signature porte
 aussi le message (`messageKey()`), une imprimante se servant du même code « autre » pour tous ses messages. Purge des situations de plus de
 365 jours par `PrintgestionSilentProbes`.
+
+**Alertes par marque** (1.0.4, `Printerstatus`, sans changement du script ni de la base) :
+- Codes : numéros 809 à 813 remis à ceux de la norme ; ajouts de l'IANA (814 à 820, 905 à 907, 1007 à 1029, 1116 à
+  1131, 1305 à 1334) ; `SAME_CODES` ramène 1122, 1123, 1125 et 1126 aux codes 12, 13, 1107 et 1109.
+- Sévérité 5 (`warningBinaryChangeEvent`) : gardée pour le papier et les consommables seulement
+  (`isLastingWarning()`), dont Xerox et Kyocera se servent ; écartée pour le reste (four froid en veille).
+- `isIdleMessage()` : lignes vides, veille et repos dits par un texte (`IDLE_TEXTS`), « Genuine HP … installed ».
+  Un code normalisé sans texte reste une alerte (Kyocera n'écrit pas de texte).
+- Ricoh : le numéro qui finit le message (« … {30427} ») décide, quelle que soit la langue — `RICOH_IDLE` (écarté),
+  `RICOH_ADMIN` et `RICOH_BADGE` (information), `RICOH_MAINTENANCE` (entretien), 10002 (hors ligne). Une alerte critique
+  Ricoh retire les états « intervention demandée » et « hors ligne » qui l'accompagnent toujours ; « hors ligne »
+  reste avec un consommable ou un entretien.
+- Toshiba : technicien demandé ou entretien périodique lus dans le texte (`asksTechnician()`,
+  `asksPeriodicMaintenance()`). Les textes « toner vide » sans code normalisé ne sont pas interprétés : la forme
+  exacte de ces alertes n'est documentée nulle part ; à revoir sur de vrais relevés.
+- `interpret()`, papier : bac vide = information tant que l'imprimante sert ; blocage « Plus de papier » si son
+  état le dit (`noPaper`), ou si elle est arrêtée (`hrDeviceStatus` 5) sans autre cause. « Intervention demandée » par
+  l'état seul : information si elle est en marche, intervention si elle est arrêtée ou d'état inconnu.
+- Ces deux informations portent la signature « …:info » : l'arrêt est une autre ligne, avec son début et sa durée, et
+  « Solutionné » sur l'information ne le fait pas taire.
+- `heldStop()` : une ligne d'arrêt déjà ouverte continue tant que l'imprimante est arrêtée (`hrDeviceStatus` 5), même
+  si une autre cause s'ajoute, et encore un relevé quand elle remarche (`printerstates.hr_device` = 5 au relevé
+  précédent). Ce relevé-là ne crée aucune ligne d'arrêt et n'en met aucune en alerte.
+- Un code appris depuis change la signature : `storeReading()` renomme la ligne ouverte sous l'ancienne (`before`),
+  qui garde son début, son alerte et son « Solutionné ».
 
 **Consommables complétés** (`Cartridgefill`) : un consommable que l'agent ne range pas (type 1 « autre », ou absent
 de ses types) reçoit le nom que l'agent lui aurait donné (`wastetoner`, `drumblack`, `fuserkit`…) et la même valeur

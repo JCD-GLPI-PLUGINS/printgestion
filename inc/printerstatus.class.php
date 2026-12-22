@@ -12,11 +12,11 @@
  *      intervention ou panne : tout de suite ;
  *      entretien dû (kit, fusion, tambour, bac de récupération) : tout de suite, sauf si son niveau est déjà suivi
  *      par les alertes toner ;
- *      imprimante bloquée (bourrage, capot, papier, bac de sortie plein) : au-delà de N heures (4 par défaut, réglage
- *      « Imprimante bloquée »). L'imprimante donne l'heure de début : un bourrage de trois minutes reste une ligne
- *      d'historique, jamais une alerte ;
- *      le reste (toner bas, papier bientôt fini, préchauffage…) : historique seulement — les alertes toner et
- *      « Muette » existent déjà, rien n'est signalé deux fois.
+ *      imprimante bloquée (bourrage, capot, bac de sortie plein, arrêtée faute de papier) : au-delà de N heures (4 par
+ *      défaut, réglage « Imprimante bloquée »). L'imprimante donne l'heure de début : un bourrage de trois minutes
+ *      reste une ligne d'historique, jamais une alerte ;
+ *      le reste (toner bas, un seul bac vide, papier bientôt fini, préchauffage…) : historique seulement — les
+ *      alertes toner et « Muette » existent déjà, rien n'est signalé deux fois.
  *
  *  - « Solutionné » (une ligne, ou toutes celles en cours) : ce que l'imprimante signale encore n'est plus affiché ni
  *    alerté jusqu'à ce qu'elle cesse de le signaler ; signalé à nouveau ensuite, c'est une ligne neuve, affichée.
@@ -73,8 +73,9 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     }
 
     /**
-     * Codes d'alerte de la Printer-MIB (RFC 3805, PrtAlertCodeTC) : [catégorie, libellé, famille]. La famille sert à ne
-     * pas compter deux fois la même chose quand l'imprimante la dit aussi par son état Host-Resources.
+     * Codes d'alerte de la Printer-MIB (RFC 3805, PrtAlertCodeTC, et la liste tenue à jour par l'IANA) : [catégorie,
+     * libellé, famille]. La famille sert à ne pas compter deux fois la même chose quand l'imprimante la dit aussi par
+     * son état Host-Resources.
      */
     public static function getAlertCodes(): array {
         return [
@@ -106,18 +107,45 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             801  => [self::CAT_BLOCKING, __('Bac papier absent', 'printgestion'), 'tray'],
             807  => [self::CAT_INFO, __('Papier bientôt épuisé', 'printgestion'), 'paperlow'],
             808  => [self::CAT_BLOCKING, __('Plus de papier', 'printgestion'), 'paper'],
-            809  => [self::CAT_BLOCKING, __('Alimentation manuelle demandée', 'printgestion'), 'manual'],
-            810  => [self::CAT_SERVICE, __('Défaut de positionnement du bac', 'printgestion'), 'service'],
-            811  => [self::CAT_SERVICE, __('Défaut d\'élévation du bac', 'printgestion'), 'service'],
-            812  => [self::CAT_BLOCKING, __('Format de papier indisponible', 'printgestion'), 'size'],
+            809  => [self::CAT_BLOCKING, __('Changement de papier demandé', 'printgestion'), 'manual'],
+            810  => [self::CAT_BLOCKING, __('Alimentation manuelle demandée', 'printgestion'), 'manual'],
+            811  => [self::CAT_SERVICE, __('Défaut de positionnement du bac', 'printgestion'), 'service'],
+            812  => [self::CAT_SERVICE, __('Défaut d\'élévation du bac', 'printgestion'), 'service'],
+            813  => [self::CAT_BLOCKING, __('Format de papier indisponible', 'printgestion'), 'size'],
+            814  => [self::CAT_BLOCKING, __('Papier mal entraîné', 'printgestion'), 'jam'],
+            815  => [self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            816  => [self::CAT_SERVICE, __('Panne du bac papier', 'printgestion'), 'service'],
+            817  => [self::CAT_MAINTENANCE, __('Rouleau d\'entraînement : fin de vie proche', 'printgestion'), 'life'],
+            818  => [self::CAT_MAINTENANCE, __('Rouleau d\'entraînement : fin de vie atteinte', 'printgestion'), 'life'],
+            819  => [self::CAT_SERVICE, __('Panne du rouleau d\'entraînement', 'printgestion'), 'service'],
+            820  => [self::CAT_BLOCKING, __('Rouleau d\'entraînement absent', 'printgestion'), 'missing'],
             901  => [self::CAT_BLOCKING, __('Bac de sortie absent', 'printgestion'), 'outtray'],
             902  => [self::CAT_INFO, __('Bac de sortie presque plein', 'printgestion'), 'outnear'],
             903  => [self::CAT_BLOCKING, __('Bac de sortie plein', 'printgestion'), 'outfull'],
             904  => [self::CAT_INFO, __('Boîte aux lettres indisponible', 'printgestion'), 'mailbox'],
+            905  => [self::CAT_BLOCKING, __('Papier mal entraîné', 'printgestion'), 'jam'],
+            906  => [self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            907  => [self::CAT_SERVICE, __('Panne du bac de sortie', 'printgestion'), 'service'],
             1001 => [self::CAT_SERVICE, __('Unité de fusion trop froide', 'printgestion'), 'service'],
             1002 => [self::CAT_SERVICE, __('Unité de fusion trop chaude', 'printgestion'), 'service'],
             1003 => [self::CAT_SERVICE, __('Défaut de l\'unité de fusion', 'printgestion'), 'service'],
             1004 => [self::CAT_SERVICE, __('Défaut de sonde de l\'unité de fusion', 'printgestion'), 'service'],
+            1007 => [self::CAT_MAINTENANCE, __('Limite atteinte', 'printgestion'), 'life'],
+            1008 => [self::CAT_SERVICE, __('Panne du chariot', 'printgestion'), 'service'],
+            1010 => [self::CAT_MAINTENANCE, __('Fin de vie proche', 'printgestion'), 'life'],
+            1011 => [self::CAT_MAINTENANCE, __('Fin de vie atteinte', 'printgestion'), 'life'],
+            1012 => [self::CAT_INFO, __('Mémoire saturée', 'printgestion'), 'memory'],
+            1013 => [self::CAT_BLOCKING, __('Élément manquant', 'printgestion'), 'missing'],
+            1014 => [self::CAT_SERVICE, __('Panne de moteur', 'printgestion'), 'service'],
+            1015 => [self::CAT_MAINTENANCE, __('Limite bientôt atteinte', 'printgestion'), 'life'],
+            1016 => [self::CAT_BLOCKING, __('Hors ligne', 'printgestion'), 'offline'],
+            1017 => [self::CAT_BLOCKING, __('Ouvert', 'printgestion'), 'open'],
+            1018 => [self::CAT_SERVICE, __('Température trop haute', 'printgestion'), 'service'],
+            1020 => [self::CAT_SERVICE, __('Panne récupérable', 'printgestion'), 'service'],
+            1024 => [self::CAT_SERVICE, __('Défaut de sonde de température', 'printgestion'), 'service'],
+            1025 => [self::CAT_SERVICE, __('Défaut de synchronisation', 'printgestion'), 'service'],
+            1028 => [self::CAT_SERVICE, __('Température trop basse', 'printgestion'), 'service'],
+            1029 => [self::CAT_SERVICE, __('Panne', 'printgestion'), 'service'],
             1101 => [self::CAT_SUPPLY, __('Toner vide', 'printgestion'), 'toner'],
             1102 => [self::CAT_SUPPLY, __('Encre vide', 'printgestion'), 'toner'],
             1103 => [self::CAT_SUPPLY, __('Ruban vide', 'printgestion'), 'toner'],
@@ -133,10 +161,34 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             1113 => [self::CAT_MAINTENANCE, __('Développeur presque vide', 'printgestion'), 'developer'],
             1114 => [self::CAT_MAINTENANCE, __('Développeur vide', 'printgestion'), 'developer'],
             1115 => [self::CAT_BLOCKING, __('Cartouche de toner absente', 'printgestion'), 'missing'],
+            1116 => [self::CAT_BLOCKING, __('Élément manquant', 'printgestion'), 'missing'],
+            1117 => [self::CAT_BLOCKING, __('Développeur absent', 'printgestion'), 'missing'],
+            1118 => [self::CAT_BLOCKING, __('Unité de fusion absente', 'printgestion'), 'missing'],
+            1119 => [self::CAT_BLOCKING, __('Cartouche d\'encre absente', 'printgestion'), 'missing'],
+            1120 => [self::CAT_BLOCKING, __('Tambour absent', 'printgestion'), 'missing'],
+            1121 => [self::CAT_BLOCKING, __('Consommable absent', 'printgestion'), 'missing'],
+            1124 => [self::CAT_BLOCKING, __('Consommable absent', 'printgestion'), 'missing'],
+            1127 => [self::CAT_BLOCKING, __('Bac de récupération absent', 'printgestion'), 'missing'],
+            1128 => [self::CAT_BLOCKING, __('Bac de récupération absent', 'printgestion'), 'missing'],
+            1129 => [self::CAT_BLOCKING, __('Bac de récupération absent', 'printgestion'), 'missing'],
+            1130 => [self::CAT_BLOCKING, __('Cartouche de toner absente', 'printgestion'), 'missing'],
+            1131 => [self::CAT_SERVICE, __('Panne', 'printgestion'), 'service'],
             1301 => [self::CAT_BLOCKING, __('Bac absent sur le chemin du papier', 'printgestion'), 'tray'],
             1302 => [self::CAT_INFO, __('Bac presque plein', 'printgestion'), 'outnear'],
             1303 => [self::CAT_BLOCKING, __('Bac plein', 'printgestion'), 'outfull'],
             1304 => [self::CAT_INFO, __('Recto verso impossible sur ce papier', 'printgestion'), 'duplex'],
+            1305 => [self::CAT_SERVICE, __('Panne', 'printgestion'), 'service'],
+            1306 => [self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            1310 => [self::CAT_BLOCKING, __('Alimentation manuelle demandée', 'printgestion'), 'manual'],
+            1311 => [self::CAT_BLOCKING, __('Papier mal entraîné', 'printgestion'), 'jam'],
+            1312 => [self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            1321 => [self::CAT_BLOCKING, __('Papier mal entraîné', 'printgestion'), 'jam'],
+            1322 => [self::CAT_BLOCKING, __('Bourrage papier', 'printgestion'), 'jam'],
+            1323 => [self::CAT_BLOCKING, __('Bac de sortie plein', 'printgestion'), 'outfull'],
+            1331 => [self::CAT_MAINTENANCE, __('Rouleau d\'entraînement : fin de vie proche', 'printgestion'), 'life'],
+            1332 => [self::CAT_MAINTENANCE, __('Rouleau d\'entraînement : fin de vie atteinte', 'printgestion'), 'life'],
+            1333 => [self::CAT_SERVICE, __('Panne du rouleau d\'entraînement', 'printgestion'), 'service'],
+            1334 => [self::CAT_BLOCKING, __('Rouleau d\'entraînement absent', 'printgestion'), 'missing'],
             1507 => [self::CAT_INFO, __('Ressource d\'impression indisponible', 'printgestion'), 'resource'],
             1509 => [self::CAT_INFO, __('Page trop complexe', 'printgestion'), 'complex'],
         ];
@@ -146,11 +198,38 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
      * Événements de passage, jamais historisés : fermeture d'un capot, mise sous tension, veille, préchauffage,
      * changement de papier… L'imprimante les signale une fois ; ils ne disent rien d'un état.
      */
-    const NOISE_CODES = [4, 6, 7, 19, 20, 21, 23, 24, 25, 26, 27, 28, 502, 503, 504, 505, 506, 507, 802, 803, 804, 805, 806, 1005, 1501, 1502, 1503, 1504, 1505, 1506, 1801];
+    const NOISE_CODES = [4, 6, 7, 19, 20, 21, 23, 24, 25, 26, 27, 28, 502, 503, 504, 505, 506, 507, 802, 803, 804, 805, 806, 1005, 1006, 1009, 1019, 1021, 1022, 1023, 1026, 1027, 1030, 1501, 1502, 1503, 1504, 1505, 1506, 1801];
+
+    /** Codes ajoutés par l'IANA qui disent la même chose qu'un code plus ancien. */
+    const SAME_CODES = [1122 => 12, 1123 => 13, 1125 => 1107, 1126 => 1109];
+
+    /** Sévérités « avertissement » de la Printer-MIB (4, 5) : l'imprimante sert encore. */
+    const WARNING_SEVERITIES = [4, 5];
+
+    /**
+     * Textes d'un état normal (veille, repos), envoyés avec un code « autre » : comparés en entier, jamais quand la
+     * sévérité est critique.
+     */
+    const IDLE_TEXTS = ['sleep', 'sleep mode', 'sleep mode on', 'sleep mode is on', 'idle', 'ready', 'energiesparen', 'mode économie d\'énergie', 'mode veille', 'veille', 'prêt', 'prête'];
+
+    /**
+     * Ricoh finit chacun de ses messages par un numéro (« Near Replacing: Fusing Unit {30427} ») et envoie presque tout
+     * avec le code « autre » et le niveau « technicien ». Le numéro ne dépend pas de la langue. Veille et préchauffage ;
+     * messages administratifs (toner d'une autre marque, proxy, certificat, commande automatique) ; badge ou monnaie
+     * attendus, l'état normal d'un copieur à accès contrôlé entre deux utilisateurs ; pièces à remplacer.
+     */
+    const RICOH_IDLE        = [10003, 10004, 10033, 10034, 10036, 10037, 310033];
+    const RICOH_ADMIN       = [30136, 30608, 30609, 30610, 30616, 30617];
+    const RICOH_BADGE       = [40910, 40911, 40912, 40913, 40914, 40915, 40916];
+    const RICOH_MAINTENANCE = [30400, 30401, 30402, 30403, 30404, 30405, 30406, 30407, 30408, 30409, 30410, 30412, 30413, 30414, 30415,
+        30416, 30417, 30419, 30420, 30421, 30426, 30427, 30428, 30429, 30433, 30434, 30440, 30441, 30443, 30444, 30445, 30448, 30450,
+        30452, 30461, 30463, 30464, 30465, 31002, 31003, 31004, 31005, 31012, 31013, 31014, 31015, 40023, 40025, 40027, 40028, 40034,
+        40035, 40036, 40037, 40041, 40042, 40402];
 
     /**
      * État d'erreur de Host-Resources (hrPrinterDetectedErrorState) : [octet, masque, catégorie, libellé, famille]. Il
-     * sert quand l'imprimante n'a pas de table d'alertes, ou qu'elle n'y dit pas tout.
+     * sert quand l'imprimante n'a pas de table d'alertes, ou qu'elle n'y dit pas tout. « Plus de papier » (noPaper) :
+     * l'imprimante est arrêtée ; « bac papier vide » (inputTrayEmpty) : un bac l'est, elle sert encore.
      */
     public static function getErrorBits(): array {
         return [
@@ -190,14 +269,16 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
 
     /**
      * De quel consommable parle un texte de l'imprimante (libellé, nom du consommable), dans les langues que les marques
-     * emploient : waste, drum, developer, fuserkit, transferkit, maintenancekit, cleaning, finisher, toner ; '' : on ne
-     * sait pas. Le bac de chutes de perforation et les agrafes sont au finisseur, jamais le bac de récupération.
+     * emploient : waste, drum, developer, fuserkit, transferkit, maintenancekit, cleaning, feederkit (chargeur de
+     * documents), finisher, toner ; '' : on ne sait pas. Le bac de chutes de perforation et les agrafes sont au finisseur, jamais le bac de récupération.
      */
     public static function supplyNature(string $text): string {
         $text = mb_strtolower($text);
         return match (true) {
             preg_match('/punch|perforat|perforier|locher|foratura|staple|agraf|heftkl|graffett|grapas/u', $text) === 1 => 'finisher',
-            preg_match('/waste|\bwt ?box|used toner|toner us(?:ag)?é|r[ée]cup(?!érable|erable)|recovery (?:box|bottle|container)|collect(?:ion|or|eur)|resttoner|alttoner|tonersammel|t[oó]ner.{0,12}r[ée]sid|r[ée]sid.{0,12}t[oó]ner|toner di scarto|di recupero|ink pad|tampon encreur/u', $text) === 1 => 'waste',
+            preg_match('/waste|\bwt ?box|used toner|toner us(?:ag)?é|r[ée]cup(?!érable|erable)|recovery (?:box|bottle|container)|collect(?:ion|or|eur)|resttoner|alttoner|tonersammel|t[oó]ner.{0,12}r[ée]sid|r[ée]sid.{0,12}t[oó]ner|toner di scarto|di recupero|ink pad|tampon encreur|service (?:ink|fluid)/u', $text) === 1 => 'waste',
+            preg_match('/drum ?cleaner/u', $text) === 1                                                      => 'cleaning',
+            preg_match('/(?:document feeder|\badf\b|chargeur (?:automatique )?de documents).{0,20}(?:\bkit|roller|rouleau)|(?:\bkit|roller|rouleau).{0,25}(?:document feeder|\badf\b|chargeur (?:automatique )?de documents)/u', $text) === 1 => 'feederkit',
             preg_match('/drum|tambour|photo ?cond|photo ?r[ée]cept|imag(?:ing|e) (?:unit|kit)|unité d.image|\bopc\b|\bpcd?u\b|trommel|bildeinheit|tamburo|tambor\b|cylindre/u', $text) === 1 => 'drum',
             preg_match('/develop|d[ée]velop|entwickler|sviluppo|revelador/u', $text) === 1                    => 'developer',
             preg_match('/clean(?:ing|er)? ?(?:unit|kit|cartridge|web|roller|pad|blade|assembly)|(?:belt|fuser|roller|drum) cleaner|(?:unité|kit|cartouche|rouleau|module|bande|lame|tampon) de nettoyage|reinigungs(?:einheit|kit|kartusche|rolle|walze|vlies|band|klinge)|(?:unità|kit|cartuccia|rullo|nastro) (?:di|per la) pulizia|(?:unidad|kit|cartucho|rodillo|cinta) de limpieza/u', $text) === 1 => 'cleaning',
@@ -232,7 +313,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             || preg_match('/(?<!be )\breplaced\b|(?<!être )\bremplacée?\b|(?<!be )\bchanged\b|in use\b|warming|initiali[sz]|calibrat|calibrag|\bready\b|temperature|^cleaning (?!unit|kit|cartridge|web|roller|pad)/u', $text) === 1) {
             return false;
         }
-        $explicit = preg_match('/\breplace(?:ment)?\b|be replaced|être remplac|remplace[rz]|remplacement|\bfull\b|plein|ersetz|wechsel|austausch|\bvoll|sostitu|\bpien[oa]\b|reemplaz|sustitu|\bllen[oa]\b/u', $text) === 1;
+        $explicit = preg_match('/\breplace(?:ment)?\b|near replacing|dispose of (?:the )?used toner|retire[rz] le toner usagé|be replaced|être remplac|remplace[rz]|remplacement|\bfull\b|plein|ersetz|wechsel|austausch|\bvoll|sostitu|\bpien[oa]\b|reemplaz|sustitu|\bllen[oa]\b/u', $text) === 1;
         if (!$explicit && preg_match('/\b(?:doors?|covers?|capot|porte|klappe|abdeckung|sportello|puerta|cubierta)\b/u', $text) === 1) {
             return false;
         }
@@ -248,25 +329,79 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     }
 
     /**
+     * Sévérité 5 (warningBinaryChangeEvent) : un avertissement qui dure tant que l'imprimante le garde dans sa table.
+     * Xerox et Kyocera s'en servent pour un bac vide ou un toner bas ; Kyocera aussi pour son four froid en veille, qui
+     * n'est pas une panne. Seuls le papier et les consommables sont repris ; un bac de sortie plein, l'état d'erreur le dit.
+     */
+    private static function isLastingWarning(int $code, int $group): bool {
+        return in_array($code, [807, 808], true)
+            || ($code >= 1101 && $code <= 1115)
+            || ($group === 8 && in_array($code, [12, 13], true))
+            || ($group === 11 && $code >= 10 && $code <= 17);
+    }
+
+    /** Numéro de message Ricoh (« … {30427} ») ; 0 : pas un message de ce format. */
+    private static function ricohMessage(string $description): int {
+        return preg_match('/\{(\d{5,6})\}$/', $description, $m) === 1 ? (int) $m[1] : 0;
+    }
+
+    /**
+     * Ligne qui ne signale rien : vide (Brother et HP gardent des lignes sans code ni texte), ou veille, repos et
+     * « consommable HP authentique » dits par un code « autre ». Un code normalisé sans texte est une vraie alerte
+     * (Kyocera n'écrit jamais de texte).
+     */
+    private static function isIdleMessage(int $code, int $severity, int $training, int $group, string $description, int $ricoh): bool {
+        if ($description === '') {
+            return $training !== 5 && (($code <= 0 && ($severity !== 3 || $group <= 0)) || ($code <= 2 && !in_array($severity, [3, 4], true)));
+        }
+        if (isset(self::getAlertCodes()[$code])) {
+            return false;
+        }
+        if (in_array($ricoh, self::RICOH_IDLE, true)) {
+            return true;   // Le numéro ne prête pas à confusion, même quand Ricoh dit la veille « critique ».
+        }
+        if ($severity === 3) {
+            return false;
+        }
+        $text = rtrim((string) preg_replace('/\s+/u', ' ', mb_strtolower($description)), ' .');
+        return in_array($text, self::IDLE_TEXTS, true)
+            || preg_match('/^genuine hp (?!.*\bnot\b)[\p{L} ]{0,40}installed$/u', $text) === 1;
+    }
+
+    /** Un texte qui demande le technicien en toutes lettres (Toshiba), sans code ni niveau de formation pour le dire. */
+    private static function asksTechnician(string $text): bool {
+        return preg_match('/contact (?:the |your )?service technician|(?<!not )call (?:for )?service\b|(?:contacte[rz]|appele[rz]) (?:le |un |votre )(?:technicien|service\b)(?! informatique)/u', mb_strtolower($text)) === 1;
+    }
+
+    /** Un texte qui annonce l'entretien périodique (Toshiba), et non un entretien en cours ou terminé. */
+    private static function asksPeriodicMaintenance(string $text): bool {
+        $text = mb_strtolower($text);
+        return preg_match('/periodic maintenance|(?:maintenance|entretien) p[ée]riodique/u', $text) === 1
+            && preg_match('/complet|termin|finished|in progress|en cours|effectu|r[ée]initialis|\breset\b|\bnot\b|\b(?:dans|in) \d/u', $text) !== 1;
+    }
+
+    /**
      * Une alerte de la table de l'imprimante, ramenée à ce que Print Gestion en fait. null : bruit (événement de
-     * passage, sévérité « changement d'état »), rien à historiser.
+     * passage, veille, ligne vide), rien à historiser.
      *
      * @param array $alert  ligne envoyée par le script de sonde (sev, train, grp, grpi, loc, code, desc, age)
      * @param array $supply consommables de la même lecture, par index (pour nommer celui dont parle l'alerte)
      */
     public static function classifyAlert(array $alert, array $supplies = []): ?array {
-        $code     = (int) ($alert['code'] ?? 0);
+        $raw_code = (int) ($alert['code'] ?? 0);
+        $code     = self::SAME_CODES[$raw_code] ?? $raw_code;
         $severity = (int) ($alert['sev'] ?? 0);
         $training = (int) ($alert['train'] ?? 0);
         $group    = (int) ($alert['grp'] ?? 0);
         $gindex   = (int) ($alert['grpi'] ?? 0);
-        // 5 : warningBinaryChangeEvent, un événement et non un état.
-        if ($severity === 5 || in_array($code, self::NOISE_CODES, true)) {
+        $description = trim((string) ($alert['desc'] ?? ''));
+        $ricoh = self::ricohMessage($description);
+        if (in_array($code, self::NOISE_CODES, true) || ($severity === 5 && !self::isLastingWarning($code, $group))
+            || self::isIdleMessage($code, $severity, $training, $group, $description, $ricoh)) {
             return null;
         }
         $codes = self::getAlertCodes();
         [$category, $label, $family] = $codes[$code] ?? [null, '', 'other'];
-        $description = trim((string) ($alert['desc'] ?? ''));
         // Consommable dont parle l'alerte : sa ligne dans la même lecture ; un bac qui se remplit (classe 4) en est un de récupération.
         $supply = $group === 11 && isset($supplies[$gindex]) ? $supplies[$gindex] : [];
         $name   = trim((string) ($supply['desc'] ?? ''));
@@ -290,7 +425,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         } elseif ($group === 11 && (in_array($code, [14, 15], true) || ($nature === 'waste' && in_array($code, [12, 13], true)))) {
             // Bac de récupération : « vide » (12, 13) y veut dire qu'il n'a plus de place.
             [$category, $label, $family] = [self::CAT_MAINTENANCE, in_array($code, [13, 15], true) ? __('Bac de récupération plein', 'printgestion') : __('Bac de récupération presque plein', 'printgestion'), 'waste'];
-        } elseif ($group === 11 && in_array($code, [12, 13], true) && in_array($nature, ['fuserkit', 'transferkit', 'maintenancekit', 'cleaning'], true)) {
+        } elseif ($group === 11 && in_array($code, [12, 13], true) && in_array($nature, ['fuserkit', 'transferkit', 'maintenancekit', 'cleaning', 'feederkit'], true)) {
             // Kit « presque vide » ou « vide » : il arrive en fin de vie, aucune alerte toner ne le suit.
             [$category, $label, $family] = [
                 self::CAT_MAINTENANCE,
@@ -302,6 +437,15 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             if ($what !== '') {
                 $label = $what . ' : ' . mb_strtolower($label);
             }
+            // Fin de vie d'un tambour ou d'un développeur : elle ne dit pas « entretien préventif en retard ».
+            if ($family === 'life' && in_array($nature, ['drum', 'developer'], true)) {
+                $family = $nature;
+            }
+        }
+        // Un bac vide, dit comme un avertissement : l'imprimante sert encore sur les autres (interpret() revient au blocage
+        // quand elle est arrêtée faute de papier).
+        if ($family === 'paper' && in_array($severity, self::WARNING_SEVERITIES, true)) {
+            [$category, $label] = [self::CAT_INFO, __('Bac papier vide', 'printgestion')];
         }
         if ($category === null) {
             // Code « autre » ou inconnu : la description de l'imprimante sert de libellé, le niveau de formation dit
@@ -309,30 +453,48 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             $category = $severity === 3 ? self::CAT_BLOCKING : self::CAT_INFO;
             $label    = $description !== '' ? $description : sprintf(__('Alerte %d de l\'imprimante', 'printgestion'), $code);
             // Pièce à remplacer ou bac à vider, dits par un code propre à la marque : un entretien, comme les codes
-            // normalisés. L'imprimante demande un technicien (5) : l'intervention passe d'abord.
-            if ($training !== 5 && in_array($nature, ['waste', 'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit', 'cleaning'], true) && self::saysReplace($description)) {
+            // normalisés. L'imprimante demande un technicien (5) : l'intervention passe d'abord, sauf chez Ricoh, qui
+            // met ce niveau à toutes ses pièces.
+            $piece = in_array($nature, ['waste', 'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit', 'cleaning', 'feederkit'], true);
+            if (($training !== 5 && (($piece && self::saysReplace($description)) || self::asksPeriodicMaintenance($description)))
+                || in_array($ricoh, self::RICOH_MAINTENANCE, true)
+                || ($ricoh > 0 && !in_array($nature, ['toner', 'finisher'], true) && preg_match('/^(?:near replacing|replace(?:ment)?)\b/i', $description) === 1)) {
                 $category = self::CAT_MAINTENANCE;
                 $family   = in_array($nature, ['waste', 'drum', 'developer'], true) ? $nature : 'life';
+            } elseif ($ricoh === 10002) {
+                [$category, $family] = [self::CAT_BLOCKING, 'offline'];
+            } elseif (in_array($ricoh, self::RICOH_BADGE, true)) {
+                $category = self::CAT_INFO;
+            } elseif ($nature !== 'toner' && self::asksTechnician($description)) {
+                [$category, $family] = [self::CAT_SERVICE, 'service'];
             }
         }
         // Niveau de formation « technicien » (fieldService) : l'imprimante demande une intervention, quel que soit
-        // le code — sauf s'il s'agit d'un consommable ou d'un entretien, qui gardent leur nature.
-        if ($training === 5 && in_array($category, [self::CAT_BLOCKING, self::CAT_INFO], true)) {
+        // le code — sauf s'il s'agit d'un consommable ou d'un entretien, qui gardent leur nature, d'un bac à remplir ou à
+        // vider que l'imprimante ne dit pas critique, ou d'un message administratif Ricoh.
+        if ($training === 5 && in_array($category, [self::CAT_BLOCKING, self::CAT_INFO], true)
+            && !($severity !== 3 && in_array($ricoh, self::RICOH_ADMIN, true)) && !in_array($ricoh, self::RICOH_BADGE, true)
+            && !($category === self::CAT_INFO && in_array($family, ['paper', 'paperlow', 'outnear'], true))) {
             $category = self::CAT_SERVICE;
             $family   = 'service';
         }
         // Codes « autre » : une imprimante s'en sert pour tous ses messages. Chaque message est une situation à part.
         $signature = sprintf('A:%d:%d:%d:%d', $group, $gindex, $code, (int) ($alert['loc'] ?? 0));
+        // Code appris depuis : la ligne ouverte par une version précédente portait aussi son message, ou l'autre code.
+        $before = sprintf('A:%d:%d:%d:%d', $group, $gindex, $raw_code, (int) ($alert['loc'] ?? 0));
+        $before = isset($codes[$code]) ? $before . ($description !== '' ? ':' . self::messageKey($description) : '') : '';
         return [
             'source'      => 'alert',
             'signature'   => $signature . (!isset($codes[$code]) && $description !== '' ? ':' . self::messageKey($description) : ''),
             'base'        => $signature,
+            'before'      => $before,
             'category'    => $category,
             'family'      => $family,
             'code'        => $code,
             'alert_group' => $group,
             'severity'    => $severity,
             'training'    => $training,
+            'ricoh'       => $ricoh,
             'location'    => (int) ($alert['loc'] ?? 0),
             'label'       => mb_substr($label, 0, 255),
             'description' => $description !== '' ? mb_substr($description, 0, 255) : null,
@@ -377,6 +539,17 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     /**
      * Ce que l'imprimante signale dans une lecture : ses alertes, puis ce que son état d'erreur ajoute et que les
      * alertes ne disaient pas déjà (même famille = même situation).
+     *  - bac vide : une information tant que l'imprimante sert (elle le dit par la sévérité, ou par son état), un blocage
+     *    dès qu'elle est arrêtée faute de papier ;
+     *  - « intervention demandée » par l'état seul, imprimante en marche : une information. Des Konica le lèvent en veille
+     *    ou pour un bac vide. Arrêtée, ou état inconnu : une intervention ;
+     *  - ces deux informations ont leur propre signature (« …:info ») : l'arrêt est une autre ligne, avec son début et sa
+     *    durée, et « Solutionné » sur l'information ne le fait pas taire ;
+     *  - arrêtée au relevé précédent : storeReading() tient encore un relevé la ligne d'arrêt déjà ouverte (heldStop()), pour
+     *    qu'une imprimante qui alterne garde une seule alerte. État non lu : celui du relevé précédent
+     *    ($reading['hr']['before']) s'il disait « en marche » ;
+     *  - Ricoh lève « intervention demandée » et « hors ligne » à chaque arrêt, quelle qu'en soit la cause : l'alerte
+     *    critique la dit déjà. « Hors ligne » reste pour un consommable ou un entretien, dont l'arrêt n'alerterait pas.
      */
     public static function interpret(array $reading): array {
         $supplies = [];
@@ -398,12 +571,65 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             $events[$event['signature']] = $event;
             $families[$event['family']]  = true;
         }
-        foreach (self::classifyErrorBits((string) ($reading['hr']['errors'] ?? '')) as $event) {
-            if (!isset($families[$event['family']])) {
-                $events[$event['signature']] = $event;
+        $bits    = array_column(self::classifyErrorBits((string) ($reading['hr']['errors'] ?? '')), null, 'signature');
+        $device  = (int) ($reading['hr']['device'] ?? 0);
+        if ($device < 2 && in_array((int) ($reading['hr']['before'] ?? 0), [2, 3], true)) {
+            $device = (int) $reading['hr']['before'];   // Pas lu cette fois : en marche au relevé précédent, elle l'est encore.
+        }
+        // État général non dit : au repos ou en impression, elle est en marche.
+        $running = in_array($device, [2, 3], true) || ($device !== 5 && in_array((int) ($reading['hr']['printer'] ?? 0), [3, 4], true));
+        if ($running && isset($bits['B:serviceRequested'])) {
+            $bits['B:serviceRequested']['category'] = self::CAT_INFO;
+        }
+        if ($running && isset($bits['B:inputTrayEmpty'])) {
+            $bits['B:inputTrayEmpty']['category'] = self::CAT_INFO;
+        }
+        $badge = false;
+        foreach ($events as $event) {
+            if ($event['ricoh'] > 0 && $event['severity'] === 3) {
+                $badge = $badge || in_array($event['ricoh'], self::RICOH_BADGE, true);
+                unset($bits['B:serviceRequested']);
+                if ($badge || in_array($event['category'], [self::CAT_SERVICE, self::CAT_BLOCKING], true)) {
+                    unset($bits['B:offline']);
+                }
             }
         }
-        return array_values($events);
+        // Arrêtée faute de papier : son état le dit, ou elle est arrêtée et rien d'autre ne l'explique (panne, autre
+        // blocage, consommable vide, entretien critique ; un toner presque vide n'arrête rien).
+        $no_paper = isset($bits['B:noPaper']);
+        if (!$no_paper && $device === 5 && !$badge) {
+            $other = array_filter($events + $bits, static fn(array $e): bool => !in_array($e['family'], ['paper', 'offline'], true)
+                && (in_array($e['category'], [self::CAT_SERVICE, self::CAT_BLOCKING], true) || $e['signature'] === 'B:noToner'
+                    || ($e['severity'] === 3 && ($e['category'] === self::CAT_MAINTENANCE || in_array($e['code'], PluginPrintgestionAlert::SUPPLY_EMPTY_CODES, true)))));
+            $no_paper = $other === [];
+        }
+        if (isset($bits['B:noPaper'])) {
+            unset($bits['B:inputTrayEmpty']);   // La même chose, en plus précis.
+            $bits['B:noPaper']['before'] = 'B:inputTrayEmpty';
+        } elseif (isset($bits['B:inputTrayEmpty'])) {
+            $bits['B:inputTrayEmpty']['before'] = 'B:noPaper';
+        }
+        foreach ($bits as $signature => $event) {
+            if (!isset($families[$event['family']])) {
+                $events[$signature] = $event;
+            }
+        }
+        $out = [];
+        foreach ($events as $event) {
+            if ($event['family'] === 'paper') {
+                if ($no_paper && ($event['category'] === self::CAT_INFO || $event['signature'] === 'B:inputTrayEmpty')) {
+                    // L'heure de l'alerte est celle où le bac s'est vidé, pas celle de l'arrêt.
+                    $event = ['category' => self::CAT_BLOCKING, 'label' => __('Plus de papier', 'printgestion'), 'age' => null] + $event;
+                } elseif (!$no_paper && $running && $event['severity'] !== 3 && $event['category'] === self::CAT_BLOCKING) {
+                    $event = ['category' => self::CAT_INFO, 'label' => __('Bac papier vide', 'printgestion')] + $event;
+                }
+            }
+            if ($event['category'] === self::CAT_INFO && ($event['family'] === 'paper' || $event['signature'] === 'B:serviceRequested')) {
+                $event = ['signature' => $event['signature'] . ':info', 'base' => $event['signature'] . ':info', 'before' => ''] + $event;
+            }
+            $out[] = $event;
+        }
+        return $out;
     }
 
     // ── Imprimantes confiées à une sonde ──────────────────────────────────────
@@ -593,7 +819,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         $states = [];
         $open   = [];
         if (!empty($printers)) {
-            foreach ($DB->request(['SELECT' => $hashes ? ['id', 'printers_id', 'supplies_hash'] : ['id', 'printers_id'], 'FROM' => self::STATES, 'WHERE' => ['printers_id' => array_keys($printers)]]) as $row) {
+            foreach ($DB->request(['SELECT' => $hashes ? ['id', 'printers_id', 'hr_device', 'supplies_hash'] : ['id', 'printers_id', 'hr_device'], 'FROM' => self::STATES, 'WHERE' => ['printers_id' => array_keys($printers)]]) as $row) {
                 $states[(int) $row['printers_id']] = $row;
             }
             foreach ($DB->request(['FROM' => self::EVENTS, 'WHERE' => ['printers_id' => array_keys($printers), 'date_end' => null]]) as $row) {
@@ -709,7 +935,15 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
 
         $current = [];
+        if (is_array($reading['hr'] ?? null)) {
+            $reading['hr']['before'] = $state_row['hr_device'] ?? null;
+        }
+        $device  = (int) ($reading['hr']['device'] ?? 0);
+        $stopped = $device === 5 || (int) ($state_row['hr_device'] ?? 0) === 5;
         foreach (self::interpret($reading) as $event) {
+            if ($stopped) {
+                $event = self::heldStop($event, $open, $device === 5);
+            }
             $current[$event['signature']] = $event;
         }
         $tracked = null;
@@ -723,6 +957,15 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 $open[$signature] = $open[$base];
                 unset($open[$base]);
             }
+            // Ligne ouverte avant que ce code soit connu : elle garde son début, son alerte et son « Solutionné ». Dite par
+            // l'état seul, un « bac vide » solutionné ne devient pas « plus de papier » : c'est une situation neuve.
+            $before = (string) ($event['before'] ?? '');
+            if ($before !== '' && $before !== $signature && !isset($open[$signature]) && isset($open[$before]) && !isset($current[$before])
+                && ($event['source'] !== 'state' || empty($open[$before]['date_solved']) || (string) $open[$before]['label'] === (string) $event['label'])) {
+                $DB->update(self::EVENTS, ['signature' => $signature], ['id' => (int) $open[$before]['id']]);
+                $open[$signature] = $open[$before];
+                unset($open[$before]);
+            }
             if (isset($open[$signature])) {
                 $row   = $open[$signature];
                 if (empty($reading['supplies']) && $event['category'] === self::CAT_SUPPLY && (string) $row['category'] === self::CAT_MAINTENANCE) {
@@ -732,16 +975,16 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
                 }
                 $alert = self::shouldAlert($event['category'], (string) $row['date_begin'], $block_hours, $id, $event, $tracked);
                 // Nature mieux comprise depuis (mise à jour du plugin), ou libellé précisé : la ligne suit. Devenue une
-                // simple information, elle n'est plus une alerte.
+                // simple information, ou un entretien déjà suivi par son niveau, elle n'est plus une alerte.
                 if (empty($row['date_solved'])
                     && ((string) $row['category'] !== $event['category'] || (string) $row['label'] !== (string) $event['label'])) {
                     $change = array_intersect_key($event, array_flip(['category', 'severity', 'training', 'label', 'description']));
-                    if (!$alert && in_array($event['category'], [self::CAT_INFO, self::CAT_SUPPLY], true)) {
+                    if (!$alert && in_array($event['category'], [self::CAT_INFO, self::CAT_SUPPLY, self::CAT_MAINTENANCE], true)) {
                         $change['date_alert'] = null;
                     }
                     $DB->update(self::EVENTS, $change, ['id' => (int) $row['id']]);
                 }
-                if (empty($row['date_alert']) && empty($row['date_solved']) && $alert) {
+                if (empty($row['date_alert']) && empty($row['date_solved']) && $alert && empty($event['held'])) {
                     $DB->update(self::EVENTS, ['date_seen' => $now, 'agents_id' => $agents_id, 'date_alert' => $now], ['id' => (int) $row['id']]);
                 } else {
                     $seen[] = (int) $row['id'];
@@ -776,6 +1019,27 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         foreach ($open as $row) {
             $DB->update(self::EVENTS, ['date_end' => $now, 'date_seen' => $now], ['id' => (int) $row['id']]);
         }
+    }
+
+    /**
+     * Information « …:info » alors que la ligne d'arrêt de la même situation est ouverte, et que l'imprimante est arrêtée,
+     * ou l'était au relevé précédent : cette ligne continue, avec son début, son alerte et son « Solutionné ». Une autre
+     * cause passagère (capot ouvert) ou un seul relevé en marche ne la ferme pas. Rien n'est créé ici, et une imprimante
+     * qui remarche (« held ») ne passe pas en alerte à ce relevé.
+     */
+    private static function heldStop(array $event, array $open, bool $still_stopped): array {
+        if (!str_ends_with((string) $event['signature'], ':info')) {
+            return $event;
+        }
+        $stop = substr((string) $event['signature'], 0, -5);
+        if (!isset($open[$stop]) && $stop === 'B:inputTrayEmpty') {
+            $stop = 'B:noPaper';
+        }
+        if (!isset($open[$stop])) {
+            return $event;
+        }
+        return ['signature' => $stop, 'base' => $stop, 'category' => (string) $open[$stop]['category'], 'label' => (string) $open[$stop]['label'],
+            'held' => !$still_stopped] + $event;
     }
 
     /** Emplacements de l'imprimante : nom => niveau chiffré ou non. Lus une fois par relevé. */
