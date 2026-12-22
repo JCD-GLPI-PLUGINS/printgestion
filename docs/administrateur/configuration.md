@@ -162,6 +162,10 @@ recevoir la même commande deux fois : désactivez-la.
 > Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
 > détail dans l'Excel joint), et un contact qui reçoit plusieurs cartouches reçoit **un** mail de courtoisie.
 
+Le **code d'un lien d'installation** (1.0.5, notification **Print Gestion - Code du lien d'installation**) n'a ni rôle
+ni destinataire à choisir : il part à l'adresse donnée en créant le lien. Notification coupée : plus de lien à partager,
+le bouton est gris et le dit. Voir [Installer une sonde](installer-sonde.md#partager-un-lien-avec-le-client).
+
 Les **compteurs programmés** (Coût à la page → Envois programmés) n'ont pas de rôle non plus : chaque envoi a ses
 propres destinataires. Une adresse qui n'est pas celle d'un utilisateur GLPI ne reçoit le fichier joint que si
 *Configuration → Notifications → Configuration des notifications* autorise les documents pour les utilisateurs
@@ -223,7 +227,8 @@ Les réglages des sondes elles-mêmes (version servie, mise à jour automatique 
 des erreurs des imprimantes (toutes les heures par défaut) se règle par client, dans l'onglet *Déploiement Agent* de
 l'entité ([Les sondes](sondes.md#le-relevé-des-erreurs-des-imprimantes)) ; le mail des sondes en erreur, dans
 *Configuration → Inventaire → Agent cleanup* ([Être prévenu](sondes.md#être-prévenu-dune-sonde-en-erreur)). Le
-déploiement des sondes est détaillé dans la [documentation de maintenance](../DOC_MAINTENANCE.md).
+déploiement des sondes est dans [Installer une sonde](installer-sonde.md), et en détail dans la
+[documentation de maintenance](../DOC_MAINTENANCE.md).
 
 ### Raccordement sans saisie
 

@@ -3,10 +3,10 @@
  * Page appelée par le script de sonde (1.0.3), sans session : route déclarée dans plugin_printgestion_boot().
  *
  * Le PC d'une sonde n'a aucun compte GLPI. Ce qui ouvre la page : la clé propre à la sonde, dans l'en-tête
- * X-PrintGestion-Key (jamais dans l'URL : elle finirait dans les journaux du serveur web), ou, une seule fois à
- * l'installation, la clé à usage unique du fichier d'installation dans X-PrintGestion-Enroll.
+ * X-PrintGestion-Key (jamais dans l'URL : elle finirait dans les journaux du serveur web), ou, à l'installation, la
+ * clé d'enregistrement du fichier d'installation dans X-PrintGestion-Enroll, échangée une fois.
  *
- *   a=enroll     enregistrement : clé à usage unique → clé de la sonde, rendue une fois
+ *   a=enroll     enregistrement : clé du fichier d'installation → clé de la sonde, rendue une fois
  *   a=hello      « que dois-je faire ? » : mise à jour à faire, imprimantes à relever, script plus récent
  *   a=status     relevé d'état des imprimantes (PluginPrintgestionPrinterstatus), en morceaux depuis le script 3
  *   a=result     compte rendu d'une mise à jour de l'agent
@@ -77,14 +77,22 @@ if ($action === 'enroll') {
             (int) $entry['agents_id'], (string) preg_replace('/[^A-Za-z0-9._-]/', '?', mb_substr((string) ($payload['computer'] ?? ''), 0, 60)), $from));
         return new JsonResponse(['ok' => false, 'error' => 'autre poste'], 409);
     }
-    $entry = $entry === null ? null : PluginPrintgestionAgenttoken::consume($token, PluginPrintgestionAgenttoken::USAGE_ENROLL);
     if ($entry === null) {
-        return $refuse(403, 'Enregistrement de sonde refusé : clé à usage unique inconnue, expirée ou déjà utilisée.');
+        return PluginPrintgestionAgenttoken::isWellFormed($token)
+            ? $refuse(403, 'Enregistrement de sonde refusé : clé inconnue, expirée ou déjà utilisée.')
+            : new JsonResponse(['ok' => false, 'error' => 'cle refusee'], 403);
     }
-    $key     = PluginPrintgestionProbekey::enroll($entry, $payload, $from, $info);
+    // Fichier d'installation déjà pris par un autre PC : le premier arrivé garde ses trois clés.
+    if (!PluginPrintgestionAgenttoken::reserve($entry, (string) ($payload['computer'] ?? ''))) {
+        PluginPrintgestionLogger::warning('probe', sprintf('Enregistrement de sonde refusé : fichier déjà utilisé par un autre PC (depuis %s).', $from));
+        return new JsonResponse(['ok' => false, 'error' => 'autre poste'], 409);
+    }
+    $key = PluginPrintgestionProbekey::enroll($entry, $payload, $from, $info);
     if ($key === null) {
+        // La clé n'est pas fermée : le même PC peut recommencer.
         return $refuse(404, 'Enregistrement de sonde refusé : nom du PC absent ou ligne non écrite.');
     }
+    PluginPrintgestionAgenttoken::close($entry);
     PluginPrintgestionLogger::info('probe', sprintf(
         'Sonde %1$s (%2$s, entité %3$d, %4$s) enregistrée : mise à jour automatique %5$s.',
         (string) ($payload['computer'] ?? ''),

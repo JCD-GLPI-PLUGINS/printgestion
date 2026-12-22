@@ -16,6 +16,12 @@ nav_order: 3
 > relève avec **Relever quand même**. Le statut « Mauvaise entité » s'appelle « Dans une autre entité ». Voir
 > [DOC_TECHNIQUE.md](DOC_TECHNIQUE.md), section « 1.0.4 : sonde dans la bonne entité, clé et journal des sondes, gros
 > parc ».
+>
+> **Depuis la 1.0.5**, le fichier d'installation se partage aussi par un **lien** (code envoyé par mail au client), et
+> il vérifie dès l'ouverture qu'il est encore bon : 7 jours, un seul PC, relançable après une coupure. Plusieurs sondes
+> se déplacent d'un coup, et le TAG changé d'une entité part tout seul vers ses sondes. Voir
+> [DOC_TECHNIQUE.md](DOC_TECHNIQUE.md), section « 1.0.5 : lien d'installation, fichiers vérifiés, plusieurs sondes, TAG
+> des sondes ».
 
 Plugin Print Gestion **1.6.4**, livré sur le serveur (`789cef2`). Rien n'est modifié dans GLPI lui-même : tout est dans le plugin.
 Phases 1 à 6, puis les corrections après relecture (points 1 à 5), terminées et testées sur l'instance de test avec une sonde
@@ -43,7 +49,7 @@ simulée ; pas encore essayé sur un vrai site client. Le point 6 (contrôle du 
 |---|---|---|
 | 1. Fréquence des relevés par entité | Oui (écart) | Réglage de l'entité (quotidien par défaut, toutes les N heures ou tous les N jours, ou hérité), modifiable avant le paquet, rappelé dans la note et dans le journal du raccordement. Appliqué **côté serveur** (report de la date de début des tâches GLPI Inventory) : les propriétés MSI de fréquence ne valent pas pour l'agent installé en service. |
 | 2. `.bat` Windows : un seul fichier à lancer | Oui | `INSTALLER-GLPI-AGENT.bat` est le seul exécutable du dossier (tout le reste est descendu dans `fichiers/`) : il ouvre une **fenêtre** qui rappelle le client, le TAG et le serveur et propose la mise à jour automatique (**décochée** par défaut), puis lance le MSI officiel avec ses propriétés, puis pose la tâche si la case était cochée. Sans PowerShell, la question revient en console (20 s, non par défaut). Le LISEZMOI dit en première ligne qu'il n'y a qu'un fichier à lancer. |
-| 2 bis. Un seul fichier par système | Oui | Les **trois boutons existants** (Windows, Linux, macOS) servent chacun un seul fichier, rien à extraire : il ouvre une fenêtre, télécharge l'installeur officiel depuis le serveur GLPI, **vérifie son SHA-256** et installe — sous macOS il choisit même le paquet selon la puce, pose local.cfg et relance le service. Chacun porte une **clé à usage unique valable 7 jours** (`front/agentpull.php`, page sans session) : à donner au technicien pour l'intervention, pas à archiver. Les archives complètes, sans clé, restent dans le panneau replié pour les antivirus récalcitrants. |
+| 2 bis. Un seul fichier par système | Oui | Les **trois boutons existants** (Windows, Linux, macOS) servent chacun un seul fichier, rien à extraire : il ouvre une fenêtre, télécharge l'installeur officiel depuis le serveur GLPI, **vérifie son SHA-256** et installe — sous macOS il choisit même le paquet selon la puce, pose local.cfg et relance le service. Chacun porte des **clés valables 7 jours, pour un seul PC** (`front/agentpull.php`, page sans session ; relançable après une coupure depuis la 1.0.5) : à donner au technicien pour l'intervention, pas à archiver. Les archives complètes, sans clé, restent dans le panneau replié pour les antivirus récalcitrants. |
 | 3. Alerte « imprimante qui ne remonte plus » sur les relevés toner | Dépendance notée | À faire avec le moteur d'alertes, après les données du pilote : aujourd'hui un niveau inchangé est écarté et la date d'un relevé n'est pas celle d'une vraie lecture. Noté dans la doc technique et dans le code. |
 | 4. Prérequis bloquants en tête de l'assistant | Oui | GLPI Inventory installé, activé, en version prise en charge (à la livraison : 1.6.x, validée avec 1.6.10 ; depuis la 1.0.4 : validée 1.7.0 sur GLPI 12, 1.6.12 sur GLPI 11, une version plus récente ne donne qu'une note pour l'administrateur, et un point « jamais confirmé par le réel » dans la carte Santé), tâche `taskscheduler` programmée : tout est vérifié avant la première étape, message avec le chemin à suivre, plus d'erreur PHP. |
 | 5. Avertissement « Nettoyer les agents » | Oui | Dans le bloc natif : l'action supprime l'agent et son historique ; en rouge si le réglage l'applique avec un délai. |

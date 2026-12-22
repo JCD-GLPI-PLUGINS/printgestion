@@ -1587,6 +1587,14 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         [$level, $text, $detail] = PluginPrintgestionProbekey::describe($probe, $pending);
         echo "<div class='d-flex flex-wrap align-items-center gap-2 py-1 mb-2'><i class='" . PluginPrintgestionProbekey::levelIcon($level) . " fs-2'></i>"
             . "<span class='fw-bold'>" . $esc($text) . "</span>" . ($detail !== '' ? PluginPrintgestionUi::hint($detail) : '') . "</div>";
+        // 1.0.5 : le script du PC est-il celui du serveur ?
+        echo "<div class='mb-2'><span class='text-muted me-2'>" . $esc(__('Script de sonde', 'printgestion')) . "</span>"
+            . PluginPrintgestionProbekey::scriptBadge(PluginPrintgestionProbekey::scriptState($probe, PluginPrintgestionProbekey::getScriptSha()), $agents_id, $probe) . "</div>";
+        // 1.0.5 : TAG de son entité changé dans GLPI : où en est ce PC.
+        $new_tag = PluginPrintgestionTagrename::getProbeLine($agents_id);
+        if ($new_tag !== null) {
+            echo "<div class='mb-2'>" . PluginPrintgestionUi::statusLine($new_tag[0], $new_tag[1], hint: $new_tag[2]) . "</div>";
+        }
 
         $can_act  = Session::haveRight(self::$rightname, UPDATE);
         $systems  = $platform !== null ? [$platform] : ['windows', 'linux', 'macos'];

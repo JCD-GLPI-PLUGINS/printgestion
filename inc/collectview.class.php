@@ -658,7 +658,7 @@ class PluginPrintgestionCollectview extends CommonDBTM {
         echo PluginPrintgestionUi::infoButton($printers ? __('Imprimantes collectées', 'printgestion') : __('Sondes', 'printgestion'), $admin
             ? "<p>" . $esc(__('Sonde : agent qui porte le script de sonde, qui collecte au moins une imprimante, ou qu\'un raccordement utilise. Imprimante collectée : ce que l\'inventaire GLPI reçoit réellement, avant tout calcul d\'alerte.', 'printgestion')) . "</p>"
                 . "<p>" . $esc(sprintf(__('Date de référence : dernier inventaire réseau (SNMP) du journal d\'import GLPI ; une simple découverte réseau ne compte pas. Muette : aucun inventaire depuis plus de %d jour(s) (Configuration → Print Gestion). L\'état est recalculé toutes les heures et sur demande, en arrière-plan : l\'écran montre le dernier calcul et se met à jour tout seul.', 'printgestion'), $silent)) . "</p>"
-                . "<p class='mb-0'>" . $esc(__('Les mêmes colonnes existent dans Administration → Agents et Parc → Imprimantes : c\'est là que se font les actions massives sur ces objets, avec leurs droits natifs.', 'printgestion')) . "</p>"
+                . "<p class='mb-0'>" . $esc(__('Les mêmes colonnes existent dans Administration → Agents et Parc → Imprimantes : c\'est là que se font les actions massives natives sur ces objets, avec leurs droits.', 'printgestion')) . "</p>"
             : '');
         echo "</div>";
 
@@ -717,15 +717,14 @@ class PluginPrintgestionCollectview extends CommonDBTM {
     private static function showProbesList(bool $admin): void {
         $itemtype = PluginPrintgestionSonde::class;
         $params   = Search::manageParams($itemtype, $_GET);
-        $params['target']             = PluginPrintgestionSonde::getSearchURL();
-        // Pas d'action massive sur un type dérivé : elles se font sur l'Agent lui-même (Administration > Agents).
-        $params['showmassiveactions'] = false;
+        $params['target'] = PluginPrintgestionSonde::getSearchURL();
         // Nom, entité, dernier contact, sans contact, imprimantes collectées, dernier inventaire réseau ; les
         // versions et la mise à jour déclarée pour l'administrateur (absentes, pas cachées).
         // 1.0.3 : « Dernière vérification » (le compte rendu du script de sonde) remplace « Mise à jour automatique
         // déclarée », qui disait seulement ce que l'installation avait posé ce jour-là.
         // 1.0.3 : « Erreurs de la sonde » à côté, distincte de la conformité de version.
-        $forced = [1, 2, 4, PluginPrintgestionAgentview::OPTION_SILENT, PluginPrintgestionAgentview::OPTION_PRINTERS, PluginPrintgestionAgentview::OPTION_INVENTORY, PluginPrintgestionAgentview::OPTION_CHECK, PluginPrintgestionAgentview::OPTION_ERRORS];
+        // 1.0.5 : « Script de sonde », celui du PC est-il celui du serveur ?
+        $forced = [1, 2, 4, PluginPrintgestionAgentview::OPTION_SILENT, PluginPrintgestionAgentview::OPTION_PRINTERS, PluginPrintgestionAgentview::OPTION_INVENTORY, PluginPrintgestionAgentview::OPTION_CHECK, PluginPrintgestionAgentview::OPTION_SCRIPT, PluginPrintgestionAgentview::OPTION_ERRORS];
         if ($admin) {
             $forced = array_merge($forced, [8, PluginPrintgestionAgentview::OPTION_COMPLIANCE]);
         }

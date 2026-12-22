@@ -136,7 +136,10 @@ La page de configuration charge le gabarit Twig `templates/config.html.twig`. Le
 | `Autoticket` | 1.0.3 : tickets GLPI automatiques des imprimantes et des sondes en difficulté, carte de configuration, tâche `PrintgestionAutoTickets` |
 | `Printerexclusion` | 1.0.3 : « Ne plus remonter » (règle d'import par imprimante, liste des exclues, entretien) ; 1.0.4 : numéros de série en double, lus par lots (`getSerialHolders()`, `findActiveTwins()`), communs au raccordement, à « Relever quand même » et à « Remonter à nouveau » |
 | `Billingcounters` | 1.0.3 : pages d'une partie de période (remises à zéro, relevés écartés, sauts), sans table |
-| `Probemove` | 1.0.4 : « Déplacer la sonde et tout ce qui va avec » (`front/probemove.php`) : aperçu signé, six étapes, reprise, suivi, avertissement après un transfert natif ; sans table (état dans `glpi_configs`) |
+| `Probemove` | 1.0.4 : « Déplacer la sonde et tout ce qui va avec » (`front/probemove.php`) : aperçu signé, six étapes, reprise, suivi, avertissement après un transfert natif ; sans table (état dans `glpi_configs`) ; 1.0.5 : dix sondes au plus d'un coup (action massive), choix du TAG, entité de départ |
+| `Agenttoken` | Clés temporaires des fichiers d'installation, de retrait et des consignes ; 1.0.5 : table `installkeys`, un lot de clés par fichier, un seul PC, vérification à l'ouverture (`PGCLE …`) |
+| `Installlink` / `NotificationTargetInstalllink` | 1.0.5 : lien d'installation partagé avec le client (`front/installlink.php`, sans session), code envoyé par mail |
+| `Tagrename` | 1.0.5 : TAG d'une entité changé, envoyé aux sondes par leur script ; ancien TAG traduit pendant la transition |
 | `Directtarget` | 1.0.4 : « Relever quand même » (`front/directtarget.php`) : cibles directes du job d'inventaire réseau d'une sonde, garde-fous, retrait ; sans table |
 | `Purge` | 1.0.4 : effacements et mises à jour par paquets bornés en temps, journal des raccordements après 365 jours ; sans table |
 
@@ -186,7 +189,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_agentalerts` | Alertes de sondes : type (sonde sans contact, imprimante qui ne remonte plus), entité, sonde, imprimante, motif, début, notification, fin ; une seule alerte ouverte par sonde ou par imprimante (colonne générée `open_lock`) |
 | `glpi_plugin_printgestion_collectfrequencies` | Fréquence des relevés d'imprimantes par entité : entité (unique), unité (`hourly`, `daily`), nombre, auteur, dates ; sans ligne, l'entité hérite de sa parente, sinon quotidienne |
 | `glpi_plugin_printgestion_probekeys` | 1.0.3 : une ligne par sonde — entité, agent, nom du PC, système, empreinte SHA-256 de sa clé (unique ; jamais la clé), mise à jour automatique, demande « maintenant », versions du script et de l'agent, dernier contact et adresse, dernière vérification, état de la mise à jour (`uptodate`, `sent`, `done`, `failed`, `busy`, `manual`, `noinstaller`), message, versions d'avant et visée, dernier relevé d'état (date, imprimantes lues), première demande de relevé restée sans réponse (`status_asked`) |
-| `glpi_plugin_printgestion_probeevents` | 1.0.3 : erreurs des sondes — entité, agent, clé, nom du PC, où (`source` : `installation`, `lanceur`, `script`, `agent`, `maj`, `releve`, `connexion`, `serveur`), code, message, détail, occurrences, début, dernière, fin (vide = en cours) ; 12 mois |
+| `glpi_plugin_printgestion_probeevents` | 1.0.3 : erreurs des sondes — entité, agent, clé, nom du PC, où (`source` : `installation`, `lanceur`, `script`, `agent`, `maj`, `releve`, `connexion`, `tag` (1.0.5), `serveur`), code, message, détail, occurrences, début, dernière, fin (vide = en cours) ; 12 mois |
 | `glpi_plugin_printgestion_printerexclusions` | 1.0.3 : imprimantes que les sondes ne remontent plus — imprimante (unique), entité, nom, numéro de série ou adresse MAC reconnus, règle d'import, auteur, date |
 | `glpi_plugin_printgestion_printerstates` | 1.0.3 : état de chaque imprimante au dernier relevé de sa sonde (unique par imprimante) — réponse ou erreur, `hrPrinterStatus`, `hrDeviceStatus`, `hrPrinterDetectedErrorState`, écran |
 | `glpi_plugin_printgestion_printerevents` | 1.0.3 : situations signalées par une imprimante — signature, source (alerte, état), nature, code, groupe, sévérité, niveau de formation, libellé, écran, début, fin, dernier relevé qui l'a vue, alerte ; une seule ouverte par imprimante et par signature (colonne générée `open_lock`) ; 365 jours |
@@ -195,6 +198,9 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_probecommands` | 1.0.3 : commandes à distance — entité, clé et agent de la sonde, commande, imprimante, état (`pending`, `sent`, `done`, `failed`, `expired`), auteur, résultat (2 Mo au plus), erreur, dates de demande, de remise et de fin ; 30 jours |
 | `glpi_plugin_printgestion_autotickets` | 1.0.3 : épisodes des tickets automatiques — entité, sujet (`printer:<id>`, `probe:<agent>`, `probekey:<clé>`), objet, ticket, problèmes (JSON), début, fin et ce qui a été fait à la fin ; un seul ouvert par sujet (colonne générée `open_lock`) |
 | `glpi_plugin_printgestion_printerratehistories` | 1.0.3 : versions passées du tarif propre d'une imprimante — N&B, couleur, prix du contrat, du … au …, auteur, entité |
+| `glpi_plugin_printgestion_installkeys` | 1.0.5 : clés des fichiers d'installation — empreinte SHA-256 (unique), lot (`bundle`), usage (`pull`, `report`, `enroll`, `progress`), système, lien d'origine, entité, données (JSON : TAG, fichiers promis), PC qui a réservé le lot, utilisations et maximum, fin, dates de récupération, de fermeture et d'annulation, auteur ; 90 jours après la fin |
+| `glpi_plugin_printgestion_installlinks` | 1.0.5 : liens d'installation partagés — entité, TAG, empreinte du lien (unique), adresse du client, adresses d'imprimantes, fin ; empreinte du code, sa fin, ses essais, ses envois ; empreinte du déblocage ; téléchargements, dates (premier téléchargement, installation, annulation), système, PC, auteurs ; 90 jours après la fin |
+| `glpi_plugin_printgestion_tagrenames` | 1.0.5 : TAG à porter aux sondes — entité, ancien, nouveau, auteur, dates ; `agents_id` : 0 = toutes les sondes de l'entité (TAG renommé), sinon cette sonde seule (« Changer de TAG » d'un déplacement) ; `date_end` : le jour où cette sonde a pris le TAG, vide tant qu'elle l'attend |
 | `glpi_plugin_printgestion_hubprefs` | Ordre des cartes « Modules » de l'accueil, par utilisateur : utilisateur (unique), clés des catégories en JSON (`card_order`), date ; sans ligne, l'ordre par défaut. Créée à la première lecture (`Schema::createIfMissing()`), effacée avec l'utilisateur (`item_purge` → `Cleanup::forUser()`) |
 | `glpi_plugin_printgestion_userprefs` | Préférences personnelles (beta6) : par utilisateur, ce qu'il masque pour lui-même (`hide_alerts`, `hide_demandes`, `hide_ordertoday`) |
 | `glpi_plugin_printgestion_table_prefs` | Préférences d'affichage des tableaux par utilisateur |
@@ -247,6 +253,9 @@ tarif qui l'a terminé) ; `printerrates` (`date_start`, vide = « toujours ») ;
 `date_warned`) ; `probekeys.status_asked`,
 `agentviews.probe_error` et `probe_error_label` ; valeurs `agentalerts.type` = `probe_error`, `alerts.alert_type` =
 `early_install`.
+
+**Colonnes de la 1.0.5** : `probekeys` (`sonde_sha`, empreinte du script du PC ; `sonde_due_sha`, celle que le serveur lui
+propose ; `sonde_old_since`, depuis quand) ; `configs.gabarit_lien_code`.
 
 ---
 
@@ -781,8 +790,8 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
      Windows et propriétés MSI expliquées, commande Linux, procédure macOS et son `local.cfg` (phase 6).
 - **Fichiers uniques : ce que servent les trois boutons** (`front/agentdeploy.download.php`, `os=windows|linux|macos`,
   droit `deploiement` READ et accès à l'entité). Un seul fichier par système, quelques kilo-octets, rendu sans fichier
-  temporaire : il va chercher l'installeur officiel sur ce serveur avec une clé à usage unique, **recalcule son
-  SHA-256 et refuse tout écart**, puis installe. Une fenêtre s'il y en a une sur le poste (WinForms, zenity,
+  temporaire : il vérifie auprès de GLPI qu'il est encore bon (1.0.5), va chercher l'installeur officiel sur ce serveur
+  avec une clé valable 7 jours et pour un seul PC, **recalcule son SHA-256 et refuse tout écart**, puis installe. Une fenêtre s'il y en a une sur le poste (WinForms, zenity,
   osascript), la question en console sinon — une fenêtre est un confort, jamais un passage obligé, et une fenêtre
   **indisponible** ne vaut jamais une annulation (osascript rend le même code pour « Annuler » et pour « pas de
   session graphique » : on distingue sur le message, et dans le doute on redemande en console).
@@ -823,15 +832,15 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
     du cron de Linux — rien pendant une tâche de l'agent, release officielle, paquet de la puce du Mac seulement,
     empreinte SHA-256 vérifiée, installation seulement si la version diffère. Le retrait enlève service et script.
     La fenêtre pose donc la même question que sous Windows : case à cocher, ou simple phrase quand
-    l'administrateur a tranché. La clé ouvre les deux paquets (GLPI ne sait pas sur quel Mac le fichier tournera) mais ne sert qu'une
-    fois, puisque le Mac n'en télécharge qu'un.
+    l'administrateur a tranché. La clé ouvre les deux paquets (GLPI ne sait pas sur quel Mac le fichier tournera) ; le
+    Mac n'en télécharge qu'un, et le reprend au besoin après une coupure.
 
   Pourquoi la clé plutôt que l'installeur dans le fichier : plusieurs mégaoctets encodés dans un script sont le motif
   que les antivirus refusent le plus volontiers, et un exécutable fabriqué ici ne serait pas signé (SmartScreen,
-  Gatekeeper). Ces fichiers portent donc l'URL du serveur, le TAG, l'empreinte attendue et **une clé de récupération à
-  usage unique valable 7 jours** : ce sont les seuls livrables du plugin qui portent un secret. Ils se donnent au
-  technicien pour l'intervention, ils ne s'archivent pas ; l'historique de l'entité note l'émission de la clé avec sa
-  date de péremption, et le panneau « Comment lancer le fichier téléchargé » compte celles qui valent encore.
+  Gatekeeper). Ces fichiers portent donc l'URL du serveur, le TAG, l'empreinte attendue et **trois clés valables 7 jours,
+  pour un seul PC** : ce sont les seuls livrables du plugin qui portent un secret. Ils se donnent au technicien pour
+  l'intervention, ou au client par un lien protégé (1.0.5), ils ne s'archivent pas ; l'historique de l'entité note leur
+  émission avec la date de fin, et le panneau « Comment lancer le fichier téléchargé » compte ceux qui valent encore.
 - **Fenêtre unique et journal (Windows, Linux, macOS).** Installation comme retrait : **une** fenêtre qui change de
   page — réglages (ou confirmation, pour le retrait), puis les étapes cochées une à une, puis le résultat au même
   endroit avec « Ouvrir le journal » et « Fermer ». Plus de boîte de message ni de seconde fenêtre.
@@ -1198,23 +1207,22 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   notes et commentaires des paquets disent alors qu'ils portent l'authentification et ne se conservent pas. Les
   scripts de mise à jour automatique, eux, ne portent toujours rien. Une sonde déjà installée garde ses réglages :
   après un changement, l'installeur est à relancer dessus.
-- **Clé de récupération** (`inc/agenttoken.class.php`, `front/agentpull.php`) : 24 octets tirés au hasard, **jamais
-  stockés en clair** — seule l'empreinte SHA-256 est gardée, comme un mot de passe. Rangement : `glpi_configs`,
-  contexte `plugin:printgestion`, clé `agent_pull_tokens` (JSON encodé en base64 — la valeur passe tantôt par
-  `CommonDBTM`, tantôt par une écriture directe, et un guillemet échappé par l'un et pas par l'autre rendrait la
-  liste illisible en silence ; 30 entrées au plus, expirées purgées à chaque lecture) ; pas de table dédiée, une poignée de lignes qui vivent un jour ne valent pas une étape de schéma.
-  L'écriture se fait **par comparaison de l'ancienne valeur** (`UPDATE … WHERE value = <valeur lue>`, trois essais) :
-  deux requêtes simultanées ne peuvent pas consommer la même clé. Elle est consommée **avant** d'envoyer le MSI, et
-  non après : une clé refermée seulement en fin d'envoi se rejouerait en coupant la connexion. Le prix est assumé —
-  un téléchargement interrompu se refait en régénérant le fichier dans GLPI, un clic.
-  `front/agentpull.php` est **la seule page du plugin joignable sans session**, déclarée par
+- **Clés d'un fichier** (`inc/agenttoken.class.php`, `front/agentpull.php`) : 24 octets tirés au hasard, **jamais
+  stockés en clair** — seule l'empreinte SHA-256 est gardée, comme un mot de passe. Rangement : la table `installkeys`
+  depuis la 1.0.5 (jusqu'à la 1.0.4, une liste de `glpi_configs`, `agent_pull_tokens`, bornée en nombre et reprise par la
+  mise à jour). Un fichier porte un lot de trois clés, valable sept jours et pour le premier PC qui s'en sert ; détail :
+  « 1.0.5 ». Chaque changement est une écriture conditionnelle (`UPDATE … WHERE <valeur lue>`) : deux requêtes
+  simultanées ne prennent pas la même place. Une récupération est comptée **avant** d'envoyer l'installeur, et non
+  après : une clé refermée seulement en fin d'envoi se rejouerait en coupant la connexion. Dix récupérations au plus,
+  par le même PC : un téléchargement interrompu se refait en relançant le même fichier.
+  `front/agentpull.php` est joignable sans session, comme les autres pages du §8, déclarée par
   `plugin_printgestion_boot()` via `SessionManager::registerPluginStatelessPath()` — appelée à l'amorçage, avant
-  `SessionStart`, le seul moment où c'est possible. Elle ne lit que `t`, revérifie le module `deploiement`, recalcule
-  l'empreinte du MSI et refuse s'il n'est plus celui que la clé nommait. Toute demande refusée (clé inconnue,
-  expirée, déjà servie) répond le même 404 sans explication ; le journal `printgestion.log` garde l'adresse et le
-  motif, l'historique de l'entité la récupération (sans auteur : personne n'était connecté, c'est la clé qui a
-  ouvert). Ce que la clé ouvre : ce MSI, un binaire public de Teclib', et rien d'autre — ni session, ni donnée de
-  GLPI, ni écriture.
+  `SessionStart`, le seul moment où c'est possible. Elle revérifie le module `deploiement`, recalcule l'empreinte de
+  l'installeur et refuse s'il n'est plus celui que la clé nommait. Une récupération refusée répond toujours le même 404
+  sans explication ; seule la vérification à l'ouverture (`q=1`) dit pourquoi, à qui tient déjà la clé. Le journal
+  `printgestion.log` garde l'adresse et le motif, l'historique de l'entité la récupération (sans auteur : personne
+  n'était connecté, c'est la clé qui a ouvert). Ce que la clé ouvre : cet installeur, un binaire public de Teclib', et
+  rien d'autre — ni session, ni donnée de GLPI, ni écriture.
 - **Commande** : `msiexec /i "<MSI>" SERVER="…" TAG="…" ADDLOCAL="feat_AGENT,feat_NETINV" HTTPD_TRUST="127.0.0.1/32[,…]"
   SNMP_RETRIES="2" RUNNOW="1" EXECMODE="1" QUICKINSTALL="1" /qn /norestart /l*v "%TEMP%\GLPI-Agent-install.log"`,
   jamais lancée par PowerShell. **`/qn`** : muette, puisque tout est déjà renseigné — l'assistant n'avait plus rien à
@@ -1693,7 +1701,7 @@ fois. Le bloc qui pose la tâche est écrit dans le fichier **dans les deux cas*
 présence du bloc.
 
 **Ce que le PC déclare avoir fait** (`inc/agentreport.class.php`, `front/agentreport.php`) : en dernier geste,
-l'installation dit à GLPI si la tâche a été posée — seconde clé à usage unique, nom du PC, un oui/non. Sans cela,
+l'installation dit à GLPI si la tâche a été posée — clé à part, une seule fois (elle ferme le fichier), nom du PC, un oui/non. Sans cela,
 l'écran d'une sonde affichait un **souhait** comme s'il était l'état du PC (case cochée par défaut, PC sans tâche).
 Le compte rendu est rapproché par le **nom du PC** : au moment de l'installation l'agent n'existe pas encore dans
 GLPI, il n'y a aucun identifiant à transmettre. La fiche de la sonde affiche la phrase, et **signale l'écart** avec le
@@ -2185,7 +2193,7 @@ le perl du système et `/usr/share/glpi-agent/lib` sous Linux, `/Applications/GL
 s'appuie sur les bibliothèques de l'agent — `GLPI::Agent::HTTP::Client` (mêmes réglages SSL et proxy que l'agent),
 `GLPI::Agent::Config`, `GLPI::Agent::Logger`, `GLPI::Agent::SNMP::Live`, `GLPI::Agent::Storage` (deviceid, en lecture
 seule) — ; un point de surveillance « sonde » de `Agentcompat` vérifie qu'elles existent toujours dans chaque nouvelle
-version de l'agent. Commandes : `enroll` (clé à usage unique `PG_ENROLL` contre la clé de la sonde, écrite dans
+version de l'agent. Commandes : `enroll` (clé d'enregistrement `PG_ENROLL` contre la clé de la sonde, un seul enregistrement réussi, écrite dans
 `sonde.key`, droits SYSTEM + Administrateurs ou 600 ; note une vérification, pour que le premier passage ne mette
 pas à jour un agent en retard), `run` (un passage, verrou `sonde.lock`), `result` (compte rendu d'installation),
 `test <ip> [communauté]` (lecture SNMP sans rien envoyer ; SNMP v3 par `PG_SNMP_USER`, `PG_SNMP_AUTHPROTO`,
@@ -2198,7 +2206,7 @@ et `.sh` : mise en place d'un `printgestion-sonde.pl.new` reçu au passage préc
 /l*v installeur.log`, code écrit par `>"code.txt" echo %ERRORLEVEL%`) ou `maj/commande.sh` (`perl <installeur>
 --install --type=network --silent`, `installer -pkg` sous macOS) une fois perl terminé — plus rien n'utilise les
 fichiers de l'agent —, puis `result`. Codes de sortie du script : **0** passage normal, **250** erreur déjà confiée à la file, **251** GLPI
-injoignable depuis perl trois passages de suite, **10** installeur
+injoignable depuis perl trois passages de suite, **252** (1.0.5) premier passage d'une nouvelle version en erreur, **10** installeur
 prêt — et seulement si sa commande existe : perl qui s'arrête net sort avec le dernier code d'erreur du système (1,
 10, 25…). Tout autre code fait signaler `script_crash` (ou `result_crash`) par le lanceur, ou remettre l'ancien script
 juste après une mise en place (`retour_arriere`). Les versions se comparent par leur numéro (`1.21-1`, version du paquet Linux,
@@ -2222,7 +2230,7 @@ en écriture, Utilisateurs en lecture) ; Linux : `/etc/cron.d/printgestion-sonde
 (`launchctl kickstart` sous macOS).
 
 **Le point d'entrée** `front/probe.php` est déclaré sans session (`SessionManager::registerPluginStatelessPath`, donc
-sans jeton CSRF) : `a=enroll` (en-tête `X-PrintGestion-Enroll`, `Agenttoken::USAGE_ENROLL`, une fois, 7 jours), puis,
+sans jeton CSRF) : `a=enroll` (en-tête `X-PrintGestion-Enroll`, `Agenttoken::USAGE_ENROLL`, un enregistrement réussi, 7 jours, un seul PC), puis,
 avec l'en-tête `X-PrintGestion-Key` (cherchée par son empreinte SHA-256 dans `probekeys.key_hash` ; la clé, 32 octets
 aléatoires, n'est jamais stockée), `hello`, `status`, `result`, `cmdresult` (résultat d'une commande à distance), `report` (erreurs de la sonde), `installer` (le fichier de la version servie, pour le
 système de la sonde, en flux) et `sonde` (le script). Refus : 403 `{"ok":false,"error":"cle refusee"}`. Champs de
@@ -2763,7 +2771,8 @@ entité du déplacement interrompu, sinon de son dernier raccordement, sinon de 
   `Collectview::rebuild()`, commande `agent_now` mise en file (une commande déjà en attente sert). Aucun appel réseau
   vers le PC. Le suivi ne compte que les états de job créés après le repère `jobstates_from`.
 - État : clé `probe_move_<agent>` de `glpi_configs`, JSON écrit directement (pas d'historique de la valeur) ; verrou
-  par sonde (`lockName()`). `resume()` repart de l'étape en erreur ; « Oublier » efface l'état sans rien défaire.
+  par sonde (`lockName()`). `resume()` repart de l'étape en erreur (« Reprendre à l'étape N ») ; « Oublier » efface l'état
+  sans rien défaire. Plusieurs sondes, choix du TAG : « 1.0.5 ».
 - Crochet `ITEM_TRANSFER` : `Probemove::onTransfer()` appelle d'abord `Billing::onTransfer()`, puis, pour un
   `Computer` qui porte une sonde, ajoute le message « Terminer le déplacement de la sonde ».
 - Journal : `raccordementlogs`, `Log::history` (deux entités, agent, ordinateur, plages, tâches), `printgestion.log`
@@ -2910,8 +2919,8 @@ sortie vidée à 30 jours ; `expire()` seulement dans la tâche des raccordement
   `PrintgestionRebuildAlerts` même module toner coupé ; état interrogé toutes les 15 s (`ajax/collect_status.php`) ;
   sans prise en charge au bout de 90 s, l'écran lance le calcul une fois ; avertissement à 5 minutes. Verrou : un seul
   calcul à la fois. Les deux vues remplacées dans une seule transaction (`DELETE`, pas `TRUNCATE`).
-- `Agenttoken` : liste bornée en nombre et à `MAX_VALUE_BYTES` (60 000 octets), les plus anciennes clés partent
-  d'abord, avertissement au journal et à l'écran ; une écriture trop grosse est refusée, jamais coupée.
+- `Agenttoken` : listes rangées dans la configuration (`readList()`, `writeList()`) bornées à `MAX_VALUE_BYTES` (60 000
+  octets), une écriture trop grosse est refusée, jamais coupée. Les clés d'installation ont leur table depuis la 1.0.5.
 - `PluginPrintgestionPurge` : paquets de `BATCH` (5 000), `TIME_BUDGET` (20 s) par passage, jamais de boucle sans
   fin ; relevés toner, états d'imprimante, erreurs de sonde, demandes de relevé ; `raccordementlogs` au-delà de
   `RACCORDEMENT_LOG_DAYS` (365) par `PrintgestionSnapshotReadings`, module toner allumé ou non.
@@ -2926,6 +2935,129 @@ MAIRIEEXEMPLE / CABINETDEMO sur une base simulée), `test_probemove.php`, `test_
 d'installation, règle d'entité), `delete(table, [1])` dans les vues, en-tête `X-Glpi-Csrf-Token` sur le POST de
 `ajax/collect_rebuild.php`, jeton CSRF du bouton « Passer en structure complète » par `Html::closeForm()`. Bornes de
 GLPI Inventory : validée 1.6.12, série suivante 1.7.0 (GLPI 12 : 1.7.0 et 1.8.0).
+
+### 1.0.5 : lien d'installation, fichiers vérifiés, plusieurs sondes, TAG des sondes
+
+**Structure de base** : trois tables (`installkeys`, `installlinks`, `tagrenames`), trois colonnes de `probekeys`
+(`sonde_sha`, `sonde_due_sha`, `sonde_old_since`) et `configs.gabarit_lien_code`. `Schema::VERSION` reste 1.0.0 ;
+`tagrenames` et les colonnes de `probekeys` sont aussi dans les listes `LATE_*` (posées sans « Mettre à jour » sur une
+base déjà en service). Aucune tâche nouvelle. État nouveau de `glpi_configs` : `collect_asked_tasks`.
+
+**Clés des fichiers d'installation** (`Agenttoken`, table `installkeys`).
+- Un fichier emporte un **lot** de trois clés (`bundle` : `F…` fichier téléchargé, `L…` fichier d'un lien, `O…` clé isolée
+  d'une consigne ou d'un retrait), une par usage : `pull` (installeur), `report` (compte rendu), `enroll`
+  (enregistrement du script de sonde). `TTL` 7 jours. Seule l'empreinte SHA-256 est en base.
+- Un seul PC : `reserve()` écrit le nom du premier qui s'en sert (`UPDATE … WHERE computer IS NULL`), comparé sans casse
+  ni domaine. Ce PC-là peut
+  reprendre l'installeur `PULL_MAX` (10) fois ; `consume()` compte **avant** l'envoi, sinon une clé se rejouerait en
+  coupant la connexion. Le compte rendu ferme le lot (`closeBundle()`).
+- `GRACE` (2 h) : `report` et `enroll` encore acceptés après la fin, sur le PC qui a réservé le lot.
+- `judge()` (pure) donne l'état ; `isOutdated()` : TAG du lot différent de celui de l'entité, entité sans TAG,
+  déploiement bloqué, installeur servi d'une autre version ou d'une autre empreinte.
+- **Vérification à l'ouverture** : `agentpull.php?t=…&q=1&a=<fichier>&v=<version>&pc=<nom>`, toujours en 200
+  `text/plain`, sans rien consommer. Première ligne : `PGCLE OK`, `PGCLE EXPIREE <date>`, `PGCLE UTILISEE <date>`
+  (installation finie), `PGCLE EPUISEE` (dix récupérations sans aller au bout), `PGCLE AUTRE` (lot réservé par un autre
+  PC), `PGCLE ANNULEE`, `PGCLE REFAIRE`, `PGCLE INCONNUE`. Dates dans le fuseau de GLPI, à défaut du serveur, jamais
+  celui de l'utilisateur (`localDate()`). Toute autre première ligne compte comme « GLPI ne répond pas » : page de
+  connexion, proxy, maintenance. Deux essais de 20 secondes ; sous Windows, « Vérification du fichier auprès de GLPI... » au bout
+  de 2 secondes. Refus : raison et geste dans une fenêtre, bouton « Fermer », code de sortie 1, journal local
+  (`refusalTexts()`, `buildWindowsCheckLines()`, `buildShellCheckLines()`).
+- `importLegacy()` (hook d'installation) reprend les clés encore valables de `agent_pull_tokens`, puis supprime cette
+  entrée ; un fichier de la 1.0.4 garde ses règles (une récupération, pas de vérification).
+- `purge()` : 90 jours (`KEEP_DAYS`) après la fin ; d'ici là, un fichier relancé trop tard reçoit « expiré », pas
+  « inconnu ».
+- Fichiers de retrait et consignes d'une sonde (« Poser le script de sonde ») : inchangés, une clé isolée, une fois,
+  sept jours. La clé d'enregistrement ne se ferme qu'après un enregistrement réussi (`close()`).
+
+**Lien partagé avec le client** (`Installlink`, `front/installlink.form.php` pour le technicien, `front/installlink.php`
+sans session pour le client).
+- `createFor()` : droit `deploiement` READ et entité visible, comme le téléchargement. La clé du lien (48 caractères
+  hexadécimaux) n'est jamais stockée : son adresse complète n'existe que dans la session de l'auteur (`SESSION_KEY`).
+- Les neuf clés (trois usages, trois systèmes) sont **dérivées** de celle du lien (`deriveKey()`, HMAC SHA-256 de
+  `printgestion|<usage>|<système>|<clé du lien>`, avec la clé de sécurité de GLPI pour secret) et inscrites en un seul
+  lot : un seul PC, un seul système, et le même fichier peut être refait à l'identique sans rien garder en clair. Le lien
+  seul ne permet pas de les calculer ; et tant qu'aucun fichier n'a été rendu, elles n'ouvrent rien (`isServed()`).
+- Page du client (`respond()`) : un GET n'a **aucun effet** (les robots des messageries ouvrent les liens) ; seuls les
+  boutons agissent, en POST. Autonome, sans script, `no-store`, `noindex` ; ni TAG, ni arborescence, ni adresse
+  d'imprimante ; adresse mail masquée.
+- Code : 6 chiffres, empreinte HMAC avec la clé du lien, `CODE_TTL` 15 min, `CODE_TRIES` 5, `CODE_WAIT` 60 s,
+  `CODES_MAX` 10 par lien. Un essai est compté avant d'être jugé. Un bon code donne une clé de déblocage d'une heure
+  (`UNLOCK_TTL`), portée par la page ; `DOWNLOADS_MAX` 30 fichiers. **Aucun chemin ne rend un fichier sans elle.**
+- Mail : événement `installlink_code`, envoi immédiat, gabarit `gabarit_lien_code`, balise `##printgestion.code##`,
+  jamais dans le sujet (GLPI l'écrit dans son journal des mails). Contenu masqué dans la file native
+  (`canNotificationContentBeDisclosed()` faux). Circuit toujours actif : seule la notification native l'éteint, et le
+  bouton « Partager un lien… » le dit (`getMailBlocker()`).
+- Fichiers : `BUILDERS`, liste fermée (les trois fichiers uniques, jamais un retrait ni une archive). Avec
+  l'authentification des agents active, le fichier porte cet identifiant : c'est le code qui le protège.
+- Le compte rendu d'installation passe le lien à « Installé » (`markInstalled()`) et reprend les adresses données avec
+  lui si rien n'a été tapé sur le PC. `cancel()` ferme les clés du lot du même geste.
+
+**Script de sonde à jour ?** (`Probekey`). `scriptFields()` range à chaque passage l'empreinte annoncée par le PC et, si
+elle diffère de celle du serveur, l'empreinte proposée et la date de la première proposition. `scriptState()` juge à la
+lecture, jamais en base : `ok`, `pending`, `late` (repassé plus de `SCRIPT_GRACE`, 75 min, après la première
+proposition), `none`. Un script du serveur qui change passe donc toutes les sondes « En attente » sans une écriture. Même
+règle en SQL (`scriptStateSql()`) pour le tri et le filtre des listes ; filtre par le crochet `addWhere`
+(`scriptWhereSql()`). Option de recherche 74009 (`Agentview::OPTION_SCRIPT`), sur la liste « Sondes » et sur `Agent`.
+Raison d'un retard : erreur ouverte `script` ou `lanceur` / `retour_arriere`, une seule lecture pour toute la page.
+
+**Déplacer plusieurs sondes** (`Probemove`).
+- `getMoveUrl()`, `buildGroup()`, `start()` prennent une liste d'agents (`MAX_PROBES` 10). Action massive
+  `PluginPrintgestionProbemove:move` (crochet `use_massive_action`) sur `Agent` et `PluginPrintgestionSonde` : elle ne
+  fait que rediriger vers l'aperçu.
+- Un plan par sonde, avec ses compagnes : TAG déplacé une fois (`tag_with`), tâche et plage partagées seulement entre
+  sondes du geste. Blocages de groupe : TAG différents, sonde de même TAG non choisie (`tagMates()`, « L'ajouter »),
+  plages aux mêmes adresses. L'empreinte couvre le groupe.
+- Verrous pris pour toutes les sondes ou aucune (`lockAll()`). Un état `probe_move_<agent>` par sonde, avec la liste du
+  geste ; sondes jouées l'une après l'autre, arrêt à la première erreur. `resume()` reprend la sonde arrêtée puis les
+  suivantes ; « Oublier » vaut pour toutes celles qui ne sont pas finies.
+- **Garder ou changer de TAG** : « Garder » = comportement de la 1.0.4. « Changer » : la source garde son TAG s'il
+  sert encore, la cible garde le sien ou reçoit celui qu'on a tapé, et le nouveau part à la sonde par `tagrenames`,
+  pour elle seule (`agents_id`, fermée par `date_end` à la réception). Refusé sans script de sonde, script muet depuis
+  plus de 24 h, ou règle d'affectation par TAG absente ou désactivée (`changeBlocker()`). `changeOffer()` donne le
+  libellé (« Changer de TAG », ou « Prendre le TAG de la cible « … » ») et la raison d'un choix gris.
+- **Entité de départ** : `getDeparture()` / `pickDeparture()` lisent les états terminés (ceux de la 1.0.4 compris) ;
+  l'onglet dit où la sonde est partie au lieu de « TAG vide ». Rien si une sonde y est revenue depuis.
+
+**TAG d'une entité changé** (`Tagrename`, table `tagrenames`).
+- Crochet `item_update` de `Entity` : ancien TAG non vide, nouveau valide et différent → une ligne. Un TAG vidé, ou parti
+  avec un déplacement (`isMove()`), n'est pas retenu.
+- `getOrder()` : la réponse de `hello` porte `tag => {value, from}` seulement si l'agent est rangé dans l'entité, envoie
+  un de ses anciens TAG, si le TAG actuel est valide et porté par elle seule, si une règle native « entité d'après le
+  TAG » est active, et si le script est en version 5.
+- Script 5 (`follow_tag()`) : le TAG configuré doit être `from` ; sinon rien n'est touché, erreur `tag` / `ecriture`.
+  Windows : valeur `tag` de `HKLM\SOFTWARE\GLPI-Agent`, vues 64 et 32 bits. Linux et macOS : fichier de `conf.d` ou
+  `agent.cfg` qui donne le TAG, remplacé d'un coup, mêmes droits et propriétaire, copie en 600 dans le dossier de la
+  sonde. Relu par `GLPI::Agent::Config` ; ancienne valeur remise si la relecture diffère. Une seule relance de l'agent
+  par TAG, au repos, puis `/now` ; contact redemandé trois passages au plus si GLPI voit encore l'ancien. Repères dans
+  `etat.json` : `tag_pose` (ce que le script a écrit, pour suivre deux changements de suite), `tag_fait`,
+  `tag_rappels`. Valeur acceptée des deux côtés : lettres, chiffres, point, tiret, soulignement, 100 au
+  plus.
+- Transition : crochet `use_rules` de `RuleImportEntity`, `prepareRuleInput()` remplace l'ancien TAG par le nouveau avant
+  les règles, seulement si aucune entité ne porte l'ancien. Ancien TAG passé par deux entités : celle où l'agent est
+  rangé départage. `checkAgent()` (raccordement) avertit au lieu de bloquer pendant ce temps.
+- `getUseElsewhere()` : un TAG encore envoyé par les PC d'une autre entité est refusé par `createTag()`, signalé sur la
+  fiche native.
+
+**Script de sonde, `SONDE_VERSION` 5.** `first_pass()` : une nouvelle version dont le premier passage rate, même sur une
+erreur rattrapée, sort en **252** et le lanceur remet l'ancienne ; sous Linux et macOS, un arrêt net avec le code 10 sans
+commande d'installation aussi. Un lanceur d'avant ne connaît pas 252 : il se renouvelle avec un fichier d'installation
+ou « Reposer le script de sonde ».
+
+**Commandes à distance.** `contactState()` (pure) : `agent_now` « Faite » seulement si `glpi_agents.last_contact` est
+postérieur à la demande ; sinon « Acceptée, contact attendu », puis « Acceptée, aucun contact reçu » après
+`CONTACT_DELAY` (10 min). GLPI Agent met `/now` en file et ne la lit qu'une fois sa tâche finie : son accord ne prouve
+rien. `agent_restart` et `agent_now` en attente ensemble sont joués dans cet ordre. `journal` ajoute `/status` et les
+150 dernières lignes du journal de l'agent, lignes de mot de passe masquées.
+
+**Relance à la main** (`Collectfrequency::releaseTasks()`). La demande est retenue dans `collect_asked_tasks` ;
+`applySchedule()` ne repose aucune date de début tant que la sonde n'a pas rendu (`askedDecision()`), deux jours ou deux
+contacts au plus. Une date reposée dans le futur faisait annuler le travail préparé par GLPI Inventory au contact de
+l'agent.
+
+**Tests sans base ajoutés** : `test_installkeys.php`, `test_installlink.php`, `test_fichiers.php` (fichiers fabriqués puis
+exécutés jusqu'à la première question, contre un petit serveur local), `test_sonde_etat.php` (règle PHP et sa copie SQL,
+extension `sqlite3`), `test_tagrename.php` ; complétés : `test_probemove.php`, `test_probemove_run.php`,
+`test_sonde_cle.php`, `test_grosparc.php`, `test_sonde_script.pl`.
 
 ### Simplifications pour remplacer FMAudit (08/11/2026)
 
@@ -3484,6 +3616,7 @@ adresse venue du formulaire) et `Notify::GIVEN_RECIPIENTS` (7317 : les destinata
 | Compteurs programmés (beta5, active) | `Billingschedule` / `billing_report` | destinataires réglés sur l'envoi | fichier Excel de la période (document de l'envoi) |
 | Relevé demandé au client (beta5, active ; ne part que si le réglage est allumé) | `Readingrequest` / `clientreading_request` | contact de l'imprimante | — |
 | Relevé client sans réponse (beta5, digest ; 1.0.3 : relevés reçus avec une anomalie aussi, « Relevés clients à suivre ») | `Readingrequest` / `clientreading_overdue` | rôle Commercial | — |
+| Code du lien d'installation (1.0.5, active) | `Installlink` / `installlink_code` | adresse donnée en créant le lien, et elle seule | — |
 | Sonde sans contact, imprimantes qui ne remontent plus (créées inactives) | `Agentalert` / `agent_silent`, `printer_silent` | administrateur de GLPI | — |
 | Erreur rencontrée sur une sonde (1.0.3, créée inactive ; réglage Agent cleanup) | `Agentalert` / `probe_error` (une par sonde) | administrateur de GLPI | — |
 
@@ -3603,6 +3736,10 @@ commandes ; `PrintgestionCollectSchedule` repousse les tâches sans cible ; `Pri
 cron système (plus d'une heure sans passage) et `PrintgestionSilentProbes` n'alerte plus sur les imprimantes muettes
 pendant 24 h après la reprise d'une panne d'au moins 6 h. Aucune tâche nouvelle.
 
+1.0.5 : `PrintgestionSnapshotReadings` efface aussi les clés et les liens d'installation finis depuis plus de 90 jours,
+même module toner coupé ; `PrintgestionCollectSchedule` laisse sans date de début une tâche relancée à la main jusqu'au
+retour de la sonde. Aucune tâche nouvelle.
+
 Les 4 premières tâches sortent immédiatement (`return 0`) si la feature `toner` est désactivée, les 3 du module
 Déploiement Agent si la feature `deploiement` l'est. Toutes sont enregistrées par `Reminder::install()`, sauf `PrintgestionEntityScope` (`Entityscope::install()`), qui
 tourne quels que soient les modules actifs.
@@ -3642,20 +3779,30 @@ profils partent à zéro et se règlent dans Administration → Profils → Prin
 - **Ramener ici** (raccordement) : inchangé (Imprimantes modification, Transférer, plusieurs entités visibles).
   Refusé pour un doublon de numéro de série quels que soient les droits, comme **Restaurer**.
 
-**Une seule exception, assumée** : `front/agentpull.php` ne demande aucun droit et ne demande même pas d'être
-connecté — c'est la page où le fichier unique d'installation vient chercher le MSI de GLPI Agent, depuis le PC d'un
-client qui n'a aucun compte GLPI. Son contrôle d'accès est la clé de récupération : usage unique, 7 jours, empreinte
-seule stockée, consommée avant l'envoi (voir phase 4). Ce qu'elle donne : le MSI officiel de Teclib' déjà servi par
-ce serveur, et rien d'autre — ni session, ni donnée de GLPI, ni écriture. Toute autre demande est un 404 muet, tracé
-dans `printgestion.log`. Le harnais vérifie les trois comportements : sert sans compte, ne sert qu'une fois, refuse
-une clé inventée.
+1.0.5, aucun droit nouveau. **Partager un lien** et **Annuler** : `deploiement` READ, comme le téléchargement, et l'entité
+visible. **Déplacer plusieurs sondes** : les droits du déplacement, vérifiés pour chaque sonde. **Donner un TAG** : Entités
+en modification.
 
-`front/agentreport.php` est la seconde, et elle **écrit** : le compte rendu d'installation, et avec lui la création
-du raccordement à partir des adresses saisies sur le PC. Ce que ça ouvre, et il faut le dire : qui détient le fichier
-d'installation d'une intervention peut, une fois, faire créer dans cette entité-là un raccordement visant les
-adresses de son choix — donc faire balayer en SNMP une plage de ce réseau. C'est borné par la clé (usage unique,
-7 jours, une seule entité), c'est visible dans l'écran Raccordements avec son journal, et ça ne donne accès à aucune
-donnée de GLPI. Le fichier se donne au technicien pour l'intervention ; il ne s'archive pas.
+**Les pages sans session, assumées.** Le PC d'un client n'a aucun compte GLPI : quatre pages du déploiement répondent
+sans être connecté, chacune derrière sa clé, dont seule l'empreinte est stockée. Une demande sans clé valable n'apprend
+rien et ne remplit pas le journal.
+
+| Page | Ce qu'elle donne | Ce qui la borne |
+|---|---|---|
+| `front/agentpull.php` | L'installeur officiel de GLPI Agent déjà servi par ce serveur ; avec `q=1`, l'état du fichier (`PGCLE …`) | Clé de récupération : 7 jours, un seul PC, dix récupérations comptées avant l'envoi ; refus en 404 muet |
+| `front/agentreport.php` | Rien ; **écrit** le compte rendu d'installation | Clé à part : une fois, 7 jours, une seule entité, le PC qui a réservé le fichier |
+| `front/installlink.php` (1.0.5) | Le fichier d'installation, au client | Clé du lien, **puis** code envoyé à l'adresse choisie par le technicien : 15 minutes, cinq essais, dix envois ; un GET n'a aucun effet |
+| `front/probe.php` | Au script de sonde, ses consignes ; reçoit ses relevés | Clé propre à la sonde, dans un en-tête |
+
+Aucune ne donne de session ni de donnée du parc. `front/agentprogress.php` (avancement de la découverte pendant une
+installation, un quart d'heure) et `front/clientreading.php` (relevé saisi par un client) suivent la même règle.
+
+`front/agentreport.php` crée aussi le raccordement à partir des adresses saisies sur le PC. Ce que ça ouvre, et il faut le
+dire : qui détient le fichier d'installation d'une intervention peut, une fois, faire créer dans cette entité-là un
+raccordement visant les adresses de son choix — donc faire balayer en SNMP une plage de ce réseau. C'est borné par la clé
+(une fois, 7 jours, une seule entité), c'est visible dans l'écran Raccordements avec son journal, et ça ne donne accès à
+aucune donnée de GLPI. Le fichier se donne au technicien pour l'intervention, ou au client par un lien protégé d'un code ;
+il ne s'archive pas.
 
 ---
 

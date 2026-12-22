@@ -3,7 +3,7 @@
  * « Déplacer la sonde et tout ce qui va avec vers… » (PluginPrintgestionProbemove), règles sans base de données :
  *   - nom d'une plage ou d'une tâche du plugin pour sa nouvelle entité (et noms laissés tels quels) ;
  *   - décision de l'étape TAG : à faire, déjà fait, refusé (TAG sur une troisième entité, partagé, TAG de la cible
- *     envoyé par d'autres agents) ;
+ *     envoyé par d'autres agents) ; la même étape quand la sonde change de TAG (1.0.5) ;
  *   - acteurs d'un job de GLPI Inventory, job propre à la sonde ;
  *   - entité proposée d'office ;
  *   - empreinte de l'aperçu : stable, et changée par ce qui change le geste ;
@@ -13,6 +13,7 @@
  * Usage : php test_probemove.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
  */
 define('GLPI_ROOT', __DIR__);
+define('PLUGIN_PRINTGESTION_WEBDIR', '/plugins/printgestion');
 function __($text, $domain = '') { return $text; }
 function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
 class CommonGLPI {}
@@ -80,12 +81,32 @@ $check('agent sans TAG : refusé', [$d['status'], $d['blockers']], ['blocked', [
 $d = $M::decideTag('CABINETDEMO', [5, 7], 5, 9, 'MAIRIEEXEMPLE', 1, 2);
 $check('tous les refus à la fois', $d['blockers'], ['tag_elsewhere', 'tag_shared', 'target_tag_used']);
 
+// Changer de TAG (1.0.5) : TAG saisi ou de la cible, pris, encore envoyé ailleurs, celui de cette sonde ou non, autres PC qui comptent dessus.
+$n = static fn(...$args): array => array_values($M::decideNewTag(...$args));
+$check('nouveau TAG, cible sans TAG, plus personne sur l\'ancien : posé, et l\'ancien retiré', $n('MAIRIEEXEMPLE', '', false, false, true, 0), [true, true, []]);
+$check('d\'autres PC comptent encore sur l\'ancien, ou ce n\'est pas celui de la sonde : la source le garde', [$n('MAIRIEEXEMPLE', '', false, false, true, 2), $n('MAIRIEEXEMPLE', '', false, false, false, 0)], [[false, true, []], [false, true, []]]);
+$check('la cible a son TAG : pris tel quel, même envoyé ailleurs', $n('MAIRIE', 'MAIRIE', false, true, true, 0), [true, false, []]);
+$check('refus : vide, invalide, déjà pris, encore envoyé ailleurs', array_map(static fn(array $a): array => $M::decideNewTag(...$a)['blockers'], [
+    ['  ', '', false, false, true, 0], ['MAIRIE DEMO', '', false, false, true, 0], ['AUTRECLIENT', '', true, true, true, 0], ['RESTE', '', false, true, true, 0], [str_repeat('a', 101), '', false, false, true, 0],
+]), [['new_empty'], ['new_invalid'], ['new_taken'], ['new_used'], ['new_invalid']]);
+$check('refus : le TAG de la cible est invalide, ou porté aussi par une autre entité', [$n('MAIRIE DEMO', 'MAIRIE DEMO', false, false, true, 0)[2], $n('MAIRIE', 'MAIRIE', true, false, true, 0)[2]], [['target_tag_invalid'], ['new_taken']]);
+$check('choix reçu par la page : garder d\'office, tout le reste est ignoré', array_map([$M, 'parseTagChoice'], [
+    [], ['tag_choice' => 'keep', 'new_tag' => 'X'], ['new_tag' => 'X'], ['tag_choice' => ['change']], ['tag_choice' => 'change'], ['tag_choice' => 'change', 'new_tag' => ' X '], ['tag_choice' => 'change', 'new_tag' => ['X']],
+]), [null, null, null, null, '', 'X', '']);
+$check('adresse de l\'aperçu : inchangée pour garder ; le choix et le TAG sinon', [$M::getMoveUrl(12, 9), $M::getMoveUrl(12, 9, ''), $M::getMoveUrl([12, 14], 9, 'A&B')], [
+    '/plugins/printgestion/front/probemove.php?agents_id=12&target=9', '/plugins/printgestion/front/probemove.php?agents_id=12&target=9&tag_choice=change',
+    '/plugins/printgestion/front/probemove.php?agents_id%5B%5D=12&agents_id%5B%5D=14&target=9&tag_choice=change&new_tag=A%26B',
+]);
+
 // ── Acteurs des jobs ─────────────────────────────────────────────────────────────────────────────
 $check('liste de GLPI Inventory lue', $M::parseRefs('[{"Agent":"12"},{"PluginGlpiinventoryIPRange":"4"}]'), [['Agent', 12], ['PluginGlpiinventoryIPRange', 4]]);
 $check('liste vide ou illisible', [$M::parseRefs(''), $M::parseRefs(null), $M::parseRefs('{oups')], [[], [], []]);
 $check('job propre à la sonde', $M::isOwnActors($M::parseRefs('[{"Agent":"12"}]'), 12), true);
 $check('job d\'une autre sonde', $M::isOwnActors($M::parseRefs('[{"Agent":"13"}]'), 12), false);
 $check('job partagé avec un autre agent', $M::isOwnActors($M::parseRefs('[{"Agent":"12"},{"Agent":"13"}]'), 12), false);
+$both = $M::parseRefs('[{"Agent":"12"},{"Agent":"14"}]');
+$check('job commun à deux sondes du même geste : à elles ; un troisième acteur, ou un autre agent : non', [$M::isOwnActors($both, [12, 14]), $M::isOwnActors($both, [12, 15]), $M::isOwnActors($both, 12), $M::isOwnActors([], [12, 14])], [true, false, false, false]);
+$check('sondes demandées à la page : une ou une liste, sans doublon ni valeur fausse', [$M::parseIds('12'), $M::parseIds(['14', 12, '12', 'x', -3, ['9']]), $M::parseIds('')], [[12], [12, 14], []]);
 $check('job visant un groupe d\'agents', $M::isOwnActors($M::parseRefs('[{"PluginGlpiinventoryDeployGroup":"2"}]'), 12), false);
 $check('plage citée par un job', $M::hasRef($M::parseRefs('[{"PluginGlpiinventoryIPRange":"4"}]'), 'PluginGlpiinventoryIPRange', 4), true);
 
@@ -120,6 +141,11 @@ $check('empreinte changée : le nom d\'une plage a changé', $M::signature($othe
 $other = $plan;
 $other['target'] = 11;
 $check('empreinte changée : autre cible', $M::signature($other) !== $sig, true);
+$other = $plan;
+$other['tag']['new'] = 'MAIRIEEXEMPLE';
+$change = $M::signature($other);
+$other['tag']['new'] = 'MAIRIE-2';
+$check('empreinte changée : la sonde change de TAG, ou en prend un autre', [$change !== $sig, $M::signature($other) !== $change], [true, true]);
 
 // ── TAG vide ─────────────────────────────────────────────────────────────────────────────────────
 $check('aucune entité au TAG vide : rien à dire', $M::loneEmptyTag([], 5, 9, true, true), 0);
@@ -168,6 +194,19 @@ $check('transfert : ni logiciels, ni contrats, ni documents, ni certificats empo
 $check('transfert : appareils branchés laissés en place (lien retiré, appareil ni emporté ni supprimé)',
     [$o['keep_dc_monitor'], $o['keep_dc_printer'], $o['keep_dc_peripheral'], $o['keep_dc_phone'], $o['clean_dc_monitor'], $o['clean_dc_printer'], $o['clean_dc_peripheral'], $o['clean_dc_phone']],
     [0, 0, 0, 0, 0, 0, 0, 0]);
+
+// ── Entité de départ : où la sonde est partie ─────────────────────────────────────────────────
+$d = static fn(int $agent, int $source, int $target, ?string $finished): array => ['agents_id' => $agent, 'source' => $source, 'target' => $target, 'finished' => $finished];
+$check('départ : dernier déplacement terminé parti de l\'entité',
+    $M::pickDeparture([$d(1, 5, 6, '2026-12-01 10:00:00'), $d(2, 5, 7, '2026-12-02 10:00:00'), $d(3, 8, 9, '2026-12-03 10:00:00')], 5)['target'], 7);
+$check('départ : déplacement interrompu ignoré', $M::pickDeparture([$d(1, 5, 6, null)], 5), null);
+$check('déplacement arrêté en route : seulement s\'il a pris le TAG de cette entité', [
+    $M::pickHalted([$d(1, 5, 6, null)], 5), $M::pickHalted([['tag' => ['clear_source' => true]] + $d(1, 5, 6, null)], 6), $M::pickHalted([['tag' => ['clear_source' => true]] + $d(1, 5, 6, '2026-12-01 10:00:00')], 5),
+    $M::pickHalted([['tag' => ['clear_source' => true]] + $d(1, 5, 6, null)], 5)['target'] ?? null,
+], [null, null, null, 6]);
+$check('départ : une sonde revenue depuis efface le message', $M::pickDeparture([$d(1, 5, 6, '2026-12-01 10:00:00'), $d(2, 6, 5, '2026-12-02 10:00:00')], 5), null);
+$check('départ : arrivée plus ancienne sans effet', $M::pickDeparture([$d(1, 6, 5, '2026-12-01 10:00:00'), $d(2, 5, 7, '2026-12-02 10:00:00')], 5)['target'], 7);
+$check('départ : entité jamais quittée', $M::pickDeparture([$d(1, 5, 6, '2026-12-01 10:00:00')], 6), null);
 
 echo $failures === 0 ? "\nTout est bon.\n" : "\n$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

@@ -49,7 +49,8 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           # intl : noms normalisés sans accents (Transliterator), comme dans GLPI.
-          extensions: intl, mbstring
+          # sqlite3 : règle SQL de la colonne « Script de sonde » rejouée sans MariaDB (test_sonde_etat.php).
+          extensions: intl, mbstring, sqlite3
           coverage: none
       - name: php -l
         run: |
@@ -127,9 +128,14 @@ jobs:
       - name: Déplacer une sonde, règles (tests sans base)
         run: php .github/ci/test_probemove.php inc
       # Le déplacement joué en entier sur la base simulée : ordre des étapes, refus sans rien écrire, arrêt à la première
-      # erreur, reprise, oubli, coupure à chacune des écritures (TAG jamais sur deux entités), retour refusé.
+      # erreur, reprise, oubli, coupure à chacune des écritures (TAG jamais sur deux entités), retour refusé ; plusieurs
+      # sondes d'un même geste, action massive « Déplacer vers… », écrans d'aperçu et de suivi ; 1.0.5 : garder le TAG ou en
+      # changer, entité où GLPI range la sonde à chaque instant de la transition.
       - name: Déplacer une sonde, exécution (tests sans base)
         run: php .github/ci/test_probemove_run.php inc
+      # Entité que sa sonde a quittée : une information et où installer, ni fichier ni lien, un TAG proposé jamais pris.
+      - name: Entité quittée par sa sonde (écran, TAG proposé)
+        run: php .github/ci/test_entite_depart.php inc
       # 1.0.4 : règle d'entité unique — ce que GLPI Inventory relève depuis une plage (entité de la plage et ses
       # entités mères), position d'une entité vue d'une autre (même, mère, fille, sœur), libellés, arbre abîmé.
       - name: Règle d'entité de l'inventaire réseau (tests sans base)
@@ -146,6 +152,14 @@ jobs:
       # Clés de sonde sur la base simulée : enregistrement, passage du script, clé qui suit l'agent, « Adopter ».
       - name: Clés de sonde, écritures (tests sans base)
         run: php .github/ci/test_sonde_cle.php inc
+      # 1.0.5 : script de sonde du PC comparé à celui du serveur (à jour, en attente, en retard, pas de script), même règle
+      # en PHP et en SQL, filtre des listes d'agents, pastille et raison d'un retard lues en une seule requête.
+      - name: Script de sonde à jour (tests sans base)
+        run: php .github/ci/test_sonde_etat.php inc
+      # 1.0.5 : TAG d'une entité changé : renommage retenu, envoyé aux seules sondes concernées, ancien TAG traduit pour
+      # la règle d'affectation, TAG encore utilisé ailleurs refusé, lignes à l'écran ; TAG d'une seule sonde changé.
+      - name: TAG d'une entité changé (tests sans base)
+        run: php .github/ci/test_tagrename.php inc
       # « Ramener ici » / « Restaurer » appliqués ou refusés, et purges par paquets : ce qui est vraiment écrit.
       - name: Raccordement et purges, écritures (tests sans base)
         run: php .github/ci/test_ecritures.php inc
@@ -158,6 +172,11 @@ jobs:
       # une fois, marque de téléchargement, dossier maj retiré après une mise à jour réussie, champ « catchup ».
       - name: Script de sonde, ordre d'un passage (tests sans base)
         run: perl .github/ci/test_sonde_script.pl resources/sonde/printgestion-sonde.pl
+      # 1.0.5 : les trois fichiers uniques fabriqués pour de vrai (téléchargés dans GLPI, ou par un lien) : contenu,
+      # syntaxe (sh -n, analyseur de PowerShell), vérification à l'ouverture jouée contre un serveur local pour chaque
+      # réponse de GLPI (bonne, expiré, déjà servi, annulé, à refaire, inconnu, page de connexion, 404, éteint).
+      - name: Fichiers uniques d'installation (tests sans base)
+        run: php .github/ci/test_fichiers.php inc
       # 1.0.4 : version de GLPI Inventory confirmée par un relevé réel, vérification qui n'écrit que ce qui change,
       # raccordement terminé quand plus rien n'attend, « Ramener ici » jamais vers une entité sœur ni quand un contrat,
       # un lieu ou des cartouches resteraient derrière, ni « Restaurer » ni « Ramener ici » pour une fiche dont le numéro
@@ -177,6 +196,14 @@ jobs:
       # taille, vue des sondes à recalculer et relais de l'écran quand la tâche minute ne passe pas.
       - name: Pages du parc, purges et rangements bornés (tests sans base)
         run: php .github/ci/test_parcpages.php inc
+      # 1.0.5 : clés des fichiers d'installation en table (un seul PC par fichier, relance après une coupure, dix
+      # récupérations au plus, réponse « PGCLE … » de l'ouverture), reprise des clés de la 1.0.4 sans en ressusciter.
+      - name: Clés des fichiers d'installation (tests sans base)
+        run: php .github/ci/test_installkeys.php inc
+      # 1.0.5 : lien donné à un client. Page sans effet à l'ouverture, code par mail (essais, délais, envoi raté), aucun
+      # fichier sans code vérifié, rien d'interne montré, tout échappé.
+      - name: Lien de téléchargement et code par mail (tests sans base)
+        run: php .github/ci/test_installlink.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

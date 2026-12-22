@@ -39,13 +39,15 @@ Les sondes relèvent aussi les **erreurs des imprimantes** (bourrage, panne, ent
 demande une intervention arrive dans l'onglet [Alertes](utilisateur/alertes.md) — et, si l'administrateur le veut, en
 ticket GLPI —, le reste dans [l'historique de chaque imprimante](utilisateur/erreurs-imprimante.md). Leur propre mise à
 jour, leurs erreurs et des commandes de dépannage se pilotent depuis GLPI ([Les sondes](administrateur/sondes.md)).
+Pour installer une sonde, un fichier à lancer sur place, ou un lien à donner au client
+([Installer une sonde](administrateur/installer-sonde.md)).
 
 ## Versions
 
 | GLPI | Version du plugin | Branche |
 |---|---|---|
-| GLPI 11.0.x | 1.0.4 | `GLPI_11` |
-| GLPI 12.0.x | 1.0.4 | `GLPI_12` |
+| GLPI 11.0.x | 1.0.5 | `GLPI_11` |
+| GLPI 12.0.x | 1.0.5 | `GLPI_12` |
 
 Les écrans sont les mêmes dans les deux versions. Les captures de cette documentation viennent d'une instance de
 test : **toutes les données sont fictives** (clients, adresses, mails).

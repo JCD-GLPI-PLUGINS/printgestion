@@ -1538,10 +1538,72 @@ class PluginPrintgestionCollectsetup {
             : sprintf(__('Elle a contacté GLPI le %s.', 'printgestion'), Html::convDateTime($next['last']));
     }
 
-    /** « Demander le statut » natif : GET /status sur le port de l'agent, comme la fiche agent. */
+    /**
+     * Appel direct de la sonde, toutes adresses confondues : 8 secondes au plus, 2 par connexion. L'appel natif
+     * (Agent::requestAgent()) attend 5 secondes à chaque adresse connue du PC, en http puis en https : devant un PC
+     * dont le pare-feu ne répond rien, la page dépassait les 30 secondes et finissait en erreur 500, alors que la
+     * découverte était bien préparée. L'installation d'une sonde attend aussi cette réponse.
+     */
+    const CALL_MAX     = 8.0;
+    const CALL_CONNECT = 2.0;
+
+    /**
+     * Première adresse qui répond, dans le temps imparti.
+     *
+     * @param string[] $urls  adresses de l'agent (Agent::getAgentURLs())
+     * @param callable $get   (adresse, secondes pour se connecter, secondes en tout) => [code HTTP, texte], [0, ''] sans réponse
+     * @param callable $clock heure en secondes (microtime)
+     * @return string|null texte de la réponse (peut être vide), « Not allowed » de GLPI si la sonde refuse (4xx),
+     *                     null si aucune adresse n'a répondu
+     */
+    public static function callWithin(array $urls, callable $get, callable $clock): ?string {
+        $end = $clock() + self::CALL_MAX;
+        foreach ($urls as $url) {
+            $left = $end - $clock();
+            // Moins d'une seconde : plus de quoi joindre qui que ce soit.
+            if ($left < 1) {
+                break;
+            }
+            [$code, $body] = $get($url, min(self::CALL_CONNECT, $left), $left);
+            if ($code >= 200 && $code < 300) {
+                return (string) $body;
+            }
+            if ($code >= 400 && $code < 500) {
+                return __('Not allowed');
+            }
+        }
+        return null;
+    }
+
+    /** GET sur le port de l'agent, aux adresses que GLPI lui connaît et avec son réglage de proxy. */
+    private static function callAgent(Agent $agent, string $endpoint): ?string {
+        global $CFG_GLPI;
+
+        $proxy = in_array(Agent::class, (array) ($CFG_GLPI['proxy_exclusions'] ?? []), true) ? ['proxy_excluded' => true] : [];
+        return self::callWithin(
+            $agent->getAgentURLs(),
+            static function (string $url, float $connect, float $total) use ($endpoint, $proxy): array {
+                try {
+                    $response = Toolbox::getGuzzleClient($proxy + [
+                        'base_uri'        => $url,
+                        'connect_timeout' => $connect,
+                        'timeout'         => $total,
+                        'http_errors'     => false,
+                    ])->request('GET', $endpoint);
+                    return [$response->getStatusCode(), (string) $response->getBody()];
+                } catch (Throwable $e) {
+                    // La plupart des adresses d'un PC ne sont pas joignables du serveur : cas normal, rien à journaliser.
+                    return [0, ''];
+                }
+            },
+            static fn(): float => microtime(true)
+        );
+    }
+
+    /** « Demander le statut » : GET /status sur le port de l'agent, comme la fiche agent. */
     public static function requestStatus(Agent $agent): array {
         $name   = (string) $agent->fields['name'];
-        $answer = trim((string) ($agent->requestStatus()['answer'] ?? ''));
+        $answer = trim(str_replace('status: ', '', (string) self::callAgent($agent, 'status')));
         if ($answer === __('Not allowed')) {
             return ['info', sprintf(
                 __('« %1$s » n\'accepte pas les demandes de ce serveur (réglage HTTPD_TRUST). Sans conséquence : c\'est la sonde qui appelle GLPI, jamais l\'inverse. %2$s', 'printgestion'),
@@ -1549,7 +1611,7 @@ class PluginPrintgestionCollectsetup {
                 self::getProofOfLife($agent)
             )];
         }
-        if ($answer === '' || $answer === __('Unknown')) {
+        if ($answer === '') {
             // Jamais de contact : le seul cas ou l'absence de reponse dit vraiment quelque chose.
             if (self::getNextContact($agent)['last'] === '') {
                 return ['warning', sprintf(
@@ -1566,9 +1628,9 @@ class PluginPrintgestionCollectsetup {
         return ['success', sprintf(__('Statut de « %1$s » : %2$s.', 'printgestion'), $name, $answer)];
     }
 
-    /** Réveil natif (GET /now sur le port de l'agent, comme « Demander un inventaire » de la fiche agent). */
+    /** Réveil (GET /now sur le port de l'agent, comme « Demander un inventaire » de la fiche agent). */
     private static function wakeUp(Agent $agent, string $what): array {
-        $answer = trim((string) ($agent->requestInventory()['answer'] ?? ''));
+        $answer = self::callAgent($agent, 'now');
         // Un reveil reussi fait seulement gagner l'attente. Echoue, il ne change rien : la consigne est deja
         // posee cote serveur, et la sonde la prendra a son prochain appel. Donc jamais un avertissement.
         if ($answer === __('Not allowed')) {
@@ -1577,7 +1639,7 @@ class PluginPrintgestionCollectsetup {
                 self::getPickupSentence($agent, $what)
             )];
         }
-        if ($answer === '' || $answer === __('Unknown')) {
+        if ($answer === null) {
             return ['info', sprintf(
                 __('GLPI ne pousse rien vers la sonde, et n\'a pas à le faire. %s', 'printgestion'),
                 self::getPickupSentence($agent, $what)

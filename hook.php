@@ -23,6 +23,8 @@ function plugin_printgestion_install() {
     // Schéma : tables absentes créées, lignes de référence posées ; une erreur SQL lève une exception,
     // l'installation échoue visiblement.
     PluginPrintgestionSchema::install();
+    // 1.0.5 : clés des fichiers d'installation déjà donnés, rangées jusqu'ici dans la configuration : reprises dans leur table.
+    PluginPrintgestionAgenttoken::importLegacy();
     // Ajouts de la bêta sur une base installée avant eux (même version de schéma) : lieu de livraison des expéditions
     // et des lignes de demande, interrupteur « toujours pas changée » ; la table des tarifs d'imprimante, nouvelle, est
     // créée par Schema::install() ci-dessus. GLPI désactive le plugin tant que « Mettre à jour » n'a pas été cliqué :
@@ -147,10 +149,16 @@ function plugin_printgestion_getRuleActions($params) {
     return [];
 }
 
-/** Valeur du critère pour l'équipement que GLPI s'apprête à importer. */
+/**
+ * Valeur du critère pour l'équipement que GLPI s'apprête à importer ; pour l'affectation à une entité, ancien TAG
+ * traduit en nouveau (1.0.5).
+ */
 function plugin_printgestion_ruleCollectionPrepareInputDataForProcess($params) {
     try {
-        return PluginPrintgestionProbefilter::prepareRuleInput(is_array($params) ? $params : []);
+        $params = is_array($params) ? $params : [];
+        return ($params['rule_itemtype'] ?? '') === 'RuleImportEntity'
+            ? PluginPrintgestionTagrename::prepareRuleInput($params)
+            : PluginPrintgestionProbefilter::prepareRuleInput($params);
     } catch (Throwable $e) {
         return [];
     }
@@ -268,6 +276,15 @@ function plugin_printgestion_email_html(string $accent, string $title, string $b
         . 'Message automatique — Print Gestion · JCD Groupe'
         . '</td></tr>'
         . '</table></td></tr></table></div>';
+}
+
+/**
+ * Partie texte d'un gabarit, pour les messageries qui n'affichent pas le HTML : une ligne par paragraphe, sinon les
+ * phrases se collent (« …téléchargement :558833Il est valable… »).
+ */
+function plugin_printgestion_email_text(string $html): string {
+    $text = html_entity_decode(strip_tags(str_replace(['</p>', '</div>', '</tr>', '</li>', '</td>'], ["\n", "\n", "\n", "\n", ' '], $html)), ENT_QUOTES, 'UTF-8');
+    return trim((string) preg_replace('/ *\n\s*/', "\n", $text));
 }
 
 /**
@@ -452,6 +469,19 @@ function plugin_printgestion_template_definitions(): array {
                 . '<p style="margin:0;color:#4b5563;">Sans relevé fiable, ni les alertes toner ni les compteurs de facturation ne sont justes pour elles.</p>'
             ),
         ],
+        // 1.0.5 : code demandé sur la page d'un lien de téléchargement. Jamais dans le sujet : GLPI l'écrit dans son
+        // journal des mails.
+        'gabarit_lien_code' => [
+            'name'    => 'Print Gestion - Code du lien d\'installation',
+            'subject' => 'Votre code de téléchargement',
+            'html'    => plugin_printgestion_email_html('#2563eb', 'Votre code de téléchargement',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 6px;">Voici le code à saisir sur la page de téléchargement :</p>'
+                . '<p style="margin:0 0 14px;font-size:34px;font-weight:700;letter-spacing:8px;color:#1f2937;">##printgestion.code##</p>'
+                . '<p style="margin:0 0 14px;">Il est valable 15 minutes.</p>'
+                . '<p style="margin:0;color:#4b5563;">Si vous n\'avez rien demandé, ignorez ce message.</p>'
+            ),
+        ],
     ];
 }
 
@@ -515,7 +545,7 @@ function plugin_printgestion_upgrade_default_templates(): int {
                 if ((string) $row['subject'] === $subject && (string) $row['content_html'] === $html) {
                     $DB->update('glpi_notificationtemplatetranslations', [
                         'subject'      => $tpl['subject'],
-                        'content_text' => strip_tags($tpl['html']),
+                        'content_text' => plugin_printgestion_email_text($tpl['html']),
                         'content_html' => $tpl['html'],
                     ], ['id' => (int) $row['id']]);
                     $updated++;
@@ -579,7 +609,7 @@ function plugin_printgestion_create_templates() {
             'notificationtemplates_id' => $tpl_id,
             'language'                 => 'fr_FR',
             'subject'                  => $tpl['subject'],
-            'content_text'             => strip_tags($tpl['html']),
+            'content_text'             => plugin_printgestion_email_text($tpl['html']),
             'content_html'             => $tpl['html'],
         ]);
 
@@ -632,6 +662,28 @@ function plugin_printgestion_getAddSearchOptionsNew($itemtype) {
         // Plugin en cours d'installation ou de retrait : pas de colonne, plutôt qu'une liste native cassée.
     }
     return [];
+}
+
+/**
+ * Hook use_massive_action : « Déplacer vers… » sur les agents et les sondes du module (droits vérifiés par la classe).
+ */
+function plugin_printgestion_MassiveActions($itemtype) {
+    try {
+        return PluginPrintgestionProbemove::getMassiveActions((string) $itemtype);
+    } catch (Throwable $e) {
+        // Plugin en cours d'installation ou de retrait : pas d'action, plutôt qu'une liste native cassée.
+        return [];
+    }
+}
+
+/**
+ * Hook addWhere : filtre « Script de sonde » des listes d'agents (native et du module), dont l'état est calculé. Chaîne
+ * vide pour toute autre colonne : le moteur natif continue.
+ */
+function plugin_printgestion_addWhere($link, $nott, $itemtype, $ID, $val, $searchtype) {
+    return (int) $ID === PluginPrintgestionAgentview::OPTION_SCRIPT && in_array($itemtype, ['Agent', 'PluginPrintgestionSonde'], true)
+        ? PluginPrintgestionProbekey::scriptWhereSql((string) $val, (string) $searchtype, (bool) $nott)
+        : '';
 }
 
 /**

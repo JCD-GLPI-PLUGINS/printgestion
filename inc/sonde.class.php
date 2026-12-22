@@ -5,8 +5,8 @@
  * Même liste, mêmes options de recherche que l'Agent de GLPI (plus les colonnes du plugin), mais une session de
  * recherche, un choix de colonnes et des recherches enregistrées à part : filtrer les sondes ici ne change rien à
  * Administration > Agents. La lecture suit le droit Déploiement du plugin — c'est lui qui montre déjà les sondes au
- * technicien — ; créer, modifier ou supprimer un agent restent des droits natifs. Aucune action massive sur ce type
- * dérivé : elles se font sur l'Agent lui-même, qui porte les mêmes colonnes.
+ * technicien — ; créer, modifier ou supprimer un agent restent des droits natifs. Une seule action massive sur ce type
+ * dérivé, « Déplacer vers… » (1.0.5) : les autres se font sur l'Agent lui-même, qui porte les mêmes colonnes.
  */
 class PluginPrintgestionSonde extends Agent implements Glpi\Search\DefaultSearchRequestInterface {
 
@@ -40,6 +40,11 @@ class PluginPrintgestionSonde extends Agent implements Glpi\Search\DefaultSearch
 
     public static function canPurge(): bool {
         return Agent::canPurge();
+    }
+
+    /** Actions natives (modifier, supprimer, verrous…) : sur l'Agent, pas ici. Reste celle du plugin. */
+    public function getForbiddenStandardMassiveAction() {
+        return array_merge(parent::getForbiddenStandardMassiveAction(), ['MassiveAction:*', 'Lock:*']);
     }
 
     /** La « recherche » de ce type est l'onglet « Sondes » du module. */

@@ -2,8 +2,9 @@
 /**
  * Sondes (module Collecte SNMP / Déploiement Agent) : les sondes dans la liste native des Agents de GLPI (type
  * dédié, colonnes du plugin), tuiles, fiche d'une sonde. Lecture : droit Déploiement ; recalcul et fiche d'une sonde
- * (POST) : Déploiement en modification. Les actions massives sur les agents se font dans Administration > Agents,
- * qui porte les mêmes colonnes. Les imprimantes collectées ont leur propre onglet (collect.php).
+ * (POST) : Déploiement en modification. Les actions massives natives sur les agents se font dans Administration >
+ * Agents, qui porte les mêmes colonnes ; seule « Déplacer vers… » est aussi dans cette liste. Les imprimantes
+ * collectées ont leur propre onglet (collect.php).
  */
 include('../../../inc/includes.php');
 

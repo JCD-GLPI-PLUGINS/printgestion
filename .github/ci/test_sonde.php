@@ -9,6 +9,7 @@
 define('GLPI_ROOT', __DIR__);
 define('DAY_TIMESTAMP', 86400);
 define('HOUR_TIMESTAMP', 3600);
+define('MINUTE_TIMESTAMP', 60);
 function __($text, $domain = '') { return $text; }
 function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
 
@@ -35,6 +36,10 @@ $check('plus de 15 caractères : tronqué comme COMPUTERNAME', $K::shortName('PO
 $check('le nom court du script et le nom long de l\'agent concordent',
     $K::shortName('POSTE-ACCUEIL-M') === $K::shortName('POSTE-ACCUEIL-MAIRIEEXEMPLE-2026-01-05-08-00-00'), true);
 $check('nom vide', $K::shortName('  '), '');
+$check('nom enregistré : sans guillemets, barres inverses ni retour à la ligne, comme dans sonde.cfg ; octets mal formés lisibles', [
+    $K::normalizeComputer(" Mac \"Accueil\"\\\r\n"), mb_check_encoding($K::normalizeComputer("PC-\xE9TE"), 'UTF-8'), mb_strlen($K::normalizeComputer(str_repeat('é', 300))),
+], ['Mac Accueil', true, 255]);
+$check('nom avec guillemets : le même nom court dans GLPI et sur le PC', $K::shortName('Mac "Accueil"'), $K::shortName('Mac Accueil'));
 $check('noms de l\'agent : nom, deviceid, ordinateur, sans doublon ni vide',
     $K::agentShortNames(['name' => 'PC-ACCUEIL-2026-12-21-12-45-32', 'deviceid' => 'PC-ACCUEIL-2026-12-21-12-45-32'], 'pc-accueil.cabinetdemo.lan'),
     ['pc-accueil']);
@@ -71,6 +76,34 @@ $check('clé sans date : pas de recherche dans les sous-entités', [$K::subEntit
 $check('une ligne, sans caractère de contrôle', $K::pcText("plages dans n°12,\r\nimprimantes\tdans n°13", 200), 'plages dans n°12, imprimantes dans n°13');
 $check('borné', mb_strlen($K::pcText(str_repeat('é', 300), 200)), 200);
 
+// ── « Inventaire immédiat » : accepté ne veut pas dire fait ───────────────────
+$row = ['status' => 'done', 'date_sent' => '2026-12-22 17:11:00', 'date_done' => '2026-12-22 17:11:20'];
+$at  = static fn(string $hour): int => (int) strtotime("2026-12-22 $hour");
+$check('contact reçu depuis la remise de la commande, même avant son résultat', [
+    $C::contactState($row, '2026-12-22 17:11:00', $at('17:12:00')),
+    $C::contactState($row, '2026-12-22 17:11:05', $at('18:00:00')),
+    $C::contactState($row, '2026-12-23 09:00:00', $at('18:00:00')),
+], ['contact', 'contact', 'contact']);
+$check('pas encore de contact : attendu dix minutes, puis dit', [
+    $C::contactState($row, '2026-12-22 11:56:00', $at('17:12:00')),
+    $C::contactState($row, '2026-12-22 11:56:00', $at('17:21:19')),
+    $C::contactState($row, '2026-12-22 11:56:00', $at('17:21:20')),
+    $C::contactState($row, null, $at('18:00:00')),
+    $C::contactState($row, '', $at('18:00:00')),
+], ['wait', 'wait', 'silent', 'silent', 'silent']);
+$check('commande pas rendue « faite » : son état ordinaire', array_map(static fn(string $s): array => [$C::contactState(['status' => $s] + $row, null, $at('18:00:00')), $C::getContactLabel(['status' => $s] + $row, null, $at('18:00:00'))],
+    ['pending', 'sent', 'failed', 'expired']), array_fill(0, 4, ['', null]));
+$check('ligne ancienne sans date de remise : date du résultat', [
+    $C::contactState(['date_sent' => null] + $row, '2026-12-22 17:11:20', $at('18:00:00')),
+    $C::contactState(['date_sent' => null] + $row, '2026-12-22 17:11:19', $at('18:00:00')),
+    $C::contactState(['status' => 'done'], null, $at('18:00:00')),
+], ['contact', 'silent', 'contact']);
+$check('à l\'écran : jamais « Faite » sans contact', [
+    $C::getContactLabel($row, '2026-12-22 11:56:00', $at('18:00:00'))[0],
+    str_contains($C::getContactLabel($row, '2026-12-22 11:56:00', $at('18:00:00'))[2], 'Relancer GLPI Agent'),
+    $C::getContactLabel($row, '2026-12-22 17:11:05', $at('18:00:00'))[0],
+], ['Acceptée, aucun contact reçu', true, 'Faite']);
+
 // ── Journal rapatrié : le plus récent d'abord, partie par partie ──────────────
 $journal = implode("\n", [
     '== C:\ProgramData\PrintGestion\sonde.log (300 dernieres lignes)',
@@ -102,7 +135,7 @@ $check('journal sans titre (ancien script) : lignes retournées', $C::journalNew
 $check('journal vide', $C::journalNewestFirst(''), '');
 
 // ── Script de sonde ───────────────────────────────────────────────────────────
-$check('révision du script de sonde (journal et étalement : 4)', $K::getScriptVersion(), 4);
+$check('révision du script de sonde (TAG changé dans GLPI : 5)', $K::getScriptVersion(), 5);
 $script = $K::getScript();
 $check('script : étalement de 0 à 10 minutes, jamais plus', preg_match('/my \$SPREAD_MAX\s+= 600;/', $script) === 1, true);
 $check('script : aucun module Perl nouveau', array_values(array_unique(array_map(static fn(array $m): string => $m[1], (function () use ($script): array {

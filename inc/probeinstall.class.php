@@ -181,7 +181,7 @@ class PluginPrintgestionProbeinstall {
                 '  # L ancienne mise a jour mensuelle (winget) laisse la place : une seule mise a jour, celle que pilote GLPI.',
                 '  Start-Process -FilePath "schtasks.exe" -ArgumentList ("/Delete /TN " + [char]34 + ' . self::psq(PluginPrintgestionAgentsetting::TASK_NAME) . ' + [char]34 + " /F") -Wait -WindowStyle Hidden | Out-Null',
                 '  Remove-Item -LiteralPath (Join-Path $pgDir ' . self::psq(PluginPrintgestionAgentsetting::UPDATE_SCRIPT) . ') -Force -ErrorAction SilentlyContinue',
-                '  # Enregistrement aupres de GLPI : la cle a usage unique de ce fichier contre la cle de la sonde.',
+                '  # Enregistrement aupres de GLPI : la cle de ce fichier contre la cle de la sonde.',
                 '  $pgAgDir = $null',
                 '  try { $pgAgDir = (Get-ItemProperty -Path "HKLM:\\SOFTWARE\\GLPI-Agent\\Installer" -Name InstallDir -ErrorAction Stop).InstallDir } catch { }',
                 '  if (-not $pgAgDir) { $pgAgDir = Join-Path $env:ProgramFiles "GLPI-Agent\\" }',
@@ -235,7 +235,7 @@ class PluginPrintgestionProbeinstall {
 
     /** Clé du fichier déjà utilisée ou périmée : que faire. */
     private static function usedKeyText(): string {
-        return __('la clé de ce fichier a déjà servi ou a plus de 7 jours. Refaire un fichier depuis la fiche de la sonde dans GLPI, puis le lancer une seule fois.', 'printgestion');
+        return __('la clé de ce fichier a déjà servi ou a plus de 7 jours. Refaire un fichier depuis la fiche de la sonde dans GLPI, puis le lancer sur ce PC.', 'printgestion');
     }
 
     /** PC sans GLPI Agent : le script de sonde n'a rien à piloter. */
@@ -336,7 +336,8 @@ class PluginPrintgestionProbeinstall {
             [
                 'PRINTGESTION_LANCEUR',
                 '  chmod 700 ' . self::UNIX_LAUNCHER,
-                '  pg_nom_cfg=$(pg_poste | tr -d ' . self::shq('"\\\\') . ')',
+                '  # « & » et « / » d un nom de Mac echappes : sed les prenait pour les siens, et sonde.cfg restait vide.',
+                '  pg_nom_cfg=$(pg_poste | tr -d ' . self::shq('"\\\\') . ' | sed ' . self::shq('s/[&\/]/\\\\&/g') . ')',
                 '  printf "%s\\n" ' . self::shq(self::configTemplate()) . ' | sed "s/@PC@/$pg_nom_cfg/" > ' . $dir . '/sonde.cfg',
                 '  # L ancienne mise a jour mensuelle laisse la place : une seule mise a jour, celle que pilote GLPI.',
                 $macos
@@ -345,7 +346,7 @@ class PluginPrintgestionProbeinstall {
                 $macos ? '  rm -f ' . PluginPrintgestionAgentsetting::MACOS_PLIST . ' ' . PluginPrintgestionAgentsetting::MACOS_SCRIPT : '  :',
                 '  pg_auto=0',
                 '  if [ "$pg_maj" = oui ]; then pg_auto=1; fi',
-                '  # Enregistrement aupres de GLPI : la cle a usage unique de ce fichier contre la cle de la sonde.',
+                '  # Enregistrement aupres de GLPI : la cle de ce fichier contre la cle de la sonde.',
                 '  pg_sortie=$(cd ' . $dir . ' && PG_ENROLL=' . self::shq($enroll) . ' PG_AUTO=$pg_auto ' . $perl . ' ' . $dir . '/printgestion-sonde.pl enroll 2>&1)',
                 '  pg_journal "        script de sonde : $pg_sortie"',
                 '  pg_rendu_enr=$(printf "%s\n" "$pg_sortie" | grep "^OK" | head -n 1)',
@@ -402,7 +403,7 @@ class PluginPrintgestionProbeinstall {
                 '  elif [ "$pg_sonde" = ok ]; then',
                 '    if [ "$pg_maj" = oui ]; then pg_etape maj ok ' . self::shq(__('mise à jour chaque nuit à 3 h', 'printgestion')) . '; else pg_etape maj ok ' . self::shq(__('mise à jour laissée au technicien', 'printgestion')) . '; fi',
                 '  elif [ "$pg_sonde" = sanscron ]; then',
-                '    pg_etape maj echec ' . self::shq(__('cron absent : installez cron (paquet cron ou cronie), puis relancez ce fichier', 'printgestion')),
+                '    pg_etape maj echec ' . self::shq(__('cron absent : installez cron (paquet cron ou cronie), le script de sonde partira tout seul', 'printgestion')),
                 '  else',
                 '    pg_etape maj echec ' . self::shq(__('script de sonde non posé, voir le journal', 'printgestion')),
                 '  fi',
@@ -416,7 +417,7 @@ class PluginPrintgestionProbeinstall {
             'pg_poste() {',
             '  pg_nom_poste=""',
             '  if command -v scutil >/dev/null 2>&1; then pg_nom_poste=$(scutil --get ComputerName 2>/dev/null); fi',
-            '  if [ -z "$pg_nom_poste" ]; then pg_nom_poste=$(hostname 2>/dev/null | cut -d. -f1); fi',
+            '  if [ -z "$pg_nom_poste" ]; then pg_nom_poste=$({ hostname 2>/dev/null || uname -n; } | cut -d. -f1); fi',
             '  printf "%s" "$pg_nom_poste"',
             '}',
         ];
@@ -426,7 +427,7 @@ class PluginPrintgestionProbeinstall {
      * Consigne d'une sonde déjà posée : un seul fichier, lancé une fois sur le PC, qui pose le script de sonde,
      * retire l'ancienne tâche mensuelle et enregistre la sonde. $now : la mise à jour part au premier passage.
      * Windows : .bat (PowerShell après le marqueur, comme le fichier unique d'installation) ; Linux et macOS : .sh.
-     * La clé à usage unique qu'il porte vaut sept jours.
+     * La clé qu'il porte vaut sept jours, pour cette sonde, jusqu'à son enregistrement.
      *
      * @return array ['ok' => bool, 'errors' => string[], 'content', 'filename', 'content_type']
      */
@@ -457,7 +458,7 @@ class PluginPrintgestionProbeinstall {
                     '@echo off',
                     'rem Consigne de la sonde ' . $name . ' (Print Gestion), generee le ' . $date . '.',
                     'rem Pose le script de sonde : mise a jour de GLPI Agent pilotee par GLPI, releve d etat des imprimantes.',
-                    'rem Porte une cle a usage unique valable 7 jours : a lancer une fois sur le PC de la sonde, puis a jeter.',
+                    'rem Porte une cle valable 7 jours, pour cette sonde : a lancer sur son PC, puis a jeter.',
                     'title Print Gestion - script de sonde',
                 ],
                 PluginPrintgestionAgentsetting::buildAdminCheckLines(),
@@ -485,7 +486,7 @@ class PluginPrintgestionProbeinstall {
                     'function Journal($texte) { try { Add-Content -LiteralPath $script:Journal -Value ((Get-Date -Format "yyyy-MM-dd HH:mm:ss") + "  " + $texte) -Encoding UTF8 } catch { } }',
                     'function Avancement($texte, $pourcent, $note) { Write-Host $texte }',
                     'function Etape($cle, $etat, $note) { if ($etat -eq "ok") { Write-Host ("OK : " + $note) -ForegroundColor Green } elseif ($etat -eq "echec") { Write-Host ("ECHEC : " + $note) -ForegroundColor Red } }',
-                    '# Le script temporaire s efface : PowerShell l a deja lu en entier, et il porte une cle a usage unique.',
+                    '# Le script temporaire s efface : PowerShell l a deja lu en entier, et il porte une cle.',
                     'try { if ($PSCommandPath) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } } catch { }',
                     'Journal ' . self::psq('Consigne de la sonde ' . $name . ', generee le ' . $date),
                     '$avec_maj = $' . ($auto ? 'true' : 'false'),
@@ -531,7 +532,7 @@ class PluginPrintgestionProbeinstall {
                 '#!/bin/sh',
                 '# Consigne de la sonde ' . $name . ' (Print Gestion), generee le ' . $date . '.',
                 '# Pose le script de sonde : mise a jour de GLPI Agent pilotee par GLPI, releve d etat des imprimantes.',
-                '# Porte une cle a usage unique valable 7 jours : a lancer une fois, en root : sudo sh ' . $file,
+                '# Porte une cle valable 7 jours, pour cette sonde : a lancer sur son PC, en root : sudo sh ' . $file,
                 'if [ "$(id -u)" -ne 0 ]; then',
                 '  echo "A lancer en root : sudo sh $0"',
                 '  exit 1',

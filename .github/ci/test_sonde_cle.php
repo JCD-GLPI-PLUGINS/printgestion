@@ -5,6 +5,8 @@
  *   - fichier fait pour une sonde, lancé sur un autre PC : refusé ;
  *   - enregistrement : la clé vivante d'un homonyme n'est jamais supprimée ;
  *   - passage : la clé suit l'entité de son agent (sonde déplacée), un rattachement sur le nom seul ne supprime rien ;
+ *   - script du PC : empreinte et date de la première proposition d'un autre script, écrites à chaque passage ;
+ *   - passage : TAG de l'entité changé, le script 5 reçoit le nouveau, un plus ancien non ; ses erreurs se referment ;
  *   - « Adopter » : administrateur seulement, même PC seulement, jamais à la place d'un script vivant.
  *
  * Usage : php test_sonde_cle.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
@@ -29,13 +31,15 @@ class Log {
     const HISTORY_LOG_SIMPLE_MESSAGE = 12;
     static function history($items_id, $itemtype, $changes, $itemtype_link = '', $linked_action = 0) {}
 }
-class Agent extends CommonDBTM {}
+class Agent extends CommonDBTM { public $oldvalues = []; }
 class Computer extends CommonDBTM {}
 class Entity extends CommonDBTM { static function getTable($classname = null) { return 'glpi_entities'; } }
 class Printer extends CommonDBTM {}
 class PluginPrintgestionAgentdeploy {
     static function getAssets(): array { return ['windows' => [], 'linux' => [], 'macos-x86_64' => []]; }
     static function getServerUrl(): array { return ['url' => 'https://glpi.exemple.test']; }
+    static function isValidTag(string $tag): bool { return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/', $tag) === 1; }
+    static function getTagRuleStatus(): array { return ['active' => ['id' => 1]]; }
 }
 class PluginPrintgestionAgentsetting {
     static function getHostName(array $agent): string {
@@ -69,7 +73,7 @@ class PluginPrintgestionPrinterstatus {
 }
 
 $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
-foreach (['raccordement', 'probekey', 'probeevent', 'probecommand'] as $name) {
+foreach (['raccordement', 'probekey', 'probeevent', 'probecommand', 'tagrename'] as $name) {
     require_once $inc . '/' . $name . '.class.php';
 }
 
@@ -103,6 +107,7 @@ $reset = static function () use ($DEVICE, $TWIN): void {
         'glpi_plugin_printgestion_probecommands' => [],
         'glpi_plugin_printgestion_agentviews'    => [],
         'glpi_plugin_printgestion_raccordements' => [],
+        'glpi_plugin_printgestion_tagrenames'    => [],
     ]);
 };
 $key = static function (int $id, int $agents_id, int $entities_id, ?string $contact, array $more = []): array {
@@ -139,6 +144,17 @@ $key(3, 14, 5, $ago(30 * DAY_TIMESTAMP));
 $enroll();
 $check('réinstallation : remplace la clé de son agent, la clé sans agent et la clé muette du même nom', array_values($keys('agents_id')), [12]);
 
+$reset();
+$key(1, 12, 5, $ago(600));
+$key(5, 14, 5, $ago(600));
+foreach ([[1, 12, 'pending'], [2, 12, 'sent'], [3, 12, 'done'], [4, 14, 'pending']] as [$cid, $aid, $status]) {
+    $DB->tables['glpi_plugin_printgestion_probecommands'][] = ['id' => $cid, 'probekeys_id' => 1, 'agents_id' => $aid, 'entities_id' => 5, 'command' => 'snmp_test', 'status' => $status];
+}
+$enroll();
+$new_key = array_key_last($keys());
+$check('réinstallation : les commandes en attente ou en cours de la sonde passent à la nouvelle clé',
+    array_map(static fn(array $c): bool => (int) $c['probekeys_id'] === $new_key, array_values($DB->tables['glpi_plugin_printgestion_probecommands'])), [true, true, false, false]);
+
 // ── Passage du script ─────────────────────────────────────────────────────────
 $reset();
 $row = $key(1, 12, 5, $ago(1800));
@@ -160,6 +176,91 @@ $key(1, 12, 5, $ago(5 * DAY_TIMESTAMP));
 $row = $key(2, 0, 5, $ago(1800));
 $K::hello($row, $payload, '192.0.2.10');
 $check('rattachement par le deviceid : la clé fantôme de ce PC s\'en va', $keys('agents_id'), [2 => 12]);
+
+// ── Erreurs envoyées par le PC : la cause n'est jamais perdue ─────────────────
+$reset();
+PluginPrintgestionProbeevent::receive($key(1, 12, 5, $ago(1800)), [
+    ['source' => 'script', 'code' => 'compilation', 'message' => 'Nouvelle version refusee : syntax error line 45', 'details' => ''],
+    ['source' => 'script', 'code' => 'exception', 'message' => 'Erreur inattendue (run)', 'details' => 'la cause'],
+    ['source' => 'tag', 'code' => 'ecriture', 'message' => 'registre non ecrit', 'details' => ''],
+]);
+$check('cause dite par le PC : en détail quand le texte ne la reprend pas, jamais à la place d\'un détail',
+    array_map(static fn(array $e): string => (string) $e['details'], array_values($DB->tables['glpi_plugin_printgestion_probeevents'])),
+    ['Nouvelle version refusee : syntax error line 45', 'la cause', '']);
+
+// ── Script du PC : ce que chaque passage en retient ───────────────────────────
+$SHA    = $K::getScriptSha();
+$OTHER  = hash('sha256', 'ancien script');
+$script = static function (): array { global $DB; $r = $DB->row('glpi_plugin_printgestion_probekeys', 1); return [$r['sonde_sha'] ?? null, $r['sonde_due_sha'] ?? null, $r['sonde_old_since'] ?? null]; };
+$pass   = static function (array $more) use ($K, $payload): array { global $DB; return $K::hello($DB->row('glpi_plugin_printgestion_probekeys', 1), $more + $payload, '192.0.2.10'); };
+$reset();
+$key(1, 12, 5, $ago(1800));
+$answer = $pass(['sonde_sha' => strtoupper($SHA)]);
+$check('script du serveur : empreinte gardée, rien à proposer', [isset($answer['sonde']), $script()], [false, [$SHA, null, null]]);
+$answer = $pass(['sonde_sha' => $OTHER]);
+[$pc, $due, $since] = $script();
+$check('autre empreinte sous le même numéro : le script du serveur est proposé, la date de cette proposition gardée', [
+    $answer['sonde']['sha256'] ?? null, $pc, $due, $since === $DB->row('glpi_plugin_printgestion_probekeys', 1)['last_contact'],
+], [$SHA, $OTHER, $SHA, true]);
+$old = $ago(7200);
+$DB->update('glpi_plugin_printgestion_probekeys', ['sonde_old_since' => $old], ['id' => 1]);
+$pass(['sonde_sha' => $OTHER]);
+$check('passage suivant, toujours l\'ancien script : la première date reste, la sonde est en retard', [
+    $script()[2], $K::scriptState($DB->row('glpi_plugin_printgestion_probekeys', 1), $SHA),
+], [$old, $K::SCRIPT_LATE]);
+$DB->update('glpi_plugin_printgestion_probekeys', ['sonde_due_sha' => hash('sha256', 'script precedent du serveur')], ['id' => 1]);
+$pass(['sonde_sha' => $OTHER]);
+$check('le script du serveur a changé entre-temps : le délai repart de ce passage', [$script()[1], $script()[2] > $old, $K::scriptState($DB->row('glpi_plugin_printgestion_probekeys', 1), $SHA)], [$SHA, true, $K::SCRIPT_PENDING]);
+$pass(['sonde_sha' => $SHA]);
+$check('script mis en place par le PC : plus de retard', $script(), [$SHA, null, null]);
+$answer = $pass(['sonde' => 2]);
+$check('script d\'avant la révision 3 (numéro sans empreinte) : proposé, sans inventer d\'empreinte', [isset($answer['sonde']), $script()[0], $script()[1]], [true, null, $SHA]);
+$before = $script();
+$pass(['sonde_sha' => $SHA, 'probe_only' => 1]);
+$check('simple vérification d\'une nouvelle adresse de GLPI : rien n\'est écrit', $script(), $before);
+$reset();
+$K::enroll(['agents_id' => 12, 'entities_id' => 5], ['sonde_sha' => $SHA] + $payload, '192.0.2.10');
+$check('sonde qui vient de s\'enregistrer : son script est connu tout de suite', array_map(static fn(array $r): string => $K::scriptState($r, $SHA), $DB->tables['glpi_plugin_printgestion_probekeys']), [$K::SCRIPT_OK]);
+$reset();
+$key(1, 0, 5, $ago(600));
+$check('clé enregistrée, pas encore reliée à son agent : « en attente », jamais « pas de script »', [
+    str_contains($K::scriptBadge($K::SCRIPT_NONE, 12, null), 'En attente du prochain passage'), str_contains($K::scriptBadge($K::SCRIPT_NONE, 14, null), 'Pas de script'),
+], [true, true]);
+
+// ── TAG de l'entité changé dans GLPI ──────────────────────────────────────────
+$reset();
+$row = $key(1, 12, 5, $ago(1800));
+$DB->tables['glpi_agents'][0]['tag']     = 'CABINET';
+$DB->tables['glpi_entities'][1]['tag']   = 'CABINET-2';
+$DB->tables['glpi_plugin_printgestion_tagrenames'][]  = ['id' => 1, 'entities_id' => 5, 'old_tag' => 'CABINET', 'new_tag' => 'CABINET-2', 'date_creation' => $ago(600)];
+$DB->tables['glpi_plugin_printgestion_probeevents'][] = ['id' => 1, 'probekeys_id' => 1, 'agents_id' => 12, 'entities_id' => 5, 'computer' => 'PC-ACCUEIL', 'source' => 'tag', 'code' => 'ecriture', 'date_end' => null];
+$open = static function (): bool { global $DB; return $DB->row('glpi_plugin_printgestion_probeevents', 1)['date_end'] === null; };
+$check('script 5 : reçoit le nouveau TAG et celui qu\'il remplace ; son erreur de TAG reste ouverte', [$K::hello($row, $payload, '192.0.2.10')['tag'] ?? null, $open()], [['value' => 'CABINET-2', 'from' => 'CABINET'], true]);
+$answer = $K::hello($row, ['sonde' => 4] + $payload, '192.0.2.10');
+$check('script 4 : aucun TAG, seulement le nouveau script', [array_key_exists('tag', $answer), $answer['sonde']['version'] ?? null], [false, 5]);
+$check('nouvelle adresse essayée (probe_only) : aucun TAG', array_key_exists('tag', $K::hello($row, ['probe_only' => 1] + $payload, '192.0.2.10')), false);
+$DB->tables['glpi_agents'][0]['tag'] = 'CABINET-2';
+$check('l\'agent envoie le nouveau : plus rien à envoyer, l\'erreur se referme', [array_key_exists('tag', $K::hello($row, $payload, '192.0.2.10')), $open()], [false, false]);
+
+// ── TAG d'une seule sonde changé (« Déplacer vers… ») ──────────────────────────
+$reset();
+$row = $key(1, 12, 5, $ago(1800));
+$twin = $key(2, 14, 5, $ago(1800), ['computer' => 'PC-ACCUEIL']);
+$DB->update('glpi_agents', ['tag' => 'ANCIEN'], ['id' => 12]);
+$DB->update('glpi_agents', ['tag' => 'ANCIEN', 'entities_id' => 5], ['id' => 14]);
+$DB->tables['glpi_entities'][1]['tag'] = 'CABINETDEMO';
+PluginPrintgestionTagrename::follow(12, 5, 'CABINETDEMO', ['ANCIEN']);
+$check('la sonde déplacée reçoit son nouveau TAG ; une autre au même ancien TAG, dans la même entité : rien', [
+    $K::hello($row, $payload, '192.0.2.10')['tag'] ?? null, $K::hello($twin, ['deviceid' => $TWIN] + $payload, '192.0.2.10')['tag'] ?? null,
+], [['value' => 'CABINETDEMO', 'from' => 'ANCIEN'], null]);
+$check('script 4 : aucun TAG', array_key_exists('tag', $K::hello($row, ['sonde' => 4] + $payload, '192.0.2.10')), false);
+$agent = new Agent();
+$agent->getFromDB(12);
+$agent->fields['tag'] = 'CABINETDEMO';
+$agent->oldvalues     = ['tag' => 'ANCIEN'];
+$DB->update('glpi_agents', ['tag' => 'CABINETDEMO'], ['id' => 12]);
+$K::onAgentChange($agent);
+$check('l\'agent envoie le nouveau : reçu, plus rien à envoyer', [$DB->tables['glpi_plugin_printgestion_tagrenames'][0]['date_end'] !== null, array_key_exists('tag', $K::hello($row, $payload, '192.0.2.10'))], [true, false]);
 
 // ── « Adopter » une clé refusée ───────────────────────────────────────────────
 $refused = static function (string $deviceid, int $age = 60) use ($HASH): void {

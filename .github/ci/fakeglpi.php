@@ -20,7 +20,8 @@ define('DAY_TIMESTAMP', 86400);
 define('HOUR_TIMESTAMP', 3600);
 
 function __($text, $domain = '') { return $text; }
-function _n($singular, $plural, $nb, $domain = '') { return $nb > 1 ? $plural : $singular; }
+// Comme GLPI sans traduction : zéro prend le pluriel (« 0 sondes ») ; en français, l'appelant passe max(1, nombre).
+function _n($singular, $plural, $nb, $domain = '') { return $nb == 1 ? $singular : $plural; }
 function getUserName($id) { return 'Technicien'; }
 // Cloisonnement client : même règle que PluginPrintgestionSecurity ci-dessous (entité 99 = hors périmètre).
 function getEntitiesRestrictCriteria($table = '', $field = '', $value = '', $is_recursive = false) { return [($table !== '' ? $table . '.' : '') . 'entities_id' => ['!=', 99]]; }
@@ -97,6 +98,11 @@ class FakeDB {
         return $combined[$base][$key] ?? null;
     }
 
+    /** Égalité de la base : la casse ne compte pas (collation unicode_ci des tables de GLPI). */
+    private static function same($a, $b): bool {
+        return $a == $b || (is_string($a) && is_string($b) && mb_strtolower($a) === mb_strtolower($b));
+    }
+
     private static function matches(array $row, array $where, ?string $base = null): bool {
         if ($base === null) {
             $row  = ['_' => $row];
@@ -146,12 +152,12 @@ class FakeDB {
                 [$op, $operand] = $value;
                 $ok = match ($op) {
                     '>' => $actual > $operand, '>=' => $actual >= $operand, '<' => $actual < $operand,
-                    '<=' => $actual <= $operand, default => $actual != $operand,
+                    '<=' => $actual <= $operand, default => !self::same($actual, $operand),
                 };
                 if (!$ok) {
                     return false;
                 }
-            } elseif (is_array($value) ? !in_array($actual, $value) : $actual != $value) {
+            } elseif (array_filter((array) $value, static fn($one): bool => self::same($actual, $one)) === []) {
                 return false;
             }
         }
@@ -341,6 +347,7 @@ class CommonDBTM {
         'PluginPrintgestionDemande'     => 'glpi_plugin_printgestion_demandes',
         'PluginPrintgestionDemandeline' => 'glpi_plugin_printgestion_demandelines',
         'PluginPrintgestionRaccordement' => 'glpi_plugin_printgestion_raccordements',
+        'PluginPrintgestionInstalllink'  => 'glpi_plugin_printgestion_installlinks',
     ];
     public static function getTable($classname = null) { return self::TABLES[$classname ?? static::class] ?? 'glpi_' . strtolower((string) ($classname ?? static::class)) . 's'; }
     public function getType() { return static::class; }
@@ -377,6 +384,7 @@ class CommonDBTM {
         $this->getFromDB($id);
         return true;
     }
+    public function delete(array $input, $force = false) { global $DB; return $DB->delete(static::getTable(), ['id' => (int) $input['id']]); }
     public function can($id, $right) { return $this->getFromDB($id) && Session::$can_update; }
     public function canUpdateItem() { return true; }
     function getSpecificMassiveActions($checkitem = null) { return []; }
@@ -393,7 +401,10 @@ class MassiveAction {
     const ACTION_NORIGHT = 'noright';
     public array $done = [];
     public array $messages = [];
+    /** Objets choisis : itemtype => [id => id]. */
+    public array $items = [];
     public function __construct(private string $action, private array $input) {}
+    public function getItems() { return $this->items; }
     public function getAction() { return $this->action; }
     public function getInput() { return $this->input; }
     public function itemDone($itemtype, $id, $result) { $this->done[(int) $id] = $result; }
@@ -407,15 +418,27 @@ class Session {
     static function getCurrentTime() { return $_SESSION['glpi_currenttime']; }
     static function isMultiEntitiesMode() { return true; }
     static function getLoginUserID() { return 7; }
-    static function addMessageAfterRedirect($message, $check = false, $type = 0) {}
+    /** Messages affichés à l'utilisateur, dans l'ordre. */
+    public static array $messages = [];
+    static function addMessageAfterRedirect($message, $check = false, $type = 0) { self::$messages[] = $message; }
     // Même cloisonnement que getEntitiesRestrictCriteria() : entité 99 = hors périmètre.
-    static function haveAccessToEntity($id, $is_recursive = false) { return (int) $id !== 99; }
+    static function haveAccessToEntity($id, $is_recursive = false) { return (int) $id !== 99 && !in_array((int) $id, self::$inactive, true); }
+    /** Entités du profil hors de l'entité active. */
+    public static array $inactive = [];
 }
+/** Html::redirect() arrête la requête en levant une exception, comme GLPI (RedirectException). */
+class FakeRedirect extends RuntimeException {}
 class Html {
+    static function redirect($url) { throw new FakeRedirect($url); }
     static function convDateTime($date) { return $date; }
     static function convDate($date) { return implode('/', array_reverse(explode('-', (string) $date))); }
     static function submit($label, $options = []) { return "<button>$label</button>"; }
-    static function hidden($name, $options = []) { return ''; }
+    static function hidden($name, $options = []) {
+        $value = $options['value'] ?? '';
+        return is_array($value)
+            ? implode('', array_map(static fn($k) => self::hidden($name . '[' . $k . ']', ['value' => $value[$k]]), array_keys($value)))
+            : '<input type="hidden" name="' . $name . '" value="' . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . '" />';
+    }
     static function closeForm($display = true) { return ''; }
 }
 class Dropdown {
@@ -429,7 +452,9 @@ class Location { static function getTable() { return 'glpi_locations'; } }
 class PluginPrintgestionSchema {
     static function createIfMissing(string $table): void { global $DB; $DB->tables[$table] ??= []; }
     static function ensureEnumValue(string $table, string $column, string $value, string $definition): void {}
-    static function ensureLate(bool $force = false): bool { return true; }
+    /** Faux : colonnes ajoutées depuis la version installée pas encore posées. */
+    static bool $late = true;
+    static function ensureLate(bool $force = false): bool { return self::$late; }
 }
 /**
  * Configuration : valeurs posées par le test dans $values, sinon les défauts du code — ceux de TONER_SETTINGS lus dans
@@ -465,8 +490,10 @@ class NotificationEvent {
 class PluginPrintgestionLogger {
     public static array $errors = [];
     static function error($channel, $message, $e = null) { self::$errors[] = $message . ($e ? ' — ' . $e->getMessage() : ''); }
-    static function warning($channel, $message) {}
-    static function info($channel, $message) {}
+    /** Avertissements et informations, dans l'ordre : « warning agentpull … ». */
+    public static array $lines = [];
+    static function warning($channel, $message, $e = null) { self::$lines[] = "warning $channel $message"; }
+    static function info($channel, $message) { self::$lines[] = "info $channel $message"; }
     static function duration(...$args) {}
     /** Verrous tenus ($locks) et verrous d'un autre utilisateur ($foreign) : GET_LOCK sans attente. */
     public static array $locks = [];
@@ -589,11 +616,13 @@ function fake_reset(): void {
     ];
     Session::$can_update                  = true;
     Session::$denied                      = [];
+    Session::$inactive                    = [];
     PluginPrintgestionLogger::$locks      = [];
     PluginPrintgestionLogger::$foreign    = [];
     PluginPrintgestionGuard::$manual      = [];
     PluginPrintgestionAlertview::$rebuilt = [];
     PluginPrintgestionLogger::$errors     = [];
+    PluginPrintgestionLogger::$lines      = [];
     NotificationEvent::$raised            = [];
     PluginPrintgestionConfig::$values     = [];
     PluginPrintgestionAlert::$installs    = [];

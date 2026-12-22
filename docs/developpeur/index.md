@@ -30,8 +30,8 @@ Pour aller plus loin :
 
 | Branche | GLPI | Version du plugin | Particularités |
 |---|---|---|---|
-| `GLPI_11` | 11.0.x | 1.0.0_* | Branche par défaut ; ce site est publié depuis son dossier `docs/` |
-| `GLPI_12` | 12.0.x | 1.1.0_* | Typages stricts (`static string $rightname`), `\Glpi\DBAL\QueryExpression`, pas d'`include` de `inc/includes.php`, CSRF contrôlé par les en-têtes `Sec-Fetch-Site` / `Origin` |
+| `GLPI_11` | 11.0.x | 1.0.x | Branche par défaut ; ce site est publié depuis son dossier `docs/` |
+| `GLPI_12` | 12.0.x | 1.0.x, même numéro | Typages stricts (`static string $rightname`), `\Glpi\DBAL\QueryExpression`, pas d'`include` de `inc/includes.php`, CSRF contrôlé par les en-têtes `Sec-Fetch-Site` / `Origin` |
 
 Toute correction se fait sur les **deux** branches. La documentation technique de la branche `GLPI_12` décrit ses
 écarts : DOC_TECHNIQUE.md (GLPI 12) (branche `GLPI_12`, `docs/DOC_TECHNIQUE.md`).
