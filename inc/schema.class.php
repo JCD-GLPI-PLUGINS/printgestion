@@ -1390,6 +1390,8 @@ class PluginPrintgestionSchema {
      */
     const LATE_RECHECK = 604800;
     const LATE_JITTER  = 86400;
+    /** Une reprise de données a échoué : contrôle refait après ce délai (secondes), pas une semaine plus tard. */
+    const LATE_RETRY   = 900;
     const LATE_LOCK    = 'schema_late';
     const LATE_WAIT    = 5;
 
@@ -1490,12 +1492,13 @@ class PluginPrintgestionSchema {
                 self::ensureEnumValue($table, $column, $value, $definition);
             }
             self::ensureIndexes();
-            self::lateData();
+            $complete      = self::lateData();
             self::$late_ok = true;
             try {
                 if (isset($GLPI_CACHE)) {
                     $now = time();
-                    $GLPI_CACHE->set($key, ['checked' => $now, 'next' => $now + self::LATE_RECHECK + random_int(0, self::LATE_JITTER)], 4 * self::LATE_RECHECK);
+                    $next = $now + ($complete ? self::LATE_RECHECK + random_int(0, self::LATE_JITTER) : self::LATE_RETRY);
+                    $GLPI_CACHE->set($key, ['checked' => $now, 'next' => $next], 4 * self::LATE_RECHECK);
                 }
             } catch (Throwable $e) {
                 // Sans cache : revérifié à la requête suivante.
@@ -1526,9 +1529,11 @@ class PluginPrintgestionSchema {
      * autres), tâche des tickets automatiques. Chaque reprise est jouée une seule fois par base (repère dans la
      * configuration du plugin, effacé à la désinstallation) et non à chaque fin du cache de ensureLate() : une
      * notification que l'administrateur a supprimée ne revient pas. Une reprise en échec est journalisée et refaite au
-     * contrôle suivant, sans empêcher les autres ni le reste du plugin.
+     * contrôle suivant (LATE_RETRY), sans empêcher les autres ni le reste du plugin.
+     *
+     * @return bool faux si une reprise a échoué
      */
-    private static function lateData(): void {
+    private static function lateData(): bool {
         $done  = array_values(array_filter(explode(',', (string) (Config::getConfigurationValue(self::CONFIG_CONTEXT, self::LATE_DATA_KEY) ?? ''))));
         $steps = [
             'level_tag' => [
@@ -1566,7 +1571,8 @@ class PluginPrintgestionSchema {
                 },
             ],
         ];
-        $changed = false;
+        $changed  = false;
+        $complete = true;
         foreach ($steps as $id => [$label, $step]) {
             if (in_array($id, $done, true)) {
                 continue;
@@ -1576,14 +1582,16 @@ class PluginPrintgestionSchema {
                 $done[]  = $id;
                 $changed = true;
             } catch (Throwable $e) {
+                $complete = false;
                 if (class_exists('PluginPrintgestionLogger')) {
-                    PluginPrintgestionLogger::error('schema', sprintf('Reprise de la 1.0.3 non faite (%s) : refaite au prochain contrôle du schéma.', $label), $e);
+                    PluginPrintgestionLogger::error('schema', sprintf('Reprise de la 1.0.3 non faite (%s) : refaite dans %d minutes.', $label, intdiv(self::LATE_RETRY, 60)), $e);
                 }
             }
         }
         if ($changed) {
             Config::setConfigurationValues(self::CONFIG_CONTEXT, [self::LATE_DATA_KEY => implode(',', $done)]);
         }
+        return $complete;
     }
 
     /**

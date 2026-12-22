@@ -26,6 +26,10 @@ Session::checkRight('plugin_printgestion_deploiement', UPDATE);
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     // Jeton CSRF déjà validé par CheckCsrfListener avant ce fichier.
+    // Six étapes (transferts natifs, tâches, plages) : jamais coupées au milieu par la limite de temps de PHP (30 s par
+    // défaut) sur un serveur lent, ni par un onglet fermé.
+    @set_time_limit(0);
+    ignore_user_abort(true);
     $agents_id = (int) ($_POST['agents_id'] ?? 0);
     if (!PluginPrintgestionProbemove::canOpen($agents_id)) {
         if (!PluginPrintgestionProbemove::blockedByActiveEntity($agents_id)) {

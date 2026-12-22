@@ -89,6 +89,12 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     /** Couverture calculée une fois par requête (la tâche native appelle l'action pour chaque agent). */
     private static ?array $coverage = null;
 
+    /** Avec $coverage : imprimantes des entités filles, lues par le script seulement (Agentsetting::computeCoverage()). */
+    private static array $below = [];
+
+    /** Vrai si $coverage est vide faute de calcul (en cours ailleurs, aucune copie) : « inconnue », pas « aucune ». */
+    private static bool $unknown = false;
+
     static function getTypeName($nb = 0) {
         return _n('Alerte de sonde', 'Alertes de sondes', $nb, 'printgestion');
     }
@@ -132,6 +138,39 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
      */
     public static function getCachedCoverage(): array {
         return self::getCoverage(true);
+    }
+
+    /**
+     * Imprimantes que le script de cette sonde lit lui-même (état, erreurs, consommables, tests à distance) : celles de
+     * sa couverture, et celles des entités filles de ses plages que personne ne relève. GLPI Inventory n'inventorie pas
+     * ces dernières ; le script, lui, n'a besoin que de leur adresse.
+     *
+     * @return array printers_id => true
+     */
+    public static function getScriptPrinters(int $agents_id): array {
+        $coverage = self::getCachedCoverage();
+        return ($coverage[$agents_id] ?? []) + (self::$below[$agents_id] ?? []);
+    }
+
+    /** La couverture servie à cette requête est-elle inconnue (calcul en cours ailleurs, aucune copie), et non vide ? */
+    public static function isCoverageUnknown(): bool {
+        self::getCachedCoverage();
+        return self::$unknown;
+    }
+
+    /** Couverture et imprimantes des entités filles réunies : ce que surveillent les alertes « imprimante muette ». */
+    private static function withBelow(array $coverage): array {
+        foreach (self::$below as $agents_id => $printers) {
+            $coverage[$agents_id] = ($coverage[$agents_id] ?? []) + $printers;
+        }
+        return $coverage;
+    }
+
+    /** Copie gardée servie à cette requête, avec ses imprimantes des entités filles. */
+    private static function take(array $entry): array {
+        self::$below   = $entry['below'];
+        self::$unknown = false;
+        return $entry['coverage'];
     }
 
     /**
@@ -232,8 +271,8 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     }
 
     /**
-     * Copie gardée : ['generation' => string, 'coverage' => array, 'computed_at' => int (début du calcul)], null si
-     * absente ou illisible. Une copie de l'ancien format (sans date) compte comme très ancienne.
+     * Copie gardée : ['generation' => string, 'coverage' => array, 'below' => array, 'computed_at' => int (début du
+     * calcul)], null si absente ou illisible. Une copie de l'ancien format (sans date) compte comme très ancienne.
      */
     private static function readCoverageEntry(): ?array {
         global $GLPI_CACHE;
@@ -249,6 +288,7 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         return [
             'generation'  => (string) ($cached['generation'] ?? ''),
             'coverage'    => $cached['coverage'],
+            'below'       => is_array($cached['below'] ?? null) ? $cached['below'] : [],
             'computed_at' => (int) ($cached['computed_at'] ?? 0),
         ];
     }
@@ -259,10 +299,13 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
 
         $generation = self::getCoverageGeneration();
         $started    = time();
-        $coverage   = PluginPrintgestionAgentsetting::computeCoverage();
+        $below      = [];
+        $coverage   = PluginPrintgestionAgentsetting::computeCoverage($below);
+        self::$below   = $below;
+        self::$unknown = false;
         try {
             if (self::shouldStoreCoverage(self::readCoverageEntry(), self::getCoverageGeneration(), $generation, $started)) {
-                $GLPI_CACHE->set(self::COVERAGE_CACHE_KEY, ['generation' => $generation, 'coverage' => $coverage, 'computed_at' => $started], self::COVERAGE_KEEP);
+                $GLPI_CACHE->set(self::COVERAGE_CACHE_KEY, ['generation' => $generation, 'coverage' => $coverage, 'below' => $below, 'computed_at' => $started], self::COVERAGE_KEEP);
             }
         } catch (Throwable $e) {
             PluginPrintgestionLogger::warning('agentalert', 'Couverture des sondes calculée mais non gardée (cache GLPI).', $e);
@@ -277,17 +320,17 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         $interactive = !Session::isInventory() && !Session::isCron() && Session::getLoginUserID() !== false;
         $decision    = self::coverageDecision($entry, self::getCoverageGeneration(), time(), $interactive);
         if ($decision === self::COVERAGE_SERVE) {
-            return $entry['coverage'];
+            return self::take($entry);
         }
         if ($decision === self::COVERAGE_REFRESH) {
             // Un seul recalcul à la fois ; les autres servent la copie telle quelle, sans attendre.
             if (!PluginPrintgestionLogger::lock(self::COVERAGE_LOCK)) {
-                return $entry['coverage'];
+                return self::take($entry);
             }
             try {
                 $again = self::readCoverageEntry();
                 if ($again !== null && self::coverageDecision($again, self::getCoverageGeneration(), time(), $interactive) === self::COVERAGE_SERVE) {
-                    return $again['coverage'];
+                    return self::take($again);
                 }
                 // Copie invalidée et demandée par un écran : recalcul attendu, sans ligne. Copie trop vieille : la tâche
                 // qui la tient à jour ne tourne pas, c'est à dire.
@@ -309,8 +352,9 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     /**
      * Aucune copie (cache vidé, première fois) : un seul calcul à la fois (verrou). Une requête qui trouve le calcul en
      * cours attend son résultat, au plus COVERAGE_LOCK_WAIT secondes, ou reprend le verrou s'il se libère sans résultat.
-     * Passé ce délai : couverture vide pour cette requête (une sonde ne reçoit rien à relever à ce passage), jamais un
-     * calcul de plus en parallèle — c'est ce qui saturait le serveur pendant une vague.
+     * Passé ce délai : couverture vide pour cette requête, et dite inconnue (isCoverageUnknown() : une sonde ne reçoit
+     * rien à relever à ce passage, sans que ses erreurs se referment), jamais un calcul de plus en parallèle — c'est ce
+     * qui saturait le serveur pendant une vague.
      */
     private static function computeCoverageOnce(): array {
         $deadline = microtime(true) + self::COVERAGE_LOCK_WAIT;
@@ -320,7 +364,7 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                     // Écrite par une autre requête entre la lecture et la prise du verrou.
                     $entry = self::readCoverageEntry();
                     if ($entry !== null) {
-                        return $entry['coverage'];
+                        return self::take($entry);
                     }
                     return self::computeLocked();
                 } finally {
@@ -333,10 +377,12 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             usleep(250000);
             $entry = self::readCoverageEntry();
             if ($entry !== null) {
-                return $entry['coverage'];
+                return self::take($entry);
             }
         }
         PluginPrintgestionLogger::throttled('warning', 'agentalert', 'coverage-wait', sprintf('Couverture des sondes : calcul en cours ailleurs depuis plus de %d s, aucune copie encore ; requête servie sans imprimante, sans calcul de plus.', self::COVERAGE_LOCK_WAIT), 600);
+        self::$below   = [];
+        self::$unknown = true;
         return [];
     }
 
@@ -513,7 +559,8 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         $outage   = self::getCronOutage();
         $grace    = self::getCronGraceUntil($outage);
         $stats['grace_until'] = $grace > time() ? $grace : 0;
-        $coverage = self::getCoverage();
+        // Avec les imprimantes des entités filles : jamais inventoriées, leur alerte reste ouverte.
+        $coverage = self::withBelow(self::getCoverage());
         $probes   = self::getProbes(false, $coverage);
         $open     = self::getOpenAlerts();
 
@@ -818,13 +865,22 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     /** Après la reprise, au moins 24 h sans nouvelle alerte d'imprimante muette : le temps que les relevés repartent. */
     const CRON_GRACE = 86400;
 
+    /** Arrêt plus court (sauvegarde de la nuit, maintenance) : pas de délai de grâce, ce temps est seulement décompté. */
+    const CRON_GRACE_MIN = 21600;
+
+    /**
+     * Arrêts qui se répètent (cron coupé chaque nuit) : plus de délai de grâce au-delà de trois jours après la première
+     * reprise, ou d'un délai entier s'il est plus long. Sans cette limite, plus aucune alerte ne s'ouvrirait jamais.
+     */
+    const CRON_GRACE_MAX = 259200;
+
     /**
      * Témoin du cron système (PrintgestionTemoinCron : chaque minute, CLI seulement) : note son passage. Un trou de plus
      * de CRON_GAP depuis le précédent est une panne du cron : gardée dans la configuration du plugin (historique natif
      * de la configuration) et journalisée. Battement en heure du serveur PHP, jamais comparé à une date de la base (le
      * fuseau de la base peut différer). Sans cache (vidé pendant la panne) : rien de détecté, comme avant.
      *
-     * @return ?array la panne notée ['start', 'end', 'lost'] (secondes), null sinon
+     * @return ?array la panne notée ['start', 'end', 'lost', 'first'] (secondes), null sinon
      */
     public static function noteCronHeartbeat(): ?array {
         global $GLPI_CACHE;
@@ -846,26 +902,33 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         Config::setConfigurationValues(PluginPrintgestionSchema::CONFIG_CONTEXT, [self::CRON_OUTAGE_KEY => json_encode($outage)]);
         $until = self::getCronGraceUntil($outage);
         PluginPrintgestionLogger::warning('cron', sprintf(
-            'Cron système sans passage du %1$s au %2$s (%3$s) : aucun relevé GLPI Inventory préparé pendant ce temps. Aucune nouvelle alerte « imprimante muette » avant le %4$s, et ce temps ne compte pas dans le délai.',
+            'Cron système sans passage du %1$s au %2$s (%3$s) : aucun relevé GLPI Inventory préparé pendant ce temps. %4$s',
             date('Y-m-d H:i', $previous),
             date('Y-m-d H:i', $now),
             self::formatDuration($now - $previous),
-            date('Y-m-d H:i', $until)
+            $until > $now
+                ? sprintf('Aucune nouvelle alerte « imprimante muette » avant le %s, et ce temps ne compte pas dans le délai.', date('Y-m-d H:i', $until))
+                : 'Ce temps ne compte pas dans le délai des alertes « imprimante muette ».'
         ));
         return $outage;
     }
 
-    /** Dernière panne du cron notée : ['start', 'end', 'lost'] (secondes), null sans panne. */
+    /** Dernière panne du cron notée : ['start', 'end', 'lost', 'first'] (secondes), null sans panne. */
     public static function getCronOutage(): ?array {
         $raw = Config::getConfigurationValue(PluginPrintgestionSchema::CONFIG_CONTEXT, self::CRON_OUTAGE_KEY);
         $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
         if (!is_array($data) || (int) ($data['end'] ?? 0) <= 0 || (int) ($data['start'] ?? 0) <= 0) {
             return null;
         }
-        return ['start' => (int) $data['start'], 'end' => (int) $data['end'], 'lost' => max(0, (int) ($data['lost'] ?? ((int) $data['end'] - (int) $data['start'])))];
+        return [
+            'start' => (int) $data['start'],
+            'end'   => (int) $data['end'],
+            'lost'  => max(0, (int) ($data['lost'] ?? ((int) $data['end'] - (int) $data['start']))),
+            'first' => (int) ($data['first'] ?? $data['end']),
+        ];
     }
 
-    /** Fin du délai de grâce après une panne : au moins CRON_GRACE après la reprise, ou un contact des agents + 2 h. */
+    /** Fin du délai de grâce après une panne (graceUntil()), 0 sans panne. */
     public static function getCronGraceUntil(?array $outage): int {
         if ($outage === null) {
             return 0;
@@ -873,20 +936,35 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         return self::graceUntil($outage, PluginPrintgestionCollectfrequency::getContactHours());
     }
 
-    /** Délai de grâce, sans base : les agents prennent leurs travaux à leur contact suivant. */
+    /**
+     * Fin du délai de grâce, sans base : les agents prennent leurs travaux à leur contact suivant (+ 2 h), 24 h au moins.
+     * Aucun délai (la reprise elle-même) pour moins de CRON_GRACE_MIN d'arrêt ; jamais au-delà de CRON_GRACE_MAX après
+     * la première reprise d'arrêts qui se répètent.
+     */
     public static function graceUntil(array $outage, int $contact_hours): int {
-        return (int) $outage['end'] + max(self::CRON_GRACE, max(0, $contact_hours) * HOUR_TIMESTAMP + 2 * HOUR_TIMESTAMP);
+        $end = (int) $outage['end'];
+        if ((int) $outage['lost'] < self::CRON_GRACE_MIN) {
+            return $end;
+        }
+        $grace = max(self::CRON_GRACE, max(0, $contact_hours) * HOUR_TIMESTAMP + 2 * HOUR_TIMESTAMP);
+        return max($end, min($end + $grace, (int) ($outage['first'] ?? $end) + max($grace, self::CRON_GRACE_MAX)));
     }
 
     /**
-     * Panne notée, sans base : une panne qui reprend pendant le délai de grâce de la précédente s'y ajoute (même
-     * épisode, temps perdu additionné) ; sinon elle la remplace.
+     * Panne notée, sans base : une panne qui reprend moins de $grace après la précédente s'y ajoute (même épisode, temps
+     * perdu additionné) ; sinon elle la remplace. Épisode de plus de CRON_GRACE_MAX (arrêts qui se répètent) : seul le
+     * dernier arrêt est décompté, sans nouveau délai de grâce — sauf une vraie panne, d'un jour ou plus.
      */
     public static function mergeOutage(?array $current, int $start, int $end, int $grace): array {
-        if ($current !== null && $start <= (int) $current['end'] + $grace && $start >= (int) $current['start']) {
-            return ['start' => (int) $current['start'], 'end' => max($end, (int) $current['end']), 'lost' => (int) $current['lost'] + max(0, $end - $start)];
+        $new = ['start' => $start, 'end' => $end, 'lost' => max(0, $end - $start), 'first' => $end];
+        if ($current === null || $start > (int) $current['end'] + $grace || $start < (int) $current['start']) {
+            return $new;
         }
-        return ['start' => $start, 'end' => $end, 'lost' => max(0, $end - $start)];
+        $first = (int) ($current['first'] ?? $current['end']);
+        if ($start - $first > self::CRON_GRACE_MAX) {
+            return $new['lost'] >= DAY_TIMESTAMP ? $new : array_replace($new, ['first' => $first]);
+        }
+        return ['start' => (int) $current['start'], 'end' => max($end, (int) $current['end']), 'lost' => (int) $current['lost'] + $new['lost'], 'first' => $first];
     }
 
     /**

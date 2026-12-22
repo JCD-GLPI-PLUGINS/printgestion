@@ -662,6 +662,7 @@ class PluginPrintgestionProbemove {
             $plan['steps'][$n] = ['todo' => false, 'lines' => [], 'blockers' => []];
         }
         self::planTag($plan, $agent);
+        self::planBalance($plan);
         self::planTransfer($plan, $agent);
         self::planInventory($plan);
         self::planData($plan);
@@ -733,6 +734,23 @@ class PluginPrintgestionProbemove {
             $step['lines'][] = __('Règle d\'affectation par TAG de Print Gestion : corrigée au lancement pour refuser un TAG vide.', 'printgestion');
         }
         unset($step);
+    }
+
+    /**
+     * Blocage : la sonde relève des imprimantes qui étaient là avant elle, et en perdrait autant qu'elle en gagnerait, ou
+     * plus (la renvoyer d'où elle vient). D'après ses raccordements, pas d'après la couverture en cache.
+     */
+    private static function planBalance(array &$plan): void {
+        $balance = PluginPrintgestionRaccordement::getMoveBalance((int) $plan['agents_id'], (int) $plan['target']);
+        if (!PluginPrintgestionRaccordement::isLosingMove($balance)) {
+            return;
+        }
+        $plan['steps'][self::STEP_TAG]['blockers'][] = sprintf(_n(
+            'La sonde relève %1$d imprimante qu\'elle perdrait dans « %2$s », pour %3$d de gagnée : elle est sans doute déjà au bon endroit. Si cette imprimante doit aller dans la cible, transférez-la d\'abord (action native de GLPI), puis revenez.',
+            'La sonde relève %1$d imprimantes qu\'elle perdrait dans « %2$s », pour %3$d de gagnée(s) : elle est sans doute déjà au bon endroit. Si ces imprimantes doivent aller dans la cible, transférez-les d\'abord (action native de GLPI), puis revenez.',
+            $balance['lost'],
+            'printgestion'
+        ), $balance['lost'], $plan['target_name'], $balance['gained']);
     }
 
     /** Noms des agents (autres que la sonde) qui envoient ce TAG : cinq au plus, pour l'écran. */
@@ -1620,6 +1638,15 @@ class PluginPrintgestionProbemove {
         if ($plan['raccordements'] === []) {
             return;
         }
+        $old = PluginPrintgestionProbefilter::isSettingOn() ? 0 : self::countTrashedTwins(array_keys($plan['raccordements']));
+        if ($old > 0) {
+            $plan['warnings'][] = ['warning', sprintf(_n(
+                '%d imprimante a aussi une ancienne fiche à la corbeille, avec le même numéro de série : l\'inventaire pourrait écrire sur l\'ancienne. Supprimez-la définitivement avant de déplacer.',
+                '%d imprimantes ont aussi une ancienne fiche à la corbeille, avec le même numéro de série : l\'inventaire pourrait écrire sur l\'ancienne. Supprimez ces anciennes fiches définitivement avant de déplacer.',
+                $old,
+                'printgestion'
+            ), $old)];
+        }
         // Lieux et contrats choisis à l'étape 5 du raccordement dans l'ancienne entité, pas encore appliqués.
         $foreign = 0;
         foreach ($DB->request([
@@ -1711,6 +1738,36 @@ class PluginPrintgestionProbemove {
         return [$count, implode(', ', $names) . ($count > count($names) ? ', …' : '')];
     }
 
+    /**
+     * Imprimantes actives de raccordements dont une autre fiche, à la corbeille, porte le même numéro de série. Sans
+     * l'ordre posé par plugin_printgestion_ruleImportAsset_getSqlRestriction() (filtre des découvertes coupé), GLPI
+     * peut prendre celle de la corbeille.
+     */
+    private static function countTrashedTwins(array $raccordements_ids): int {
+        global $DB;
+
+        $serials = [];
+        foreach ($DB->request([
+            'SELECT'     => ['p.id', 'p.serial'],
+            'DISTINCT'   => true,
+            'FROM'       => PluginPrintgestionRaccordement::IPS_TABLE . ' AS i',
+            'INNER JOIN' => [Printer::getTable() . ' AS p' => ['ON' => ['i' => 'items_id', 'p' => 'id']]],
+            'WHERE'      => ['i.plugin_printgestion_raccordements_id' => $raccordements_ids, 'i.itemtype' => Printer::class, 'p.is_deleted' => 0],
+        ]) as $row) {
+            $serials[(int) $row['id']] = (string) $row['serial'];
+        }
+        $holders = PluginPrintgestionPrinterexclusion::getSerialHolders($serials);
+        $count   = 0;
+        foreach ($serials as $printers_id => $serial) {
+            if (PluginPrintgestionPrinterexclusion::isGenericSerial($serial)) {
+                continue;
+            }
+            $others = array_diff_key($holders[PluginPrintgestionPrinterexclusion::serialKey($serial)] ?? [], [$printers_id => true]);
+            $count += in_array(true, $others, true) ? 1 : 0;
+        }
+        return $count;
+    }
+
     /** Imprimantes « Dans une autre entité » de raccordements, par entité de l'imprimante. */
     private static function countWrongEntity(array $raccordements_ids): array {
         global $DB;
@@ -1732,8 +1789,8 @@ class PluginPrintgestionProbemove {
     }
 
     /**
-     * Entité proposée pour une sonde : celle de toutes ses imprimantes « Dans une autre entité », si elle est
-     * accessible.
+     * Entité proposée pour une sonde : celle de toutes ses imprimantes « Dans une autre entité », si elle est accessible
+     * et si la sonde n'y perd pas celles qu'elle relève déjà.
      */
     private static function proposedTargetFor(int $agents_id, int $source): int {
         global $DB;
@@ -1747,7 +1804,8 @@ class PluginPrintgestionProbemove {
             $ids[] = (int) $row['id'];
         }
         $proposed = self::proposeTarget(self::countWrongEntity($ids), $source);
-        return $proposed > 0 && Session::haveAccessToEntity($proposed) ? $proposed : 0;
+        return $proposed > 0 && Session::haveAccessToEntity($proposed)
+            && PluginPrintgestionRaccordement::countLostByMove($agents_id, $proposed) === 0 ? $proposed : 0;
     }
 
     /** « Inventaire immédiat » encore en attente pour la sonde : son numéro, 0 s'il n'y en a pas. */
@@ -1924,6 +1982,15 @@ class PluginPrintgestionProbemove {
         return 'probemove_' . $agents_id;
     }
 
+    /** Verrou rendu sans masquer le résultat : connexion à la base perdue, la base l'a déjà libéré. */
+    private static function releaseMoveLock(int $agents_id): void {
+        try {
+            PluginPrintgestionLogger::releaseLock(self::lockName($agents_id));
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : verrou du déplacement non rendu.', $agents_id), $e);
+        }
+    }
+
     /**
      * Lance le déplacement affiché par l'aperçu. Refusé si un déplacement de la sonde est interrompu, si les droits
      * manquent, ou si la situation a changé depuis l'aperçu (empreinte différente).
@@ -1931,7 +1998,8 @@ class PluginPrintgestionProbemove {
      * @return array ['ok' => bool, 'message' => string, 'url' => string]
      */
     public static function start(int $agents_id, int $target, string $signature): array {
-        $back = self::getMoveUrl($agents_id, $target);
+        $back     = self::getMoveUrl($agents_id, $target);
+        $launched = false;
         if (!PluginPrintgestionLogger::lock(self::lockName($agents_id))) {
             return ['ok' => false, 'message' => __('Un déplacement de cette sonde est déjà en cours (autre onglet ou autre utilisateur) : attendez sa fin.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
         }
@@ -1959,12 +2027,18 @@ class PluginPrintgestionProbemove {
             PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : déplacement lancé de l\'entité %3$d vers l\'entité %4$d par %5$s.',
                 $plan['agent_name'], $agents_id, $plan['source'], $plan['target'], getUserName((int) Session::getLoginUserID())));
             Log::history($agents_id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement de la sonde lancé de « %1$s » vers « %2$s ».', 'printgestion'), $plan['source_name'], $plan['target_name'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            $launched = true;
             return self::run($state, 1);
         } catch (Throwable $e) {
+            if ($launched) {
+                // Base perdue ou écriture refusée entre deux étapes : des étapes sont peut-être faites, l'état en base le dit.
+                PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : déplacement interrompu hors d\'une étape.', $agents_id), $e);
+                return ['ok' => false, 'message' => __('Déplacement interrompu par une erreur inattendue (détail dans printgestion.log) : des étapes sont peut-être déjà faites. Le suivi dit lesquelles, et où reprendre.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
+            }
             PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : déplacement non lancé.', $agents_id), $e);
             return ['ok' => false, 'message' => __('Déplacement non lancé : erreur inattendue (détail dans printgestion.log). Rien n\'a été fait.', 'printgestion'), 'url' => $back];
         } finally {
-            PluginPrintgestionLogger::releaseLock(self::lockName($agents_id));
+            self::releaseMoveLock($agents_id);
         }
     }
 
@@ -2000,7 +2074,7 @@ class PluginPrintgestionProbemove {
             PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : reprise impossible.', $agents_id), $e);
             return ['ok' => false, 'message' => __('Reprise impossible : erreur inattendue (détail dans printgestion.log).', 'printgestion'), 'url' => $follow];
         } finally {
-            PluginPrintgestionLogger::releaseLock(self::lockName($agents_id));
+            self::releaseMoveLock($agents_id);
         }
     }
 
@@ -2022,9 +2096,13 @@ class PluginPrintgestionProbemove {
             self::deleteState($agents_id);
             PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : déplacement interrompu à l\'étape %3$d oublié par %4$s.', (string) $state['agent_name'], $agents_id, (int) $state['next'], getUserName((int) Session::getLoginUserID())));
             Log::history($agents_id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement vers « %1$s » interrompu à l\'étape %2$d, puis oublié.', 'printgestion'), (string) $state['target_name'], (int) $state['next'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            if ((int) $state['next'] === self::STEP_RELAUNCH) {
+                // Tout est dans la cible : un nouvel aperçu n'aurait plus rien à déplacer, seule la relance manque.
+                return ['ok' => true, 'message' => __('Déplacement oublié : la sonde est dans la nouvelle entité, il ne manquait que la relance des relevés. Ouvrez son raccordement, puis « Vérifier le raccordement » ou « Vérifier de nouveau ».', 'printgestion'), 'url' => self::getMoveUrl($agents_id)];
+            }
             return ['ok' => true, 'message' => __('Déplacement oublié : les objets restent où ils sont. Le nouvel aperçu part de la situation réelle.', 'printgestion'), 'url' => self::getMoveUrl($agents_id)];
         } finally {
-            PluginPrintgestionLogger::releaseLock(self::lockName($agents_id));
+            self::releaseMoveLock($agents_id);
         }
     }
 
@@ -3092,8 +3170,9 @@ class PluginPrintgestionProbemove {
 
     /**
      * Bloc de l'onglet « Déploiement Agent » d'une entité : ses sondes (déplacer, ou reprendre), et les sondes
-     * d'ailleurs qui ont trouvé des imprimantes rangées ici (« Dans une autre entité ») — les faire venir. Rien à
-     * montrer : pas de bloc.
+     * d'ailleurs qui ont trouvé des imprimantes rangées ici (« Dans une autre entité ») — les faire venir, jamais quand
+     * la sonde y perdrait des imprimantes qu'elle relève déjà (sonde déjà déplacée, vue depuis son ancienne entité). Rien
+     * à montrer : pas de bloc.
      */
     public static function showForEntity(Entity $entity): void {
         global $DB;
@@ -3117,13 +3196,15 @@ class PluginPrintgestionProbemove {
             }
             // Sondes d'ailleurs dont le raccordement a trouvé des imprimantes rangées ici.
             $from_elsewhere = [];
+            $raccordements  = [];
             foreach ($DB->request([
-                'SELECT'     => ['r.agents_id', 'r.entities_id'],
+                'SELECT'     => ['r.id', 'r.agents_id', 'r.entities_id'],
                 'FROM'       => PluginPrintgestionRaccordement::IPS_TABLE . ' AS i',
                 'INNER JOIN' => [PluginPrintgestionRaccordement::getTable() . ' AS r' => ['ON' => ['i' => 'plugin_printgestion_raccordements_id', 'r' => 'id']]],
                 'WHERE'      => ['i.result' => 'wrong_entity', 'i.items_entities_id' => $id, 'r.agents_id' => ['>', 0], 'NOT' => ['r.entities_id' => $id]],
             ]) as $row) {
                 $from_elsewhere[(int) $row['agents_id']] = ($from_elsewhere[(int) $row['agents_id']] ?? 0) + 1;
+                $raccordements[(int) $row['agents_id']]  = max($raccordements[(int) $row['agents_id']] ?? 0, (int) $row['id']);
             }
 
             $rows = [];
@@ -3151,13 +3232,27 @@ class PluginPrintgestionProbemove {
                 if (!$agent->getFromDB($agents_id)) {
                     continue;
                 }
-                $name   = PluginPrintgestionAgentsetting::getHostName($agent->fields);
+                $name = PluginPrintgestionAgentsetting::getHostName($agent->fields);
+                $name = $name !== '' ? $name : (string) $agent->fields['name'];
+                // La sonde relève déjà des imprimantes là où elle est, et les perdrait ici : jamais « La faire venir ici ».
+                if (PluginPrintgestionRaccordement::countLostByMove($agents_id, $id) > 0) {
+                    $rows[] = PluginPrintgestionUi::statusRow('info', sprintf(_n(
+                        'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimante d\'ici. Elle en relève déjà d\'autres là où elle est : la garder là-bas, et relever celle-ci en plus.',
+                        'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimantes d\'ici. Elle en relève déjà d\'autres là où elle est : la garder là-bas, et relever celles-ci en plus.',
+                        $count,
+                        'printgestion'
+                    ), $name, self::entityName(self::detectSource($agent)), $count),
+                        PluginPrintgestionDirecttarget::countEligible($raccordements[$agents_id]) > 0
+                            ? "<a class='btn btn-sm btn-outline-primary' href='" . $esc(PluginPrintgestionDirecttarget::getUrl($raccordements[$agents_id])) . "'><i class='ti ti-target-arrow me-1'></i>" . $esc(__('Relever quand même…', 'printgestion')) . "</a>"
+                            : '');
+                    continue;
+                }
                 $rows[] = PluginPrintgestionUi::statusRow('warning', sprintf(_n(
                     'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimante d\'ici : elle ne la relèvera pas tant qu\'elle n\'est pas ici.',
                     'La sonde « %1$s » (rangée dans « %2$s ») a trouvé %3$d imprimantes d\'ici : elle ne les relèvera pas tant qu\'elle n\'est pas ici.',
                     $count,
                     'printgestion'
-                ), $name !== '' ? $name : (string) $agent->fields['name'], self::entityName(self::detectSource($agent)), $count),
+                ), $name, self::entityName(self::detectSource($agent)), $count),
                     "<a class='btn btn-sm btn-primary' href='" . $esc(self::getMoveUrl($agents_id, $id)) . "'><i class='ti ti-arrows-exchange me-1'></i>" . $esc(__('La faire venir ici', 'printgestion')) . "</a>");
             }
             if ($rows === []) {
