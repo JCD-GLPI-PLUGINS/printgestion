@@ -343,7 +343,8 @@ lever). Sans numéro de série, la fiche n'est pas retrouvée et une seconde est
 ces imprimantes, à compléter avant de raccorder la sonde. Deux fiches existent déjà : garder la bonne, supprimer
 l'autre, et le passage suivant de la sonde reprend celle qui reste si elle a le numéro de série. Une fiche de même
 numéro dans une autre entité ou à la corbeille est reprise telle quelle (sans transfert ni restauration) : le
-raccordement la signale et la ramène dans l'entité, restaurée, d'un clic.
+raccordement la signale et propose le bon geste quand il ne casse rien (« Dans une autre entité », plus bas) — jamais
+la restaurer quand une autre fiche, hors corbeille, porte le même numéro de série.
 
 Une ligne « absente du dernier import » n'est pas perdue : elle redevient active si elle réapparaît.
 
@@ -556,13 +557,17 @@ Raccordement :
   leur place (contrat, facturation), c'est la sonde qui doit les rejoindre : **Déplacer la sonde vers …** (toutes
   dans une seule entité), sinon **Relever ces N imprimantes dans leur entité actuelle**. Fiches **arrivées avec le
   raccordement** par les règles d'affectation : **Ramener ici**, quand il est proposé. Fiches **à la corbeille de
-  l'entité** : **Restaurer**. « Ramener ici » n'est jamais proposé pour une fiche rangée
+  l'entité** ou d'une entité mère : **Restaurer**. « Ramener ici » n'est jamais proposé pour une fiche rangée
   dans une entité sœur, ni pour une fiche d'avant le raccordement rangée dans une entité mère, fille ou sans lien, ni
   quand son contrat ou son lieu est rangé dans son entité actuelle, ni quand des cartouches sont enregistrées sur
   l'imprimante : la bulle dit pourquoi. « Restaurer » et « Ramener ici » sont refusés, même par un formulaire envoyé à
   la main, pour une fiche dont le numéro de série est porté par une autre fiche hors corbeille : ce serait un doublon
-  (la bulle le dit). Le bandeau ne promet un de ces boutons que si toutes les fiches concernées l'ont. Ne pas
-  transférer ces imprimantes à la main : on les sortirait de leur contrat.
+  (la bulle le dit) ; un numéro générique (0000000000, UNKNOWN…) n'en fait jamais un. Le bandeau ne promet un de ces
+  boutons que si toutes les fiches concernées l'ont. **Déplacer la sonde vers …** (comme « La faire venir ici » et
+  « Déplacer la sonde… » de la carte « Sonde responsable ») n'est pas proposé quand la sonde y perdrait des imprimantes
+  qu'elle relève déjà et qui étaient dans GLPI avant son raccordement : une sonde déjà déplacée au bon endroit n'est
+  jamais renvoyée d'où elle vient. Reste **Relever ces N imprimantes dans leur entité actuelle**. Ne pas transférer ces
+  imprimantes à la main : on les sortirait de leur contrat.
 - **Pas de réponse SNMP** : imprimante éteinte, mauvaise adresse, SNMP désactivé ou autre communauté ; un « actif non
   géré » à l'adresse répond sur le réseau mais pas en SNMP avec ces identifiants.
 - **Abandon** : rien n'est supprimé ; le journal le liste. Désactiver la tâche dans GLPI Inventory si la collecte
@@ -635,6 +640,9 @@ l'aperçu le dit : elles ne le seront plus depuis CABINETDEMO SIEGE (entité sœ
 même** ensuite.
 Une ancienne fiche à la corbeille de CABINETDEMO SIEGE dont le numéro de série est repris par une fiche active
 n'a pas de **Restaurer** au raccordement : ce serait un doublon, le plugin le refuse (bulle).
+Les fiches que la sonde a créées dans CABINETDEMO avant le déplacement (son TAG les y rangeait) apparaissent ensuite
+« Dans une autre entité » : le plugin ne propose pas d'y renvoyer la sonde. Les relever quand même, ou les transférer
+dans CABINETDEMO SIEGE si elles y ont leur place.
 
 **À ne pas faire** :
 - transférer les imprimantes dans CABINETDEMO avec le transfert de GLPI : elles quitteraient l'entité de leur
@@ -884,10 +892,11 @@ retire de lui-même les cibles devenues inutiles.
   de sa fiche, clic droit d'« Imprimantes collectées » ou résultats d'un raccordement → **Ne plus remonter** : règle
   d'import « Print Gestion — ne plus remonter : … » en tête (Administration → Règles → Règles d'import et de liaison
   des équipements), imprimante à la corbeille. Revenir en arrière : Imprimantes collectées → **Imprimantes exclues**
-  → **Remonter à nouveau**, ou restaurer l'imprimante depuis la corbeille. « Remonter à nouveau » est refusé (bouton
-  grisé, bulle) quand une autre fiche, hors corbeille, porte le même numéro de série : la sortir de la corbeille ferait
-  un doublon (pour retirer seulement la règle : purger la fiche exclue, puis **Remonter à nouveau**). Les refus
-  restent dans Administration → Inventaire → Équipements refusés. Impossible sans numéro de série ni adresse MAC :
+  → **Remonter à nouveau**, ou restaurer l'imprimante depuis la corbeille. Quand une autre fiche, hors corbeille, porte
+  le même numéro de série, la sortir de la corbeille ferait un doublon : **Remonter à nouveau** retire alors la règle
+  seule (elle bloquait aussi cette autre fiche) et laisse l'imprimante à la corbeille (bulle), et la restauration depuis
+  la corbeille de GLPI est refusée avec un message. Les refus restent dans Administration → Inventaire → Équipements
+  refusés. Impossible sans numéro de série ni adresse MAC :
   retirer alors l'adresse de la plage de la sonde. GLPI écrit lui-même « Undefined array key "id" at Printer.php
   line 214 » dans `php-errors.log`
   quand il refuse un inventaire réseau qui porte des compteurs, quelle que soit la règle qui refuse : avec GLPI

@@ -507,9 +507,11 @@ class PluginPrintgestionPrinteragent {
 
         $printer_entity = (int) $printer->fields['entities_id'];
         $buttons        = '';
-        // Le meilleur geste d'abord : déplacer la sonde vers l'entité de l'imprimante.
+        // Le meilleur geste d'abord : déplacer la sonde vers l'entité de l'imprimante — jamais quand elle y perdrait des
+        // imprimantes qu'elle relève déjà (Raccordement::countLostByMove()).
         if ((int) $probe['entity'] >= 0 && (int) $probe['entity'] !== $printer_entity
             && !PluginPrintgestionEntityscope::inventoryReaches((int) $probe['entity'], $printer_entity)
+            && PluginPrintgestionRaccordement::countLostByMove($agents_id, $printer_entity) === 0
             && PluginPrintgestionProbemove::canMove($agents_id, $printer_entity)) {
             $buttons .= "<a class='btn btn-sm btn-outline-primary' href='" . $esc(PluginPrintgestionProbemove::getMoveUrl($agents_id, $printer_entity)) . "'><i class='ti ti-arrows-move me-1'></i>"
                 . $esc(__('Déplacer la sonde…', 'printgestion')) . "</a>";

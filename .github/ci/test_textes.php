@@ -9,8 +9,11 @@
  *   - « Ramener ici » : jamais vers une entité sœur, ni quand un contrat, un lieu ou des cartouches resteraient
  *     derrière, ni sans les droits ; fiches d'avant le raccordement (jamais, sauf la corbeille) et fiches arrivées
  *     depuis ; entité mère à la corbeille : restaurée sur place ;
- *   - ni « Restaurer » ni « Ramener ici » (ni « Remonter à nouveau ») pour une fiche dont le numéro de série est porté
- *     par une autre fiche hors corbeille : ce serait un doublon ;
+ *   - ni « Restaurer » ni « Ramener ici » (ni restauration par « Remonter à nouveau ») pour une fiche dont le numéro
+ *     de série est porté par une autre fiche hors corbeille : ce serait un doublon ; un numéro générique n'en fait
+ *     jamais un ;
+ *   - bandeau orange : boutons promis seulement si toutes les fiches les ont, corbeille d'une entité mère à part,
+ *     « Déplacer la sonde vers … » jamais quand la sonde perdrait des imprimantes qu'elle relève déjà ;
  *   - ligne « Collecte » : rouge seulement quand rien ne peut remonter, orange avec les nombres sinon.
  *
  * Usage : php test_textes.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
@@ -277,6 +280,53 @@ $check('même numéro sur une autre fiche à la corbeille seulement : pas de dou
 $check('numéro porté par elle seule : pas de doublon', $X::findActiveTwins([207 => 'CNB1A00207'], $holders), []);
 $check('numéro vide ou blanc : jamais un doublon', [$X::findActiveTwins([208 => '   ', 209 => '', 210 => null], $holders), isset($holders['']), isset($holders[' '])], [[], false, false]);
 $check('plusieurs fiches à la fois : seuls les doublons ressortent', $X::findActiveTwins([201 => 'CNB1A00201', 203 => 'CNB1A00203', 207 => 'CNB1A00207'], $holders), [201 => true]);
+// Numéro générique : porté par des appareils différents, jamais un doublon (« Restaurer », « Ramener ici », « Remonter à
+// nouveau » d'une imprimante exclue par son adresse MAC parce que son numéro était générique).
+$generic = $X::indexSerialHolders([
+    ['id' => 211, 'serial' => '0000000000', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 212, 'serial' => '0000000000', 'is_deleted' => 0, 'is_template' => 0],
+    ['id' => 213, 'serial' => 'UNKNOWN', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 214, 'serial' => 'unknown', 'is_deleted' => 0, 'is_template' => 0],
+    ['id' => 215, 'serial' => '123456789', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 216, 'serial' => '123456789', 'is_deleted' => 0, 'is_template' => 0],
+]);
+$check('numéro générique porté par une autre fiche active : pas un doublon', $X::findActiveTwins([211 => '0000000000', 213 => 'UNKNOWN', 215 => '123456789'], $generic), []);
+
+// ── Bandeau orange : groupes, boutons promis, « Déplacer la sonde vers … » ──────────────────────
+// Entités : racine 0, REVENDEUR DEMO 2, ses filles CABINETDEMO 3 et CABINETDEMO SIEGE 4 (sœurs), AUTRE CLIENT DEMO 5.
+$line = static fn(array $l): array => $l + ['wrong' => true, 'from' => 4, 'relation' => 'sister', 'in_trash' => false, 'created_after' => false, 'adopt' => 'sister'];
+$sister12 = array_fill(0, 12, $line([]));
+$g = $R::bannerGroups(array_merge($sister12, [$line(['from' => 3, 'relation' => 'same', 'in_trash' => true, 'adopt' => 'duplicate'])]), true);
+$check('doublon à la corbeille ici : compté, « Restaurer » pas promis, ne retient pas « Déplacer la sonde »', [$g['before'], $g['trash_here'], $g['trash_restorable'], $g['trash_duplicate'], $R::moveSuggestion($g)], [[4 => 12], 1, 0, 1, 4]);
+$g = $R::bannerGroups(array_merge($sister12, [$line(['from' => 3, 'relation' => 'same', 'in_trash' => true, 'adopt' => ''])]), true);
+$check('fiche restaurable à la corbeille ici : « Restaurer » promis, pas de « Déplacer la sonde »', [$g['trash_restorable'], $R::moveSuggestion($g)], [1, -1]);
+$g = $R::bannerGroups(array_merge($sister12, [$line(['from' => 3, 'relation' => 'same', 'in_trash' => true, 'adopt' => 'rights'])]), true);
+$check('à la corbeille ici sans le droit de restaurer : pas promis, retient toujours « Déplacer la sonde »', [$g['trash_restorable'], $g['trash_duplicate'], $R::moveSuggestion($g)], [0, 0, -1]);
+$g = $R::bannerGroups([$line(['from' => 2, 'relation' => 'ancestor', 'in_trash' => true, 'created_after' => true, 'adopt' => '']), $line(['from' => 2, 'relation' => 'ancestor', 'in_trash' => true, 'adopt' => ''])], true);
+$check('corbeille d\'une entité mère : à part (« Restaurer » sur place), ni « Ramener ici » ni « Déplacer la sonde »', [$g['before'], $g['after'], $g['after_adoptable'], $g['trash_up'], $g['trash_up_restorable'], $R::moveSuggestion($g)], [[], [], 0, 2, 2, -1]);
+$g = $R::bannerGroups([$line(['from' => 2, 'relation' => 'ancestor', 'in_trash' => true, 'adopt' => 'duplicate']), $line(['from' => 5, 'relation' => 'other', 'created_after' => true, 'adopt' => ''])], true);
+$check('doublon à la corbeille d\'une entité mère : pas promis, ne retient pas « Déplacer la sonde »', [$g['trash_up'], $g['trash_up_restorable'], $g['trash_duplicate'], $R::moveSuggestion($g)], [1, 0, 1, 5]);
+$g = $R::bannerGroups([$line(['from' => 5, 'relation' => 'other', 'created_after' => true, 'adopt' => '']), $line(['from' => 5, 'relation' => 'other', 'created_after' => true, 'adopt' => 'duplicate'])], true);
+$check('« Ramener ici » promis seulement si toutes l\'ont : un doublon l\'empêche', [$g['after'], $g['after_adoptable']], [[5 => 2], 1]);
+$g = $R::bannerGroups([$line(['from' => 5, 'relation' => 'other', 'created_after' => true, 'adopt' => '']), $line(['from' => 3, 'relation' => 'same', 'in_trash' => true, 'adopt' => ''])], false);
+$check('sans les gestes (raccordement pas déclenché, pas le droit) : aucun bouton promis', [$g['after_adoptable'], $g['trash_restorable']], [0, 0]);
+$g = $R::bannerGroups([$line(['wrong' => false, 'from' => 2, 'relation' => 'ancestor', 'adopt' => 'ancestor']), $line(['from' => 3, 'relation' => 'same', 'adopt' => 'nothing'])], true);
+$check('relevée dans une entité mère, ou revenue ici hors corbeille : rien dans le bandeau', [$g['before'], $g['after'], $g['trash_here'], $g['trash_up'], $R::moveSuggestion($g)], [[], [], 0, 0, -1]);
+$check('fiches dans deux autres entités : pas de « Déplacer la sonde »', $R::moveSuggestion($R::bannerGroups([$line([]), $line(['from' => 5, 'relation' => 'other'])], true)), -1);
+$check('fiches dans l\'entité racine seulement : la racine est une cible comme une autre', $R::moveSuggestion($R::bannerGroups([$line(['from' => 0, 'relation' => 'ancestor'])], true)), 0);
+
+// « Déplacer la sonde vers … » jamais quand la sonde perdrait des imprimantes qu'elle relève déjà, là avant le raccordement.
+require $inc . '/entityscope.class.php';
+$anc    = static fn(int $e): array => [0 => [], 2 => [0], 3 => [2, 0], 4 => [2, 0], 5 => [0]][$e] ?? [];
+$kept   = static fn(int $range, int $entity, bool $before, int $n): array => array_fill(0, $n, ['range_entity' => $range, 'printer_entity' => $entity, 'existed_before' => $before]);
+// Après le déplacement de CABINETDEMO vers CABINETDEMO SIEGE : les 12 copieurs de SIEGE sont relevés, les 3 fiches créées
+// dans CABINETDEMO par le TAG pendant la mauvaise période ne le sont plus.
+$check('sonde déjà déplacée : y retourner perdrait les 12 copieurs relevés, bouton jamais proposé', $R::lostByMove($kept(4, 4, true, 12), 3, $anc), 12);
+// Avant le déplacement : seules les 3 fiches créées par le TAG sont relevées dans CABINETDEMO.
+$check('sonde dans la mauvaise entité : les fiches créées par son TAG ne la retiennent pas', $R::lostByMove($kept(3, 3, false, 3), 4, $anc), 0);
+$check('fiches d\'une entité mère relevées : toujours à portée depuis l\'entité sœur', $R::lostByMove($kept(3, 2, true, 2), 4, $anc), 0);
+$check('fiche relevée par cible directe (hors des plages) : sa cible la garde, pas comptée', $R::lostByMove($kept(4, 5, true, 1), 3, $anc), 0);
+$check('rien de relevé : rien de perdu', $R::lostByMove([], 3, $anc), 0);
 
 // Lecture : par lots de 500 numéros, modèles écartés dans la requête — quelques requêtes pour tout un tableau.
 class SerialDB {

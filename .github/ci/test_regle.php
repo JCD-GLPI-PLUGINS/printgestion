@@ -86,6 +86,8 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     const STATUS_CLOSED    = 'closed';
     const STATUS_ABANDONED = 'abandoned';
     public static array $logs = [];
+    public static int $lost = 0;
+    static function countLostByMove(int $agents_id, int $target): int { return self::$lost; }
     static function getTable($classname = null) { return 'glpi_plugin_printgestion_raccordements'; }
     static function getPageURL(?int $id = null, ?int $entities_id = null, int $step = 0): string { return '/front/raccordement.php?id=' . $id; }
     public function addLog(int $step, string $level, string $message): void { self::$logs[] = [$step, $level, $message]; }
@@ -343,6 +345,10 @@ $check('d\'abord déplacer la sonde vers son entité, puis « Relever quand mêm
     str_contains($html, 'probemove.php?agents_id=50&amp;entities_id=3'),
     strpos($html, 'Déplacer la sonde') !== false && strpos($html, 'Déplacer la sonde') < (int) strpos($html, 'Relever quand même'),
 ], [true, true]);
+PluginPrintgestionRaccordement::$lost = 12;
+$html = $card(101);
+$check('la sonde y perdrait des imprimantes déjà relevées : « Déplacer la sonde » pas proposé, « Relever quand même » si', [str_contains($html, 'Déplacer la sonde'), str_contains($html, 'Relever quand même')], [false, true]);
+PluginPrintgestionRaccordement::$lost = 0;
 $html = $card(105);
 $check('imprimante de l\'entité de la sonde : relevée, aucune ligne d\'état', [str_contains($html, 'PCSONDE-50'), str_contains($html, 'pas relevée'), str_contains($html, 'hors de son entité')], [true, false, false]);
 $html = $card(108);
@@ -448,6 +454,9 @@ $check('page : déplacement de la sonde proposé d\'abord, vers CABINETDEMO', [
 PluginPrintgestionProbemove::$can = false;
 $check('déplacement non permis : pas proposé', str_contains($render(), 'Déplacer la sonde'), false);
 PluginPrintgestionProbemove::$can = true;
+PluginPrintgestionRaccordement::$lost = 12;
+$check('la sonde perdrait des imprimantes déjà relevées : déplacement pas proposé sur la page', str_contains($render(), 'Déplacer la sonde'), false);
+PluginPrintgestionRaccordement::$lost = 0;
 
 // ── Retrait ───────────────────────────────────────────────────────────────────
 $result = $D::remove($racc, 101);

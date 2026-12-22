@@ -147,8 +147,9 @@ jobs:
       # 1.0.4 : version de GLPI Inventory confirmée par un relevé réel, vérification qui n'écrit que ce qui change,
       # raccordement terminé quand plus rien n'attend, « Ramener ici » jamais vers une entité sœur ni quand un contrat,
       # un lieu ou des cartouches resteraient derrière, ni « Restaurer » ni « Ramener ici » pour une fiche dont le numéro
-      # de série est porté par une autre fiche hors corbeille (doublon), ligne « Collecte » rouge seulement quand rien ne
-      # peut remonter.
+      # de série est porté par une autre fiche hors corbeille (doublon, jamais un numéro générique), « Déplacer la sonde
+      # vers … » jamais quand la sonde perdrait des imprimantes qu'elle relève déjà, ligne « Collecte » rouge seulement
+      # quand rien ne peut remonter.
       - name: Textes et raccordement (tests sans base)
         run: php .github/ci/test_textes.php inc
       # Gros parc (2 500 imprimantes, 300 sondes) : couverture servie sans calcul pendant les vagues, contrôle du schéma

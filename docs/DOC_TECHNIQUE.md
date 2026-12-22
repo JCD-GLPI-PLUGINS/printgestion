@@ -2302,9 +2302,10 @@ ne fait jamais échouer `hello`, `status` ni `result`. Fermetures et codes ajout
 `_ignore_import`. L'imprimante passe à la corbeille (`Printer::delete()`), la couverture est recalculée. GLPI
 Inventory ne fait plus l'inventaire réseau d'une imprimante à la corbeille ; une découverte la retrouve, et la
 règle refuse l'import (`RefusedEquipment`). « Remonter à nouveau » : règle et refus retirés, puis
-`Printer::restore()` ; refusé, rien ne change, quand une autre imprimante hors corbeille porte le même numéro de série
-(`findActiveTwins()`, bouton grisé avec sa bulle dans la liste) ; crochet `item_restore` pour une restauration
-native ; une purge garde la règle. Entretien par
+`Printer::restore()` ; quand une autre imprimante hors corbeille porte le même numéro de série (`findActiveTwins()`,
+bulle dans la liste), la règle part seule et l'imprimante reste à la corbeille. Restauration native : crochet
+`pre_item_restore` (`onPrinterPreRestore()`, refusée pour une imprimante exclue en double, `input` vidé comme GLPI le
+prévoit), puis `item_restore` (règle retirée) ; une purge garde la règle. Entretien par
 la tâche des raccordements : règle absente ou altérée reposée, règle orpheline retirée, refus répétés élagués.
 
 **Banc grande échelle** (GLPI 12, 2 500 imprimantes, 300 clients, 300 sondes, 2 000 postes, 600 tâches, 50 000
@@ -2748,16 +2749,22 @@ ce qui était préparé pour l'imprimante. `countEligible()` et `getUrl()` serve
   raccordements fermés qui ont encore des lignes « Trouvée, niveaux en attente » (`waiting_inventory`, 20 par
   passage).
 - `wrong_entity` s'affiche « Dans une autre entité » (orange). `showWrongEntityBanner()` sépare les fiches d'avant le
-  raccordement (`date_creation` < déclenchement), celles arrivées avec lui, celles à la corbeille de l'entité ; boutons
-  `Probemove::getMoveUrl()` (toutes dans une seule autre entité, aucune à la corbeille de l'entité, `canMove()`) et
-  `Directtarget::getUrl()` (`countEligible()` > 0). « Ramener ici » et « Restaurer » ne sont promis que si toutes les
-  fiches du groupe ont le bouton (`after_adoptable`, `trash_restorable`).
+  raccordement (`date_creation` < déclenchement), celles arrivées avec lui, celles à la corbeille de l'entité ou d'une
+  entité mère (`bannerGroups()`, calcul seul, testé sans base) ; boutons `Probemove::getMoveUrl()` (`moveSuggestion()` :
+  toutes dans une seule autre entité, aucune fiche restaurable à la corbeille à portée ; `countLostByMove()` = 0 ;
+  `canMove()`) et `Directtarget::getUrl()` (`countEligible()` > 0). « Ramener ici » et « Restaurer » ne sont promis que
+  si toutes les fiches du groupe ont le bouton (`after_adoptable`, `trash_restorable`, `trash_up_restorable`).
+- `countLostByMove()` : imprimantes que les raccordements de la sonde relèvent par leurs plages, déjà dans GLPI avant le
+  raccordement, et hors de portée depuis la cible. Plus de zéro : aucun écran ne propose d'aller vers cette cible
+  (bandeau, « Relever quand même », carte « Sonde responsable », « La faire venir ici »). Le choix d'une entité à la main
+  (« Déplacer vers une autre entité… ») reste possible : l'aperçu dit ce qui ne sera plus relevé.
 - « Ramener ici » : `Transfer::moveItems()` (options du profil « complete », lieu gardé), entité relue.
   `adoptRefusal()` : `sister` (toujours : fiche rangée dans une entité sœur), `other` et `descendant` (fiche d'avant
   le raccordement), `ancestor` (fiche d'avant le raccordement ; à la corbeille, restaurée sur place), `duplicate`
   (numéro de série porté par une autre imprimante hors corbeille, modèles exclus : ni « Restaurer » ni « Ramener
   ici », avant contrat, lieu, cartouches et droits ; `Printerexclusion::getSerialHolders()` par lots de 500, puis
-  `findActiveTwins()`, comparaison sans majuscules ni espaces finaux, comme la base), `contract` et
+  `findActiveTwins()`, comparaison sans majuscules ni espaces finaux ; espaces de tête et accents pas rapprochés,
+  numéros génériques écartés par `isGenericSerial()`), `contract` et
   `location` (contrat ou lieu rangé dans l'entité actuelle, invisible depuis celle du raccordement), `cartridges` (au
   moins une cartouche enregistrée sur l'imprimante), `rights` (imprimante UPDATE, `transfer`, multi-entité,
   restauration). `adoptPrinter()` revérifie tout au clic (formulaire forcé : refusé, fiche inchangée). Après un
@@ -3586,8 +3593,7 @@ profils partent à zéro et se règlent dans Administration → Profils → Prin
   l'imprimante dans les entités de l'utilisateur.
 - **Adopter** une clé de sonde refusée : `config` UPDATE et `deploiement` UPDATE.
 - **Ramener ici** (raccordement) : inchangé (Imprimantes modification, Transférer, plusieurs entités visibles).
-  Refusé pour un doublon de numéro de série quels que soient les droits, comme **Restaurer** et **Remonter à
-  nouveau**.
+  Refusé pour un doublon de numéro de série quels que soient les droits, comme **Restaurer**.
 
 **Une seule exception, assumée** : `front/agentpull.php` ne demande aucun droit et ne demande même pas d'être
 connecté — c'est la page où le fichier unique d'installation vient chercher le MSI de GLPI Agent, depuis le PC d'un

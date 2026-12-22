@@ -622,7 +622,9 @@ class PluginPrintgestionDirecttarget {
         }
         if (count($outside) === 1) {
             $target = (int) array_key_first($outside);
-            if ($target !== $entities_id && PluginPrintgestionProbemove::canMove($agents_id, $target)) {
+            // Jamais quand la sonde y perdrait des imprimantes qu'elle relève déjà (Raccordement::countLostByMove()).
+            if ($target !== $entities_id && PluginPrintgestionRaccordement::countLostByMove($agents_id, $target) === 0
+                && PluginPrintgestionProbemove::canMove($agents_id, $target)) {
                 echo "<div class='d-flex align-items-start gap-2 border-start border-primary border-3 ps-2 py-1 mb-3'><i class='ti ti-arrows-move text-primary fs-2'></i><div>"
                     . "<div class='fw-bold'>" . $esc(sprintf(__('Mieux : déplacer la sonde vers %s', 'printgestion'), PluginPrintgestionEntityscope::entityLabel($target))) . "</div>"
                     . "<div class='text-muted small'>" . $esc(__('Ses plages et ses tâches suivent : ces imprimantes seront relevées normalement, sans exception à suivre.', 'printgestion')) . "</div>"
