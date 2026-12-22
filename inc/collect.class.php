@@ -158,6 +158,13 @@ class PluginPrintgestionCollect extends CommonGLPI {
      * tâche d'inventaire réseau (« ==updatetheitem== … [[Printer::id]] »), avec la sonde qui l'a faite.
      * Vide si GLPI Inventory est absent ; limité à ce que GLPI Inventory garde de ses tâches.
      *
+     * Gros parc : plus aucun LIKE sur le journal des tâches (glpi_plugin_glpiinventory_taskjoblogs, sans index sur le
+     * texte). Le résultat de tout le journal (imprimante → date et sonde) est gardé dans le cache GLPI avec le dernier
+     * identifiant lu ; chaque appel ne lit que les lignes nouvelles (clé primaire), donc sans aucun retard : la fenêtre
+     * qui suit une sonde voit un relevé dès qu'il est rangé. Journal relu en entier une fois par jour au plus (lignes
+     * purgées par GLPI Inventory, imprimantes supprimées). Sans copie gardée, pour quelques imprimantes (fiche, relevé
+     * manuel) : lecture par l'index des états de travaux (itemtype, items_id), jamais tout le journal.
+     *
      * @return array printers_id => ['date' => string, 'agents_id' => int]
      */
     public static function getGlpiInventoryNetworkInventories(array $printer_ids): array {
@@ -167,67 +174,232 @@ class PluginPrintgestionCollect extends CommonGLPI {
             return [];
         }
         $wanted = array_flip(array_map('intval', $printer_ids));
-        // L'imprimante n'est nommée que dans le texte du journal : une ligne d'état de tâche couvre tout un passage
-        // de la sonde. Journal entier lu une fois par requête et gardé ; pour quelques imprimantes (fiche, relevé
-        // manuel), seules les lignes qui les citent sont lues — même résultat, la base filtre au lieu de PHP.
         if (self::$network_runs !== null && self::$network_runs_at < time() - 60) {
-            self::$network_runs = null; // tâche planifiée longue : relu au-delà d'une minute
+            self::$network_runs = null; // tâche planifiée longue : lignes nouvelles relues au-delà d'une minute
         }
-        if (self::$network_runs === null && count($wanted) > self::FEW_PRINTERS) {
-            self::$network_runs    = self::readNetworkRuns(null);
+        if (self::$network_runs === null) {
+            self::$network_runs    = self::loadNetworkRuns(count($wanted) > self::FEW_PRINTERS);
             self::$network_runs_at = time();
         }
-        $runs = self::$network_runs ?? self::readNetworkRuns(array_keys($wanted));
+        $runs = self::$network_runs ?? self::readNetworkRunsForPrinters(array_keys($wanted));
         return array_intersect_key($runs, $wanted);
     }
 
-    /** Au-delà, le journal d'inventaire réseau de GLPI Inventory est lu en entier (une fois par requête). */
+    /** Au-delà, une copie absente du journal d'inventaire réseau est reconstruite (lecture complète, une à la fois). */
     const FEW_PRINTERS = 50;
 
-    /** Journal entier déjà lu pendant la requête : printers_id => ['date', 'agents_id']. */
+    /** Copie gardée dans le cache GLPI : ['last_id' => int, 'built_at' => int, 'runs' => printers_id => ['date', 'agents_id']]. */
+    const NETWORK_RUNS_KEY = 'printgestion_network_runs';
+
+    /** Relecture complète au plus une fois par jour ; copie gardée deux jours ; verrou et attente de la relecture. */
+    const NETWORK_RUNS_REBUILD = 86400;
+    const NETWORK_RUNS_KEEP    = 172800;
+    const NETWORK_RUNS_LOCK    = 'network_runs';
+    const NETWORK_RUNS_WAIT    = 30;
+
+    /** Lignes lues par requête (relecture complète par tranches de clé primaire). */
+    const NETWORK_RUNS_CHUNK = 20000;
+
+    /** Copie déjà lue pendant la requête : printers_id => ['date', 'agents_id']. */
     private static ?array $network_runs = null;
     private static int $network_runs_at = 0;
 
     /**
-     * Dernier inventaire réseau réussi par imprimante, d'après le journal des tâches de GLPI Inventory.
-     *
-     * @param ?int[] $printer_ids null : toutes les imprimantes citées par le journal
+     * Copie à jour du journal : la copie gardée, complétée des lignes nouvelles ; reconstruite si elle manque ou a plus
+     * d'un jour et que $allow_build (beaucoup d'imprimantes demandées). Null : pas de copie utilisable ici (lecture par
+     * imprimante à la place).
      */
-    private static function readNetworkRuns(?array $printer_ids): array {
+    private static function loadNetworkRuns(bool $allow_build): ?array {
+        global $GLPI_CACHE, $DB;
+
+        $entry = null;
+        try {
+            $cached = $GLPI_CACHE->get(self::NETWORK_RUNS_KEY);
+            if (is_array($cached) && isset($cached['runs'], $cached['last_id']) && is_array($cached['runs'])) {
+                $entry = $cached;
+            }
+        } catch (Throwable $e) {
+            $entry = null;
+        }
+        $expired = $entry === null || time() - (int) ($entry['built_at'] ?? 0) >= self::NETWORK_RUNS_REBUILD;
+        if ($expired && $allow_build) {
+            $built = self::buildNetworkRuns();
+            if ($built !== null) {
+                return $built;
+            }
+        }
+        if ($entry === null) {
+            return null;
+        }
+        // Lignes nouvelles depuis la copie : par la clé primaire, sans retard.
+        $read = self::readNetworkRunsAfter((int) $entry['last_id']);
+        if ($read['rows'] === 0) {
+            // Journal vidé ou recréé (identifiants repartis de zéro) : la copie ne vaut plus.
+            $max = $DB->request(['SELECT' => ['MAX' => 'id AS max_id'], 'FROM' => 'glpi_plugin_glpiinventory_taskjoblogs'])->current();
+            if ((int) ($max['max_id'] ?? 0) < (int) $entry['last_id']) {
+                try {
+                    $GLPI_CACHE->delete(self::NETWORK_RUNS_KEY);
+                } catch (Throwable $e) {
+                    // Copie gardée telle quelle : refaite à la prochaine relecture complète.
+                }
+                return $allow_build ? self::buildNetworkRuns() : null;
+            }
+            return $entry['runs'];
+        }
+        $runs = self::mergeNetworkRuns($entry['runs'], $read['runs']);
+        try {
+            // Une autre requête a pu avancer plus loin entre-temps : on ne revient jamais en arrière.
+            $current = $GLPI_CACHE->get(self::NETWORK_RUNS_KEY);
+            if (!is_array($current) || (int) ($current['last_id'] ?? 0) < $read['last_id']) {
+                $GLPI_CACHE->set(self::NETWORK_RUNS_KEY, ['last_id' => $read['last_id'], 'built_at' => (int) ($entry['built_at'] ?? 0), 'runs' => $runs], self::NETWORK_RUNS_KEEP);
+            }
+        } catch (Throwable $e) {
+            // Sans cache : relu au prochain appel.
+        }
+        return $runs;
+    }
+
+    /**
+     * Relecture complète du journal, une seule à la fois (verrou) ; les autres requêtes attendent la copie
+     * NETWORK_RUNS_WAIT secondes au plus. Null si la relecture tourne ailleurs plus longtemps.
+     */
+    private static function buildNetworkRuns(): ?array {
+        global $GLPI_CACHE;
+
+        $deadline = microtime(true) + self::NETWORK_RUNS_WAIT;
+        while (!PluginPrintgestionLogger::lock(self::NETWORK_RUNS_LOCK)) {
+            if (microtime(true) >= $deadline) {
+                return null;
+            }
+            usleep(250000);
+            try {
+                $cached = $GLPI_CACHE->get(self::NETWORK_RUNS_KEY);
+                if (is_array($cached) && is_array($cached['runs'] ?? null) && time() - (int) ($cached['built_at'] ?? 0) < self::NETWORK_RUNS_REBUILD) {
+                    return $cached['runs'];
+                }
+            } catch (Throwable $e) {
+                // On attend le verrou.
+            }
+        }
+        try {
+            $started = microtime(true);
+            $built   = time();
+            $read    = self::readNetworkRunsAfter(0);
+            try {
+                $GLPI_CACHE->set(self::NETWORK_RUNS_KEY, ['last_id' => $read['last_id'], 'built_at' => $built, 'runs' => $read['runs']], self::NETWORK_RUNS_KEEP);
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::warning('collecte', 'Journal d\'inventaire réseau de GLPI Inventory lu mais non gardé (cache GLPI).', $e);
+            }
+            PluginPrintgestionLogger::duration('collecte', 'Lecture du journal d\'inventaire réseau de GLPI Inventory', $started, sprintf('%d ligne(s), %d imprimante(s)', $read['rows'], count($read['runs'])));
+            return $read['runs'];
+        } finally {
+            PluginPrintgestionLogger::releaseLock(self::NETWORK_RUNS_LOCK);
+        }
+    }
+
+    /**
+     * Lignes du journal des tâches d'inventaire réseau d'identifiant supérieur à $after, par tranches de la clé primaire
+     * (jointures par clés primaires et index des états de travaux). Le texte est examiné ici, jamais par un LIKE.
+     *
+     * @return array ['runs' => printers_id => ['date', 'agents_id'], 'last_id' => int, 'rows' => int]
+     */
+    private static function readNetworkRunsAfter(int $after): array {
         global $DB;
 
-        $started = microtime(true);
-        $where   = ['j.method' => 'networkinventory', 'l.comment' => ['LIKE', '%==updatetheitem==%']];
-        if ($printer_ids !== null) {
-            $where[] = ['OR' => array_map(
-                static fn(int $id): array => ['l.comment' => ['LIKE', '%[[Printer::' . $id . ']]%']],
-                $printer_ids
-            )];
-        }
-        $out  = [];
+        $runs = [];
         $rows = 0;
-        foreach ($DB->request([
-            'SELECT'     => ['l.date', 'l.comment', 's.agents_id'],
-            'FROM'       => 'glpi_plugin_glpiinventory_taskjoblogs AS l',
-            'INNER JOIN' => [
-                'glpi_plugin_glpiinventory_taskjobstates AS s' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']],
-                'glpi_plugin_glpiinventory_taskjobs AS j'      => ['ON' => ['s' => 'plugin_glpiinventory_taskjobs_id', 'j' => 'id']],
-            ],
-            'WHERE'      => $where,
-            'ORDER'      => ['l.date ASC', 'l.id ASC'],
-        ]) as $row) {
-            $rows++;
-            if (!preg_match_all('/\[\[Printer::(\d+)\]\]/', (string) $row['comment'], $matches)) {
-                continue;
+        $last = $after;
+        while (true) {
+            $batch = 0;
+            foreach ($DB->request([
+                'SELECT'     => ['l.id', 'l.date', 'l.comment', 's.agents_id'],
+                'FROM'       => 'glpi_plugin_glpiinventory_taskjoblogs AS l',
+                'INNER JOIN' => [
+                    'glpi_plugin_glpiinventory_taskjobstates AS s' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']],
+                    'glpi_plugin_glpiinventory_taskjobs AS j'      => ['ON' => ['s' => 'plugin_glpiinventory_taskjobs_id', 'j' => 'id']],
+                ],
+                'WHERE'      => ['l.id' => ['>', $last], 'j.method' => 'networkinventory'],
+                'ORDER'      => ['l.id ASC'],
+                'LIMIT'      => self::NETWORK_RUNS_CHUNK,
+            ]) as $row) {
+                $batch++;
+                $last = max($last, (int) $row['id']);
+                foreach (self::parseNetworkRunComment((string) $row['comment']) as $printers_id) {
+                    self::mergeRun($runs, $printers_id, (string) $row['date'], (int) $row['agents_id']);
+                }
             }
-            foreach ($matches[1] as $id) {
-                $out[(int) $id] = ['date' => (string) $row['date'], 'agents_id' => (int) $row['agents_id']];
+            $rows += $batch;
+            if ($batch < self::NETWORK_RUNS_CHUNK) {
+                break;
             }
         }
-        if ($printer_ids === null) {
-            PluginPrintgestionLogger::duration('collecte', 'Lecture du journal d\'inventaire réseau de GLPI Inventory', $started, sprintf('%d ligne(s), %d imprimante(s)', $rows, count($out)));
+        return ['runs' => $runs, 'last_id' => $last, 'rows' => $rows];
+    }
+
+    /**
+     * Sans copie gardée, pour quelques imprimantes : leurs états de travaux d'inventaire réseau (index itemtype, items_id
+     * de GLPI Inventory 1.6 et 1.7), puis les lignes du journal de ces états (index de l'état). Aucun LIKE.
+     *
+     * @param int[] $printer_ids
+     */
+    private static function readNetworkRunsForPrinters(array $printer_ids): array {
+        global $DB;
+
+        $wanted = array_flip(array_map('intval', $printer_ids));
+        $runs   = [];
+        foreach (array_chunk(array_keys($wanted), 200) as $chunk) {
+            foreach ($DB->request([
+                'SELECT'     => ['l.id', 'l.date', 'l.comment', 's.agents_id'],
+                'FROM'       => 'glpi_plugin_glpiinventory_taskjobstates AS s',
+                'INNER JOIN' => [
+                    'glpi_plugin_glpiinventory_taskjobs AS j'     => ['ON' => ['s' => 'plugin_glpiinventory_taskjobs_id', 'j' => 'id']],
+                    'glpi_plugin_glpiinventory_taskjoblogs AS l' => ['ON' => ['l' => 'plugin_glpiinventory_taskjobstates_id', 's' => 'id']],
+                ],
+                'WHERE'      => ['s.itemtype' => Printer::class, 's.items_id' => $chunk, 'j.method' => 'networkinventory'],
+                'ORDER'      => ['l.id ASC'],
+            ]) as $row) {
+                foreach (self::parseNetworkRunComment((string) $row['comment']) as $printers_id) {
+                    if (isset($wanted[$printers_id])) {
+                        self::mergeRun($runs, $printers_id, (string) $row['date'], (int) $row['agents_id']);
+                    }
+                }
+            }
         }
-        return $out;
+        return $runs;
+    }
+
+    /**
+     * Imprimantes mises à jour par une ligne du journal de GLPI Inventory, sans base : « [==detail==] ==updatetheitem==
+     * <type> [[Printer::<id>]] » (GLPI Inventory 1.6 et 1.7) ; aucune pour une autre ligne (début, erreur, refus).
+     *
+     * @return int[]
+     */
+    public static function parseNetworkRunComment(string $comment): array {
+        if (!str_contains($comment, '==updatetheitem==') || !preg_match_all('/\[\[Printer::(\d+)\]\]/', $comment, $matches)) {
+            return [];
+        }
+        return array_values(array_unique(array_map('intval', $matches[1])));
+    }
+
+    /**
+     * Ajoute des inventaires lus à une copie, sans base : la date la plus récente l'emporte ; à date égale, la ligne lue
+     * en dernier (identifiant plus grand) ; même règle que l'ancienne lecture dans l'ordre des dates.
+     *
+     * @param array $runs printers_id => ['date', 'agents_id']
+     * @param array $new  idem, lignes plus récentes dans le journal
+     */
+    public static function mergeNetworkRuns(array $runs, array $new): array {
+        foreach ($new as $printers_id => $run) {
+            self::mergeRun($runs, (int) $printers_id, (string) $run['date'], (int) $run['agents_id']);
+        }
+        return $runs;
+    }
+
+    /** Une ligne ajoutée sur place (pas de copie du tableau à chaque ligne : un journal entier en compte des centaines de milliers). */
+    private static function mergeRun(array &$runs, int $printers_id, string $date, int $agents_id): void {
+        if (!isset($runs[$printers_id]) || strcmp($date, (string) $runs[$printers_id]['date']) >= 0) {
+            $runs[$printers_id] = ['date' => $date, 'agents_id' => $agents_id];
+        }
     }
 
     /**
@@ -790,13 +962,44 @@ class PluginPrintgestionCollect extends CommonGLPI {
         );
         echo "</div>";
         $prerequisites_html = (string) ob_get_clean();
-        $prerequisites_ok   = $pre['inventory_enabled'] && $pre['glpiinventory_active'] && $pre['inventoried_24h'] > 0
-            && $pre['agents'] > 0 && $pre['agents_silent'] === 0 && $pre['agents_old'] === 0;
-        echo "<div class='card mb-3'><div class='card-body'>" . PluginPrintgestionUi::statusLine(
-            $prerequisites_ok ? 'ok' : 'error',
-            $prerequisites_ok ? __('Collecte : prérequis corrects', 'printgestion') : __('Collecte incomplète — contactez l\'administrateur', 'printgestion'),
-            $prerequisites_html
-        ) . "</div></div>";
+        // 1.0.4 (chantier textes) : rouge seulement quand rien ne peut remonter — inventaire désactivé, GLPI Inventory
+        // installé mais inactif (absent : mode local, les imprimantes remontent). Une sonde muette, un agent trop
+        // ancien, une journée sans inventaire : orange, avec le nombre, et le lien vers les sondes sans contact.
+        [$level, $text]   = self::getPrerequisitesState($pre);
+        $link             = '';
+        if ((int) $pre['agents_silent'] > 0 && Session::haveRight('plugin_printgestion_deploiement', READ)) {
+            $link = "<a class='ms-2 small' href='" . $esc(PluginPrintgestionAgentview::getListURL([
+                PluginPrintgestionAgentview::OPTION_PROBE  => 1,
+                PluginPrintgestionAgentview::OPTION_SILENT => 1,
+            ])) . "'><i class='ti ti-list-search me-1'></i>" . $esc(__('Voir les sondes sans contact', 'printgestion')) . "</a>";
+        }
+        echo "<div class='card mb-3'><div class='card-body'>" . PluginPrintgestionUi::statusLine($level, $text, $prerequisites_html) . $link . "</div></div>";
+    }
+
+    /**
+     * État de la ligne « prérequis de la collecte » : [niveau, phrase]. Rouge (error) seulement pour ce qui empêche
+     * toute remontée ; orange (warning) avec les nombres pour ce qui en manque une partie ; vert sinon.
+     */
+    public static function getPrerequisitesState(array $pre): array {
+        if (!$pre['inventory_enabled'] || (!empty($pre['glpiinventory_installed']) && !$pre['glpiinventory_active'])) {
+            return ['error', __('Collecte incomplète — contactez l\'administrateur', 'printgestion')];
+        }
+        $parts = [];
+        if ((int) $pre['agents_silent'] > 0) {
+            $parts[] = sprintf(_n('%d sonde sans contact', '%d sondes sans contact', (int) $pre['agents_silent'], 'printgestion'), (int) $pre['agents_silent']);
+        }
+        if ((int) $pre['agents_old'] > 0) {
+            $parts[] = sprintf(_n('%d agent trop ancien', '%d agents trop anciens', (int) $pre['agents_old'], 'printgestion'), (int) $pre['agents_old']);
+        }
+        if ((int) $pre['agents'] === 0) {
+            $parts[] = __('aucun agent n\'a encore inventorié ces imprimantes', 'printgestion');
+        } elseif ((int) $pre['inventoried_24h'] === 0) {
+            $parts[] = __('aucun inventaire depuis 24 h', 'printgestion');
+        }
+        if ($parts === []) {
+            return ['ok', __('Collecte : prérequis corrects', 'printgestion')];
+        }
+        return ['warning', sprintf(__('Collecte incomplète : %s', 'printgestion'), implode(', ', $parts))];
     }
 
     /**

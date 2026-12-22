@@ -89,7 +89,8 @@ function plugin_init_printgestion() {
         $PLUGIN_HOOKS['item_delete']['printgestion']['Printer']      = [PluginPrintgestionBilling::class, 'onItemDelete'];
         $PLUGIN_HOOKS['item_delete']['printgestion']['Contract']     = [PluginPrintgestionBilling::class, 'onItemDelete'];
         $PLUGIN_HOOKS['item_restore']['printgestion']['Contract']    = [PluginPrintgestionBilling::class, 'onItemDelete'];
-        $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::ITEM_TRANSFER]['printgestion'] = [PluginPrintgestionBilling::class, 'onTransfer'];
+        // Facturation d'abord (PluginPrintgestionProbemove::onTransfer l'appelle), puis l'avertissement du PC de sonde.
+        $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::ITEM_TRANSFER]['printgestion'] = [PluginPrintgestionProbemove::class, 'onTransfer'];
 
         // GLPI Inventory installé, mis à jour ou activé : ce que Print Gestion lui emprunte (tables, colonnes,
         // classes) est revérifié, message à l'administrateur sur la page suivante — rouge si quelque chose a bougé.
@@ -157,6 +158,10 @@ function plugin_init_printgestion() {
                 'Printer_CartridgeInfo' => [PluginPrintgestionCartridgefill::class, 'protectFromInventory'],
             ];
             $PLUGIN_HOOKS['pre_item_update']['printgestion']['Printer_CartridgeInfo'] = [PluginPrintgestionCartridgefill::class, 'releaseOnUpdate'];
+            // 1.0.4 : clé de sonde enregistrée avant le premier inventaire du PC : rattachée à son agent dès que GLPI le
+            // crée ou le met à jour, sans attendre le passage suivant du script. Hors session : c'est l'agent qui appelle.
+            $PLUGIN_HOOKS['item_add']['printgestion']['Agent']    = [PluginPrintgestionProbekey::class, 'onAgentChange'];
+            $PLUGIN_HOOKS['item_update']['printgestion']['Agent'] = [PluginPrintgestionProbekey::class, 'onAgentChange'];
         }
 
         if (Session::getLoginUserID()) {

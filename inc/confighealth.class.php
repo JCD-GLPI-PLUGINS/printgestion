@@ -136,13 +136,18 @@ class PluginPrintgestionConfighealth {
         $prerequisites = PluginPrintgestionCollectsetup::getPrerequisites();
         $inventory_ok  = empty($prerequisites['blocking']);
         $pilot_absent  = !$inventory_ok && empty($prerequisites['installed']);
+        // Version plus récente que la validée avec Print Gestion : « jamais confirmée par le réel » jusqu'au premier
+        // relevé réussi d'un raccordement sous cette version (Collectsetup::markInventoryVersionValidated()).
+        $unverified    = $inventory_ok && ($prerequisites['unverified'] ?? '') !== '';
         $checks[] = [
             'key'    => 'glpiinventory',
             'group'  => $pilot_absent ? 'recommended' : 'required',
             'label'  => __('Pilotage des scans depuis GLPI (plugin GLPI Inventory)', 'printgestion'),
-            'state'  => $inventory_ok ? self::STATE_OK : ($pilot_absent ? self::STATE_INFO : self::STATE_ERROR),
+            'state'  => $inventory_ok ? ($unverified ? self::STATE_PENDING : self::STATE_OK) : ($pilot_absent ? self::STATE_INFO : self::STATE_ERROR),
             'status' => $inventory_ok
-                ? sprintf(__('Actif, version %s.', 'printgestion'), $prerequisites['version'])
+                ? ($unverified
+                    ? sprintf(__('Actif, version %s : pas encore confirmée par un relevé.', 'printgestion'), $prerequisites['version'])
+                    : sprintf(__('Actif, version %s.', 'printgestion'), $prerequisites['version']))
                 : ($pilot_absent
                     ? __('Absent : les sondes scannent en local, par la ToolBox de leur agent.', 'printgestion')
                     : __('Installé, mais inactif ou inutilisable.', 'printgestion')),
@@ -153,7 +158,11 @@ class PluginPrintgestionConfighealth {
                 ? __('Rien à faire si le scan local convient ; pour piloter depuis GLPI : Configuration → Plugins → Marketplace, rechercher « GLPI Inventory »', 'printgestion')
                 : __('Configuration → Plugins → Marketplace, rechercher « GLPI Inventory »', 'printgestion'),
             'url'    => Plugin::getSearchURL(),
-            'detail' => implode('<br>', array_map($esc, array_merge($prerequisites['blocking'], $prerequisites['warnings']))),
+            'detail' => implode('<br>', array_map($esc, array_merge(
+                $prerequisites['blocking'],
+                $prerequisites['warnings'],
+                $unverified ? [$prerequisites['unverified']] : []
+            ))),
         ];
 
         // Ce que le plugin emprunte à GLPI et à son voisin. Obligatoire : quand un de ces éléments disparaît,
@@ -498,7 +507,9 @@ class PluginPrintgestionConfighealth {
             'url'    => '',
             'detail' => $esc($log['exists']
                 ? sprintf(__('%1$s octets, dernière écriture le %2$s.', 'printgestion'), number_format($log['size'], 0, ',', ' '), Html::convDateTime($log['modified']))
-                : __('Fichier pas encore créé : aucune erreur ni avertissement journalisé depuis l\'installation, ou journal non inscriptible.', 'printgestion')),
+                : __('Fichier pas encore créé : aucune erreur ni avertissement journalisé depuis l\'installation, ou journal non inscriptible.', 'printgestion'))
+                // Gros parc : rotation par les journaux circulaires natifs (tâche « circularlogs »), dite ici.
+                . '<br>' . PluginPrintgestionLogger::describeRotation(),
         ];
 
         // 1.0.3 : sondes qui rendent compte (script de sonde) — échecs de mise à jour, sondes sans nouvelles, et

@@ -327,6 +327,8 @@ class Session {
     static function haveRight($right, $value) { return self::$can_update; }
     static function getLoginUserID() { return 7; }
     static function addMessageAfterRedirect($message, $check = false, $type = 0) {}
+    // Même cloisonnement que getEntitiesRestrictCriteria() : entité 99 = hors périmètre.
+    static function haveAccessToEntity($id, $is_recursive = false) { return (int) $id !== 99; }
 }
 class Html {
     static function convDateTime($date) { return $date; }
@@ -376,6 +378,7 @@ class PluginPrintgestionLogger {
     public static array $errors = [];
     static function error($channel, $message, $e = null) { self::$errors[] = $message . ($e ? ' — ' . $e->getMessage() : ''); }
     static function warning($channel, $message) {}
+    static function info($channel, $message) {}
     static function duration(...$args) {}
 }
 class PluginPrintgestionSecurity {

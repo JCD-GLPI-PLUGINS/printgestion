@@ -1368,19 +1368,77 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_alerts', 'alert_type', 'early_install', "enum('low_toner','no_install_reminder','contract_expiry','wrong_printer','early_install') NOT NULL"],
     ];
 
-    /** Clé du cache de ensureLate() : propre à la base et au contenu des deux listes (une liste qui change revérifie). */
+    /**
+     * Clé du cache de ensureLate() : propre à la base, au contenu des listes et aux reprises de données (une liste ou une
+     * reprise qui change revérifie).
+     */
     public static function getLateCacheKey(): string {
         global $DB;
-        return 'printgestion_schema_late_' . md5(((string) ($DB->dbdefault ?? '')) . '|' . json_encode([self::LATE_TABLES, self::LATE_COLUMNS, self::LATE_ENUMS]));
+        return 'printgestion_schema_late_' . md5(((string) ($DB->dbdefault ?? '')) . '|' . json_encode([self::LATE_TABLES, self::LATE_COLUMNS, self::LATE_ENUMS, self::LATE_DATA_STEPS]));
     }
 
     /** Résultat de ensureLate() pour la requête en cours. */
     private static ?bool $late_ok = null;
 
+    /** Contrôle en cours dans cette requête (une reprise qui rappellerait ensureLate() ne le relance pas). */
+    private static bool $late_running = false;
+
+    /**
+     * Contrôle refait tous les sept jours, plus un délai tiré au hasard jusqu'à un jour : jamais toutes les requêtes ni
+     * tous les serveurs à la même minute. Verrou du contrôle, et attente d'un contrôle en cours quand aucun repère
+     * n'existe (secondes).
+     */
+    const LATE_RECHECK = 604800;
+    const LATE_JITTER  = 86400;
+    const LATE_LOCK    = 'schema_late';
+    const LATE_WAIT    = 5;
+
+    /** État du repère du contrôle (lateMarkerState()). */
+    const LATE_FRESH  = 'fresh';
+    const LATE_STALE  = 'stale';
+    const LATE_ABSENT = 'absent';
+
+    /**
+     * État du repère gardé dans le cache, sans cache : à jour, à revérifier (un seul le fait, les autres continuent), ou
+     * absent. Le repère de l'ancien format (1, posé pour une journée) compte comme à jour jusqu'à son expiration.
+     *
+     * @param mixed $marker ['checked' => int, 'next' => int], 1, ou rien
+     */
+    public static function lateMarkerState($marker, int $now): string {
+        if ($marker === 1) {
+            return self::LATE_FRESH;
+        }
+        if (!is_array($marker) || (int) ($marker['next'] ?? 0) <= 0) {
+            return self::LATE_ABSENT;
+        }
+        // Horloge reculée de plus d'un jour : revérifier.
+        if ($now >= (int) $marker['next'] || $now < (int) ($marker['checked'] ?? 0) - self::LATE_JITTER) {
+            return self::LATE_STALE;
+        }
+        return self::LATE_FRESH;
+    }
+
+    /** Repère gardé du dernier contrôle réussi, ou null. */
+    private static function readLateMarker(string $key) {
+        global $GLPI_CACHE;
+
+        try {
+            return isset($GLPI_CACHE) ? $GLPI_CACHE->get($key) : null;
+        } catch (Throwable $e) {
+            return null;
+        }
+    }
+
     /**
      * Pose ce qui manque de LATE_TABLES et LATE_COLUMNS. Appelée à l'initialisation du plugin (une lecture du cache
      * par requête une fois tout posé) et à l'installation. La clé du cache dépend de la base : une base restaurée ou
      * changée est revérifiée. Faux si quelque chose manque encore (droits de la base) : journalisé, le reste marche.
+     *
+     * Gros parc : un seul contrôle à la fois (verrou). Repère à revérifier (tous les sept jours environ) : la requête qui
+     * prend le verrou revérifie, les autres continuent sur le contrôle précédent. Repère absent (cache vidé, nouvelle
+     * version) : les autres attendent le contrôle en cours, LATE_WAIT secondes au plus, puis font sans les tables de la
+     * 1.0.3 pour cette requête (faux). Fini l'expiration quotidienne qui faisait tout revérifier par toute une vague de
+     * sondes à la fois.
      *
      * @param bool $force revérifier la base, sans lire le cache (installation)
      */
@@ -1390,17 +1448,38 @@ class PluginPrintgestionSchema {
         if (!$force && self::$late_ok !== null) {
             return self::$late_ok;
         }
-        $key = self::getLateCacheKey();
+        if (self::$late_running) {
+            return true;
+        }
+        $key   = self::getLateCacheKey();
+        $state = self::LATE_ABSENT;
         if (!$force) {
-            try {
-                if (isset($GLPI_CACHE) && $GLPI_CACHE->get($key) === 1) {
-                    return self::$late_ok = true;
-                }
-            } catch (Throwable $e) {
-                // Cache indisponible : on vérifie la base.
+            $state = self::lateMarkerState(self::readLateMarker($key), time());
+            if ($state === self::LATE_FRESH) {
+                return self::$late_ok = true;
             }
         }
+        $locked = (bool) $DB->getLock('printgestion_' . self::LATE_LOCK);
+        if (!$locked && !$force) {
+            if ($state === self::LATE_STALE) {
+                // Contrôle en cours ailleurs ; la base était complète au précédent.
+                return self::$late_ok = true;
+            }
+            $deadline = microtime(true) + self::LATE_WAIT;
+            while (microtime(true) < $deadline) {
+                usleep(100000);
+                if (self::lateMarkerState(self::readLateMarker($key), time()) !== self::LATE_ABSENT) {
+                    return self::$late_ok = true;
+                }
+            }
+            return self::$late_ok = false;
+        }
+        self::$late_running = true;
         try {
+            // Contrôle fini par une autre requête entre la lecture du repère et la prise du verrou.
+            if (!$force && self::lateMarkerState(self::readLateMarker($key), time()) === self::LATE_FRESH) {
+                return self::$late_ok = true;
+            }
             foreach (self::LATE_TABLES as $table) {
                 self::createIfMissing($table);
             }
@@ -1415,7 +1494,8 @@ class PluginPrintgestionSchema {
             self::$late_ok = true;
             try {
                 if (isset($GLPI_CACHE)) {
-                    $GLPI_CACHE->set($key, 1, DAY_TIMESTAMP);
+                    $now = time();
+                    $GLPI_CACHE->set($key, ['checked' => $now, 'next' => $now + self::LATE_RECHECK + random_int(0, self::LATE_JITTER)], 4 * self::LATE_RECHECK);
                 }
             } catch (Throwable $e) {
                 // Sans cache : revérifié à la requête suivante.
@@ -1425,12 +1505,20 @@ class PluginPrintgestionSchema {
             if (class_exists('PluginPrintgestionLogger')) {
                 PluginPrintgestionLogger::error('schema', 'Tables ou colonnes de la 1.0.3 non posées : vérifier les droits de la base.', $e);
             }
+        } finally {
+            self::$late_running = false;
+            if ($locked) {
+                $DB->releaseLock('printgestion_' . self::LATE_LOCK);
+            }
         }
         return self::$late_ok;
     }
 
     /** Reprises de données déjà faites sur cette base (configuration du plugin) : identifiants séparés par des virgules. */
     const LATE_DATA_KEY = 'late_data_done';
+
+    /** Reprises de lateData(), dans l'ordre : comptées dans la clé du contrôle (une reprise nouvelle est jouée tout de suite). */
+    const LATE_DATA_STEPS = ['level_tag', 'default_templates', 'probe_error_notification', 'autotickets_task', 'grouped_probe_templates'];
 
     /**
      * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore : gabarits de mail à jour (balise du
@@ -1468,6 +1556,13 @@ class PluginPrintgestionSchema {
                 'tâche des tickets automatiques',
                 static function (): void {
                     CronTask::Register(PluginPrintgestionAutoticket::class, 'PrintgestionAutoTickets', 5 * MINUTE_TIMESTAMP, ['state' => CronTask::STATE_WAITING]);
+                },
+            ],
+            // Gros parc : gabarits des sondes muettes et en erreur, une notification par entité (liste des sondes).
+            'grouped_probe_templates' => [
+                'gabarits des sondes groupées par entité',
+                static function (): void {
+                    PluginPrintgestionNotificationTargetAgentalert::upgradeDefaultTemplates();
                 },
             ],
         ];

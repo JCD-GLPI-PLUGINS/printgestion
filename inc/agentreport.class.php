@@ -32,7 +32,11 @@ class PluginPrintgestionAgentreport {
     /** Clé de rangement dans la configuration GLPI du plugin. */
     const KEY = 'agent_install_reports';
 
-    /** Au-delà, les plus anciens comptes rendus sont oubliés : c'est un mémo, pas un journal. */
+    /**
+     * Au-delà, les plus anciens comptes rendus sont oubliés : c'est un mémo, pas un journal. La taille compte aussi
+     * (PluginPrintgestionAgenttoken::fitList(), 60 Ko encodés) : avec de longues listes d'adresses, 200 comptes rendus
+     * ne tiennent pas dans la ligne de configuration. Un oubli est noté au journal.
+     */
     const MAX_KEPT = 200;
 
     /** Durée de garde : trois mois. Au-delà, un compte rendu ne dit plus rien d'utile sur l'état d'un PC. */
@@ -95,22 +99,54 @@ class PluginPrintgestionAgentreport {
             'local'       => $local,
             'at'          => time(),
         ];
-        for ($try = 0; $try < self::WRITE_TRIES; $try++) {
-            $state = PluginPrintgestionAgenttoken::readList(self::KEY);
-            $list  = array_values(array_filter(
-                self::prune($state['list']),
-                static fn(array $e) => $e['pc'] !== $nom || (int) $e['entities_id'] !== $entities_id
-            ));
-            $list[] = $entry;
-            if (count($list) > self::MAX_KEPT) {
-                $list = array_slice($list, -self::MAX_KEPT);
+        // Appelé sans session par le PC : une erreur de base ne doit pas devenir une page d'erreur pour l'installeur.
+        try {
+            for ($try = 0; $try < self::WRITE_TRIES; $try++) {
+                $state = PluginPrintgestionAgenttoken::readList(self::KEY);
+                $list  = array_values(array_filter(
+                    self::prune($state['list']),
+                    static fn(array $e) => $e['pc'] !== $nom || (int) $e['entities_id'] !== $entities_id
+                ));
+                $list[] = $entry;
+                $fit    = PluginPrintgestionAgenttoken::fitList($list, self::MAX_KEPT);
+                if ($fit['list'] === []) {
+                    PluginPrintgestionLogger::error('agentreport', sprintf('Compte rendu d\'installation de %s non enregistré : trop long pour la configuration.', $nom));
+                    return false;
+                }
+                if (PluginPrintgestionAgenttoken::writeList(self::KEY, $state, $fit['list'])) {
+                    if ($fit['dropped'] !== []) {
+                        self::warnDropped($fit['dropped']);
+                    }
+                    return true;
+                }
             }
-            if (PluginPrintgestionAgenttoken::writeList(self::KEY, $state, $list)) {
-                return true;
-            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('agentreport', sprintf('Compte rendu d\'installation de %s non enregistré.', $nom), $e);
+            return false;
         }
         PluginPrintgestionLogger::error('agentreport', sprintf('Compte rendu d\'installation de %s non enregistré.', $nom));
         return false;
+    }
+
+    /** Comptes rendus encore dans leurs trois mois, oubliés pour faire de la place : au journal (dix au plus). */
+    private static function warnDropped(array $dropped): void {
+        $details = [];
+        foreach (array_slice(array_reverse($dropped), 0, 10) as $entry) {
+            $details[] = sprintf(
+                '%s, entité %s, du %s',
+                (string) ($entry['pc'] ?? ''),
+                Dropdown::getDropdownName('glpi_entities', (int) ($entry['entities_id'] ?? 0)),
+                date('Y-m-d H:i', (int) ($entry['at'] ?? 0))
+            );
+        }
+        PluginPrintgestionLogger::warning('agentreport', sprintf(
+            '%d compte(s) rendu(s) d\'installation oublié(s) pour faire de la place (au plus %d et %d octets) : %s%s. Leur fiche de sonde ne montre plus ce que l\'installation a fait.',
+            count($dropped),
+            self::MAX_KEPT,
+            PluginPrintgestionAgenttoken::MAX_VALUE_BYTES,
+            implode(' ; ', $details),
+            count($dropped) > 10 ? ' ; …' : ''
+        ));
     }
 
     /**
