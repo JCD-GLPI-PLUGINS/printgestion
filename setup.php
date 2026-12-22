@@ -14,7 +14,7 @@
 // tâches) que si cette version change. La 1.0.0 s'installe sur une base vierge du plugin.
 // La 1.1.0 est le portage pour GLPI 12 (la série 1.0.x reste celle de GLPI 11) : même schéma,
 // PluginPrintgestionSchema::VERSION reste donc 1.0.0 et « Mettre à jour » ne touche à aucune table.
-define('PLUGIN_PRINTGESTION_VERSION', '1.0.4');
+define('PLUGIN_PRINTGESTION_VERSION', '1.0.5');
 $_SESSION['PLUGIN_PRINTGESTION_VERSION'] = PLUGIN_PRINTGESTION_VERSION;
 
 define('PLUGIN_PRINTGESTION_MIN_GLPI', '12.0.0');
@@ -95,6 +95,8 @@ function plugin_init_printgestion() {
         $PLUGIN_HOOKS['item_restore']['printgestion']['Contract']    = [PluginPrintgestionBilling::class, 'onItemDelete'];
         // Facturation d'abord (PluginPrintgestionProbemove::onTransfer l'appelle), puis l'avertissement du PC de sonde.
         $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::ITEM_TRANSFER]['printgestion'] = [PluginPrintgestionProbemove::class, 'onTransfer'];
+        // « Déplacer vers… » sur les agents et les sondes : plugin_printgestion_MassiveActions() dans hook.php.
+        $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::USE_MASSIVE_ACTION]['printgestion'] = true;
 
         // GLPI Inventory installé, mis à jour ou activé : ce que Print Gestion lui emprunte (tables, colonnes,
         // classes) est revérifié, message à l'administrateur sur la page suivante — rouge si quelque chose a bougé.
@@ -136,6 +138,8 @@ function plugin_init_printgestion() {
         // Relevé demandé au client (imprimante sans sonde) : notifications natives (demande, relance « à appeler »).
         Plugin::registerClass('PluginPrintgestionBillingschedule', ['document_types' => true, 'notificationtemplates_types' => true]);
         Plugin::registerClass('PluginPrintgestionReadingrequest', ['notificationtemplates_types' => true]);
+        // 1.0.5 : le code envoyé au client qui ouvre un lien de téléchargement de l'installeur.
+        Plugin::registerClass('PluginPrintgestionInstalllink', ['notificationtemplates_types' => true]);
         // Interrupteur du module « Mise en service » : colonne créée dès la première requête (et pas seulement quand
         // le menu se construit), pour que la configuration l'affiche et l'enregistre à sa vraie valeur.
         PluginPrintgestionConfig::isFeatureEnabled('miseenservice');
@@ -145,6 +149,11 @@ function plugin_init_printgestion() {
             // PC d'une sonde : inventaire allégé à la réception (pas de logiciels). Déclaré hors session : c'est
             // l'agent qui appelle. GLPI passe l'inventaire en objet et cherche le hook par classe : stdClass.
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_INVENTORY]['printgestion'] = ['stdClass' => [PluginPrintgestionProbe::class, 'filterInventory']];
+            // 1.0.5 : TAG d'une entité changé (PluginPrintgestionTagrename) : retenu, pour que ses sondes reçoivent le
+            // nouveau ; d'ici là, un équipement qui arrive avec l'ancien est encore rangé dans l'entité (règles
+            // d'affectation). Déclaré hors session.
+            $PLUGIN_HOOKS['item_update']['printgestion']['Entity'] = [PluginPrintgestionTagrename::class, 'onEntityUpdate'];
+            $PLUGIN_HOOKS['use_rules']['printgestion']             = ['RuleImportEntity'];
             // 1.0.2 : critère « Découverte réseau par une sonde Print Gestion » des règles d'import d'équipements — les
             // découvertes des sondes n'importent que les imprimantes (PluginPrintgestionProbefilter). Interrupteur coupé :
             // le plugin n'entre pas du tout dans l'import des équipements. Déclaré hors session : c'est l'agent qui
@@ -152,7 +161,7 @@ function plugin_init_printgestion() {
             // ruleImportAsset_addGlobalCriteria et ruleImportAsset_getSqlRestriction — sans elles, GLPI perdrait ses
             // critères globaux ou échouerait (erreur 500) sur chaque import, pour tous les agents.
             if (PluginPrintgestionProbefilter::isSettingOn()) {
-                $PLUGIN_HOOKS['use_rules']['printgestion'] = ['RuleImportAsset'];
+                $PLUGIN_HOOKS['use_rules']['printgestion'][] = 'RuleImportAsset';
             }
             // 1.0.3 : consommables que l'agent ne range pas, ajoutés par le relevé de la sonde dans l'onglet natif
             // « Cartouches » (PluginPrintgestionCartridgefill). L'inventaire efface ce que l'agent n'envoie pas : ces
@@ -223,7 +232,7 @@ function plugin_init_printgestion() {
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_SHOW_TAB]['printgestion'] = 'plugin_printgestion_pre_show_tab';
 
             // Jeton anti-cache (beta) : à incrémenter à chaque modif de public/css|js.
-            $cb = '?b=20';
+            $cb = '?b=21';
             $PLUGIN_HOOKS['add_css']['printgestion']        = ['public/css/printgestion.css' . $cb];
             $PLUGIN_HOOKS['add_javascript']['printgestion'] = ['public/js/printgestion.js' . $cb];
         }
@@ -288,10 +297,10 @@ function plugin_printgestion_addDefaultWhere($itemtype) {
  * SessionStart) : c'est le seul moment où l'on peut déclarer une page joignable sans être connecté.
  *
  * La première : front/agentpull.php, par où le fichier unique d'installation vient chercher le MSI officiel avec
- * son jeton temporaire. Le PC d'un client n'a aucun compte GLPI ; sans cette déclaration, GLPI le renverrait vers
- * l'écran de connexion et le fichier unique ne pourrait rien télécharger. Le contrôle d'accès est le jeton
- * lui-même (PluginPrintgestionAgenttoken) : usage unique, sept jours, et rien d'autre à la clé que le
- * binaire public de GLPI Agent.
+ * sa clé temporaire. Le PC d'un client n'a aucun compte GLPI ; sans cette déclaration, GLPI le renverrait vers
+ * l'écran de connexion et le fichier unique ne pourrait rien télécharger. Le contrôle d'accès est la clé
+ * elle-même (PluginPrintgestionAgenttoken) : un seul PC, sept jours, et rien d'autre au bout que le binaire public de
+ * GLPI Agent.
  */
 function plugin_printgestion_boot() {
     if (class_exists(\Glpi\Http\SessionManager::class)) {
@@ -306,6 +315,9 @@ function plugin_printgestion_boot() {
         // Relevé saisi par le client d'une imprimante sans sonde, depuis le lien de son mail : sa clé personnelle est
         // le seul contrôle d'accès (PluginPrintgestionReadingrequest), elle n'ouvre que la saisie de cette imprimante.
         \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/clientreading\.php$#');
+        // 1.0.5 : lien de téléchargement donné à un client. La clé du lien ouvre la page ; le fichier, lui, demande en
+        // plus un code envoyé à l'adresse choisie par le technicien (PluginPrintgestionInstalllink).
+        \Glpi\Http\SessionManager::registerPluginStatelessPath('printgestion', '#^/front/installlink\.php$#');
     }
 }
 

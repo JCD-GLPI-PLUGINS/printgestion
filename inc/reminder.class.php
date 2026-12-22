@@ -54,6 +54,15 @@ class PluginPrintgestionReminder extends CommonGLPI {
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('raccordement', 'Purge du journal des raccordements interrompue, reprise au prochain passage.', $e);
         }
+        // Clés et liens des fichiers d'installation finis depuis longtemps.
+        try {
+            $purged = PluginPrintgestionInstalllink::purge() + PluginPrintgestionAgenttoken::purge();
+            if ($task !== null && $purged > 0) {
+                $task->log(sprintf('Fichiers d\'installation : %1$d clé(s) ou lien(s) finis depuis %2$d jours effacé(s).', $purged, PluginPrintgestionAgenttoken::KEEP_DAYS));
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('agenttoken', 'Purge des clés d\'installation interrompue, reprise au prochain passage.', $e);
+        }
         if (!PluginPrintgestionConfig::isFeatureEnabled('toner')) {
             return 0; // module désactivé → aucune ressource consommée
         }

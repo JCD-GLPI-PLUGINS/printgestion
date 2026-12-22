@@ -24,6 +24,8 @@ class PluginPrintgestionAgentview extends CommonDBTM {
     const OPTION_CHECK      = 74007;
     /** 1.0.3 : erreur rencontrée sur la sonde (PluginPrintgestionProbeevent), en une ligne. */
     const OPTION_ERRORS     = 74008;
+    /** 1.0.5 : script de sonde du PC comparé à celui du serveur (PluginPrintgestionProbekey::scriptState()). */
+    const OPTION_SCRIPT     = 74009;
 
     static string $rightname = 'plugin_printgestion_deploiement';
 
@@ -316,6 +318,12 @@ class PluginPrintgestionAgentview extends CommonDBTM {
             ['id' => self::OPTION_ERRORS, 'table' => $table, 'field' => 'probe_error', 'name' => __('Erreurs de la sonde', 'printgestion'),
              'datatype' => 'specific', 'additionalfields' => ['probe_error_label'], 'searchtype' => ['equals', 'notequals'],
              'searchequalsonfield' => true, 'joinparams' => $join, 'massiveaction' => false],
+            // 1.0.5 : calculé par la requête, sur la jointure de « Dernière vérification » — un nouveau script sur le
+            // serveur se voit aussitôt sur toutes les lignes. Filtre : plugin_printgestion_addWhere().
+            ['id' => self::OPTION_SCRIPT, 'table' => PluginPrintgestionProbekey::getTable(), 'field' => 'sonde_sha', 'name' => __('Script de sonde', 'printgestion'),
+             'datatype' => 'specific', 'computation' => PluginPrintgestionProbekey::scriptStateSql(PluginPrintgestionProbekey::getScriptSha()),
+             'additionalfields' => ['last_contact', 'last_ip'], 'searchtype' => ['equals', 'notequals'],
+             'nometa' => true, 'joinparams' => $join, 'massiveaction' => false],
         ];
         return $with_group ? array_merge([['id' => 'printgestion', 'name' => 'Print Gestion']], $options) : $options;
     }

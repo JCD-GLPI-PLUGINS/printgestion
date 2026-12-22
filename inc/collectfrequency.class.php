@@ -490,6 +490,10 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
      * est repoussée d'une période de sa fréquence, deux heures au plus (idleDecision(), idleDeferral()). Une cible
      * ajoutée par un raccordement, « Ramener ici » ou « Relever quand même » la relâche aussitôt (releaseTasks()).
      *
+     * Relevé ou découverte demandé à la main (releaseTasks()) : aucune date de début tant que la sonde ne l'a pas rendu.
+     * Elle peut n'appeler GLPI que des heures plus tard, et GLPI Inventory annule les travaux préparés d'une tâche dont
+     * la date de début est dans le futur (askedDecision()).
+     *
      * @param ?int[] $entities_ids seulement les tâches de ces entités ; null : toutes
      * @return array ['tasks', 'deferred' (date posée), 'released' (date effacée), 'running', 'manual', 'idle' (sans
      *               cible, repoussée)]
@@ -543,6 +547,8 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
 
         $idle      = self::readIdleTasks();
         $idle_seen = [];
+        $asked     = self::readAskedTasks();
+        $answered  = [];
         $now       = time();
         $scheduler = false;
         foreach ($tasks as $tasks_id => $task) {
@@ -569,6 +575,18 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
             if ($running) {
                 $stats['running']++;
                 continue;
+            }
+
+            if (isset($asked[(int) $tasks_id])) {
+                $last_end = $last['last_end'] !== null ? (int) strtotime((string) $last['last_end']) : null;
+                if (self::askedDecision($asked[(int) $tasks_id], $last_end, $prepared, $now, self::askedMax()) === 'keep') {
+                    if ($task['datetime_start'] !== null) {
+                        $DB->update(PluginGlpiinventoryTask::getTable(), ['datetime_start' => null], ['id' => $tasks_id]);
+                        $stats['released']++;
+                    }
+                    continue;
+                }
+                $answered[(int) $tasks_id] = $asked[(int) $tasks_id];
             }
 
             $desired = null;
@@ -636,7 +654,61 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
             $idle_seen += array_diff_key($idle, $tasks);
         }
         self::writeIdleTasks($idle_seen);
+        self::forgetAskedTasks($answered, $entities_ids === null ? $tasks : null);
         return $stats;
+    }
+
+    /** Clé de glpi_configs : tâches relancées à la main et pas encore rendues, tasks_id => horodatage de la demande. */
+    const ASKED_KEY = 'collect_asked_tasks';
+
+    /** Demande gardée au plus (secondes), ou deux contacts de l'agent s'ils sont plus longs : sonde arrêtée, PC retiré. */
+    const ASKED_MAX = 2 * DAY_TIMESTAMP;
+
+    /**
+     * Tâche relancée à la main, sans base : 'keep' (la sonde n'a pas encore rendu, aucune date de début), 'drop' (rendue
+     * depuis la demande, rien de préparé au bout de IDLE_DELAY, ou demande trop vieille : la fréquence reprend).
+     */
+    public static function askedDecision(int $asked, ?int $last_end, bool $prepared, int $now, int $max = self::ASKED_MAX): string {
+        if (($last_end !== null && $last_end >= $asked) || $asked > $now + MINUTE_TIMESTAMP || $now - $asked >= $max) {
+            return 'drop';
+        }
+        return $prepared || $now - $asked < self::IDLE_DELAY ? 'keep' : 'drop';
+    }
+
+    private static function askedMax(): int {
+        return max(self::ASKED_MAX, 2 * self::getContactHours() * HOUR_TIMESTAMP);
+    }
+
+    /** @return array<int, int> tasks_id => horodatage de la demande */
+    private static function readAskedTasks(): array {
+        $list = json_decode((string) (Config::getConfigurationValue(PluginPrintgestionSchema::CONFIG_CONTEXT, self::ASKED_KEY) ?? ''), true);
+        $out  = [];
+        foreach (is_array($list) ? $list : [] as $tasks_id => $asked) {
+            if ((int) $tasks_id > 0 && (int) $asked > 0) {
+                $out[(int) $tasks_id] = (int) $asked;
+            }
+        }
+        return $out;
+    }
+
+    private static function writeAskedTasks(array $list): void {
+        Config::setConfigurationValues(PluginPrintgestionSchema::CONFIG_CONTEXT, [self::ASKED_KEY => $list === [] ? '' : (string) json_encode($list)]);
+    }
+
+    /**
+     * Demandes rendues oubliées ; la liste est relue ici : une tâche redemandée pendant ce passage garde sa nouvelle date.
+     *
+     * @param array  $answered tasks_id => horodatage de la demande rendue
+     * @param ?array $managed  toutes les tâches suivies (celles supprimées sortent aussi de la liste), null si passage partiel
+     */
+    private static function forgetAskedTasks(array $answered, ?array $managed): void {
+        $before = self::readAskedTasks();
+        $max    = $before === [] ? 0 : self::askedMax();
+        $after  = array_filter($before, static fn(int $asked, int $tasks_id): bool => ($answered[$tasks_id] ?? null) !== $asked && time() - $asked < $max
+            && ($managed === null || isset($managed[$tasks_id]) || time() - $asked < self::IDLE_DELAY), ARRAY_FILTER_USE_BOTH);
+        if ($after !== $before) {
+            self::writeAskedTasks($after);
+        }
     }
 
     /** Attente minimale entre les deux constats d'une tâche due sans rien de préparé (secondes). */
@@ -723,7 +795,10 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         }
     }
 
-    /** Date de début effacée (déclenchement de l'assistant) : les jobs peuvent être préparés tout de suite. */
+    /**
+     * Relevé ou découverte demandé à la main : date de début effacée, les jobs peuvent être préparés tout de suite ; la
+     * demande est retenue, applySchedule() ne repose pas de date avant que la sonde ait rendu.
+     */
     public static function releaseTasks(array $tasks_ids): void {
         global $DB;
 
@@ -733,6 +808,7 @@ class PluginPrintgestionCollectfrequency extends CommonDBTM {
         }
         self::assertInventoryTaskColumns();
         $DB->update(PluginGlpiinventoryTask::getTable(), ['datetime_start' => null], ['id' => $tasks_ids, 'datetime_end' => null]);
+        self::writeAskedTasks(array_fill_keys($tasks_ids, time()) + self::readAskedTasks());
     }
 
     /**

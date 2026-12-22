@@ -28,7 +28,7 @@ class PluginPrintgestionUi {
 
     /**
      * Ligne d'état colorée, texte brut. $details_html : détail replié derrière un chevron fermé, rendu pour
-     * l'administrateur seulement (absent de la page sinon).
+     * l'administrateur seulement (absent de la page sinon). $hint : bulle d'aide, pour tout le monde.
      *
      * @param string $level ok, warning, error ou info
      */
@@ -121,7 +121,7 @@ class PluginPrintgestionUi {
      * Ligne d'état, avec son détail replié pour l'administrateur. $open : détail déjà déplié (retour d'une action
      * faite dans ce détail, pour ne pas le rouvrir à chaque fois).
      */
-    public static function statusLine(string $level, string $text, string $details_html = '', bool $open = false): string {
+    public static function statusLine(string $level, string $text, string $details_html = '', bool $open = false, string $hint = ''): string {
         $styles = [
             'ok'      => ['ti-circle-check', 'text-success'],
             'warning' => ['ti-alert-triangle', 'text-warning'],
@@ -132,7 +132,7 @@ class PluginPrintgestionUi {
         $details = $details_html !== '' && self::isAdmin();
         $id      = 'pg-detail-' . bin2hex(random_bytes(5));
         $out     = "<div class='d-flex align-items-center gap-2 py-1'" . ($details ? " data-pg-toggle='1'" : '') . "><i class='ti {$icon} {$color} fs-2'></i>"
-            . "<span class='fw-bold'>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . "</span>";
+            . "<span class='fw-bold'>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . "</span>" . self::hint($hint);
         if ($details) {
             $out .= self::chevron($id, $open);
         }

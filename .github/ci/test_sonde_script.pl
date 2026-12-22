@@ -12,7 +12,13 @@
 #  - champ facultatif « catchup » : 0 a 3 h (heure du PC), 1 pour le rattrapage d'une nuit manquee, absent sinon ;
 #  - horloge du PC reculee pendant l'attente : jamais plus de 10 minutes de sommeil ;
 #  - file d'erreurs transmise : une ligne seulement pour des erreurs qui attendaient d'un passage precedent ;
-#  - GLPI injoignable (reponse faite par LWP) : aucune ligne « reponse illisible ».
+#  - GLPI injoignable (reponse faite par LWP) : aucune ligne « reponse illisible » ;
+#  - TAG de l'entite change dans GLPI (1.0.5) : pose a la place de l'ancien dans la configuration de l'agent (fichiers
+#    temporaires ; double du registre Windows, jamais celui du poste), relu, l'agent relance une seule fois et au repos ;
+#    au moindre doute, l'ancien TAG reste ; plusieurs changements de suite, consigne qui va et vient, fichier d'installation
+#    relance entre-temps ;
+#  - nouvelle version du script qui rate son premier passage, meme sur une erreur rattrapee : code 252, et le lanceur
+#    (copie jouee dans un dossier jetable) remet l'ancienne.
 #
 # Usage : perl test_sonde_script.pl <resources/sonde/printgestion-sonde.pl> — code de sortie 1 au moindre echec.
 
@@ -49,11 +55,12 @@ $source =~ s/\r\n/\n/g;
 
 our $TEST_DIR = File::Temp::tempdir(CLEANUP => 1);
 # Dossier de la sonde et journal dans le dossier jetable ; pas de lancement du passage (la fin du script s'en va).
+my $whole = $source;
 my $n = 0;
 $n += ($source =~ s/^my \$DIR\s*=.*$/my \$DIR = \$main::TEST_DIR;/m);
 $n += ($source =~ s/^my \$LOG\s*=.*$/my \$LOG = File::Spec->catfile(\$DIR, 'sonde.log');/m);
-# Deux acces pour l'essai, dans la portee du script : fin du releve du passage, remise a zero du bilan du passage.
-$n += ($source =~ s/^mkdir \$DIR unless -d \$DIR;.*\z/sub test_deadline { return \$status_deadline }\nsub test_reset { %TALLY = (); \$status_deadline = 0; return }\n/ms);
+# Acces pour l'essai, dans la portee du script : fin du releve du passage, remise a zero du bilan du passage, systeme.
+$n += ($source =~ s/^mkdir \$DIR unless -d \$DIR;.*\z/sub test_deadline { return \$status_deadline }\nsub test_reset { %TALLY = (); \$status_deadline = 0; return }\nsub test_windows { (\$WIN) = \@_; return }\n/ms);
 die "Script de sonde : lignes attendues introuvables (DIR, LOG, lancement), $n sur 3\n" unless $n == 3;
 {
     no strict;
@@ -316,6 +323,338 @@ my $ended = eval { main::cmd_run(); 1 };
 my $crash = $@;
 check('passage plante : l\'erreur remonte au lanceur, pas de fin de passage, le passage compte dans le bilan',
     [$ended ? 1 : 0, $crash, exists state_now()->{run_end} ? 1 : 0, state_now()->{bilan}{passages}], [0, "panne du passage\n", 0, 1]);
+
+# ── 14. TAG de l'entite change dans GLPI : Linux et macOS ───────────────────────
+# Configuration de l'agent, lue comme lui : agent.cfg, puis les .cfg du dossier inclus par ordre de nom ; la derniere
+# definition l'emporte, une ligne commentee ne compte pas. Sous Windows : le double du registre (vue 64 bits).
+our $CONF = File::Spec->catdir($dir, 'etc');
+our (%REG, $REG_KO, $CONFIG_KO);
+{
+    package GLPI::Agent::Config;
+    $INC{'GLPI/Agent/Config.pm'} = 1;
+    sub new {
+        die "configuration illisible\n" if $main::CONFIG_KO;
+        my $self = bless { tag => undef }, shift;
+        if (%main::REG) { $self->{tag} = $main::REG{64} } else { $self->load("$main::CONF/agent.cfg") }
+        return $self;
+    }
+    sub load {
+        my ($self, $file) = @_;
+        foreach my $line (split /\n/, main::slurp($file)) {
+            if ($line =~ /^\s*([\w-]+)\s*=\s*(.*)$/) {
+                my ($k, $v) = ($1, $2);
+                $v =~ s/\s+$//;
+                if ($v =~ /^(['"])(.*?)\1/) { $v = $2 } else { $v =~ s/\s*#.+$// }
+                $self->{$k} = $v;
+            } elsif ($line =~ /^\s*include\s+"([^"]+)"/) {
+                $self->load($_) foreach sort glob("$main::CONF/$1/*.cfg");
+            }
+        }
+    }
+    sub confdir { return $main::CONF }
+}
+my (@COMMANDS, $busy, $refuse);
+wrap('agent_config', $orig{agent_config});
+wrap('agent_idle', sub { return $busy ? (0, 'agent occupe (running task Inventory)') : (1, '') });
+wrap('run_command', sub { push @COMMANDS, $_[0]{cmd}; return $refuse ? (0, '', 'relance refusee (code 1)') : (1, 'fait', '') });
+wrap('write_json', $orig{write_json});
+my $ORDER  = { value => 'CABINET-2', from => 'CABINET' };
+my $main_f = "$CONF/agent.cfg";
+my $inst_f = "$CONF/conf.d/00-install.cfg";
+my $copy_f = File::Spec->catfile($dir, 'agent-avant-tag.cfg');
+my $INSTALL = "server = https://glpi.example.test/\ntag = CABINET\npassword = secret\n";
+# Une configuration neuve : agent.cfg d'origine et les fichiers donnes ; etat et journal vides.
+sub conf {
+    my (%files) = @_;
+    fresh();
+    main::test_windows(0);
+    %REG = ();
+    ($REG_KO, $CONFIG_KO, $busy, $refuse) = (0, 0, 0, 0);
+    @COMMANDS = ();
+    unlink $queue_f, $copy_f;
+    File::Path::remove_tree($CONF);
+    File::Path::make_path("$CONF/conf.d");
+    put($main_f, "# server = x\n#tag = MODELE\ntag =\ninclude \"conf.d\"\n");
+    put("$CONF/$_", $files{$_}) foreach keys %files;
+    return {};
+}
+sub queued { my $q = slurp($queue_f); return $q eq '' ? [] : [map { "$_->{source}/$_->{code} x$_->{count} : $_->{details}" } @{$J->decode($q)->{events}}]; }
+sub tag_lines { return scalar grep { /TAG/ } split /\n/, slurp($log_f) }
+sub left { opendir my $d, "$CONF/conf.d"; my @f = sort grep { !/^\./ } readdir $d; return \@f; }
+
+my $state = conf('conf.d/00-install.cfg' => $INSTALL, 'conf.d/90-printgestion.cfg' => "httpd-trust = 127.0.0.1\n");
+chmod 0640, $inst_f;
+my $mode = (stat $inst_f)[2];
+main::follow_tag($ORDER);
+check('conf.d : seule la ligne du TAG change, memes droits, rien d\'autre laisse dans le dossier',
+    [slurp($inst_f), (stat $inst_f)[2], left()], ["server = https://glpi.example.test/\ntag = CABINET-2\npassword = secret\n", $mode, ['00-install.cfg', '90-printgestion.cfg']]);
+check('copie de l\'ancien fichier gardee hors de conf.d', slurp($copy_f), $INSTALL);
+check('agent relance puis contact demande, une fois', \@COMMANDS, ['agent_restart', 'agent_now']);
+check('journal : le changement et la relance', [map { /\] (.*)/ ? $1 : () } split /\r?\n/, slurp($log_f)],
+    ['TAG de GLPI Agent change comme dans GLPI : CABINET -> CABINET-2.', 'Nouveau TAG : GLPI Agent relance, il contacte GLPI.']);
+main::follow_tag($ORDER) for 1 .. 5;
+check('GLPI repete la consigne (contact rate) : ni ecriture ni nouvelle relance, contact redemande a trois passages au plus',
+    [\@COMMANDS, tag_lines(), queued()], [['agent_restart', ('agent_now') x 4], 5, []]);
+
+$state = conf('agent.cfg' => "server = https://glpi.example.test/\n#tag = AUTRE\n  tag='cabinet' # pose a la main\r\ninclude \"conf.d\"\n");
+main::follow_tag($ORDER);
+check('agent.cfg seul, guillemets, casse et commentaire : change, ligne commentee intacte', slurp($main_f), "server = https://glpi.example.test/\n#tag = AUTRE\n  tag=CABINET-2\r\ninclude \"conf.d\"\n");
+
+$state = conf('conf.d/00-install.cfg' => $INSTALL, 'agent.cfg' => "include \"conf.d\"\ntag = CABINET\n");
+main::follow_tag($ORDER);
+check('TAG repris apres conf.d : le fichier essaye d\'abord est remis, le bon est change', [slurp($inst_f), slurp($main_f), scalar @COMMANDS], [$INSTALL, "include \"conf.d\"\ntag = CABINET-2\n", 2]);
+
+$state = conf('conf.d/00-install.cfg' => "tag = MAIRIE\n");
+main::follow_tag($ORDER) for 1 .. 3;
+check('le PC porte un autre TAG que celui attendu : rien ne change, une ligne au journal, erreur comptee pour GLPI',
+    [slurp($inst_f), \@COMMANDS, tag_lines(), queued(), -e $copy_f ? 1 : 0], ["tag = MAIRIE\n", [], 1, ['tag/ecriture x3 : CABINET -> CABINET-2'], 0]);
+main::follow_tag(undef);
+check('la consigne disparait : l\'ennui se referme au journal', [tag_lines(), exists state_now()->{tag_ko_depuis} ? 1 : 0], [2, 0]);
+
+foreach my $bad (['espace', 'CABINET 2'], ['commande', 'X&calc'], ['ligne de plus', "X\nserver=x"], ['saut de ligne final', "X\n"], ['option', '-X'], ['101 caracteres', 'A' x 101], ['vide', ''], ['liste', ['X']]) {
+    $state = conf('conf.d/00-install.cfg' => $INSTALL);
+    main::follow_tag({ value => $bad->[1], from => 'CABINET' });
+    check("TAG refuse sur le PC ($bad->[0]) : rien ne change", [slurp($inst_f), \@COMMANDS, scalar @{queued()}], [$INSTALL, [], 1]);
+}
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+$CONFIG_KO = 1;
+main::follow_tag($ORDER);
+check('configuration de l\'agent illisible : rien ne change', [slurp($inst_f), \@COMMANDS, scalar @{queued()}], [$INSTALL, [], 1]);
+
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+mkdir "$inst_f.pgtmp";
+main::follow_tag($ORDER);
+check('fichier provisoire impossible : l\'ancien fichier n\'a pas bouge, erreur pour GLPI', [slurp($inst_f), \@COMMANDS, scalar @{queued()}], [$INSTALL, [], 1]);
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+wrap('write_file', sub { return $_[0] eq $copy_f ? 0 : $orig{write_file}->(@_) });
+main::follow_tag($ORDER);
+check('copie de l\'ancien fichier impossible (disque plein) : rien ne change', [slurp($inst_f), \@COMMANDS], [$INSTALL, []]);
+wrap('write_file', $orig{write_file});
+
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+$busy = 1;
+main::follow_tag($ORDER) for 1 .. 3;
+check('agent occupe trois passages : TAG ecrit une fois, relance remise, deux lignes au journal', [slurp($inst_f) =~ /^tag = CABINET-2$/m ? 1 : 0, \@COMMANDS, tag_lines()], [1, [], 2]);
+$busy = 0;
+main::follow_tag($ORDER) for 1 .. 2;
+check('passages suivants, agent au repos : une seule relance', \@COMMANDS, ['agent_restart', ('agent_now') x 2]);
+
+# Plusieurs changements de suite, l'agent n'ayant pas encore pu prendre le premier : GLPI voit toujours le TAG d'avant.
+my $THIRD = { value => 'CABINET-3', from => 'CABINET' };
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+$busy = 1;
+main::follow_tag($ORDER);
+main::follow_tag($THIRD);
+$busy = 0;
+main::follow_tag($THIRD) for 1 .. 2;
+check('deux changements, agent occupe : le dernier TAG est pose, une relance, aucune erreur', [slurp($inst_f) =~ /^tag = (.*)$/m, \@COMMANDS, queued()], ['CABINET-3', ['agent_restart', ('agent_now') x 2], []]);
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+$busy = 1;
+main::follow_tag($ORDER);
+main::follow_tag(undef);
+$busy = 0;
+main::follow_tag($THIRD);
+check('change, remis comme avant, change encore, agent occupe : pareil', [slurp($inst_f) =~ /^tag = (.*)$/m, \@COMMANDS, queued()], ['CABINET-3', ['agent_restart', 'agent_now'], []]);
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+$busy = 1;
+main::follow_tag($ORDER);
+put($inst_f, "tag = MAIRIE\n");
+main::follow_tag($THIRD);
+check('TAG change a la main entre les deux : il reste', [slurp($inst_f), \@COMMANDS, queued()], ["tag = MAIRIE\n", [], ['tag/ecriture x1 : CABINET -> CABINET-3']]);
+# Deux agents sous le meme identifiant (PC clone, second agent lance a la main) : GLPI voit l'ancien TAG puis le nouveau,
+# tour a tour.
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+foreach my $order ($ORDER, undef, $ORDER, undef, $ORDER) { main::follow_tag($order) }
+check('la consigne va et vient, le TAG est en place : une seule relance', \@COMMANDS, ['agent_restart', ('agent_now') x 3]);
+# Ancien fichier d'installation relance entre-temps : l'ancien TAG revient, l'agent repart avec lui.
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+main::follow_tag($ORDER);
+put($inst_f, $INSTALL);
+main::follow_tag($ORDER) for 1 .. 2;
+check('ancien TAG revenu sur le PC : change de nouveau, l\'agent relance de nouveau, une fois', [slurp($inst_f) =~ /^tag = (.*)$/m, \@COMMANDS], ['CABINET-2', [('agent_restart', 'agent_now') x 2, 'agent_now']]);
+
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+$refuse = 1;
+main::follow_tag($ORDER) for 1 .. 2;
+check('relance refusee : dite a GLPI une fois, pas retentee a chaque passage', [\@COMMANDS, queued()], [['agent_restart'], ['tag/relance x1 : CABINET -> CABINET-2']]);
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+wrap('write_json', sub { return $_[0] eq $st_f ? 0 : $orig{write_json}->(@_) });
+main::follow_tag($ORDER);
+check('etat impossible a ecrire : pas de relance (elle se repeterait)', \@COMMANDS, []);
+wrap('write_json', $orig{write_json});
+
+# ── 15. La meme chose sous Windows, avec un double du registre ──────────────────
+our @REG_CALLS;
+check('cause donnee par reg.exe : les lettres accentuees restent', console_text("Erreur\xFF: Acc\x8As refus\x82."), 'Erreur : Acces refuse.');
+wrap('reg_exe', sub {
+    my ($args) = @_;
+    push @REG_CALLS, $args;
+    my ($verb, $view) = $args =~ m{^(query|add) "HKLM\\SOFTWARE\\GLPI-Agent" /v tag .*/reg:(64|32)$} or die "commande inattendue : $args\n";
+    return (0, "ERREUR : cle introuvable\r\n") unless defined $REG{$view};
+    return (1, "\r\nHKEY_LOCAL_MACHINE\\SOFTWARE\\GLPI-Agent\r\n    tag    REG_SZ    $REG{$view}\r\n\r\n") if $verb eq 'query';
+    return (0, "ERREUR : acces refuse\r\n") if $REG_KO;
+    $args =~ m{^add "HKLM\\SOFTWARE\\GLPI-Agent" /v tag /t REG_SZ /d ([A-Za-z0-9._-]+) /f /reg:} or die "commande inattendue : $args\n";
+    $REG{$view} = $1;
+    return (1, '');
+});
+sub windows { my $s = conf(); main::test_windows(1); %REG = @_; @REG_CALLS = (); return $s; }
+$state = windows(64 => 'cabinet', 32 => undef);
+main::follow_tag($ORDER);
+check('registre 64 bits : TAG change, agent relance', [$REG{64}, $REG{32}, \@COMMANDS], ['CABINET-2', undef, ['agent_restart', 'agent_now']]);
+check('registre : la vue sans TAG n\'est jamais ecrite', [grep { /^add/ } @REG_CALLS], ['add "HKLM\SOFTWARE\GLPI-Agent" /v tag /t REG_SZ /d CABINET-2 /f /reg:64']);
+$state = windows(64 => 'CABINET', 32 => 'CABINET');
+main::follow_tag($ORDER);
+check('ancien TAG dans les deux vues : les deux changent', [@REG{64, 32}], ['CABINET-2', 'CABINET-2']);
+$state = windows(64 => 'CABINET', 32 => 'CABINET');
+$busy = 1;
+main::follow_tag($ORDER);
+$busy = 0;
+main::follow_tag($THIRD);
+check('registre, deux changements, agent occupe : le dernier TAG dans les deux vues, une relance', [@REG{64, 32}, \@COMMANDS, queued()], ['CABINET-3', 'CABINET-3', ['agent_restart', 'agent_now'], []]);
+$state = windows(64 => 'CABINET', 32 => 'MAIRIE');
+main::follow_tag($ORDER);
+check('une vue porte un autre TAG : elle reste', [@REG{64, 32}], ['CABINET-2', 'MAIRIE']);
+$state = windows(64 => 'MAIRIE', 32 => 'CABINET');
+main::follow_tag($ORDER);
+check('l\'agent porte un autre TAG : rien n\'est ecrit', [@REG{64, 32}, scalar(grep { /^add/ } @REG_CALLS), queued()], ['MAIRIE', 'CABINET', 0, ['tag/ecriture x1 : CABINET -> CABINET-2']]);
+$state = windows(64 => 'CABINET', 32 => undef);
+$REG_KO = 1;
+main::follow_tag($ORDER);
+check('ecriture refusee : ancien TAG en place, aucune relance, erreur pour GLPI', [$REG{64}, \@COMMANDS, queued()], ['CABINET', [], ['tag/ecriture x1 : CABINET -> CABINET-2']]);
+$state = windows(64 => 'CABINET', 32 => 'CABINET');
+my $real_tag = \&main::agent_tag;
+my $reads = 0;
+wrap('agent_tag', sub { return ++$reads > 1 ? 'CABINET' : $real_tag->() });
+main::follow_tag($ORDER);
+check('l\'agent ne relit pas la nouvelle valeur : les deux vues remises comme avant', [@REG{64, 32}, \@COMMANDS], ['CABINET', 'CABINET', []]);
+wrap('agent_tag', $real_tag);
+main::test_windows(0);
+%REG = ();
+
+# ── 16. Place du TAG dans le passage : apres tout le reste, jamais pendant une installation ─
+my ($update_rc, @followed);
+wrap('run_pass', $orig{run_pass});
+wrap('prepare_update', sub { return $update_rc });
+wrap('follow_tag', sub { push @followed, $_[0] });
+wrap('api', sub { return (200, { ok => 1, tag => $ORDER, update => { version => '1.15' } }, 'OK') });
+foreach my $case ([10, 0], [0, 1]) {
+    $state = conf('conf.d/00-install.cfg' => $INSTALL);
+    ($update_rc, @followed) = ($case->[0]);
+    my $code = main::run_pass($J->decode(slurp($cfg_f)), $K1, $state, 1, 1);
+    check("mise a jour de l'agent rendue avec le code $case->[0] : " . ($case->[1] ? 'le TAG suit' : 'le TAG attend le passage suivant'), [$code, scalar @followed], $case);
+}
+wrap('follow_tag', $orig{follow_tag});
+# Fichier d'installation relance pendant le releve (jusqu'a 20 minutes) : ce qu'il a note dans l'etat doit rester, sinon
+# le relancer une fois de plus serait refuse (cle deja utilisee).
+my $pose = sub { my $s = state_now(); $s->{$_[0]} = $_[1]; put($st_f, $J->encode($s)) };
+wrap('api', sub { return (200, { ok => 1, tag => $ORDER, status => { due => 1, printers => [] } }, 'OK') });
+wrap('send_status', sub { $pose->(enroll_sha => 'pendant le releve'); return 1 });
+$state = conf('conf.d/00-install.cfg' => $INSTALL);
+wrap('run_command', sub { push @COMMANDS, $_[0]{cmd}; $pose->(enrolled_at => 1234) if $_[0]{cmd} eq 'agent_restart'; return (1, 'fait', '') });
+main::run_pass($J->decode(slurp($cfg_f)), $K1, state_now(), 1, 1);
+check('pose faite pendant le releve, puis pendant la relance de l\'agent : son etat reste, le TAG est change',
+    [@{state_now()}{qw(enroll_sha enrolled_at)}, slurp($inst_f) =~ /^tag = (.*)$/m, \@COMMANDS], ['pendant le releve', 1234, 'CABINET-2', ['agent_restart', 'agent_now']]);
+
+# ── 17. Premier passage d'une nouvelle version du script ────────────────────────
+# Le script entier, dans son propre perl et un dossier jetable, sans reseau : son passage est remplace.
+sub first_run {
+    my ($pass, $state) = @_;
+    my $script = File::Spec->catfile($dir, 'printgestion-sonde.pl');
+    my $code = $whole;
+    my $k = 0;
+    $k += ($code =~ s/^my \$DIR\s*=.*$/my \$DIR = '$dir';/m);
+    $k += ($code =~ s/^my \$LOG\s*=.*$/my \$LOG = '$log_f';/m);
+    $k += ($code =~ s/^sub secure_dir \{/sub secure_dir { return 1 }\nsub real_secure_dir {/m);
+    $k += ($code =~ s/^sub run_pass \{/sub run_pass { $pass }\nsub real_run_pass {/m);
+    die "Script de sonde : lignes attendues introuvables pour le passage seul, $k sur 4\n" unless $k == 4;
+    fresh();
+    put($script, $code);
+    my $sha = Digest::SHA::sha256_hex($code);
+    put($st_f, $J->encode({ map { $_ => $state->{$_} eq 'moi' ? $sha : $state->{$_} } keys %$state }));
+    my $rc = system { $^X } $^X, $script, 'run';
+    my $after = state_now();
+    unlink $script;
+    return [$rc >> 8, ($after->{script_ok} // '') eq $sha ? 1 : 0];
+}
+{
+    no warnings 'redefine';
+    my $boum = 'die "panne\n"';
+    check('nouvelle version, premier passage en erreur : code 252, version pas validee', first_run($boum, { sonde_new_sha => 'moi', script_ok => 'ancienne' }), [252, 0]);
+    check('nouvelle version, premier passage normal : validee', first_run('return 0', { sonde_new_sha => 'moi' }), [0, 1]);
+    check('version deja validee, erreur plus tard : code 250, elle reste', first_run($boum, { sonde_new_sha => 'moi', script_ok => 'moi' }), [250, 1]);
+    check('version posee par le fichier d\'installation, erreur : code 250', first_run($boum, {}), [250, 0]);
+}
+# Releve interrompu par une erreur (rattrapee d'habitude) pendant ce premier passage : le passage echoue aussi.
+wrap('api', sub { return (200, { ok => 1, status => { due => 1, printers => [] } }, 'OK') });
+wrap('send_status', sub { die "module absent\n" });
+foreach my $case (['premier passage d\'une nouvelle version', 1], ['version deja en place', 0]) {
+    $state = conf('conf.d/00-install.cfg' => $INSTALL);
+    wrap('first_pass', sub { return $case->[1] });
+    my $done = eval { main::run_pass($J->decode(slurp($cfg_f)), $K1, $state, 1, 1); 1 } ? 1 : 0;
+    check("releve en erreur, $case->[0] : " . ($case->[1] ? 'le passage echoue' : 'le passage continue, erreur pour GLPI'), [$done, scalar @{queued()}], $case->[1] ? [0, 0] : [1, 1]);
+}
+
+# ── 18. Le lanceur Linux et macOS remet l'ancien script ─────────────────────────
+(my $launcher_path = $script_path) =~ s/\.pl$/.sh/;
+if ($^O ne 'MSWin32') {
+    my $pg = File::Spec->catdir($dir, 'pg');
+    my $launch = sub {
+        my ($code, $installer) = @_;
+        File::Path::remove_tree($pg);
+        File::Path::make_path("$pg/maj");
+        my $text = slurp($launcher_path);
+        my $k = 0;
+        $k += ($text =~ s{^PG=.*$}{PG='$pg'}m);
+        $k += ($text =~ s{^PG_LOG=.*$}{PG_LOG='$pg/sonde.log'}m);
+        $k += ($text =~ s{/usr/share/glpi-agent/lib}{$pg}g);
+        die "Lanceur : lignes attendues introuvables, $k sur 3\n" unless $k == 3;
+        put("$pg/lanceur.sh", $text);
+        # Sans sonde.key, le lanceur ne signale rien : aucun appel reseau.
+        put("$pg/printgestion-sonde.pl", "open my \$f, '>>', '$pg/passages'; print \$f 'ancien '; exit 0;\n");
+        put("$pg/printgestion-sonde.pl.new", "open my \$f, '>>', '$pg/passages'; print \$f \"nouveau-\$ARGV[0] \"; exit(\$ARGV[0] eq 'run' ? $code : 0);\n");
+        put("$pg/maj/commande.sh", "exit 0\n") if $installer;
+        system('sh', "$pg/lanceur.sh");
+        return [slurp("$pg/passages"), slurp("$pg/printgestion-sonde.pl") =~ /ancien/ ? 'ancien' : 'nouveau', -e "$pg/sonde.retour" ? 1 : 0];
+    };
+    check('lanceur : premier passage en erreur (252) : l\'ancien revient et passe tout de suite', $launch->(252), ['nouveau-run ancien ', 'ancien', 1]);
+    check('lanceur : arret net (255) : pareil', $launch->(255), ['nouveau-run ancien ', 'ancien', 1]);
+    check('lanceur : 10 sans commande d\'installation, donc un arret net : pareil', $launch->(10), ['nouveau-run ancien ', 'ancien', 1]);
+    check('lanceur : 10 avec sa commande : installation, compte rendu, le nouveau reste', $launch->(10, 1), ['nouveau-run nouveau-result ', 'nouveau', 0]);
+    check('lanceur : passage normal, erreur deja en file, GLPI injoignable : le nouveau reste', [map { $launch->($_)->[1] } 0, 250, 251], [('nouveau') x 3]);
+}
+
+# ---------------------------------------------------------------- journal rapatrie, « Inventaire immediat »
+{
+    # Le vrai sous-programme : les essais precedents l'ont remplace par un double.
+    my $run = $orig{run_command} // \&run_command;
+    my $agent_log = File::Spec->catfile($TEST_DIR, 'glpi-agent.log');
+    put($agent_log, join('', map { "[debug] ligne $_\n" } 1 .. 200)
+        . "[info] server https://atelier:MotSecret1\@glpi.exemple.fr/ password=MotSecret2 snmp community: MotSecret3 token => 'MotSecret4'\n[info] tache NetInventory\n");
+    wrap('agent_config', sub { return { logfile => $agent_log } });
+    my $state = [0, 'agent occupe (status: running task NetInventory)'];
+    wrap('agent_idle', sub { return @$state });
+    my ($ok, $text) = $run->({ cmd => 'journal' });
+    my @parts = split /^== /m, $text;
+    my ($head, @lines) = split /\n/, $parts[-1];
+    check('journal rapatrie : etat de GLPI Agent et fin de son journal, en dernier', [$ok, $head =~ /^GLPI Agent : agent occupe \(status: running task NetInventory\) ; journal .*glpi-agent\.log \(150 dernieres lignes\)$/ ? 1 : 0, scalar @lines, $lines[0], $lines[-1]],
+        [1, 1, 150, '[debug] ligne 53', '[info] tache NetInventory']);
+    check('journal rapatrie : aucun mot de passe, le reste de la ligne lisible', [$text =~ /MotSecret/ ? 1 : 0, $text =~ m{https://\*\*\*\@glpi\.exemple\.fr/ password=\*\*\*} ? 1 : 0], [0, 1]);
+    $state = [1, ''];
+    unlink $agent_log;
+    (undef, $text) = $run->({ cmd => 'journal' });
+    check('agent sans journal : dit, le journal de la sonde arrive quand meme', $text =~ /^== GLPI Agent : au repos ; journal introuvable ou vide \(.*glpi-agent\.log\)$/m ? 1 : 0, 1);
+
+    package Reponse { sub new { bless {}, shift } sub is_success { 1 } sub decoded_content { '<html><head><title>GLPI-Agent</title></head><body>OK <a href="/">Back</a></body></html>' } }
+    package AgentWeb { sub new { bless {}, shift } sub no_proxy { } sub get { Reponse->new } }
+    local $INC{'LWP/UserAgent.pm'} = 'double';
+    no warnings 'redefine', 'once';
+    local *LWP::UserAgent::new = sub { AgentWeb->new };
+    my ($now_ok, $answer) = $run->({ cmd => 'agent_now' });
+    check('inventaire immediat, agent au repos : il contacte GLPI maintenant', [$now_ok, $answer], [1, 'GLPI Agent a accepte la demande : il contacte GLPI maintenant (inventaire, taches de decouverte et de releve).']);
+    $state = [0, 'agent occupe (status: running task NetInventory)'];
+    (undef, $answer) = $run->({ cmd => 'agent_now' });
+    check('inventaire immediat, agent occupe : acceptee, mais pas avant la fin de sa tache', $answer =~ /agent occupe .*une fois sa tache finie.*Relancer GLPI Agent/ ? 1 : 0, 1);
+}
 
 print $failures == 0 ? "\nTout est bon.\n" : "\n$failures echec(s).\n";
 exit($failures == 0 ? 0 : 1);

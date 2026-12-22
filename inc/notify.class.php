@@ -63,6 +63,7 @@ class PluginPrintgestionNotify {
             'gabarit_compteurs'      => PluginPrintgestionBillingschedule::class,
             'gabarit_releve_client'  => PluginPrintgestionReadingrequest::class,
             'gabarit_releve_relance' => PluginPrintgestionReadingrequest::class,
+            'gabarit_lien_code'      => PluginPrintgestionInstalllink::class,
         ];
     }
 
@@ -167,6 +168,16 @@ class PluginPrintgestionNotify {
                 'label'    => __('Relevés demandés restés sans réponse : les clients à appeler, un mail par passage', 'printgestion'),
                 'gabarits' => ['gabarit_releve_relance'],
                 'targets'  => [self::ROLE_COMMERCIAL],
+                'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
+                'always'   => true,
+            ],
+            // 1.0.5 : sans ce mail, aucun lien de téléchargement ne peut être créé (Installlink::getMailBlocker()).
+            'installlink_code' => [
+                'itemtype' => PluginPrintgestionInstalllink::class,
+                'name'     => 'Print Gestion - Code du lien d\'installation',
+                'label'    => __('Code à 6 chiffres envoyé au client qui ouvre un lien de téléchargement de l\'installeur', 'printgestion'),
+                'gabarits' => ['gabarit_lien_code'],
+                'targets'  => [self::GIVEN_RECIPIENTS],
                 'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
                 'always'   => true,
             ],
@@ -335,6 +346,7 @@ class PluginPrintgestionNotify {
             'printgestion.author'          => __('Auteur de l\'action', 'printgestion'),
             'printgestion.period'          => __('Période des compteurs', 'printgestion'),
             'printgestion.link'            => __('Lien de saisie du relevé par le client', 'printgestion'),
+            'printgestion.code'            => __('Code de téléchargement de l\'installeur (15 minutes)', 'printgestion'),
             'printgestion.glpi_url'        => __('URL de GLPI', 'printgestion'),
         ];
     }
@@ -590,13 +602,15 @@ class PluginPrintgestionNotify {
 
     // ── Installation ──────────────────────────────────────────────────────────
 
-    /** Colonne du gabarit de suivi de colis (nouveau gabarit) : avant la création des gabarits, qui l'écrit. */
+    /** Colonnes des gabarits arrivés après coup (suivi de colis, code d'un lien) : avant leur création, qui les écrit. */
     public static function ensureSchema(): void {
-        PluginPrintgestionSchema::ensureColumn(
-            'glpi_plugin_printgestion_configs',
-            'gabarit_suivi',
-            'int ' . DBConnection::getDefaultPrimaryKeySignOption() . ' NULL DEFAULT NULL'
-        );
+        foreach (['gabarit_suivi', 'gabarit_lien_code'] as $column) {
+            PluginPrintgestionSchema::ensureColumn(
+                'glpi_plugin_printgestion_configs',
+                $column,
+                'int ' . DBConnection::getDefaultPrimaryKeySignOption() . ' NULL DEFAULT NULL'
+            );
+        }
     }
 
     /**

@@ -224,6 +224,10 @@ if (T.formulaire) {
     y += 22;
     ips = poser($.NSTextField.alloc.initWithFrame($.NSMakeRect(0, 0, W - 48, 24)), 24, y, W - 48, 24, 'p1b');
     ips.placeholderString = T.exemple_ips;
+    // Adresses données d'avance (fichier d'un lien) : le champ en est prérempli, et se corrige.
+    if (T.ips) {
+        ips.stringValue = T.ips;
+    }
     y += 28;
     y = etiquette(T.aide_ips, 24, y, W - 48, 11, false, couleur(120, 128, 140), 'p1b').bas + 10;
     etiquette(T.lib_snmp, 24, y, W - 48, 12, true, null, 'p1b', 18);

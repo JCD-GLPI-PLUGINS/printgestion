@@ -15,7 +15,9 @@
 #    (erreurs, alertes, texte de l'ecran, consommables) et l'envoie tel quel, en morceaux : c'est GLPI qui interprete.
 #    Une imprimante qui ne repond pas ne bloque pas les autres ;
 #  - il joue les commandes demandees depuis GLPI (tester ou capturer une imprimante, rapatrier son journal, relancer
-#    GLPI Agent ou lui faire faire son inventaire), dans une liste fermee, et rend leur resultat.
+#    GLPI Agent ou lui faire faire son inventaire), dans une liste fermee, et rend leur resultat ;
+#  - quand le TAG de son entite a change dans GLPI, il pose le nouveau dans la configuration de GLPI Agent a la place de
+#    l'ancien (jamais d'un autre), puis relance l'agent une fois, au repos. Au moindre doute, l'ancien TAG reste.
 #
 # Ses propres erreurs (GLPI injoignable, releve interrompu ou non recu, GLPI Agent arrete, nouvelle version refusee,
 # erreur inattendue) vont dans une file, erreurs.json, envoyee a GLPI au debut du passage suivant et videe seulement
@@ -36,7 +38,8 @@
 # Les messages du journal sont en ASCII : il se lit dans n'importe quelle console.
 #
 # Codes de sortie (lus par le lanceur) : 0 passage normal, 250 erreur deja confiee a la file, 251 GLPI injoignable
-# depuis plusieurs passages (le lanceur essaie de le dire par ses propres moyens), 10 installeur verifie et pret.
+# depuis plusieurs passages (le lanceur essaie de le dire par ses propres moyens), 10 installeur verifie et pret, 252
+# premier passage d'une nouvelle version de ce script en erreur (le lanceur remet l'ancienne, comme apres un arret net).
 
 use strict;
 use warnings;
@@ -56,7 +59,7 @@ use JSON::PP;
 use Digest::SHA;
 use POSIX ();
 
-use constant SONDE_VERSION => 4;
+use constant SONDE_VERSION => 5;
 
 # Chemins de l'agent poses par setup.pm (Windows, macOS) : son dossier d'etat (vardir).
 our %setup;
@@ -619,6 +622,26 @@ sub agent_idle {
     return $text =~ /waiting/ ? (1, '') : (0, 'agent occupe (' . substr($text, 0, 60) . ')');
 }
 
+# Journal de GLPI Agent sur ce PC : celui de sa configuration, sinon l'emplacement que posent les installeurs.
+sub agent_log {
+    my $config = agent_config();
+    my @paths = ($config && $config->{logfile} ? $config->{logfile} : ());
+    push @paths, $WIN ? map { "$_\\GLPI-Agent\\logs\\glpi-agent.log" } grep { $_ } @ENV{qw(ProgramW6432 ProgramFiles)}
+        : ('/var/log/glpi-agent.log', '/var/log/glpi-agent/glpi-agent.log');
+    for my $path (@paths) {
+        return $path if -f $path;
+    }
+    return $paths[0] // '';
+}
+
+# Ligne d'un journal de l'agent sans mot de passe ni jeton : elle part vers GLPI, ou le support la lit.
+sub mask_secrets {
+    my ($line) = @_;
+    $line =~ s{(://)[^/\s:\@]+:[^/\s\@]+\@}{$1***\@}g;
+    $line =~ s/((?:pass(?:word|phrase|wd)?|secret|token|authorization|community)["']?\s*(?:=>|[=:])\s*)(?:(?:basic|bearer)\s+)?["']?[^\s"',;]+["']?/$1***/gi;
+    return $line;
+}
+
 # GLPI Agent repond-il sur ce PC (service lance), au repos ou au travail ? Interface locale coupee par sa
 # configuration (no-httpd) : on ne peut pas savoir, on ne dit rien (undef).
 sub agent_reachable {
@@ -966,13 +989,24 @@ sub cmd_run {
     # Fin du passage (mise a jour confiee au lanceur comprise) : notee pour le passage suivant si elle est normale, et
     # ce qu'il a fait ajoute au bilan du jour dans tous les cas.
     my $end = read_json($STATE);
-    $end->{run_end} = time if defined $rc;
+    if (defined $rc) {
+        $end->{run_end}   = time;
+        $end->{script_ok} = $script_sha;
+    }
     my $b = ref $end->{bilan} eq 'HASH' ? $end->{bilan} : { date => POSIX::strftime('%Y-%m-%d', localtime) };
     $b->{$_} = ($b->{$_} // 0) + $TALLY{$_} foreach grep { $TALLY{$_} } keys %TALLY;
     $end->{bilan} = $b;
     write_json($STATE, $end);
     die $error unless defined $rc;
     return $rc;
+}
+
+# Vrai pendant le premier passage d'une version recue de GLPI, tant qu'elle n'en a pas termine un. Une erreur la fait
+# alors refuser (code 252) : sans cela, une version qui rate chaque passage resterait en place sur tout le parc.
+sub first_pass {
+    my $state = read_json($STATE);
+    my $sha   = sha_file($SCRIPT);
+    return $sha ne '' && ($state->{sonde_new_sha} // '') eq $sha && ($state->{script_ok} // '') ne $sha ? 1 : 0;
 }
 
 # Nouvelle adresse de GLPI donnee par le serveur : verifiee par un appel reussi, puis ecrite dans sonde.cfg. Un essai
@@ -1100,6 +1134,7 @@ sub run_pass {
         my $done = eval { send_status($cfg, $key, $hello->{status}); 1 };
         if (!$done) {
             my $error = $@ // 'sans detail';
+            die "releve : $error" if first_pass();
             logline("Releve d etat interrompu : $error");
             queue_error('releve', 'exception', 'Releve interrompu', $error);
         }
@@ -1112,8 +1147,10 @@ sub run_pass {
 
     # Mise a jour de l'agent, si GLPI la demande.
     my $update = $hello->{update};
-    return 0 unless $update && ref $update eq 'HASH';
-    return prepare_update($cfg, $key, $update);
+    my $rc = $update && ref $update eq 'HASH' ? prepare_update($cfg, $key, $update) : 0;
+    # Nouveau TAG, en dernier : l'agent redemarre. Une installation qui commence passe avant, le TAG suivra.
+    follow_tag($hello->{tag}) if $rc == 0;
+    return $rc;
 }
 
 # Nouvelle version du script : telechargee, taille et empreinte controlees, puis essayee (compilation) avant d'etre
@@ -1504,6 +1541,202 @@ sub cmd_capture {
     return 0;
 }
 
+# ---------------------------------------------------------------- TAG de GLPI Agent
+
+# Forme acceptee, la meme que dans GLPI : rien qui puisse sortir d'une ligne de configuration ou de commande.
+my $TAG_OK = qr/\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\z/;
+
+# TAG configure maintenant, lu par l'agent lui-meme (registre sous Windows, fichiers ailleurs) ; undef : illisible.
+sub agent_tag {
+    my $config = eval { require GLPI::Agent::Config; GLPI::Agent::Config->new(options => {}) };
+    return $config ? $config->{tag} // '' : undef;
+}
+
+# Texte d'une commande de Windows en francais, dans la page de code du DOS : les accents tombent, pas les lettres.
+sub console_text {
+    my ($text) = @_;
+    $text =~ tr/\x82\x83\x85\x87\x88\x89\x8A\x8B\x8C\x90\x93\x96\x97\xFF/eaaceeeiiEouu /;
+    return $text;
+}
+
+sub reg_exe {
+    my ($args) = @_;
+    my $out = `reg.exe $args 2>&1` // '';
+    my $ok  = $? == 0 ? 1 : 0;
+    return ($ok, console_text($out));
+}
+
+# Windows : dans chaque vue du registre (64 et 32 bits) ou l'ancien TAG est pose. Rend '' ou la cause.
+sub write_tag_registry {
+    my ($from, $value) = @_;
+    my $name = '"HKLM\SOFTWARE\GLPI-Agent" /v tag';
+    my %old;
+    foreach my $view (64, 32) {
+        my ($ok, $out) = reg_exe("query $name /reg:$view");
+        $old{$view} = $1 if $ok && $out =~ /^\s*tag\s+REG_SZ\s+(\S+)\s*$/mi && lc $1 eq lc $from;
+    }
+    return 'ancien TAG introuvable dans le registre' unless %old;
+    my $error = '';
+    foreach my $view (keys %old) {
+        my ($ok, $out) = reg_exe("add $name /t REG_SZ /d $value /f /reg:$view");
+        $error = "registre non ecrit : $out" unless $ok;
+    }
+    $error = 'nouveau TAG non relu par GLPI Agent' if $error eq '' && (agent_tag() // '') ne $value;
+    return '' if $error eq '';
+    reg_exe("add $name /t REG_SZ /d $old{$_} /f /reg:$_") foreach keys %old;
+    return $error;
+}
+
+# Remplacement d'un fichier en une fois, avec les droits et le proprietaire de l'ancien. Le fichier provisoire ne finit
+# pas en .cfg : l'agent lit tous les .cfg du dossier. Rend '' ou la cause ; en cas d'echec, l'ancien n'a pas bouge.
+sub replace_config {
+    my ($path, $content) = @_;
+    my $tmp  = "$path.pgtmp";
+    my @stat = stat $path or return "$path : $!";
+    unlink $tmp;
+    sysopen(my $fh, $tmp, Fcntl::O_WRONLY() | Fcntl::O_CREAT() | Fcntl::O_EXCL(), 0600) or return "$tmp : $!";
+    require IO::Handle;
+    binmode $fh;
+    my $ok = print $fh $content;
+    $ok &&= $fh->flush && $fh->sync;
+    $ok = close($fh) && $ok;
+    return '' if $ok && chown($stat[4], $stat[5], $tmp) && chmod($stat[2] & 07777, $tmp) && rename $tmp, $path;
+    my $error = "$!";
+    unlink $tmp;
+    return "$path non ecrit : $error";
+}
+
+# Linux et macOS : dans le fichier qui donne son TAG a l'agent. conf.d passe d'habitude apres agent.cfg, et son dernier
+# fichier l'emporte ; une ligne commentee ne compte pas. L'agent relit apres chaque essai : si ce n'etait pas ce
+# fichier-la, il est remis comme avant. Rend '' ou la cause.
+sub write_tag_file {
+    my ($value) = @_;
+    my $config = agent_config();
+    my $dir  = $config && $config->can('confdir') ? $config->confdir() // '' : '';
+    my $copy = File::Spec->catfile($DIR, 'agent-avant-tag.cfg');
+    my $error = "aucun fichier de $dir ne porte le TAG";
+    require Cwd;
+    foreach my $file (reverse(sort glob("$dir/conf.d/*.cfg")), "$dir/agent.cfg") {
+        my $path = Cwd::abs_path($file) // $file;
+        my $old  = read_file($path) // '';
+        (my $new = $old) =~ s/^([ \t]*tag[ \t]*=[ \t]*)[^\r\n]*/$1$value/mg or next;
+        # L'ancien fichier est garde dans le dossier de la sonde, lisible par root seul : il peut porter des mots de
+        # passe.
+        return "copie de $path impossible : $!" unless write_file($copy, $old);
+        protect($copy);
+        $error = replace_config($path, $new);
+        return $error if $error ne '';
+        return '' if (agent_tag() // '') eq $value;
+        replace_config($path, $old);
+        $error = "nouveau TAG non relu par GLPI Agent dans $path";
+    }
+    return $error;
+}
+
+# Le TAG de l'entite de ce PC a change dans GLPI ({value, from}) : pose a la place de l'ancien, jamais d'un autre, puis
+# l'agent est relance une fois, au repos, et contacte GLPI. GLPI repete la consigne tant que l'agent envoie l'ancien
+# TAG. Deux reperes dans l'etat, gardes meme quand la consigne disparait :
+#  - tag_fait, le TAG avec lequel l'agent a ete relance : il ne l'est pas a chaque passage, meme si la consigne va et
+#    vient (deux agents sous le meme identifiant) ; un TAG ecrit de nouveau l'efface ;
+#  - tag_pose, "TAG vu par GLPI > TAG pose ici" : un second changement, arrive avant que l'agent ait pris le premier,
+#    remplace le TAG pose par ce script. Sans cela, ni GLPI ni le PC ne reconnaitraient plus l'ancien.
+# L'etat est relu ici, pas repris du debut du passage : un fichier d'installation relance pendant le releve y a ecrit.
+sub follow_tag {
+    my ($order) = @_;
+    my $state = read_json($STATE);
+    if (ref $order ne 'HASH') {
+        return unless $state->{tag_ko_depuis};
+        trouble_off($state, 'tag_ko', 'TAG de GLPI Agent : plus rien a changer');
+        write_json($STATE, $state);
+        return;
+    }
+    my ($value, $from) = map { defined $_ && !ref $_ ? $_ : '' } @$order{qw(value from)};
+    my $current = agent_tag();
+    my $error = '';
+    if ($value !~ $TAG_OK || $from !~ $TAG_OK) {
+        $error = 'consigne de GLPI illisible';
+    } elsif (!defined $current) {
+        $error = 'configuration de GLPI Agent illisible';
+    } elsif (lc $current ne lc $value) {
+        if (lc $current eq lc $from || lc "$from > $current" eq lc($state->{tag_pose} // '')) {
+            $error = $WIN ? write_tag_registry($current, $value) : write_tag_file($value);
+        } else {
+            $error = "le TAG de ce PC ($current) n est pas celui que GLPI attend ($from)";
+        }
+        if ($error eq '') {
+            logline("TAG de GLPI Agent change comme dans GLPI : $current -> $value.");
+            $state->{tag_pose} = "$from > $value";
+            delete @$state{qw(tag_fait tag_rappels)};
+        }
+    }
+    if ($error ne '') {
+        $error =~ s/[^\x20-\x7E]+/ /g;
+        trouble_on($state, 'tag_ko', "TAG de GLPI Agent non change : $error");
+        queue_error('tag', 'ecriture', $error, "$from -> $value");
+        write_json($STATE, $state);
+        return;
+    }
+    if (lc($state->{tag_fait} // '') ne lc $value) {
+        return unless restart_for_tag($state, $from, $value);
+    } elsif (($state->{tag_rappels} // 0) < 3) {
+        # Agent relance a un passage precedent et GLPI voit encore l'ancien TAG : le contact d'alors n'a pas abouti. Il
+        # est redemande, trois passages au plus, sans relancer l'agent.
+        $state->{tag_rappels}++;
+        write_json($STATE, $state);
+        my ($ok, $text, $error_now) = run_command({ cmd => 'agent_now' });
+        logline('Nouveau TAG pas encore vu par GLPI : ' . ($ok ? 'contact redemande.' : "contact pas encore fait ($error_now)."));
+    }
+    # Relu encore : la relance a pu durer quelques minutes.
+    $state = read_json($STATE);
+    if ($state->{tag_ko_depuis}) {
+        trouble_off($state, 'tag_ko', 'TAG de GLPI Agent en place');
+        write_json($STATE, $state);
+    }
+    return;
+}
+
+# L'agent ne lit son TAG qu'a son demarrage. Occupe (inventaire, decouverte), il est relance au passage suivant (rend
+# 0) ; sinon la relance est demandee, et ne le sera plus pour ce TAG-la (rend 1). L'etat est ecrit ici dans les deux
+# cas, avant la relance.
+sub restart_for_tag {
+    my ($state, $from, $value) = @_;
+    my $config = agent_config();
+    my $blind  = $config && $config->{'no-httpd'};
+    if (!$blind) {
+        my ($idle, $why) = agent_idle();
+        if (!$idle) {
+            trouble_on($state, 'tag_ko', "Nouveau TAG ecrit, GLPI Agent sera relance a un prochain passage : $why");
+            write_json($STATE, $state);
+            return 0;
+        }
+    }
+    # Note avant de relancer : si l'etat ne s'ecrit pas, l'agent n'est pas relance, il le serait a chaque passage.
+    $state->{tag_fait} = $value;
+    delete $state->{tag_rappels};
+    return 0 unless write_json($STATE, $state);
+    my ($ok, $text, $error) = run_command({ cmd => 'agent_restart' });
+    if (!$ok) {
+        logline("Nouveau TAG : $error.");
+        queue_error('tag', 'relance', $error, "$from -> $value");
+        # Pas relance, il garde l'ancien TAG : redemander un contact ne servirait a rien.
+        $state->{tag_rappels} = 3;
+        write_json($STATE, $state);
+        return 1;
+    }
+    if ($blind) {
+        logline("Nouveau TAG : $text");
+        return 1;
+    }
+    # Une minute au plus pour qu'il reponde, puis il contacte GLPI : c'est la que GLPI voit le nouveau TAG.
+    foreach (1 .. 12) {
+        last if (agent_idle())[0];
+        sleep 5;
+    }
+    ($ok, $text, $error) = run_command({ cmd => 'agent_now' });
+    logline('Nouveau TAG : GLPI Agent relance, ' . ($ok ? 'il contacte GLPI.' : "contact pas encore fait ($error)."));
+    return 1;
+}
+
 # ---------------------------------------------------------------- commandes demandees depuis GLPI
 
 # Une commande de la liste fermee, jouee ici. Rend (ok, texte du resultat, erreur).
@@ -1526,13 +1759,22 @@ sub run_command {
         my @old = @lines < 300 && -f "$LOG.old" ? tail_lines("$LOG.old", 300 - scalar @lines) : ();
         my $err = File::Spec->catfile($DIR, 'sonde.err');
         my @errs = -s $err ? tail_lines($err, 40) : ();
+        # GLPI Agent lui-meme : au repos, occupe ou injoignable, et la fin de son propre journal.
+        my ($idle, $why) = eval { agent_idle() };
+        my $agent_log = agent_log();
+        my @agent = $agent_log ne '' && -f $agent_log ? map { mask_secrets($_) } tail_lines($agent_log, 150) : ();
         my $text = join("\n", "== $LOG (300 dernieres lignes)", @lines,
             @old ? ('', "== $LOG.old (lignes precedentes)", @old) : (),
-            @errs ? ('', "== $err", @errs) : ());
+            @errs ? ('', "== $err", @errs) : (),
+            '', '== GLPI Agent : ' . ($idle ? 'au repos' : $why // 'etat inconnu') . ' ; journal '
+                . (@agent ? "$agent_log (150 dernieres lignes)" : 'introuvable ou vide' . ($agent_log ne '' ? " ($agent_log)" : '')), @agent);
         return (1, error_text($text), '');
     }
     if ($cmd eq 'agent_now') {
         my ($ip, $port) = agent_address();
+        # L'agent accepte la demande meme occupe, et ne la joue qu'une fois sa tache finie : le dire.
+        my (undef, $busy) = eval { agent_idle() };
+        $busy = '' unless ($busy // '') =~ /^agent occupe/;
         require LWP::UserAgent;
         my $ua = LWP::UserAgent->new(timeout => 20);
         $ua->no_proxy($ip);
@@ -1544,7 +1786,8 @@ sub run_command {
             $text =~ s/\b(?:GLPI-Agent|OK|Back)\b//g;
             $text =~ s/\s+/ /g;
             $text =~ s/^ | $//g;
-            return (1, 'GLPI Agent a accepte la demande : il contacte GLPI maintenant (inventaire, taches de decouverte et de releve).'
+            return (1, 'GLPI Agent a accepte la demande : ' . ($busy ne '' ? "$busy, il contactera GLPI une fois sa tache finie. Toujours rien plus tard : commande \"Relancer GLPI Agent\"."
+                    : 'il contacte GLPI maintenant (inventaire, taches de decouverte et de releve).')
                 . ($text ne '' ? ' Reponse : ' . substr($text, 0, 300) : ''), '');
         }
         # Refus de l'agent (adresse pas dans httpd-trust), ou agent qui ne repond pas du tout (service arrete).
@@ -1624,7 +1867,7 @@ if ($command eq 'test') {
         my $error = $@ // 'sans detail';
         logline('Erreur inattendue : ' . $error);
         queue_error('script', 'exception', "Erreur inattendue ($command)", $error);
-        $rc = 250;
+        $rc = $command eq 'run' && first_pass() ? 252 : 250;
     }
     close $lock;
 }
