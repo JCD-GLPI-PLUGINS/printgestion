@@ -564,11 +564,17 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
      * Entityscope::probeReaches()), ses adresses privées se répétant d'un client à l'autre. Une sonde qui n'a plus rien
      * le dit par PluginPrintgestionEntityscope::zeroReason().
      *
+     * $below : imprimantes d'une entité fille de la plage, à une adresse de la plage, qu'aucune sonde ne relève. GLPI
+     * Inventory ne les inventorie pas, mais le script de la sonde, lui, lit leur état (erreurs, consommables) et leur
+     * alerte « jamais inventoriée » reste ouverte (Agentalert::getScriptPrinters(), refresh()).
+     *
+     * @param ?array $below en sortie : agents_id => [printers_id => true]
      * @return array agents_id => [printers_id => true]
      */
-    public static function computeCoverage(): array {
+    public static function computeCoverage(?array &$below = null): array {
         global $DB;
 
+        $below       = [];
         $started     = microtime(true);
         $all         = [];
         $readable    = [];
@@ -684,9 +690,13 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
                 ksort($matched);
                 foreach ($matched as $range_id) {
                     $agents = $range_agents[$range_id]['open'] ?? [];
+                    // Entité de la plage strictement mère de celle de l'imprimante : hors de GLPI Inventory, lue par le script.
+                    $is_below = PluginPrintgestionEntityscope::isStrictAncestor($readable[$printers_id], $ranges[$range_id]['entities_id']);
                     foreach (array_keys($range_agents[$range_id]['strict'] ?? []) as $agents_id) {
                         if (PluginPrintgestionEntityscope::probeReaches($ranges[$range_id]['entities_id'], $readable[$printers_id], isset($seen[$agents_id][$printers_id]))) {
                             $agents[$agents_id] = true;
+                        } elseif ($is_below) {
+                            $below[$agents_id][$printers_id] = true;
                         }
                     }
                     foreach (array_keys($agents) as $agents_id) {
@@ -699,6 +709,14 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             if ((int) $dates['agents_id'] > 0 && !empty($dates['snmp'])) {
                 $coverage[(int) $dates['agents_id']][$printers_id] = true;
             }
+        }
+        if ($below !== []) {
+            // Relevée par une sonde : elle n'a pas besoin du script d'une autre.
+            $relevees = [];
+            foreach ($coverage as $printers) {
+                $relevees += $printers;
+            }
+            $below = array_filter(array_map(static fn(array $printers): array => array_diff_key($printers, $relevees), $below));
         }
         PluginPrintgestionLogger::duration('agentsetting', 'Couverture des sondes calculée', $started, sprintf(
             '%d sonde(s), %d imprimante(s) dont %d sans identifiant SNMP, %d plage(s) IP',

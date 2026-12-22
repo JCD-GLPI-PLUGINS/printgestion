@@ -277,6 +277,20 @@ regle_reset();
 $DB->tables['glpi_plugin_glpiinventory_tasks'][0]['is_active'] = 0;
 $check('tâche d\'inventaire désactivée : rien', $coverage_of(50), []);
 
+// ── Entités filles : hors de GLPI Inventory, mais lues par le script de la sonde ─
+regle_reset();
+$below_of = static function (): array {
+    $below = null;
+    PluginPrintgestionAgentsetting::computeCoverage($below);
+    return $below;
+};
+$check('entité fille, à une adresse de la plage : donnée au script de la sonde, sans entrer dans la couverture', $below_of(), [50 => [107 => true], 56 => [110 => true]]);
+PluginPrintgestionCollect::$dates = [107 => ['snmp' => '2026-11-06 08:00:00', 'discovery' => null, 'agents_id' => 51]];
+$check('déjà relevée par une autre sonde : pas donnée en plus', $below_of(), [56 => [110 => true]]);
+regle_reset();
+$DB->tables['glpi_plugin_glpiinventory_tasks'][0]['is_active'] = 0;
+$check('tâche désactivée : rien', $below_of(), [56 => [110 => true]]);
+
 // ── Pourquoi une sonde n'a rien à relever ─────────────────────────────────────
 regle_reset();
 PluginPrintgestionAgentalert::$coverage = PluginPrintgestionAgentsetting::computeCoverage();
@@ -474,6 +488,27 @@ $racc->getFromDB(7);
 // Nouvelle base dans la même requête : relecture, sans le résultat gardé pour la requête.
 $D::getCandidates($racc, true);
 $check('tâche d\'inventaire de la sonde désactivée : écartée, rien écrit', [$D::countEligible(7), $D::add($racc, [101])['ok'], $DB->row('glpi_plugin_glpiinventory_taskjobs', 20)['targets']], [0, false, '[{"PluginGlpiinventoryIPRange":"1"}]']);
+
+// ── Revérifié au moment d'écrire, et jamais plus que demandé ──────────────────
+regle_reset();
+$racc = new PluginPrintgestionRaccordement();
+$racc->getFromDB(7);
+$range_only = '[{"PluginGlpiinventoryIPRange":"1"}]';
+$was        = $D::getCandidates($racc, true)[101]['state'];
+$DB->insert('glpi_printers', ['serial' => $DB->row('glpi_printers', 101)['serial'], 'is_deleted' => 0] + $DB->row('glpi_printers', 101));
+$DB->tables['glpi_printers'][array_key_last($DB->tables['glpi_printers'])]['id'] = 1101;
+$check('doublon de numéro de série apparu depuis l\'affichage : ajout refusé, rien écrit', [$was, $D::add($racc, [101])['ok'], $DB->row('glpi_plugin_glpiinventory_taskjobs', 20)['targets']], [$D::ELIGIBLE, false, $range_only]);
+
+regle_reset();
+$DB->update('glpi_plugin_glpiinventory_taskjobs', ['targets' => '[{"PluginGlpiinventoryIPRange":"1"},{"Printer":"101"},{"Printer":"104"}]'], ['id' => 20]);
+$D::getCandidates($racc, true);
+$check('retrait d\'une cible : la plage et l\'autre cible restent', [$D::remove($racc, 101)['ok'], json_decode($DB->row('glpi_plugin_glpiinventory_taskjobs', 20)['targets'], true)],
+    [true, [['PluginGlpiinventoryIPRange' => '1'], ['Printer' => '104']]]);
+$E::resetInventoryCache();
+$active = $E::isDirectTarget(104, 2);
+$DB->tables['glpi_plugin_glpiinventory_tasks'][0]['is_active'] = 0;
+$E::resetInventoryCache();
+$check('cible directe d\'une tâche désactivée : ne compte pas comme relevée', [$active, $E::isDirectTarget(104, 2)], [true, false]);
 
 echo $FAILURES === 0 ? "\nTout est bon.\n" : "\n$FAILURES échec(s).\n";
 exit($FAILURES === 0 ? 0 : 1);

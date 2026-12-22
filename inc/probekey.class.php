@@ -446,7 +446,10 @@ class PluginPrintgestionProbekey extends CommonDBTM {
 
         // Ce que GLPI sait de la sonde, pour son journal (script 4) : il n'en écrit une ligne que quand cela change.
         // Numéros seulement, jamais de noms : le journal peut être lu sur le PC du client. Un ancien script l'ignore.
-        $response['etat'] = self::buildState($agents_id, $entities_id, $no_printer);
+        // Couverture encore inconnue (calcul en cours, aucune copie) : rien à en dire à ce passage.
+        if ($agents_id <= 0 || !PluginPrintgestionAgentalert::isCoverageUnknown()) {
+            $response['etat'] = self::buildState($agents_id, $entities_id, $no_printer);
+        }
 
         // Commandes demandées depuis GLPI (test d'une imprimante, capture, journal…) : remises à ce passage.
         $commands = PluginPrintgestionProbecommand::takePending(array_merge($row, ['agents_id' => $agents_id, 'entities_id' => $entities_id]));
@@ -780,7 +783,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             return $state;
         }
         try {
-            $state['suivies'] = count(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id] ?? []);
+            $state['suivies'] = count(PluginPrintgestionAgentalert::getScriptPrinters($agents_id));
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('probe', sprintf('Imprimantes suivies par la sonde (agent %d) non comptées pour sa réponse.', $agents_id), $e);
         }
@@ -1366,9 +1369,25 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         return Session::haveRight('plugin_printgestion_config', UPDATE) && Session::haveRight(self::$rightname, UPDATE);
     }
 
+    /** Un autre agent de GLPI, tous clients confondus, porte-t-il ce nom court ? Le nom seul ne désigne alors aucun PC. */
+    private static function isNameShared(string $short, int $agents_id): bool {
+        global $DB;
+
+        $like = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $short) . '%';
+        foreach ($DB->request([
+            'FROM'  => Agent::getTable(),
+            'WHERE' => ['NOT' => ['id' => $agents_id], 'OR' => [['name' => ['LIKE', $like]], ['deviceid' => ['LIKE', $like]]]],
+        ]) as $row) {
+            if (in_array($short, self::agentShortNames($row), true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
-     * Clés refusées qui peuvent devenir celle de cet agent : même PC (deviceid, sinon nom court), et l'agent n'a pas
-     * de script vivant — pas de clé, ou une clé muette depuis ADOPT_SILENCE alors que la clé refusée a parlé après.
+     * Clés refusées qui peuvent devenir celle de cet agent : même PC (deviceid ; sans deviceid, nom court qu'aucun autre
+     * agent ne porte, et aucune clé en place), et l'agent n'a pas de script vivant — pas de clé, ou une clé muette depuis ADOPT_SILENCE alors que la clé refusée a parlé après.
      */
     public static function getAdoptableForAgent(array $agent_fields): array {
         $current  = self::getForAgent((int) ($agent_fields['id'] ?? 0));
@@ -1376,8 +1395,9 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         $names    = self::agentShortNames($agent_fields);
         $out      = [];
         foreach (self::getRefused() as $entry) {
+            $short   = self::shortName((string) $entry['computer']);
             $same_pc = ($deviceid !== '' && strcasecmp((string) $entry['deviceid'], $deviceid) === 0)
-                || ((string) $entry['deviceid'] === '' && in_array(self::shortName((string) $entry['computer']), $names, true));
+                || ((string) $entry['deviceid'] === '' && $current === null && in_array($short, $names, true) && !self::isNameShared($short, (int) ($agent_fields['id'] ?? 0)));
             if (!$same_pc) {
                 continue;
             }

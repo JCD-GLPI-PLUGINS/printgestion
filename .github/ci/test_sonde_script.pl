@@ -288,5 +288,34 @@ $orig{api}->('hello', {}, cfg => {}, key => $K1);
 check('page renvoyee par le serveur (maintenance) : une ligne « illisible » avec son debut',
     scalar(grep { /illisible pour hello \(code 503\) : <html>Maintenance/ } split /\n/, slurp($log_f)), 1);
 
+# ── 11. Pas d'attente juste apres la pose, ni pour une sonde jamais jointe ───────
+wrap('run_pass', sub { push @TRACE, 'run_pass'; push @RUN_PASS, { key => $_[1] }; return 0; });
+foreach my $case (['pose il y a 10 minutes', { last_hello => $at_0707 - 1800, enrolled_at => $at_0707 - 600 }], ['GLPI jamais joint', {}]) {
+    fresh();
+    put($st_f, $J->encode($case->[1]));
+    main::cmd_run();
+    check("$case->[0] : le passage part tout de suite", [scalar(grep { /^sleep / } @TRACE), scalar @RUN_PASS], [0, 1]);
+}
+
+# ── 12. Releve trop long : arrete assez tot pour finir avant le passage suivant ──
+my ($late_key) = sort { main::spread_offset($b) <=> main::spread_offset($a) } map { $_ x 64 } 0 .. 9, 'a' .. 'f';
+my ($last_read, $sent);
+wrap('read_printer', sub { $last_read = $main::NOW; $main::NOW += 60; return { id => $_[0]{id}, ip => $_[0]{ip}, ok => JSON::PP::true }; });
+wrap('api', sub { my ($action, $payload) = @_; $sent += @{$payload->{readings}}; return (200, { ok => 1, printers => scalar @{$payload->{readings}} }, 'OK'); });
+wrap('run_pass', sub { my ($cfg, $key) = @_; main::send_status($cfg, $key, { printers => [map { { id => $_, ip => "192.0.2.$_" } } 1 .. 60] }); return 0; });
+fresh();
+put($key_f, "$late_key\n");
+main::cmd_run();
+check('releve de 60 imprimantes a 1 min chacune, apres la plus longue attente : plus aucune lecture apres 10:27, toutes rendues a GLPI',
+    [main::spread_offset($late_key) > 400 ? 1 : 0, $last_read <= $at_0707 + 1200 ? 1 : 0, $sent], [1, 1, 60]);
+
+# ── 13. Passage qui plante : bilan garde, fin de passage non notee, erreur rendue au lanceur ─
+wrap('run_pass', sub { die "panne du passage\n" });
+fresh();
+my $ended = eval { main::cmd_run(); 1 };
+my $crash = $@;
+check('passage plante : l\'erreur remonte au lanceur, pas de fin de passage, le passage compte dans le bilan',
+    [$ended ? 1 : 0, $crash, exists state_now()->{run_end} ? 1 : 0, state_now()->{bilan}{passages}], [0, "panne du passage\n", 0, 1]);
+
 print $failures == 0 ? "\nTout est bon.\n" : "\n$failures echec(s).\n";
 exit($failures == 0 ? 0 : 1);

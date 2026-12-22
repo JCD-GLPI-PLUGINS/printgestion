@@ -125,6 +125,10 @@ switch ($action) {
             PluginPrintgestionLogger::warning('probe', sprintf('Sonde %1$s : relevé d\'état illisible (vide, trop gros ou mal formé), non enregistré (depuis %2$s).', (string) $probe['computer'], $from));
             return new JsonResponse(['ok' => false, 'error' => 'releve illisible']);
         }
+        if ((int) ($probe['agents_id'] ?? 0) > 0 && PluginPrintgestionAgentalert::isCoverageUnknown()) {
+            // Couverture en cours de calcul, aucune copie (cache vidé) : le relevé serait refusé en entier. Le PC le refait.
+            return new JsonResponse(['ok' => false, 'error' => 'calcul en cours, releve a refaire']);
+        }
         $readings = array_values(array_filter((array) ($payload['readings'] ?? []), 'is_array'));
         $summary  = PluginPrintgestionPrinterstatus::receive($probe, array_slice($readings, 0, 2000));
         // Script 3 : le relevé part en morceaux (part / parts) ; le dernier porte les totaux et les modules Perl absents.

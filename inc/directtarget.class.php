@@ -338,7 +338,9 @@ class PluginPrintgestionDirecttarget {
             if ($c === null) {
                 $refused[] = sprintf(__('n° %d : pas vue par cette sonde, ou déjà relevée par ses plages', 'printgestion'), $printers_id);
             } elseif ($c['state'] === self::REFUSED) {
-                $refused[] = sprintf('%s : %s', $c['name'] !== '' ? $c['name'] : sprintf(__('n° %d', 'printgestion'), $printers_id), $c['reason']);
+                // Imprimante d'une entité hors des droits : son numéro seul, comme à l'écran (printerLabel()).
+                $named     = $c['name'] !== '' && Session::haveAccessToEntity((int) $c['entities_id']);
+                $refused[] = sprintf('%s : %s', $named ? $c['name'] : sprintf(__('n° %d', 'printgestion'), $printers_id), $c['reason']);
             } elseif ($c['state'] === self::ELIGIBLE) {
                 $accepted[$printers_id] = $c;
             }

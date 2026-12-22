@@ -167,10 +167,17 @@ function plugin_printgestion_ruleImportAsset_addGlobalCriteria($criteria) {
 /**
  * OBLIGATOIRE aussi : GLPI fusionne ce que rend cette fonction dans sa recherche d'un équipement déjà connu
  * (array_merge_recursive, sans vérifier que c'est un tableau). Absente, chaque import qui cherche un équipement
- * échouerait (erreur 500), pour tous les agents. Le plugin n'ajoute aucune restriction : tableau vide.
+ * échouerait (erreur 500), pour tous les agents. Le plugin n'ajoute aucune restriction, seulement un ordre pour les
+ * imprimantes : GLPI cherche aussi dans la corbeille et prend la première fiche trouvée. Quand deux fiches portent le
+ * même numéro de série, la fiche active passe avant celle de la corbeille ; sinon l'inventaire écrirait sur l'ancienne,
+ * la sortirait de la corbeille, et la bonne fiche ne serait plus relevée.
  */
 function plugin_printgestion_ruleImportAsset_getSqlRestriction($params) {
-    return [];
+    if (!is_array($params) || ($params['itemtype'] ?? '') !== 'Printer'
+        || isset($params['sql_criteria']['ORDER']) || isset($params['sql_criteria']['ORDERBY'])) {
+        return [];
+    }
+    return ['ORDER' => ['glpi_printers.is_deleted ASC', 'glpi_printers.id ASC']];
 }
 
 function plugin_printgestion_uninstall() {
