@@ -9,6 +9,8 @@
  *   - « Ramener ici » : jamais vers une entité sœur, ni quand un contrat, un lieu ou des cartouches resteraient
  *     derrière, ni sans les droits ; fiches d'avant le raccordement (jamais, sauf la corbeille) et fiches arrivées
  *     depuis ; entité mère à la corbeille : restaurée sur place ;
+ *   - ni « Restaurer » ni « Ramener ici » (ni « Remonter à nouveau ») pour une fiche dont le numéro de série est porté
+ *     par une autre fiche hors corbeille : ce serait un doublon ;
  *   - ligne « Collecte » : rouge seulement quand rien ne peut remonter, orange avec les nombres sinon.
  *
  * Usage : php test_textes.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
@@ -85,6 +87,7 @@ require $inc . '/collectsetup.class.php';
 require $inc . '/raccordement.class.php';
 require $inc . '/collect.class.php';
 require $inc . '/raccordementdetail.class.php';
+require $inc . '/printerexclusion.class.php';
 
 $failures = 0;
 $check = static function (string $what, $got, $expected) use (&$failures): void {
@@ -223,6 +226,87 @@ $check('à la corbeille ailleurs, sans le droit de restaurer : non', $R::adoptRe
 $check('à la corbeille de cette entité : restauration seule, sans droit de transfert', $R::adoptRefusal(['relation' => 'same', 'in_trash' => true, 'can_transfer' => false] + $fresh + $rights), '');
 $check('à la corbeille de cette entité, sans droit de restaurer : non', $R::adoptRefusal(['relation' => 'same', 'in_trash' => true, 'can_restore' => false] + $fresh + $rights), 'rights');
 $check('déjà ici, hors corbeille : rien à faire', $R::adoptRefusal(['relation' => 'same'] + $fresh + $rights), 'nothing');
+
+// ── Doublon : numéro de série porté par une autre fiche hors corbeille ─────────────────────────
+$twin = ['duplicate' => true];
+$check('corbeille de cette entité, doublon : ni « Restaurer » ni rien', $R::adoptRefusal($twin + ['relation' => 'same', 'in_trash' => true] + $fresh + $rights), 'duplicate');
+$check('corbeille de cette entité, sans doublon : « Restaurer »', $R::adoptRefusal(['duplicate' => false, 'relation' => 'same', 'in_trash' => true] + $fresh + $rights), '');
+$check('corbeille d\'une entité mère, doublon : non (fiche d\'avant comme arrivée depuis)', [
+    $R::adoptRefusal($twin + ['relation' => 'ancestor', 'in_trash' => true, 'created_after' => false] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'ancestor', 'in_trash' => true] + $fresh + $rights),
+], ['duplicate', 'duplicate']);
+$check('fiche arrivée avec le raccordement (sans lien, fille, mère), doublon : pas de « Ramener ici »', [
+    $R::adoptRefusal($twin + ['relation' => 'other'] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'descendant'] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'ancestor'] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'other', 'in_trash' => true] + $fresh + $rights),
+], ['duplicate', 'duplicate', 'duplicate', 'duplicate']);
+$check('entité sœur, doublon : toujours « entité sœur »', $R::adoptRefusal($twin + ['relation' => 'sister', 'in_trash' => true] + $fresh + $rights), 'sister');
+$check('cette entité hors corbeille, doublon : toujours rien à faire', $R::adoptRefusal($twin + ['relation' => 'same'] + $fresh + $rights), 'nothing');
+$check('fiche d\'avant (sans lien, fille, mère), doublon : raison d\'avant inchangée', [
+    $R::adoptRefusal($twin + ['relation' => 'other', 'created_after' => false] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'descendant', 'created_after' => false] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'ancestor', 'created_after' => false] + $fresh + $rights),
+], ['other', 'descendant', 'ancestor']);
+$check('doublon sans les droits, ou avec un contrat ailleurs : le doublon d\'abord', [
+    $R::adoptRefusal($twin + ['relation' => 'same', 'in_trash' => true, 'can_restore' => false] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'ancestor', 'in_trash' => true, 'can_restore' => false] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'other', 'can_transfer' => false, 'can_update' => false] + $fresh + $rights),
+    $R::adoptRefusal($twin + ['relation' => 'descendant', 'contract_elsewhere' => true, 'has_cartridges' => true] + $fresh + $rights),
+], ['duplicate', 'duplicate', 'duplicate', 'duplicate']);
+$refusal_text = (new ReflectionMethod($R, 'getAdoptRefusalText'))->invoke(null, 'duplicate');
+$check('bulle du doublon : une phrase, les deux boutons nommés', [str_contains($refusal_text, '« Restaurer »'), str_contains($refusal_text, '« Ramener ici »'), str_contains($refusal_text, 'doublon')], [true, true, true]);
+
+// Détection : la règle seule, sans base (lignes de glpi_printers lues par numéro de série).
+$X       = 'PluginPrintgestionPrinterexclusion';
+$holders = $X::indexSerialHolders([
+    ['id' => 201, 'serial' => 'CNB1A00201', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 202, 'serial' => 'cnb1a00201  ', 'is_deleted' => 0, 'is_template' => 0],
+    ['id' => 203, 'serial' => 'CNB1A00203', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 204, 'serial' => 'CNB1A00203', 'is_deleted' => 0, 'is_template' => 1],
+    ['id' => 205, 'serial' => 'CNB1A00205', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 206, 'serial' => 'CNB1A00205', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 207, 'serial' => 'CNB1A00207', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 208, 'serial' => '   ', 'is_deleted' => 0, 'is_template' => 0],
+    ['id' => 209, 'serial' => '', 'is_deleted' => 0, 'is_template' => 0],
+]);
+$check('majuscules et espaces finaux ignorés, comme la base : doublon', $X::findActiveTwins([201 => 'CNB1A00201'], $holders), [201 => true]);
+$check('la fiche active elle-même n\'est pas son propre doublon, l\'autre à la corbeille non plus', $X::findActiveTwins([202 => 'cnb1a00201'], $holders), []);
+$check('même numéro sur un modèle seulement : pas de doublon', $X::findActiveTwins([203 => 'CNB1A00203'], $holders), []);
+$check('même numéro sur une autre fiche à la corbeille seulement : pas de doublon', $X::findActiveTwins([205 => 'CNB1A00205', 206 => 'CNB1A00205'], $holders), []);
+$check('numéro porté par elle seule : pas de doublon', $X::findActiveTwins([207 => 'CNB1A00207'], $holders), []);
+$check('numéro vide ou blanc : jamais un doublon', [$X::findActiveTwins([208 => '   ', 209 => '', 210 => null], $holders), isset($holders['']), isset($holders[' '])], [[], false, false]);
+$check('plusieurs fiches à la fois : seuls les doublons ressortent', $X::findActiveTwins([201 => 'CNB1A00201', 203 => 'CNB1A00203', 207 => 'CNB1A00207'], $holders), [201 => true]);
+
+// Lecture : par lots de 500 numéros, modèles écartés dans la requête — quelques requêtes pour tout un tableau.
+class SerialDB {
+    public array $requests = [];
+    public array $rows = [];
+    public function request(array $c): ArrayIterator {
+        $this->requests[] = $c;
+        $wanted = array_map(static fn($s): string => mb_strtolower(rtrim((string) $s)), $c['WHERE']['serial']);
+        return new ArrayIterator(array_values(array_filter($this->rows, static fn(array $r): bool => in_array(mb_strtolower(rtrim($r['serial'])), $wanted, true)
+            && (int) $r['is_template'] === (int) $c['WHERE']['is_template'])));
+    }
+}
+class Printer { static function getTable() { return 'glpi_printers'; } }
+$version_db = $DB;
+$DB         = new SerialDB();
+$DB->rows   = [
+    ['id' => 301, 'serial' => 'CNB1A00301', 'is_deleted' => 1, 'is_template' => 0],
+    ['id' => 302, 'serial' => 'CNB1A00301 ', 'is_deleted' => 0, 'is_template' => 0],
+    ['id' => 303, 'serial' => 'CNB1A00301', 'is_deleted' => 0, 'is_template' => 1],
+];
+$serials = [301 => 'CNB1A00301', 304 => ' ', 305 => null];
+for ($i = 1; $i <= 1200; $i++) {
+    $serials[1000 + $i] = sprintf('CNB9Z%05d', $i);
+}
+$twins = $X::findActiveTwins($serials, $X::getSerialHolders($serials));
+$check('1 200 numéros : 3 requêtes, modèles exclus, doublon trouvé', [
+    count($DB->requests), max(array_map(static fn(array $c): int => count($c['WHERE']['serial']), $DB->requests)), $DB->requests[0]['WHERE']['is_template'], $twins,
+], [3, 500, 0, [301 => true]]);
+$check('aucun numéro : aucune requête', [$X::getSerialHolders([0 => '', 1 => null]), count($DB->requests)], [[], 3]);
+$DB = $version_db;
 // Détail d'une ligne relevée hors de l'entité du raccordement : jamais « Dans la bonne entité ».
 $detail = static fn(string $result, string $relation, string $verify = ''): string => (new ReflectionMethod($R, 'getResultDetail'))->invoke(null, ['result' => $result, 'items_id' => 9, 'itemtype' => 'Printer'], ['is_deleted' => 0], $relation, $verify);
 $check('relevée dans une entité mère : dit, pas « bonne entité »', [str_contains($detail('found', 'ancestor'), 'entité mère, relevée là où elle est'), str_contains($detail('found', 'ancestor'), 'bonne entité')], [true, false]);

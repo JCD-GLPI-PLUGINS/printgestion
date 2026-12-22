@@ -14,8 +14,9 @@
  * et ne compte plus dans la couverture des sondes.
  *
  * « Remonter à nouveau » (liste des imprimantes exclues) retire la règle et sort l'imprimante de la corbeille ; la
- * restaurer depuis la corbeille de GLPI fait de même (crochet item_restore). La purger garde la règle : c'est bien
- * qu'elle ne revienne pas.
+ * restaurer depuis la corbeille de GLPI fait de même (crochet item_restore). « Remonter à nouveau » est refusé quand
+ * une autre fiche hors corbeille porte son numéro de série : ce serait un doublon. La purger garde la règle : c'est
+ * bien qu'elle ne revienne pas.
  *
  * Droits : Collecte SNMP / Déploiement en modification, et le droit natif de mettre cette imprimante à la corbeille.
  */
@@ -184,6 +185,74 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
             ])->current();
         }
         return is_array($row) ? $row : null;
+    }
+
+    /** Numéro de série comparé comme la base : majuscules et espaces finaux ignorés. */
+    public static function serialKey(string $serial): string {
+        return mb_strtolower(rtrim($serial));
+    }
+
+    /**
+     * Imprimantes qui portent ces numéros de série, corbeille comprise : serialKey() => [id => à la corbeille]. Par lots
+     * de 500, quelques requêtes pour tout un tableau, jamais une par imprimante.
+     */
+    public static function getSerialHolders(array $serials): array {
+        global $DB;
+
+        $wanted = [];
+        foreach ($serials as $serial) {
+            $serial = trim((string) $serial);
+            if ($serial !== '') {
+                $wanted[$serial] = true;
+            }
+        }
+        $rows = [];
+        foreach (array_chunk(array_keys($wanted), 500) as $chunk) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'serial', 'is_deleted', 'is_template'],
+                'FROM'   => Printer::getTable(),
+                'WHERE'  => ['serial' => $chunk, 'is_template' => 0],
+            ]) as $row) {
+                $rows[] = $row;
+            }
+        }
+        return self::indexSerialHolders($rows);
+    }
+
+    /** Lignes d'imprimantes rangées par numéro de série (serialKey()) ; modèles et numéros vides écartés. */
+    public static function indexSerialHolders(iterable $rows): array {
+        $holders = [];
+        foreach ($rows as $row) {
+            if (!empty($row['is_template']) || trim((string) $row['serial']) === '') {
+                continue;
+            }
+            $holders[self::serialKey((string) $row['serial'])][(int) $row['id']] = !empty($row['is_deleted']);
+        }
+        return $holders;
+    }
+
+    /**
+     * Fiches en doublon : parmi $serials (id => numéro de série), celles dont le numéro est porté par une AUTRE imprimante
+     * hors corbeille. Les restaurer ou les transférer ferait deux fiches actives pour un même appareil.
+     *
+     * @param array $holders getSerialHolders()
+     * @return array<int, true>
+     */
+    public static function findActiveTwins(array $serials, array $holders): array {
+        $twins = [];
+        foreach ($serials as $id => $serial) {
+            $serial = trim((string) $serial);
+            if ($serial === '') {
+                continue;
+            }
+            foreach ($holders[self::serialKey($serial)] ?? [] as $holder_id => $deleted) {
+                if ((int) $holder_id !== (int) $id && !$deleted) {
+                    $twins[(int) $id] = true;
+                    break;
+                }
+            }
+        }
+        return $twins;
     }
 
     // ── La règle ───────────────────────────────────────────────────────────────
@@ -356,6 +425,9 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         if ($exists && !$printer->can((int) $row['printers_id'], DELETE)) {
             return ['ok' => false, 'message' => __('Il faut aussi le droit de sortir cette imprimante de la corbeille.', 'printgestion')];
         }
+        if ($exists && (int) $printer->fields['is_deleted'] === 1 && self::isActiveTwin($printer)) {
+            return ['ok' => false, 'message' => self::getTwinRefusalText()];
+        }
         // Règle et ligne d'abord : la restauration ci-dessous appelle onPrinterRestore, qui n'a alors plus rien à faire.
         self::deleteRule((int) $row['rules_id']);
         $DB->delete(self::TABLE, ['id' => (int) $row['id']]);
@@ -378,6 +450,17 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
         return ['ok' => true, 'message' => $exists
             ? sprintf(__('« %s » remontera de nouveau : règle retirée, imprimante sortie de la corbeille. Le prochain inventaire de la sonde la met à jour.', 'printgestion'), (string) $row['name'])
             : sprintf(__('« %s » remontera de nouveau : règle retirée. Elle avait été purgée : elle reviendra comme neuve à la prochaine découverte.', 'printgestion'), (string) $row['name'])];
+    }
+
+    /** Une autre imprimante, hors corbeille, porte-t-elle le numéro de série de celle-ci ? */
+    private static function isActiveTwin(Printer $printer): bool {
+        $serials = [(int) $printer->getID() => (string) ($printer->fields['serial'] ?? '')];
+        return self::findActiveTwins($serials, self::getSerialHolders($serials)) !== [];
+    }
+
+    /** Pourquoi « Remonter à nouveau » est refusé, en une phrase (bulle, message). */
+    private static function getTwinRefusalText(): string {
+        return __('Pas de « Remonter à nouveau » : une autre fiche, hors corbeille, porte le même numéro de série (la sortir de la corbeille ferait un doublon).', 'printgestion');
     }
 
     /** Crochet item_restore : une imprimante exclue, restaurée depuis la corbeille de GLPI, remonte de nouveau. */
@@ -624,15 +707,31 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
             echo "<p class='text-muted mb-0'>" . $esc(__('Aucune imprimante exclue.', 'printgestion')) . "</p></div></div>";
             return;
         }
-        $entries = [];
+        $printers = [];
+        $trashed  = [];
         foreach ($rows as $row) {
             $printer = new Printer();
-            $exists  = $printer->getFromDB((int) $row['printers_id']);
+            if ($printer->getFromDB((int) $row['printers_id'])) {
+                $printers[(int) $row['printers_id']] = $printer;
+                if ((int) $printer->fields['is_deleted'] === 1) {
+                    $trashed[(int) $row['printers_id']] = (string) $printer->fields['serial'];
+                }
+            }
+        }
+        // « Remonter à nouveau » refusé (readmit()) quand une autre fiche, hors corbeille, porte le même numéro de série.
+        $twins   = self::findActiveTwins($trashed, self::getSerialHolders($trashed));
+        $entries = [];
+        foreach ($rows as $row) {
+            $printer = $printers[(int) $row['printers_id']] ?? null;
+            $exists  = $printer !== null;
             $name    = $exists
                 ? "<a href='" . $esc(Printer::getFormURLWithID((int) $row['printers_id'])) . "'>" . $esc($row['name']) . "</a>" . ((int) $printer->fields['is_deleted'] === 1 ? " <span class='text-muted small'>" . $esc(__('(corbeille)', 'printgestion')) . "</span>" : '')
                 : $esc($row['name']) . " <span class='text-muted small'>" . $esc(__('(purgée)', 'printgestion')) . "</span>";
             $action = '';
-            if ($can_edit) {
+            if ($can_edit && isset($twins[(int) $row['printers_id']])) {
+                $action = "<button type='button' class='btn btn-sm btn-outline-primary' disabled><i class='ti ti-eye me-1'></i>" . $esc(__('Remonter à nouveau', 'printgestion')) . "</button>"
+                    . PluginPrintgestionUi::hint(self::getTwinRefusalText());
+            } elseif ($can_edit) {
                 $action = "<form method='post' action='" . $esc(self::getPageURL()) . "' class='d-inline'>" . Html::hidden('id', ['value' => (int) $row['id']])
                     . "<button type='submit' name='readmit' value='1' data-pg-submit-once='1' class='btn btn-sm btn-outline-primary'><i class='ti ti-eye me-1'></i>" . $esc(__('Remonter à nouveau', 'printgestion')) . "</button>"
                     . Html::closeForm(false);

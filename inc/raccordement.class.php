@@ -2202,22 +2202,25 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      *   'ancestor' pour une fiche d'avant ;
      * - descendant (entité fille) et other (ni mère, ni fille, ni sœur) : seulement pour une fiche arrivée avec ce
      *   raccordement (created_after) — une fiche d'avant y est sans doute à sa place, avec ses tickets ;
+     * - duplicate : partout où « Restaurer » ou « Ramener ici » serait proposé, quand une autre imprimante hors corbeille
+     *   porte le même numéro de série — ce serait un doublon (avant contrat, lieu, cartouches et droits) ;
      * - contract / location : contrat ou lieu que l'entité du raccordement ne voit pas — le transfert de GLPI le
      *   déplacerait ou le copierait ; cartridges : le transfert déplacerait ou copierait les références de cartouches
      *   hors du catalogue ;
      * - rights : modifier l'imprimante, droit natif « Transfert » en mode multi-entité, et restaurer si besoin.
      *
-     * @param array $f relation, in_trash, created_after, contract_elsewhere, location_elsewhere, has_cartridges,
-     *                 can_update, can_restore, can_transfer
+     * @param array $f relation, in_trash, created_after, duplicate, contract_elsewhere, location_elsewhere,
+     *                 has_cartridges, can_update, can_restore, can_transfer
      */
     public static function adoptRefusal(array $f): string {
-        $relation = (string) ($f['relation'] ?? 'other');
-        $trash    = !empty($f['in_trash']);
+        $relation  = (string) ($f['relation'] ?? 'other');
+        $trash     = !empty($f['in_trash']);
+        $duplicate = !empty($f['duplicate']);
         if ($relation === 'same') {
             if (!$trash) {
                 return 'nothing';
             }
-            return !empty($f['can_restore']) ? '' : 'rights';
+            return $duplicate ? 'duplicate' : (!empty($f['can_restore']) ? '' : 'rights');
         }
         if ($relation === 'sister') {
             return 'sister';
@@ -2225,13 +2228,16 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if ($relation === 'ancestor') {
             if ($trash) {
                 // Une entité mère est à portée de la sonde : sortir de la corbeille suffit, rien ne change d'entité.
-                return !empty($f['can_restore']) ? '' : 'rights';
+                return $duplicate ? 'duplicate' : (!empty($f['can_restore']) ? '' : 'rights');
             }
             if (empty($f['created_after'])) {
                 return 'ancestor';
             }
         } elseif (empty($f['created_after'])) {
             return $relation === 'descendant' ? 'descendant' : 'other';
+        }
+        if ($duplicate) {
+            return 'duplicate';
         }
         if (!empty($f['contract_elsewhere'])) {
             return 'contract';
@@ -2255,6 +2261,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             'other'      => __('Pas de « Ramener ici » : la fiche existait avant ce raccordement, dans une entité sans lien direct avec celle-ci.', 'printgestion'),
             'descendant' => __('Pas de « Ramener ici » : la fiche existait avant ce raccordement, dans une entité fille. Elle y est sans doute à sa place, avec ses tickets.', 'printgestion'),
             'ancestor'   => __('Pas de « Ramener ici » : la fiche existait avant ce raccordement, dans une entité mère. Elle est relevée là où elle est.', 'printgestion'),
+            'duplicate'  => __('Pas de « Restaurer » ni de « Ramener ici » : une autre fiche, hors corbeille, porte le même numéro de série (ce serait un doublon).', 'printgestion'),
             'contract'   => __('Pas de « Ramener ici » : un contrat de l\'imprimante est rangé dans son entité actuelle.', 'printgestion'),
             'location'   => __('Pas de « Ramener ici » : son lieu est rangé dans son entité actuelle (le transfert le recopierait sans son code).', 'printgestion'),
             'cartridges' => __('Pas de « Ramener ici » : des cartouches sont enregistrées sur l\'imprimante. À faire avec le transfert de GLPI, en choisissant le profil.', 'printgestion'),
@@ -2265,10 +2272,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
 
     /**
      * Imprimantes d'un raccordement, lues en une fois : fiche (nom, entité, corbeille, création), contrat ou lieu que
-     * l'entité $to ne voit pas, cartouches natives.
+     * l'entité $to ne voit pas, cartouches natives, numéro de série porté par une autre fiche hors corbeille.
      *
      * @param int[] $printers_ids
-     * @return array<int, array> id => champs de la fiche + contract_elsewhere, location_elsewhere, has_cartridges
+     * @return array<int, array> id => champs de la fiche + contract_elsewhere, location_elsewhere, has_cartridges,
+     *                           duplicate
      */
     private static function getPrinterFacts(array $printers_ids, int $to): array {
         global $DB;
@@ -2280,11 +2288,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         $locations = [];
         foreach ($DB->request([
-            'SELECT' => ['id', 'name', 'entities_id', 'is_deleted', 'date_creation', 'locations_id'],
+            'SELECT' => ['id', 'name', 'serial', 'entities_id', 'is_deleted', 'date_creation', 'locations_id'],
             'FROM'   => Printer::getTable(),
             'WHERE'  => ['id' => $ids],
         ]) as $row) {
-            $facts[(int) $row['id']] = $row + ['contract_elsewhere' => false, 'location_elsewhere' => false, 'has_cartridges' => false];
+            $facts[(int) $row['id']] = $row + ['contract_elsewhere' => false, 'location_elsewhere' => false, 'has_cartridges' => false, 'duplicate' => false];
             if ((int) $row['locations_id'] > 0) {
                 $locations[(int) $row['locations_id']][] = (int) $row['id'];
             }
@@ -2327,6 +2335,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         ]) as $row) {
             $facts[(int) $row['printers_id']]['has_cartridges'] = true;
         }
+        // Numéro de série porté par une autre fiche hors corbeille : la restaurer ou la ramener ferait un doublon.
+        $serials = array_column($facts, 'serial', 'id');
+        foreach (PluginPrintgestionPrinterexclusion::findActiveTwins($serials, PluginPrintgestionPrinterexclusion::getSerialHolders($serials)) as $printers_id => $twin) {
+            $facts[$printers_id]['duplicate'] = true;
+        }
         return $facts;
     }
 
@@ -2339,6 +2352,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             'relation'           => $relation,
             'in_trash'           => (int) $fact['is_deleted'] === 1,
             'created_after'      => !self::existedBefore($fact['date_creation'] ?? null, $this->getCreationBoundary()),
+            'duplicate'          => !empty($fact['duplicate']),
             'contract_elsewhere' => !empty($fact['contract_elsewhere']),
             'location_elsewhere' => !empty($fact['location_elsewhere']),
             'has_cartridges'     => !empty($fact['has_cartridges']),
@@ -2486,7 +2500,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $can_transfer = Session::haveRight(Transfer::$rightname, READ) && Session::isMultiEntitiesMode() && Session::haveAccessToEntity($to);
         $relations    = [];
         $adopt        = [];
-        $groups       = ['before' => [], 'after' => [], 'trash_here' => 0, 'after_adoptable' => 0];
+        $groups       = ['before' => [], 'after' => [], 'trash_here' => 0, 'trash_restorable' => 0, 'after_adoptable' => 0];
         foreach ($ips as $row) {
             $printers_id = (int) $row['items_id'];
             if ((string) ($row['itemtype'] ?? '') !== Printer::class || !isset($printers[$printers_id])) {
@@ -2515,9 +2529,13 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 'can_restore'  => Printer::canDelete() && $access,
                 'can_transfer' => $can_transfer,
             ]);
-            // Le bandeau ne promet « Ramener ici » que si au moins une de ces fiches l'a vraiment.
+            // Le bandeau ne promet « Ramener ici » ou « Restaurer » qu'aux fiches qui ont vraiment le bouton (jamais
+            // un doublon de numéro de série).
             if ($wrong && $actions && $relation !== 'same' && $flags['created_after'] && $adopt[$printers_id] === '') {
                 $groups['after_adoptable']++;
+            }
+            if ($wrong && $actions && $relation === 'same' && $flags['in_trash'] && $adopt[$printers_id] === '') {
+                $groups['trash_restorable']++;
             }
         }
         if (!empty($counts['wrong_entity'])) {
@@ -2622,7 +2640,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      * dans une même autre entité), relever les imprimantes là où elles sont.
      *
      * @param array $groups ['before' => [entité => nombre], 'after' => [entité => nombre], 'trash_here' => int,
-     *                      'after_adoptable' => nombre de fiches de 'after' qui ont le bouton « Ramener ici »]
+     *                      'trash_restorable' => nombre de fiches de 'trash_here' qui ont le bouton « Restaurer »,
+     *                      'after_adoptable' => nombre de fiches de 'after' qui ont le bouton « Ramener ici »] : le
+     *                      bandeau ne promet le bouton que si toutes l'ont (adoptRefusal())
      * @param array $relations entité => relation vue de celle du raccordement
      */
     private function showWrongEntityBanner(int $total, array $groups, array $relations, bool $actions): void {
@@ -2644,9 +2664,10 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         if (($after = array_sum($groups['after'])) > 0) {
             $lines[] = sprintf(
-                ($groups['after_adoptable'] ?? 0) > 0
+                ($groups['after_adoptable'] ?? 0) >= $after
                     ? _n('%1$d fiche est arrivée avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité) : « Ramener ici » la transfère dans cette entité.', '%1$d fiches sont arrivées avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité) : « Ramener ici » les transfère dans cette entité.', $after, 'printgestion')
-                    // Aucune ne peut être ramenée (entité sœur, contrat, droits…) : la bulle de chaque ligne dit pourquoi.
+                    // Pas toutes ramenables (doublon, entité sœur, contrat, droits…) : la bulle de chaque ligne sans bouton
+                    // dit pourquoi.
                     : _n('%1$d fiche est arrivée avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité).', '%1$d fiches sont arrivées avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité).', $after, 'printgestion'),
                 $after,
                 $where($groups['after'])
@@ -2654,7 +2675,10 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         if ($groups['trash_here'] > 0) {
             $lines[] = sprintf(
-                _n('%d fiche est à la corbeille de cette entité : « Restaurer » l\'en sort.', '%d fiches sont à la corbeille de cette entité : « Restaurer » les en sort.', $groups['trash_here'], 'printgestion'),
+                ($groups['trash_restorable'] ?? 0) >= $groups['trash_here']
+                    ? _n('%d fiche est à la corbeille de cette entité : « Restaurer » l\'en sort.', '%d fiches sont à la corbeille de cette entité : « Restaurer » les en sort.', $groups['trash_here'], 'printgestion')
+                    // Pas toutes restaurables (doublon, droits) : la bulle de chaque ligne sans bouton dit pourquoi.
+                    : _n('%d fiche est à la corbeille de cette entité.', '%d fiches sont à la corbeille de cette entité.', $groups['trash_here'], 'printgestion'),
                 $groups['trash_here']
             );
         }
