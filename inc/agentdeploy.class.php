@@ -115,6 +115,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return $version !== '' ? $version : self::DEFAULT_VERSION;
     }
 
+    /** Version servie choisie exprès dans les réglages (champ non vide) : une version plus récente n'est pas un retard. */
+    public static function isVersionPinned(): bool {
+        return trim((string) (PluginPrintgestionConfig::getInstance()->fields['agent_version'] ?? '')) !== '';
+    }
+
     public static function getMsiName(string $version): string {
         return sprintf('GLPI-Agent-%s-x64.msi', $version);
     }
@@ -669,12 +674,20 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         )];
     }
 
+    /**
+     * Contrôles de la carte Santé qui, en erreur, empêchent vraiment toute remontée : inventaire de GLPI désactivé,
+     * GLPI Inventory installé mais inactif ou inutilisable (absent : mode local, les imprimantes remontent),
+     * dépendances du plugin, cron de GLPI. Eux seuls disent « Rien ne remontera » sur l'onglet de l'entité.
+     */
+    const BLOCKING_CHECKS = ['inventory', 'glpiinventory', 'dependances', 'cron'];
+
     // ── Paquet Windows ────────────────────────────────────────────────────────
 
     /**
      * Motifs qui bloquent le déploiement, parce qu'ils ne se réparent pas sans retourner sur le site : TAG absent,
-     * inutilisable ou porté par plusieurs entités ; règle d'affectation par TAG absente ou désactivée (les règles
-     * d'entité ne jouent qu'au premier import : une imprimante remontée sans elles reste dans la mauvaise entité) ;
+     * inutilisable ou porté par plusieurs entités ; règle d'affectation par TAG absente ou désactivée (une fiche se
+     * crée dans l'entité que donnent les règles ; ensuite, GLPI ne la déplace que si son entité actuelle a un profil
+     * de transfert automatique — sinon elle y reste) ;
      * URL de l'application vide, locale ou sans schéma (l'agent ne contacterait jamais GLPI, qui ne peut donc rien
      * lui dire). Tout le reste — GLPI Inventory, cron — se répare après coup et n'est qu'un avertissement.
      */
@@ -686,7 +699,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         } elseif (!self::isValidTag($tag)) {
             $blockers[] = __('TAG inutilisable dans la commande d\'installation : lettres, chiffres, point, tiret et soulignement uniquement (100 caractères au plus).', 'printgestion');
         } elseif (countElementsInTable(Entity::getTable(), ['tag' => $tag]) > 1) {
-            $blockers[] = sprintf(__('TAG « %s » porté par plusieurs entités : GLPI rattacherait les équipements à la première trouvée.', 'printgestion'), $tag);
+            // Entity::getEntityIDByTag() ne choisit pas : plusieurs entités pour un TAG, c'est « aucune », et la fiche
+            // nouvelle part dans l'entité par défaut de la règle.
+            $blockers[] = sprintf(__('TAG « %s » porté par plusieurs entités : GLPI ne saurait pas laquelle choisir, les nouveaux équipements iraient dans l\'entité par défaut.', 'printgestion'), $tag);
         }
         $rule = self::getTagRuleStatus();
         if ($rule['active'] === null) {
@@ -5556,6 +5571,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         // Sans règle d'affectation par TAG active, le TAG ne sert à rien (une règle désactivée n'affecte rien) : même
         // clic, la règle générique est créée ou activée pour toutes les entités si le compte en a les droits, sinon
         // l'administrateur est prévenu.
+        // Règle du plugin qui accepte encore un TAG vide : corrigée en même temps, par qui peut modifier les règles.
+        if (self::canActivateTagRule()) {
+            self::repairTagRule();
+        }
         $status = self::getTagRuleStatus();
         if ($status['active'] === null) {
             if (empty($status['rules']) && self::canCreateTagRule()) {
@@ -5592,6 +5611,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             return ['ok' => false, 'message' => __('Activation de la règle réservée à l\'administrateur (droit de configuration du plugin et droit de modifier les règles d\'import).', 'printgestion')];
         }
         $status = self::getTagRuleStatus();
+        // Règle du plugin qui accepte encore un TAG vide : corrigée avant de servir.
+        self::repairTagRule();
         if ($status['active'] !== null || empty($status['rules'])) {
             return ['ok' => false, 'message' => self::describeTagRule($status)];
         }
@@ -5604,11 +5625,99 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
     }
 
     /**
+     * Critère « Inventory tag » de la règle d'affectation par TAG de Print Gestion : un TAG non vide. Un agent sans
+     * TAG arrive dans les règles avec un TAG vide ; accepté, il partait dans l'entité qui serait seule à avoir un TAG
+     * vide (Entity::getEntityIDByTag('')), quel que soit le client.
+     */
+    const TAG_RULE_PATTERN = '/^(.+)$/';
+    /** Critère des règles créées par Print Gestion avant 1.0.4 : acceptait un TAG vide. */
+    const TAG_RULE_LOOSE_PATTERN = '/^(.*)$/';
+    /** Marque du nom de la règle créée par Print Gestion (le seul nom que le plugin corrige de lui-même). */
+    const TAG_RULE_MARK = 'Print Gestion';
+
+    /** Motif d'une ancienne règle du plugin qui accepte un TAG vide (à corriger) ? */
+    public static function isLooseTagPattern(string $pattern): bool {
+        return trim($pattern) === self::TAG_RULE_LOOSE_PATTERN;
+    }
+
+    /** Règle créée par Print Gestion, d'après son nom (« Affectation par TAG (Print Gestion) ») ? */
+    public static function isOwnTagRuleName(string $name): bool {
+        return str_contains($name, '(' . self::TAG_RULE_MARK . ')');
+    }
+
+    /**
+     * Critères « Inventory tag » des règles d'affectation par TAG créées par Print Gestion qui acceptent encore un TAG
+     * vide. Les règles posées par un administrateur ne sont jamais touchées.
+     *
+     * @return array<int, array{rules_id: int, pattern: string}> critères (id => règle, motif lu)
+     */
+    public static function findLooseTagCriteria(): array {
+        global $DB;
+
+        $found = [];
+        foreach ($DB->request([
+            'SELECT'     => ['c.id', 'c.rules_id', 'c.pattern', 'r.name'],
+            'FROM'       => 'glpi_rulecriterias AS c',
+            'INNER JOIN' => ['glpi_rules AS r' => ['ON' => ['c' => 'rules_id', 'r' => 'id']]],
+            'WHERE'      => [
+                'r.sub_type'  => 'RuleImportEntity',
+                'c.criteria'  => 'tag',
+                'c.condition' => Rule::REGEX_MATCH,
+                'r.id'        => new \Glpi\DBAL\QuerySubQuery([
+                    'SELECT' => ['rules_id'],
+                    'FROM'   => 'glpi_ruleactions',
+                    'WHERE'  => ['field' => '_affect_entity_by_tag'],
+                ]),
+            ],
+        ]) as $row) {
+            if (self::isLooseTagPattern((string) $row['pattern']) && self::isOwnTagRuleName((string) $row['name'])) {
+                $found[(int) $row['id']] = ['rules_id' => (int) $row['rules_id'], 'pattern' => (string) $row['pattern']];
+            }
+        }
+        return $found;
+    }
+
+    /**
+     * Corrige la règle d'affectation par TAG de Print Gestion qui accepte encore un TAG vide : critère passé de
+     * /^(.*)$/ à /^(.+)$/. Sans effet si elle est déjà corrigée (idempotent) ; aucune autre règle touchée. Pour un
+     * TAG non vide, la règle se comporte exactement comme avant ; un agent sans TAG ne la déclenche plus (règles
+     * suivantes, sinon entité par défaut de l'inventaire). Historique de la règle et printgestion.log.
+     *
+     * @return int critères corrigés
+     */
+    public static function repairTagRule(): int {
+        global $DB;
+
+        $fixed = 0;
+        try {
+            foreach (self::findLooseTagCriteria() as $criteria_id => $criteria) {
+                $DB->update('glpi_rulecriterias', ['pattern' => self::TAG_RULE_PATTERN], ['id' => $criteria_id, 'pattern' => $criteria['pattern']]);
+                if (countElementsInTable('glpi_rulecriterias', ['id' => $criteria_id, 'pattern' => self::TAG_RULE_PATTERN]) !== 1) {
+                    continue;
+                }
+                $fixed++;
+                Log::history($criteria['rules_id'], RuleImportEntity::class, [0, '', sprintf(
+                    __('Print Gestion : critère « Inventory tag » passé de %1$s à %2$s (un équipement sans TAG ne correspond plus à cette règle).', 'printgestion'),
+                    self::TAG_RULE_LOOSE_PATTERN,
+                    self::TAG_RULE_PATTERN
+                )], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+                PluginPrintgestionLogger::info('agentdeploy', sprintf('Règle d\'affectation par TAG %1$d : critère %2$d passé de %3$s à %4$s (TAG vide refusé).',
+                    $criteria['rules_id'], $criteria_id, self::TAG_RULE_LOOSE_PATTERN, self::TAG_RULE_PATTERN));
+            }
+        } catch (Throwable $e) {
+            // Correction de confort : une erreur ne doit pas arrêter le geste qui l'a demandée.
+            PluginPrintgestionLogger::error('agentdeploy', 'Règle d\'affectation par TAG : correction du critère « TAG vide » interrompue.', $e);
+        }
+        return $fixed;
+    }
+
+    /**
      * Crée, sur clic explicite d'un administrateur, LA règle générique d'affectation par TAG, commune à tous les
-     * clients : critère « Inventory tag » expression régulière /^(.*)$/, action « Entity from TAG » = #0 (structure
-     * de RuleImportEntity, GLPI 11). Jamais une règle par client ; jamais recréée si une règle portant cette action
-     * existe déjà, active ou non : l'état est alors rendu tel quel. Créée active, en dernière position : l'ordre des
-     * règles existantes n'est jamais modifié (les règles jouées avant elle sont signalées).
+     * clients : critère « Inventory tag » expression régulière /^(.+)$/ (TAG non vide), action « Entity from TAG » =
+     * #0 (structure de RuleImportEntity, GLPI 11). Jamais une règle par client ; jamais recréée si une règle portant
+     * cette action existe déjà, active ou non : l'état est alors rendu tel quel (la règle du plugin est seulement
+     * corrigée si elle accepte encore un TAG vide). Créée active, en dernière position : l'ordre des règles
+     * existantes n'est jamais modifié (les règles jouées avant elle sont signalées).
      *
      * @return array ['ok' => bool, 'message' => string]
      */
@@ -5620,6 +5729,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         }
         $status = self::getTagRuleStatus();
         if (!empty($status['rules'])) {
+            self::repairTagRule();
             return ['ok' => false, 'message' => self::describeTagRule($status)];
         }
 
@@ -5636,7 +5746,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'is_recursive' => 1,
             ]);
             if ($rules_id <= 0
-                || (int) (new RuleCriteria())->add(['rules_id' => $rules_id, 'criteria' => 'tag', 'condition' => Rule::REGEX_MATCH, 'pattern' => '/^(.*)$/']) <= 0
+                || (int) (new RuleCriteria())->add(['rules_id' => $rules_id, 'criteria' => 'tag', 'condition' => Rule::REGEX_MATCH, 'pattern' => self::TAG_RULE_PATTERN]) <= 0
                 || (int) (new RuleAction())->add(['rules_id' => $rules_id, 'action_type' => 'regex_result', 'field' => '_affect_entity_by_tag', 'value' => '#0']) <= 0) {
                 throw new RuntimeException('Règle, critère ou action refusé par GLPI.');
             }
@@ -5861,12 +5971,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             . " zone.addEventListener('mouseover', suivre); zone.addEventListener('focusin', suivre); zone.addEventListener('click', suivre); })();</script>";
 
         // Ce qui empêche toute remontée sans bloquer le déploiement (réparable après coup, à distance) : le
-        // technicien voit l'état, l'administrateur ce qui manque et où le corriger. Jamais vert quand rien ne remontera.
-        // La préparation des inventaires réseau se juge sur les tâches de CETTE entité : une tâche en retard ailleurs
-        // ne dit pas que rien ne remontera ici. Le reste est global (cron, inventaire, GLPI Inventory…).
+        // technicien voit l'état, l'administrateur ce qui manque et où le corriger. « Rien ne remontera » seulement
+        // pour les vrais bloquants de la collecte (BLOCKING_CHECKS) : un réglage d'ailleurs (export, notifications,
+        // fichiers d'installation…) ne l'a jamais empêchée. Les tâches de collecte de CETTE entité en retard : une
+        // ligne orange à part — les relevés arrivent, en retard.
         $checks      = PluginPrintgestionConfighealth::getChecks();
-        $environment = array_filter($checks, static fn(array $c) => $c['group'] === 'required'
-            && $c['state'] === PluginPrintgestionConfighealth::STATE_ERROR && !in_array($c['key'], ['tag_rule', 'app_url', 'collect_prep'], true));
+        $environment = array_filter($checks, static fn(array $c) => in_array($c['key'], self::BLOCKING_CHECKS, true)
+            && $c['state'] === PluginPrintgestionConfighealth::STATE_ERROR);
+        $late_here   = [];
         foreach ($checks as $check) {
             if ($check['key'] !== 'collect_prep' || $check['state'] !== PluginPrintgestionConfighealth::STATE_ERROR) {
                 continue;
@@ -5875,7 +5987,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 $prep = PluginPrintgestionCollectfrequency::getPreparationStatus();
             } catch (RuntimeException $e) {
                 // Colonne de GLPI Inventory absente : la ligne globale dit déjà pourquoi, elle vaut pour toutes les entités.
-                $environment[] = $check;
+                $late_here[] = $check;
                 break;
             }
             $late = array_values(array_filter($prep['tasks'], static fn(array $t) => $t['late'] && (int) $t['entities_id'] === (int) $id));
@@ -5886,17 +5998,22 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                     count($late),
                     empty($last) ? __('jamais', 'printgestion') : Html::convDateTime((string) max($last))
                 );
-                $environment[] = $check;
+                $late_here[] = $check;
             }
         }
-        if (!empty($environment)) {
+        $list = static function (array $found) use ($esc): string {
             $items = '';
-            foreach ($environment as $check) {
+            foreach ($found as $check) {
                 $fix    = $check['url'] !== '' ? "<a href='" . $esc($check['url']) . "'>" . $esc($check['fix']) . "</a>" : $esc($check['fix']);
                 $items .= "<li><span class='fw-bold'>" . $esc($check['label']) . "</span> — " . $esc($check['status']) . ' ' . $esc($check['breaks'])
                     . " <i class='ti ti-tool mx-1'></i>" . $fix . "</li>";
             }
-            echo PluginPrintgestionUi::statusLine('error', __('Rien ne remontera pour l\'instant — contactez l\'administrateur', 'printgestion'), "<ul class='mb-0'>" . $items . "</ul>");
+            return "<ul class='mb-0'>" . $items . "</ul>";
+        };
+        if (!empty($environment)) {
+            echo PluginPrintgestionUi::statusLine('error', __('Rien ne remontera pour l\'instant — contactez l\'administrateur', 'printgestion'), $list($environment));
+        } elseif (!empty($late_here)) {
+            echo PluginPrintgestionUi::statusLine('warning', __('Relevés en retard dans cette entité — contactez l\'administrateur', 'printgestion'), $list($late_here));
         }
 
         // Sans GLPI Inventory, ce n'est pas une panne : le fichier bascule sur le scan local, et les imprimantes
@@ -5913,6 +6030,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
 
         // ── 3. Raccordement ──
         PluginPrintgestionRaccordement::showForEntity($entity);
+
+        // Déplacer une sonde (1.0.4) : les sondes d'ici, et celles d'ailleurs qui ont trouvé des imprimantes d'ici.
+        PluginPrintgestionProbemove::showForEntity($entity);
 
         // ── 4. Fréquence des relevés (administrateur) ──
         PluginPrintgestionCollectfrequency::showForEntity($entity);
@@ -6185,7 +6305,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             self::checkItem(empty($inventory['blocking']), __('Plugin GLPI Inventory', 'printgestion'), $esc(implode(' ', array_merge(
                 empty($inventory['blocking']) ? [sprintf(__('Actif, version %s.', 'printgestion'), $inventory['version'])] : [],
                 $inventory['blocking'],
-                $inventory['warnings']
+                $inventory['warnings'],
+                empty($inventory['blocking']) && ($inventory['unverified'] ?? '') !== '' ? [$inventory['unverified']] : []
             )))),
             self::checkItem($rule['active'] !== null, __('Règle d\'affectation par TAG', 'printgestion'), $esc(self::describeTagRule($rule))),
             self::checkItem($with_tag > 0, __('Entités avec un TAG', 'printgestion'), $esc(sprintf(__('%d entité(s) ont un TAG renseigné.', 'printgestion'), $with_tag))),
@@ -6218,7 +6339,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             ])
         );
         if (version_compare($version, $latest['version'], '<')) {
-            echo PluginPrintgestionUi::statusRow('warning', sprintf(__('Nouvelle version disponible : %1$s (servie : %2$s)', 'printgestion'), $latest['version'], $version), '', true);
+            // Version épinglée dans les réglages : un choix, pas un retard — rappelé, sans alerte.
+            echo self::isVersionPinned()
+                ? PluginPrintgestionUi::statusRow('info', sprintf(__('Version épinglée : GLPI Agent %1$s (dernière publiée : %2$s)', 'printgestion'), $version, $latest['version']), '', true)
+                : PluginPrintgestionUi::statusRow('warning', sprintf(__('Nouvelle version disponible : %1$s (servie : %2$s)', 'printgestion'), $latest['version'], $version), '', true);
         }
         if ($admin) {
             [$compat_level, $compat_text] = PluginPrintgestionAgentcompat::getRowStatus($version);
@@ -6249,6 +6373,125 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
 
     static function install(Migration $migration) {
         return true;
+    }
+
+    // ── Quota des installeurs remis aux sondes (gros parc) ────────────────────
+
+    /** Installeurs de GLPI Agent remis aux sondes au plus par tranche de dix minutes, pour les mises à jour de nuit. */
+    const INSTALLER_QUOTA        = 20;
+    const INSTALLER_QUOTA_WINDOW = 600;
+    const INSTALLER_QUOTA_KEY    = 'printgestion_installer_quota_';
+    const INSTALLER_QUOTA_LOCK   = 'installer_quota';
+
+    /**
+     * Heures du serveur où une mise à jour de nuit peut partir (de 0 h à 7 h exclue) : la vérification de nuit du PC se
+     * fait à 3 h, heure du PC. En dehors, c'est le rattrapage d'une nuit manquée (PC éteint, coupure) : la version est
+     * vérifiée et notée, l'installeur attend la nuit suivante, sauf « Mettre à jour maintenant », la vraie nuit du PC
+     * (catchup 0 : 3 h à son heure, autre fuseau) et une sonde en retard de vérification (INSTALLER_OVERDUE_DAYS).
+     */
+    const INSTALLER_NIGHT_START = 0;
+    const INSTALLER_NIGHT_END   = 7;
+
+    /**
+     * Sonde sans vérification réussie depuis ce nombre de jours (ou jamais vérifiée) : son rattrapage de journée reçoit
+     * l'installeur, dans la limite du quota. Un PC éteint toutes les nuits n'en aurait jamais sinon ; une seule nuit
+     * manquée (coupure de GLPI) attend toujours la nuit suivante.
+     */
+    const INSTALLER_OVERDUE_DAYS = 2;
+
+    /** Réponses de installerSlotDecision(). */
+    const SLOT_OK    = 'ok';
+    const SLOT_DAY   = 'day';
+    const SLOT_QUOTA = 'quota';
+
+    /**
+     * Une place pour remettre l'installeur à une sonde (PluginPrintgestionProbekey::hello()) : pas pendant le
+     * rattrapage de journée d'une nuit manquée, sauf pour une sonde en retard de vérification (PC éteint toutes les
+     * nuits), et INSTALLER_QUOTA au plus par tranche de dix minutes, comptés sous
+     * verrou dans le cache GLPI (les 300 sondes d'une vague arrivent à la même seconde). Refusée : rien n'est remis ni
+     * noté, la sonde redemande à un passage suivant de la nuit. « Mettre à jour maintenant » d'un technicien passe
+     * toujours (comptée dans la tranche).
+     *
+     * @param bool  $asked_now « Mettre à jour maintenant » demandé pour cette sonde
+     * @param ?bool $catch_up  champ facultatif « catchup » du script (1.0.4) : false, vraie nuit du PC (3 h à son
+     *                         heure) ; true, rattrapage d'une nuit manquée ; null (script plus ancien) : comme true,
+     *                         l'heure du serveur décide
+     * @param bool  $overdue   sonde en retard de vérification (isCheckOverdue()) : son rattrapage de journée passe
+     */
+    public static function takeInstallerSlot(bool $asked_now, ?bool $catch_up = null, bool $overdue = false): bool {
+        global $GLPI_CACHE;
+
+        $now = time();
+        if (self::installerSlotDecision((int) date('G', $now), 0, $asked_now, $catch_up, $overdue) === self::SLOT_DAY) {
+            PluginPrintgestionLogger::throttled('info', 'agentdeploy', 'installer-day', 'Vérification de nuit rattrapée en journée (sondes revenues après une coupure) : installeur de GLPI Agent gardé pour la nuit suivante.', 3600);
+            return false;
+        }
+        if (!isset($GLPI_CACHE)) {
+            return true;
+        }
+        if (!PluginPrintgestionLogger::lockWait(self::INSTALLER_QUOTA_LOCK, 2.0)) {
+            if ($asked_now) {
+                return true;
+            }
+            PluginPrintgestionLogger::throttled('warning', 'agentdeploy', 'installer-lock', 'Quota des installeurs : verrou indisponible (base très chargée), installeur gardé pour un passage suivant.', 600);
+            return false;
+        }
+        $decision = self::SLOT_OK;
+        try {
+            $key      = self::INSTALLER_QUOTA_KEY . intdiv($now, self::INSTALLER_QUOTA_WINDOW);
+            $count    = (int) ($GLPI_CACHE->get($key) ?? 0);
+            $decision = self::installerSlotDecision((int) date('G', $now), $count, $asked_now, $catch_up, $overdue);
+            if ($decision === self::SLOT_OK) {
+                $GLPI_CACHE->set($key, $count + 1, 2 * self::INSTALLER_QUOTA_WINDOW);
+            }
+        } catch (Throwable $e) {
+            // Cache illisible : la place est donnée, comme avant le quota.
+            PluginPrintgestionLogger::throttled('warning', 'agentdeploy', 'installer-cache', 'Quota des installeurs non compté (cache GLPI) : installeur remis sans quota.', 3600);
+            $decision = self::SLOT_OK;
+        } finally {
+            PluginPrintgestionLogger::releaseLock(self::INSTALLER_QUOTA_LOCK);
+        }
+        if ($decision === self::SLOT_QUOTA) {
+            PluginPrintgestionLogger::throttled('info', 'agentdeploy', 'installer-quota', sprintf(
+                'Quota des installeurs atteint (%d par tranche de 10 min) : les autres sondes recevront la mise à jour à un passage suivant de la nuit.',
+                self::INSTALLER_QUOTA
+            ), self::INSTALLER_QUOTA_WINDOW);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Décision de takeInstallerSlot(), sans cache : 'day' (rattrapage de journée), 'quota' (tranche pleine) ou 'ok'.
+     * Rattrapage (catchup vrai ou absent) : gardé pour la nuit seulement de jour au serveur, et seulement pour une sonde
+     * vérifiée récemment ; la nuit du serveur, il passe comme la vérification de 3 h. Vraie nuit du PC (catchup faux) :
+     * passe à toute heure du serveur. Le quota vaut dans tous les cas, sauf « Mettre à jour maintenant ».
+     *
+     * @param int   $hour    heure du serveur (0-23)
+     * @param int   $count   installeurs déjà remis dans la tranche de dix minutes
+     * @param bool  $overdue sonde en retard de vérification (isCheckOverdue())
+     */
+    public static function installerSlotDecision(int $hour, int $count, bool $asked_now, ?bool $catch_up, bool $overdue = false): string {
+        if ($asked_now) {
+            return self::SLOT_OK;
+        }
+        $night = $hour >= self::INSTALLER_NIGHT_START && $hour < self::INSTALLER_NIGHT_END;
+        if ($catch_up !== false && !$night && !$overdue) {
+            return self::SLOT_DAY;
+        }
+        return $count >= self::INSTALLER_QUOTA ? self::SLOT_QUOTA : self::SLOT_OK;
+    }
+
+    /**
+     * Sonde en retard de vérification : jamais vérifiée, ou pas depuis INSTALLER_OVERDUE_DAYS jours (date de la
+     * dernière vérification, check_date de la clé, au format de la base).
+     */
+    public static function isCheckOverdue(?string $check_date, int $now): bool {
+        $last = $check_date === null || $check_date === '' ? false : strtotime($check_date);
+        if ($last === false || $last <= 0) {
+            return true;
+        }
+        return $last < $now - self::INSTALLER_OVERDUE_DAYS * 86400;
     }
 
     /** Désinstallation : l'installeur en cache se récupère à nouveau, il est retiré. */

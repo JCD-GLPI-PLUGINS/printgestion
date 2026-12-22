@@ -8,7 +8,8 @@
  * 2. adresses des imprimantes déclarées, gardées en attente (rien n'est appliqué) ;
  * 3. configuration de collecte créée dans GLPI Inventory (PluginPrintgestionCollectsetup) ;
  * 4. découverte déclenchée, puis résultat vérifié adresse par adresse : trouvée, pas de réponse SNMP,
- *    mauvaise entité, sans niveaux.
+ *    dans une autre entité, sans niveaux ; « Découverte lancée » se termine d'elle-même quand plus rien n'attend
+ *    la sonde (closeIfDone()).
  * Lecture : droit Déploiement ; actions : droit Déploiement en modification, dans les entités de
  * l'utilisateur. Journal horodaté de chaque étape, consultable ensuite. Rien n'est supprimé : un
  * raccordement abandonné garde ses adresses et son journal, les objets créés dans GLPI Inventory
@@ -109,7 +110,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     public static function getResultLabels(): array {
         return [
             'found'             => [__('Trouvée', 'printgestion'), 'bg-green text-green-fg'],
-            'wrong_entity'      => [__('Mauvaise entité', 'printgestion'), 'bg-red text-red-fg'],
+            // Orange, pas rouge : l'imprimante répond, c'est sa fiche qui est rangée hors de portée de la plage — et
+            // c'est souvent la fiche qui est au bon endroit (bandeau de showResults()).
+            'wrong_entity'      => [__('Dans une autre entité', 'printgestion'), 'bg-orange text-orange-fg'],
             'no_levels'         => [__('Sans niveaux', 'printgestion'), 'bg-orange text-orange-fg'],
             'no_snmp'           => [__('Pas de réponse SNMP', 'printgestion'), 'bg-red text-red-fg'],
             'not_printer'       => [__('Pas une imprimante', 'printgestion'), 'bg-orange text-orange-fg'],
@@ -131,12 +134,62 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         ]), false);
     }
 
+    /**
+     * Adresses lues une fois par affichage : le rappel du haut et le tableau des résultats lisent les mêmes lignes.
+     * Jamais pour une vérification ou un enregistrement, qui relisent la base (getIps()).
+     */
+    private array $ips_for_display = [];
+
+    private function getIpsForDisplay(): array {
+        // Par raccordement : le même objet peut être rechargé sur un autre (getFromDB()).
+        return $this->ips_for_display[(int) $this->getID()] ??= $this->getIps();
+    }
+
+    /** Nombre d'adresses par résultat, compté par la base (une ligne par résultat, pas une par adresse). */
     public function getResultCounts(): array {
+        global $DB;
+
         $counts = [];
-        foreach ($this->getIps() as $row) {
-            $counts[$row['result']] = ($counts[$row['result']] ?? 0) + 1;
+        foreach ($DB->request([
+            'SELECT'  => ['result', 'COUNT' => 'id AS n'],
+            'FROM'    => self::IPS_TABLE,
+            'WHERE'   => ['plugin_printgestion_raccordements_id' => (int) $this->getID()],
+            'GROUPBY' => ['result'],
+        ]) as $row) {
+            $counts[(string) $row['result']] = (int) $row['n'];
         }
+        ksort($counts);
         return $counts;
+    }
+
+    /** Résultats qui attendent encore la sonde : tant qu'il en reste un, la découverte n'est pas finie. */
+    const WAITING_RESULTS = ['pending', 'waiting_discovery', 'waiting_inventory'];
+
+    /** Encore quelque chose en attente, d'après les nombres par résultat (getResultCounts()). */
+    public static function hasWaiting(array $counts): bool {
+        foreach (self::WAITING_RESULTS as $result) {
+            if (!empty($counts[$result])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Début de la fenêtre de vérification automatique (écran : VERIFY_LIMIT ; tâche automatique : une journée) : le
+     * lancement de la découverte, ou la préparation du relevé des niveaux quand elle est plus récente. Un déplacement
+     * de sonde prépare de nouveau le relevé, parfois des jours après le lancement : la fenêtre repart de là, sinon le
+     * raccordement rouvert affichait « Vérification arrêtée » tout de suite et la tâche ne le revérifiait plus.
+     * 0 si la découverte n'a jamais été lancée.
+     */
+    public static function getVerifyStart(array $fields): int {
+        $start = 0;
+        foreach (['date_triggered', 'date_inventory_prepared'] as $field) {
+            if (!empty($fields[$field])) {
+                $start = max($start, (int) strtotime((string) $fields[$field]));
+            }
+        }
+        return $start;
     }
 
     /** « Trouvée : 2 · Sans niveaux : 1 », dans l'ordre des résultats. */
@@ -207,7 +260,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     /** Étape ouverte quand la page n'en demande aucune : celle où il reste quelque chose à faire. */
     public function getCurrentStep(): int {
         if ($this->fields['status'] === self::STATUS_CLOSED) {
-            return 5;
+            // Terminé avec des imprimantes dans une autre entité : leur bandeau est à l'étape 4.
+            return countElementsInTable(self::IPS_TABLE, [
+                'plugin_printgestion_raccordements_id' => (int) $this->getID(),
+                'result'                               => 'wrong_entity',
+            ]) > 0 ? 4 : 5;
         }
         if (in_array($this->fields['status'], [self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true)
             || !empty($this->fields['date_configured'])) {
@@ -513,14 +570,19 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      *
      * Au moment où le fichier d'installation rend compte, il ne connaît rien d'autre de GLPI. La plus récemment
      * vue l'emporte si deux agents portent le même ordinateur.
+     *
+     * @param string $deviceid identifiant de l'agent du PC quand il est connu (script de sonde) : un agent qui en porte
+     *                         un autre est celui d'un autre PC du même nom (deux sites d'un client), jamais retenu
      */
-    public static function findAgentByComputer(int $entities_id, string $computer): int {
+    public static function findAgentByComputer(int $entities_id, string $computer, string $deviceid = ''): int {
         global $DB;
 
         $nom = trim($computer);
         if ($nom === '') {
             return 0;
         }
+        $deviceid = trim($deviceid);
+        $same_pc  = $deviceid !== '' ? ['OR' => [['a.deviceid' => $deviceid], ['a.deviceid' => '']]] : [];
         foreach ($DB->request([
             'SELECT'     => ['a.id'],
             'FROM'       => Agent::getTable() . ' AS a',
@@ -530,7 +592,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 'a.itemtype'    => Computer::class,
                 'c.name'        => $nom,
                 'c.is_deleted'  => 0,
-            ],
+            ] + $same_pc,
             'ORDER'      => ['a.last_contact DESC'],
             'LIMIT'      => 1,
         ]) as $row) {
@@ -550,7 +612,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     'a.itemtype'    => Computer::class,
                     'c.name'        => ['LIKE', addcslashes($nom, '\\%_') . '%'],
                     'c.is_deleted'  => 0,
-                ],
+                ] + $same_pc,
                 'ORDER'      => ['a.last_contact DESC'],
             ]) as $row) {
                 $agents[(int) $row['computers_id']] ??= (int) $row['id'];
@@ -908,7 +970,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      * Bornes : seulement les raccordements **lancés**, et pendant **vingt-quatre heures** après le lancement —
      * pas les trente minutes de l'écran. Une sonde appelle GLPI au moins une fois par jour : la découverte d'un
      * /24 peut donc aboutir bien après que l'écran a cessé de vérifier. Au-delà d'une journée, c'est une affaire
-     * d'humain : le raccordement s'abandonne ou se relance à la main.
+     * d'humain : le raccordement s'abandonne ou se relance à la main. Exception : un raccordement terminé qui attend
+     * encore des niveaux (cible directe posée après coup) est revu une fois par heure, jusqu'au relevé.
+     * Elle confirme aussi une version de GLPI Inventory plus récente que la validée, au premier relevé fait sous elle.
      */
     public static function cronPrintgestionRaccordements($task = null) {
         global $DB;
@@ -988,10 +1052,15 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $limite = date('Y-m-d H:i:s', time() - DAY_TIMESTAMP);
         $faits  = $doffice;
         $racc   = new self();
+        // Lancés depuis moins d'une journée, ou dont le relevé des niveaux a été préparé depuis (getVerifyStart() : un
+        // déplacement de sonde rouvre un raccordement lancé bien avant).
         foreach ($DB->request([
             'SELECT' => ['id'],
             'FROM'   => self::getTable(),
-            'WHERE'  => ['status' => self::STATUS_TRIGGERED, ['date_triggered' => ['>=', $limite]]],
+            'WHERE'  => [
+                'status' => self::STATUS_TRIGGERED,
+                'OR'     => [['date_triggered' => ['>=', $limite]], ['date_inventory_prepared' => ['>=', $limite]]],
+            ],
             'ORDER'  => ['date_triggered'],
             'LIMIT'  => 50,
         ]) as $ligne) {
@@ -1003,17 +1072,129 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 $racc->addLog(4, $niveau, $message);
             }
             $faits++;
-            if ($racc->getResultCounts() !== $avant) {
+            $apres = $racc->getResultCounts();
+            if ($apres !== $avant) {
                 PluginPrintgestionAgentalert::invalidateCoverageCache();
+                PluginPrintgestionEntityscope::forgetZeroReason((int) $racc->fields['agents_id']);
                 if ($task instanceof CronTask) {
                     $task->log(sprintf('Raccordement %d : état mis à jour.', (int) $ligne['id']));
                 }
             }
+            // Plus rien en attente : « Découverte lancée » s'arrête là, la tâche ne le reprend plus.
+            if ($racc->closeIfDone($apres) && $task instanceof CronTask) {
+                $task->log(sprintf('Raccordement %d : plus rien en attente, terminé.', (int) $ligne['id']));
+            }
+        }
+        // Terminés avec des imprimantes en attente de niveaux (« Relever quand même » posé après coup, ou terminé à la
+        // main avant le relevé) : revérifiés au plus une fois par heure, jusqu'au relevé — sinon personne ne les revoit
+        // et la ligne reste « niveaux attendus ».
+        $heure = date('Y-m-d H:i:s', time() - HOUR_TIMESTAMP);
+        foreach ($DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => [
+                'status' => self::STATUS_CLOSED,
+                'OR'     => [['date_verified' => null], ['date_verified' => ['<', $heure]]],
+                'id'     => new \Glpi\DBAL\QuerySubQuery([
+                    'SELECT'   => ['plugin_printgestion_raccordements_id'],
+                    'DISTINCT' => true,
+                    'FROM'     => self::IPS_TABLE,
+                    'WHERE'    => ['result' => 'waiting_inventory'],
+                ]),
+            ],
+            'ORDER'  => ['date_verified'],
+            'LIMIT'  => 20,
+        ]) as $ligne) {
+            if (!$racc->getFromDB((int) $ligne['id'])) {
+                continue;
+            }
+            $avant = $racc->getResultCounts();
+            foreach (PluginPrintgestionCollectsetup::verify($racc)['events'] as [$niveau, $message]) {
+                if ($niveau !== 'info') {
+                    $racc->addLog(4, $niveau, $message);
+                }
+            }
+            $faits++;
+            if ($racc->getResultCounts() !== $avant) {
+                PluginPrintgestionAgentalert::invalidateCoverageCache();
+                PluginPrintgestionEntityscope::forgetZeroReason((int) $racc->fields['agents_id']);
+                if ($task instanceof CronTask) {
+                    $task->log(sprintf('Raccordement %d (terminé) : état mis à jour.', (int) $ligne['id']));
+                }
+            }
+        }
+        // Lancés depuis plus d'une journée et sans plus rien en attente (vérifiés à la main, ou avant cette version) :
+        // terminés aussi, d'après les résultats déjà enregistrés. Ceux qui attendent encore restent à un humain.
+        // Ceux qui attendent encore sont écartés par la requête : ils ne prennent pas la place des autres.
+        $anciens = [];
+        foreach ($DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => [
+                'status' => self::STATUS_TRIGGERED,
+                ['date_triggered' => ['<', $limite]],
+                'NOT'    => ['id' => new \Glpi\DBAL\QuerySubQuery([
+                    'SELECT'   => ['plugin_printgestion_raccordements_id'],
+                    'DISTINCT' => true,
+                    'FROM'     => self::IPS_TABLE,
+                    'WHERE'    => ['result' => self::WAITING_RESULTS],
+                ])],
+            ],
+            'ORDER'  => ['date_triggered'],
+            'LIMIT'  => 200,
+        ]) as $ligne) {
+            $anciens[] = (int) $ligne['id'];
+        }
+        foreach (self::getResultCountsFor($anciens) as $id => $resultats) {
+            if (!self::hasWaiting($resultats) && $racc->getFromDB($id) && $racc->closeIfDone($resultats)) {
+                $faits++;
+                if ($task instanceof CronTask) {
+                    $task->log(sprintf('Raccordement %d : plus rien en attente, terminé.', $id));
+                }
+            }
+        }
+        // Version de GLPI Inventory plus récente que la validée : confirmée dès qu'une sonde a relevé des niveaux sous
+        // elle, sans attendre un nouveau raccordement (la note des administrateurs s'efface).
+        try {
+            $prerequisites = PluginPrintgestionCollectsetup::getPrerequisites();
+            if ($prerequisites['unverified'] !== '' && empty($prerequisites['blocking'])
+                && PluginPrintgestionCollectsetup::confirmInventoryVersion($prerequisites['version'], 'tâche automatique des raccordements')
+                && $task instanceof CronTask) {
+                $task->log(sprintf('GLPI Inventory %s confirmé par un relevé de niveaux.', $prerequisites['version']));
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('raccordement', 'Confirmation de la version de GLPI Inventory interrompue, reprise au prochain passage.', $e);
         }
         if ($task instanceof CronTask) {
             $task->addVolume($faits);
         }
         return $faits > 0 ? 1 : 0;
+    }
+
+    /**
+     * « Découverte lancée » se termine d'elle-même quand plus rien n'attend la sonde : chaque adresse a son résultat.
+     * Le raccordement passe à « Terminé », avec une ligne au journal ; il reste vérifiable et relançable.
+     * $counts : nombres par résultat déjà lus (getResultCounts()), relus sinon.
+     *
+     * @return bool vrai si le raccordement vient d'être terminé
+     */
+    public function closeIfDone(?array $counts = null): bool {
+        if ((string) ($this->fields['status'] ?? '') !== self::STATUS_TRIGGERED) {
+            return false;
+        }
+        $counts ??= $this->getResultCounts();
+        if (empty($counts) || self::hasWaiting($counts)) {
+            return false;
+        }
+        if (!$this->update(['id' => (int) $this->getID(), 'status' => self::STATUS_CLOSED])) {
+            PluginPrintgestionLogger::error('raccordement', sprintf('Raccordement #%d : passage automatique au statut terminé refusé.', $this->getID()));
+            return false;
+        }
+        $this->addLog(4, empty($counts['wrong_entity']) ? 'success' : 'warning', sprintf(
+            __('Plus rien en attente de la sonde : raccordement terminé. %s.', 'printgestion'),
+            self::formatCounts($counts)
+        ));
+        return true;
     }
 
     public static function processAction(array $post, Entity $entity, ?self $racc): string {
@@ -1143,8 +1324,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
 
         if (isset($post['trigger'])) {
-            if (!in_array($status, [self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true)) {
-                $flash('error', __('Découverte impossible : la configuration de collecte n\'est pas créée, ou le raccordement est clos.', 'printgestion'));
+            // Terminé compris : il se termine de lui-même quand plus rien n'attend la sonde, et doit rester relançable.
+            if (!in_array($status, [self::STATUS_CONFIGURED, self::STATUS_TRIGGERED, self::STATUS_CLOSED], true)) {
+                $flash('error', __('Découverte impossible : la configuration de collecte n\'est pas créée, ou le raccordement est abandonné.', 'printgestion'));
                 return $back;
             }
             $agent_errors = $racc->getAgentBlocking($entity);
@@ -1162,45 +1344,36 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
 
         if (isset($post['adopt_printer'])) {
-            // Une imprimante qui a répondu mais dont la fiche est ailleurs : on la ramène ici — restaurée si elle
-            // était à la corbeille, puis rattachée à l'entité du raccordement. Par les classes natives, donc avec
-            // l'historique de GLPI et les contrôles de ses hooks.
-            $printers_id = (int) ($post['printers_id'] ?? 0);
-            $entities_id = (int) $racc->fields['entities_id'];
-            $printer     = new Printer();
-            $connue      = $printers_id > 0 && countElementsInTable(self::IPS_TABLE, [
-                'plugin_printgestion_raccordements_id' => (int) $racc->getID(),
-                'itemtype'                             => Printer::class,
-                'items_id'                             => $printers_id,
-            ]) > 0;
-            if (!$connue || !$printer->getFromDB($printers_id)) {
-                // Jamais sur une imprimante que ce raccordement n'a pas trouvée : l'identifiant vient du formulaire.
-                $flash('error', __('Imprimante inconnue de ce raccordement.', 'printgestion'));
+            // Une imprimante qui a répondu mais dont la fiche est ailleurs : transfert natif de GLPI vers l'entité du
+            // raccordement (et sortie de la corbeille), seulement quand il ne casse rien — adoptPrinter() revérifie tout.
+            if (!in_array($status, [self::STATUS_TRIGGERED, self::STATUS_CLOSED], true)) {
+                $flash('error', __('Rien à ramener : la découverte n\'est pas lancée, ou le raccordement est abandonné.', 'printgestion'));
                 return $back;
             }
-            $nom     = (string) $printer->fields['name'];
-            $depuis  = Dropdown::getDropdownName('glpi_entities', (int) $printer->fields['entities_id']);
-            $restaure = (int) $printer->fields['is_deleted'] === 1 ? $printer->restore(['id' => $printers_id]) : true;
-            $deplace  = (int) $printer->fields['entities_id'] === $entities_id
-                || $printer->update(['id' => $printers_id, 'entities_id' => $entities_id]);
-            if (!$restaure || !$deplace) {
-                PluginPrintgestionLogger::error('raccordement', sprintf('Imprimante %d non ramenée dans l\'entité %d.', $printers_id, $entities_id));
-                $flash('error', __('GLPI a refusé de ramener cette imprimante : voir le journal Print Gestion.', 'printgestion'));
+            $adopted = $racc->adoptPrinter((int) ($post['printers_id'] ?? 0));
+            if (!$adopted['ok']) {
+                if ($adopted['level'] === 'error') {
+                    $racc->addLog(4, 'error', $adopted['message']);
+                }
+                $flash($adopted['level'], $adopted['message']);
                 return $back;
             }
+            $racc->addLog(4, 'success', $adopted['message']);
             // Entité de l'imprimante changée : elle entre dans la couverture de la sonde (cache périmé).
             PluginPrintgestionAgentalert::invalidateCoverageCache();
-            $racc->addLog(4, 'success', sprintf(
-                __('Imprimante « %1$s » ramenée ici depuis « %2$s »%3$s.', 'printgestion'),
-                $nom,
-                $depuis,
-                (int) $printer->fields['is_deleted'] === 1 ? __(' (elle était à la corbeille)', 'printgestion') : ''
-            ));
-            // Le relevé peut maintenant la prendre pour cible : on refait le point tout de suite.
-            foreach ((PluginPrintgestionCollectsetup::verify($racc)['events'] ?? []) as [$level, $message]) {
-                $racc->addLog(4, $level, $message);
+            PluginPrintgestionEntityscope::forgetZeroReason((int) $racc->fields['agents_id']);
+            // Le relevé peut maintenant la prendre pour cible : l'inventaire réseau du raccordement, repoussé tant que sa
+            // plage n'avait rien à relever, repart tout de suite, et on refait le point.
+            try {
+                PluginPrintgestionCollectfrequency::releaseTasks(PluginPrintgestionCollectsetup::getTaskIds($racc, 'networkinventory'));
+                foreach ((PluginPrintgestionCollectsetup::verify($racc)['events'] ?? []) as [$level, $message]) {
+                    $racc->addLog(4, $level, $message);
+                }
+                $racc->closeIfDone();
+            } catch (RuntimeException $e) {
+                $flash('error', $e->getMessage());
             }
-            $flash('success', sprintf(__('Imprimante « %s » ramenée dans cette entité.', 'printgestion'), $nom));
+            $flash('success', $adopted['message']);
             return $back;
         }
 
@@ -1220,8 +1393,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
 
         if (isset($post['verify'])) {
-            if ($status !== self::STATUS_TRIGGERED) {
-                $flash('error', __('Rien à vérifier : la découverte n\'est pas lancée, ou le raccordement est clos.', 'printgestion'));
+            // Terminé compris : une fiche transférée ou restaurée à la main se constate par une nouvelle vérification.
+            if (!in_array($status, [self::STATUS_TRIGGERED, self::STATUS_CLOSED], true)) {
+                $flash('error', __('Rien à vérifier : la découverte n\'est pas lancée, ou le raccordement est abandonné.', 'printgestion'));
                 return $back;
             }
             $before = $racc->getResultCounts();
@@ -1234,14 +1408,17 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             $after   = $racc->getResultCounts();
             $summary = sprintf(__('Vérification : %s.', 'printgestion'), self::formatCounts($after));
             if ($after != $before) {
-                $level = !empty($after['wrong_entity']) ? 'error' : (($after['found'] ?? 0) === array_sum($after) ? 'success' : 'info');
+                $level = !empty($after['wrong_entity']) ? 'warning' : (($after['found'] ?? 0) === array_sum($after) ? 'success' : 'info');
                 $racc->addLog(4, $level, $summary);
                 // Imprimantes trouvées ou changées : couverture en cache périmée (pas à chaque vérification
                 // automatique sans changement, qui la viderait toutes les 60 s pendant une installation).
                 PluginPrintgestionAgentalert::invalidateCoverageCache();
+                PluginPrintgestionEntityscope::forgetZeroReason((int) $racc->fields['agents_id']);
             }
-            if (empty($post['auto'])) {
-                $flash('info', $summary);
+            // Plus rien en attente : « Découverte lancée » s'arrête, la vérification automatique aussi.
+            $closed = $racc->closeIfDone($after);
+            if (empty($post['auto']) || $closed) {
+                $flash($closed ? 'success' : 'info', $closed ? sprintf(__('Plus rien en attente de la sonde : raccordement terminé. %s.', 'printgestion'), self::formatCounts($after)) : $summary);
             }
             return $back;
         }
@@ -1323,7 +1500,8 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         // Prérequis de GLPI Inventory, tous vérifiés avant la première étape : s'il en manque un, l'assistant
         // s'arrête ici ; un raccordement existant garde son journal et son abandon. Rien à dire quand tout va bien.
         $prerequisites = PluginPrintgestionCollectsetup::getPrerequisites();
-        if (!empty($prerequisites['blocking']) || (!empty($prerequisites['warnings']) && PluginPrintgestionUi::isAdmin())) {
+        if (!empty($prerequisites['blocking'])
+            || ((!empty($prerequisites['warnings']) || ($prerequisites['unverified'] ?? '') !== '') && PluginPrintgestionUi::isAdmin())) {
             echo "<div class='mt-2'>";
             self::showPrerequisites($prerequisites, false);
             echo "</div>";
@@ -1429,7 +1607,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if ($agent->getFromDB((int) $this->fields['agents_id'])) {
             $parts[] = "<i class='ti ti-device-desktop me-1'></i>" . $esc($agent->fields['name']);
         }
-        $longs = array_map(static fn(array $row): int => (int) $row['ip_num'], $this->getIps());
+        $longs = array_map(static fn(array $row): int => (int) $row['ip_num'], $this->getIpsForDisplay());
         if (!empty($longs)) {
             $parts[] = "<i class='ti ti-printer me-1'></i>" . $esc(sprintf(
                 _n('%1$d adresse : %2$s', '%1$d adresses : %2$s', count($longs), 'printgestion'),
@@ -1456,6 +1634,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         if (!empty($prerequisites['warnings']) && PluginPrintgestionUi::isAdmin()) {
             echo PluginPrintgestionUi::statusLine('warning', __('Raccordement possible, points à vérifier', 'printgestion'), $list($prerequisites['warnings']));
+        }
+        // Version de GLPI Inventory plus récente que la validée : une note, jusqu'au premier relevé de niveaux réussi fait
+        // sous elle (vérification d'un raccordement ou tâche automatique des raccordements).
+        if (($prerequisites['unverified'] ?? '') !== '' && empty($prerequisites['blocking']) && PluginPrintgestionUi::isAdmin()) {
+            echo "<div data-pg-admin='1'>" . PluginPrintgestionUi::statusLine('info', sprintf(__('GLPI Inventory %s : version pas encore confirmée par un relevé', 'printgestion'), $prerequisites['version']), $esc($prerequisites['unverified'])) . "</div>";
         }
         if ($show_ok && empty($prerequisites['blocking']) && PluginPrintgestionUi::isAdmin()) {
             echo "<div data-pg-admin='1'>" . PluginPrintgestionUi::statusLine('ok', sprintf(__('Prérequis vérifiés (GLPI Inventory %s)', 'printgestion'), $prerequisites['version'])) . "</div>";
@@ -1594,7 +1777,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
 
     private function showStep2(bool $can_edit): void {
         $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $longs    = array_map(static fn(array $row): int => (int) $row['ip_num'], $this->getIps());
+        $longs    = array_map(static fn(array $row): int => (int) $row['ip_num'], $this->getIpsForDisplay());
         $editable = $can_edit && $this->fields['status'] === self::STATUS_OPEN;
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Adresses des imprimantes', 'printgestion')) . "</h3></div><div class='card-body'>";
         if (!empty($longs)) {
@@ -1692,9 +1875,13 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
 
     /** Collecte configurée : l'état en une ligne ; les objets créés ou réutilisés derrière un chevron (administrateur). */
     private function showConfiguredLine(): void {
-        ob_start();
-        $this->showConfiguration();
-        $objects = (string) ob_get_clean();
+        // Liste des objets lue pour l'administrateur seulement : une requête par objet, refaite à chaque rechargement.
+        $objects = '';
+        if (PluginPrintgestionUi::isAdmin()) {
+            ob_start();
+            $this->showConfiguration();
+            $objects = (string) ob_get_clean();
+        }
         echo PluginPrintgestionUi::statusLine('ok', empty($this->fields['date_configured'])
             ? __('Collecte configurée', 'printgestion')
             : sprintf(__('Collecte configurée le %s', 'printgestion'), Html::convDateTime((string) $this->fields['date_configured'])));
@@ -1799,8 +1986,9 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $status  = (string) $this->fields['status'];
         $id      = (int) $this->getID();
         $counts  = $this->getResultCounts();
-        $waiting = !empty($counts['waiting_discovery']) || !empty($counts['waiting_inventory']) || !empty($counts['pending']);
-        $running = in_array($status, [self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true);
+        $waiting = self::hasWaiting($counts);
+        // Terminé reste vérifiable et relançable : il se termine de lui-même quand plus rien n'attend la sonde.
+        $buttons = in_array($status, [self::STATUS_CONFIGURED, self::STATUS_TRIGGERED, self::STATUS_CLOSED], true);
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Configuration et découverte', 'printgestion')) . "</h3></div><div class='card-body'>";
         $this->showConfiguredLine();
         echo "<hr class='my-3'>";
@@ -1811,19 +1999,23 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if (!empty($this->fields['date_triggered'])) {
             $this->showProgress($can_edit);
         }
-        if ($can_edit && $running) {
+        if ($can_edit && $buttons) {
             echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='d-flex flex-wrap gap-2 mb-3'>" . self::stepField() . Html::hidden('id', ['value' => $id]);
             // Le geste attendu d'abord, en couleur ; « Relancer » est le recours, discret et à l'écart.
             if ($status === self::STATUS_TRIGGERED) {
                 echo "<button type='submit' name='verify' value='1' class='btn btn-primary'><i class='ti ti-refresh me-1'></i>" . $esc(__('Vérifier maintenant', 'printgestion')) . "</button>";
                 echo "<button type='submit' name='close' value='1' class='btn btn-success'><i class='ti ti-check me-1'></i>" . $esc(__('Terminer le raccordement', 'printgestion')) . "</button>";
                 echo "<button type='submit' name='trigger' value='1' class='btn btn-ghost-secondary ms-auto'><i class='ti ti-radar me-1'></i>" . $esc(__('Relancer la découverte', 'printgestion')) . "</button>";
+            } elseif ($status === self::STATUS_CLOSED) {
+                echo "<button type='submit' name='verify' value='1' class='btn btn-outline-primary'><i class='ti ti-refresh me-1'></i>" . $esc(__('Vérifier de nouveau', 'printgestion')) . "</button>";
+                echo "<button type='submit' name='trigger' value='1' class='btn btn-ghost-secondary ms-auto'><i class='ti ti-radar me-1'></i>" . $esc(__('Relancer la découverte', 'printgestion')) . "</button>";
             } else {
                 echo "<button type='submit' name='trigger' value='1' class='btn btn-primary'><i class='ti ti-radar me-1'></i>" . $esc(__('Lancer la découverte', 'printgestion')) . "</button>";
             }
             echo Html::closeForm(false);
         }
-        if ($running) {
+        // Échéance de la sonde : seulement tant qu'il reste quelque chose à lui faire faire.
+        if ($status === self::STATUS_CONFIGURED || ($status === self::STATUS_TRIGGERED && $waiting)) {
             global $CFG_GLPI;
 
             // Ce qu'attend quelqu'un qui n'est pas devant le PC : une echeance, pas un mode d'emploi sur place.
@@ -1840,17 +2032,25 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     . "<a href='" . $esc($CFG_GLPI['root_doc'] . '/front/inventory.conf.php') . "'>" . $esc(__('Administration → Inventaire', 'printgestion')) . "</a>"
                     . $esc(__(' — il vaut pour tous les agents du serveur.', 'printgestion')) . "</p>";
             }
+            // Découverte rendue, seul le relevé des niveaux attend la sonde (fin de découverte, déplacement de sonde) :
+            // nommer ce qui partira, pas « la découverte », déjà faite.
+            $levels_only = $status === self::STATUS_TRIGGERED
+                && (int) ($counts['waiting_discovery'] ?? 0) + (int) ($counts['pending'] ?? 0) === 0
+                && (int) ($counts['waiting_inventory'] ?? 0) > 0;
             echo PluginPrintgestionUi::statusLine('info', $known
-                ? PluginPrintgestionCollectsetup::getPickupSentence($agent, __('la découverte', 'printgestion'))
+                ? PluginPrintgestionCollectsetup::getPickupSentence($agent, $levels_only ? __('le relevé des niveaux', 'printgestion') : __('la découverte', 'printgestion'))
                 : __('La sonde prendra la consigne à son prochain contact avec GLPI.', 'printgestion'));
             echo PluginPrintgestionUi::foldedNote(__('Gagner l\'attente, si vous êtes devant le PC sonde', 'printgestion'), $note);
         }
+        // 1.0.4 (« Relever quand même ») : imprimantes relevées hors de leur entité par cette sonde, et le lien pour les gérer.
+        echo PluginPrintgestionDirecttarget::renderRaccordementNotice($this);
         if (!empty($this->fields['date_triggered'])) {
             $this->showResults($can_edit);
         }
         // Au-delà de la limite, plus de relance : un résultat franc et ce qu'il faut faire, plutôt qu'une attente sans fin.
+        // La limite part du dernier relevé préparé s'il est plus récent que le lancement (déplacement de sonde).
         $timed_out = $status === self::STATUS_TRIGGERED && $waiting && !empty($this->fields['date_triggered'])
-            && strtotime((string) $this->fields['date_triggered']) < strtotime(Session::getCurrentTime()) - self::VERIFY_LIMIT;
+            && self::getVerifyStart($this->fields) < strtotime(Session::getCurrentTime()) - self::VERIFY_LIMIT;
         if ($timed_out) {
             // Deux situations très différentes sous le même mot « en attente » : une adresse dont personne ne
             // répond, et une imprimante trouvée dont le relevé de niveaux n'est pas encore passé. Les confondre
@@ -1917,12 +2117,328 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         echo "<div class='text-muted'><i class='ti ti-droplet me-1'></i>" . $esc($text) . "</div></div>";
     }
 
-    /** Résultat adresse par adresse ; alerte appuyée si une imprimante est arrivée dans une autre entité. */
+    /**
+     * Options du transfert natif de « Ramener ici » : celles du profil « complete » que GLPI installe (historique,
+     * réseau, documents, contrats, tickets, fournisseurs, infocom suivent l'imprimante), sans aucun nettoyage — rien
+     * n'est supprimé ailleurs. Lieu gardé (keep_location). Cartouches : jamais concernées, « Ramener ici » n'étant
+     * pas proposé pour une imprimante qui en a (adoptRefusal()).
+     */
+    const TRANSFER_OPTIONS = [
+        'keep_ticket'         => 2,
+        'keep_networklink'    => 2,
+        'keep_reservation'    => 1,
+        'keep_history'        => 1,
+        'keep_device'         => 1,
+        'keep_infocom'        => 1,
+        'keep_dc_monitor'     => 1,
+        'clean_dc_monitor'    => 0,
+        'keep_dc_phone'       => 1,
+        'clean_dc_phone'      => 0,
+        'keep_dc_peripheral'  => 1,
+        'clean_dc_peripheral' => 0,
+        'keep_dc_printer'     => 1,
+        'clean_dc_printer'    => 0,
+        'keep_supplier'       => 1,
+        'clean_supplier'      => 0,
+        'keep_contact'        => 1,
+        'clean_contact'       => 0,
+        'keep_contract'       => 1,
+        'clean_contract'      => 0,
+        'keep_disk'           => 1,
+        'keep_software'       => 1,
+        'clean_software'      => 0,
+        'keep_document'       => 1,
+        'clean_document'      => 0,
+        'keep_cartridgeitem'  => 1,
+        'clean_cartridgeitem' => 0,
+        'keep_cartridge'      => 1,
+        'keep_consumable'     => 1,
+        'keep_certificate'    => 1,
+        'clean_certificate'   => 0,
+        'lock_updated_fields' => 0,
+        'keep_location'       => 1,
+    ];
+
+    /** Noms d'entité déjà lus pendant cette requête. */
+    private static array $entity_names = [];
+
+    /** Nom d'une entité, ou son numéro seul si l'utilisateur n'y a pas accès. */
+    private static function entityName(int $entities_id): string {
+        return self::$entity_names[$entities_id] ??= Session::haveAccessToEntity($entities_id)
+            ? Dropdown::getDropdownName('glpi_entities', $entities_id)
+            : sprintf(__('entité n° %d, hors de vos droits', 'printgestion'), $entities_id);
+    }
+
+    /**
+     * Fiche créée avant la mise en place de la collecte de ce raccordement ($boundary : date de configuration, qui
+     * ne bouge plus quand la découverte est relancée). Date inconnue : réputée plus ancienne — c'est le cas prudent.
+     */
+    public static function existedBefore(?string $date_creation, ?string $boundary): bool {
+        $created = (int) strtotime((string) $date_creation);
+        $limit   = (int) strtotime((string) $boundary);
+        if ($created <= 0 || $limit <= 0) {
+            return true;
+        }
+        return $created < $limit;
+    }
+
+    /** Date qui sépare les fiches déjà là de celles arrivées avec ce raccordement. */
+    private function getCreationBoundary(): string {
+        foreach (['date_configured', 'date_triggered', 'date_creation'] as $field) {
+            if (!empty($this->fields[$field])) {
+                return (string) $this->fields[$field];
+            }
+        }
+        return '';
+    }
+
+    /**
+     * « Ramener ici » : chaîne vide s'il est proposé, sinon la raison.
+     * - same + corbeille : simple restauration (droit de supprimer l'imprimante) ; same sans corbeille : rien à faire ;
+     * - sister : jamais — une imprimante d'une entité sœur y est le plus souvent à sa place (contrat, facturation) :
+     *   c'est la collecte qui doit la rejoindre (déplacer la sonde, ou relever l'imprimante dans son entité) ;
+     * - ancestor (entité mère, déjà relevée là où elle est) : à la corbeille, restaurée sur place, sans transfert ;
+     *   sinon seulement une fiche arrivée avec ce raccordement (rangée là par l'entité par défaut ou une règle),
+     *   'ancestor' pour une fiche d'avant ;
+     * - descendant (entité fille) et other (ni mère, ni fille, ni sœur) : seulement pour une fiche arrivée avec ce
+     *   raccordement (created_after) — une fiche d'avant y est sans doute à sa place, avec ses tickets ;
+     * - contract / location : contrat ou lieu que l'entité du raccordement ne voit pas — le transfert de GLPI le
+     *   déplacerait ou le copierait ; cartridges : le transfert déplacerait ou copierait les références de cartouches
+     *   hors du catalogue ;
+     * - rights : modifier l'imprimante, droit natif « Transfert » en mode multi-entité, et restaurer si besoin.
+     *
+     * @param array $f relation, in_trash, created_after, contract_elsewhere, location_elsewhere, has_cartridges,
+     *                 can_update, can_restore, can_transfer
+     */
+    public static function adoptRefusal(array $f): string {
+        $relation = (string) ($f['relation'] ?? 'other');
+        $trash    = !empty($f['in_trash']);
+        if ($relation === 'same') {
+            if (!$trash) {
+                return 'nothing';
+            }
+            return !empty($f['can_restore']) ? '' : 'rights';
+        }
+        if ($relation === 'sister') {
+            return 'sister';
+        }
+        if ($relation === 'ancestor') {
+            if ($trash) {
+                // Une entité mère est à portée de la sonde : sortir de la corbeille suffit, rien ne change d'entité.
+                return !empty($f['can_restore']) ? '' : 'rights';
+            }
+            if (empty($f['created_after'])) {
+                return 'ancestor';
+            }
+        } elseif (empty($f['created_after'])) {
+            return $relation === 'descendant' ? 'descendant' : 'other';
+        }
+        if (!empty($f['contract_elsewhere'])) {
+            return 'contract';
+        }
+        if (!empty($f['location_elsewhere'])) {
+            return 'location';
+        }
+        if (!empty($f['has_cartridges'])) {
+            return 'cartridges';
+        }
+        if (empty($f['can_update']) || empty($f['can_transfer']) || ($trash && empty($f['can_restore']))) {
+            return 'rights';
+        }
+        return '';
+    }
+
+    /** Pourquoi « Ramener ici » n'est pas proposé, en une phrase (bulle). */
+    private static function getAdoptRefusalText(string $code): string {
+        return match ($code) {
+            'sister'     => __('Pas de « Ramener ici » : entité sœur, la fiche y est sans doute à sa place. C\'est la collecte qui doit la rejoindre (voir le bandeau).', 'printgestion'),
+            'other'      => __('Pas de « Ramener ici » : la fiche existait avant ce raccordement, dans une entité sans lien direct avec celle-ci.', 'printgestion'),
+            'descendant' => __('Pas de « Ramener ici » : la fiche existait avant ce raccordement, dans une entité fille. Elle y est sans doute à sa place, avec ses tickets.', 'printgestion'),
+            'ancestor'   => __('Pas de « Ramener ici » : la fiche existait avant ce raccordement, dans une entité mère. Elle est relevée là où elle est.', 'printgestion'),
+            'contract'   => __('Pas de « Ramener ici » : un contrat de l\'imprimante est rangé dans son entité actuelle.', 'printgestion'),
+            'location'   => __('Pas de « Ramener ici » : son lieu est rangé dans son entité actuelle (le transfert le recopierait sans son code).', 'printgestion'),
+            'cartridges' => __('Pas de « Ramener ici » : des cartouches sont enregistrées sur l\'imprimante. À faire avec le transfert de GLPI, en choisissant le profil.', 'printgestion'),
+            'rights'     => __('Pas de « Ramener ici » : il faut pouvoir modifier l\'imprimante et utiliser le transfert de GLPI.', 'printgestion'),
+            default      => '',
+        };
+    }
+
+    /**
+     * Imprimantes d'un raccordement, lues en une fois : fiche (nom, entité, corbeille, création), contrat ou lieu que
+     * l'entité $to ne voit pas, cartouches natives.
+     *
+     * @param int[] $printers_ids
+     * @return array<int, array> id => champs de la fiche + contract_elsewhere, location_elsewhere, has_cartridges
+     */
+    private static function getPrinterFacts(array $printers_ids, int $to): array {
+        global $DB;
+
+        $ids   = array_values(array_unique(array_filter(array_map('intval', $printers_ids))));
+        $facts = [];
+        if ($ids === []) {
+            return $facts;
+        }
+        $locations = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'name', 'entities_id', 'is_deleted', 'date_creation', 'locations_id'],
+            'FROM'   => Printer::getTable(),
+            'WHERE'  => ['id' => $ids],
+        ]) as $row) {
+            $facts[(int) $row['id']] = $row + ['contract_elsewhere' => false, 'location_elsewhere' => false, 'has_cartridges' => false];
+            if ((int) $row['locations_id'] > 0) {
+                $locations[(int) $row['locations_id']][] = (int) $row['id'];
+            }
+        }
+        if ($facts === []) {
+            return $facts;
+        }
+        // Vu depuis $to : rangé dans $to même, ou récursif dans une de ses entités mères.
+        $ancestors = getAncestorsOf('glpi_entities', $to);
+        $visible   = static fn(array $row): bool => (int) $row['entities_id'] === $to
+            || ((int) $row['is_recursive'] === 1 && isset($ancestors[(int) $row['entities_id']]));
+        foreach ($DB->request([
+            'SELECT'     => ['ci.items_id', 'c.entities_id', 'c.is_recursive'],
+            'FROM'       => 'glpi_contracts_items AS ci',
+            'INNER JOIN' => ['glpi_contracts AS c' => ['ON' => ['ci' => 'contracts_id', 'c' => 'id']]],
+            'WHERE'      => ['ci.itemtype' => Printer::class, 'ci.items_id' => array_keys($facts)],
+        ]) as $row) {
+            if (!$visible($row)) {
+                $facts[(int) $row['items_id']]['contract_elsewhere'] = true;
+            }
+        }
+        if ($locations !== []) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'entities_id', 'is_recursive'],
+                'FROM'   => Location::getTable(),
+                'WHERE'  => ['id' => array_keys($locations)],
+            ]) as $row) {
+                if (!$visible($row)) {
+                    foreach ($locations[(int) $row['id']] as $printers_id) {
+                        $facts[$printers_id]['location_elsewhere'] = true;
+                    }
+                }
+            }
+        }
+        foreach ($DB->request([
+            'SELECT'   => ['printers_id'],
+            'DISTINCT' => true,
+            'FROM'     => Cartridge::getTable(),
+            'WHERE'    => ['printers_id' => array_keys($facts)],
+        ]) as $row) {
+            $facts[(int) $row['printers_id']]['has_cartridges'] = true;
+        }
+        return $facts;
+    }
+
+    /**
+     * Tout ce qui décide de « Ramener ici » pour une imprimante, sauf les droits. $relation : position de l'entité de
+     * l'imprimante vue de celle du raccordement (PluginPrintgestionEntityscope::relation()).
+     */
+    private function getAdoptFlags(array $fact, string $relation): array {
+        return [
+            'relation'           => $relation,
+            'in_trash'           => (int) $fact['is_deleted'] === 1,
+            'created_after'      => !self::existedBefore($fact['date_creation'] ?? null, $this->getCreationBoundary()),
+            'contract_elsewhere' => !empty($fact['contract_elsewhere']),
+            'location_elsewhere' => !empty($fact['location_elsewhere']),
+            'has_cartridges'     => !empty($fact['has_cartridges']),
+        ];
+    }
+
+    /**
+     * « Ramener ici » : l'imprimante, trouvée par ce raccordement, passe dans son entité par le transfert natif de
+     * GLPI (et sort de la corbeille si elle y était) ; à la corbeille d'une entité mère, elle est seulement restaurée. Toutes les conditions de adoptRefusal() revérifiées ici, avec
+     * les droits réels sur la fiche ; l'entité est relue après le transfert, qui n'annonce pas ses échecs.
+     *
+     * @return array ['ok' => bool, 'level' => string, 'message' => string]
+     */
+    private function adoptPrinter(int $printers_id): array {
+        $to      = (int) $this->fields['entities_id'];
+        $printer = new Printer();
+        $known   = $printers_id > 0 && countElementsInTable(self::IPS_TABLE, [
+            'plugin_printgestion_raccordements_id' => (int) $this->getID(),
+            'itemtype'                             => Printer::class,
+            'items_id'                             => $printers_id,
+        ]) > 0;
+        // Jamais sur une imprimante que ce raccordement n'a pas trouvée : l'identifiant vient du formulaire.
+        if (!$known || !$printer->getFromDB($printers_id)) {
+            return ['ok' => false, 'level' => 'error', 'message' => __('Imprimante inconnue de ce raccordement.', 'printgestion')];
+        }
+        $name     = (string) $printer->fields['name'];
+        $from     = (int) $printer->fields['entities_id'];
+        $trash    = (int) $printer->fields['is_deleted'] === 1;
+        $relation = PluginPrintgestionEntityscope::relation($to, $from);
+        $fact     = self::getPrinterFacts([$printers_id], $to)[$printers_id] ?? null;
+        if ($fact === null) {
+            return ['ok' => false, 'level' => 'error', 'message' => __('Imprimante inconnue de ce raccordement.', 'printgestion')];
+        }
+        $flags = $this->getAdoptFlags($fact, $relation) + [
+            'can_update'   => $printer->can($printers_id, UPDATE),
+            'can_restore'  => !$trash || $printer->can($printers_id, DELETE),
+            'can_transfer' => Session::haveRight(Transfer::$rightname, READ) && Session::isMultiEntitiesMode() && Session::haveAccessToEntity($to),
+        ];
+        $refusal = self::adoptRefusal($flags);
+        if ($refusal === 'nothing') {
+            return ['ok' => false, 'level' => 'info', 'message' => sprintf(__('« %s » est déjà dans cette entité, hors de la corbeille : rien à faire.', 'printgestion'), $name)];
+        }
+        if ($refusal !== '') {
+            return ['ok' => false, 'level' => 'error', 'message' => self::getAdoptRefusalText($refusal)];
+        }
+
+        $from_name = self::entityName($from);
+        // Entité mère à la corbeille : déjà à portée de la sonde, la restaurer suffit — rien ne change d'entité.
+        $move      = $from !== $to && !($relation === 'ancestor' && $trash);
+        if ($move) {
+            try {
+                (new Transfer())->moveItems([Printer::class => [$printers_id]], $to, self::TRANSFER_OPTIONS);
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('raccordement', sprintf('Raccordement #%1$d : transfert de l\'imprimante %2$d vers l\'entité %3$d interrompu.', $this->getID(), $printers_id, $to), $e);
+            }
+            // moveItems() annule et journalise lui-même une erreur, sans la renvoyer : l'entité relue fait foi.
+            if (!$printer->getFromDB($printers_id) || (int) $printer->fields['entities_id'] !== $to) {
+                PluginPrintgestionLogger::error('raccordement', sprintf('Raccordement #%1$d : imprimante %2$d toujours dans l\'entité %3$d après le transfert vers %4$d.', $this->getID(), $printers_id, $from, $to));
+                return ['ok' => false, 'level' => 'error', 'message' => sprintf(__('Le transfert de « %s » n\'a pas abouti, rien n\'a changé : voir le journal des erreurs de GLPI.', 'printgestion'), $name)];
+            }
+        }
+        if ($trash && !$printer->restore(['id' => $printers_id])) {
+            PluginPrintgestionLogger::error('raccordement', sprintf('Raccordement #%1$d : imprimante %2$d non restaurée.', $this->getID(), $printers_id));
+            return ['ok' => false, 'level' => 'error', 'message' => $move
+                ? sprintf(__('« %s » est transférée ici mais reste à la corbeille : la restaurer depuis sa fiche.', 'printgestion'), $name)
+                : sprintf(__('GLPI a refusé de restaurer « %s » : voir le journal Print Gestion.', 'printgestion'), $name)];
+        }
+        PluginPrintgestionLogger::info('raccordement', sprintf(
+            'Raccordement #%1$d : imprimante %2$d %3$s par %4$s.',
+            $this->getID(),
+            $printers_id,
+            $move ? sprintf('transférée de l\'entité %d vers l\'entité %d', $from, $to) : 'restaurée',
+            getUserName((int) Session::getLoginUserID())
+        ));
+        return ['ok' => true, 'level' => 'success', 'message' => $move
+            ? sprintf(__('« %1$s » transférée ici depuis « %2$s » (transfert de GLPI)%3$s.', 'printgestion'), $name, $from_name, $trash ? __(', et sortie de la corbeille', 'printgestion') : '')
+            : sprintf(__('« %s » sortie de la corbeille.', 'printgestion'), $name)];
+    }
+
+    /**
+     * Résultat adresse par adresse. Imprimantes dont la fiche est hors de portée : un bandeau orange qui dit d'où
+     * elles viennent (fiches d'avant le raccordement, ou arrivées depuis) et propose le bon geste — déplacer la
+     * sonde quand elles sont toutes dans une même autre entité, les relever là où elles sont, ou « Ramener ici »
+     * ligne par ligne quand c'est sûr.
+     *
+     * Gros parc : équipements, niveaux, entités et contrats lus en une fois pour tout le tableau, plus une requête
+     * par ligne (la page se recharge toutes les 60 s pendant une installation).
+     */
     private function showResults(bool $can_edit = false): void {
-        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $ips    = $this->getIps();
-        $labels = self::getResultLabels();
-        $counts = $this->getResultCounts();
+        global $DB;
+
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $ips     = $this->getIpsForDisplay();
+        $labels  = self::getResultLabels();
+        $counts  = $this->getResultCounts();
+        $to      = (int) $this->fields['entities_id'];
+        $id      = (int) $this->getID();
+        $actions = $can_edit && in_array((string) $this->fields['status'], [self::STATUS_TRIGGERED, self::STATUS_CLOSED], true);
+        // Le bouton de l'étape 4 change de nom une fois le raccordement terminé : le détail cite le bon.
+        $verify_label = (string) $this->fields['status'] === self::STATUS_CLOSED ? __('Vérifier de nouveau', 'printgestion') : __('Vérifier maintenant', 'printgestion');
 
         echo "<div class='d-flex flex-wrap gap-2 mb-2'>";
         foreach ($labels as $result => [$label, $class]) {
@@ -1932,21 +2448,87 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
         echo "</div>";
 
+        // Équipements par type, lus en une fois.
+        $by_type = [];
+        foreach ($ips as $row) {
+            $itemtype = (string) ($row['itemtype'] ?? '');
+            if ((int) $row['items_id'] > 0 && $itemtype !== '' && is_a($itemtype, CommonDBTM::class, true)) {
+                $by_type[$itemtype][(int) $row['items_id']] = (int) $row['items_id'];
+            }
+        }
+        $names = [];
+        foreach ($by_type as $itemtype => $ids) {
+            if ($itemtype === Printer::class) {
+                continue;
+            }
+            foreach ($DB->request(['SELECT' => ['id', 'name'], 'FROM' => $itemtype::getTable(), 'WHERE' => ['id' => array_values($ids)]]) as $item) {
+                $names[$itemtype][(int) $item['id']] = (string) $item['name'];
+            }
+        }
+        $printers = self::getPrinterFacts(array_values($by_type[Printer::class] ?? []), $to);
+        foreach ($printers as $printers_id => $fact) {
+            $names[Printer::class][$printers_id] = (string) $fact['name'];
+        }
+        $levels = [];
+        if ($printers !== []) {
+            foreach ($DB->request([
+                'SELECT'  => ['printers_id', 'COUNT' => 'id AS n'],
+                'FROM'    => 'glpi_printers_cartridgeinfos',
+                'WHERE'   => ['printers_id' => array_keys($printers)],
+                'GROUPBY' => ['printers_id'],
+            ]) as $row) {
+                $levels[(int) $row['printers_id']] = (int) $row['n'];
+            }
+        }
+
+        // Imprimantes hors de portée : d'où elles viennent, et ce que « Ramener ici » peut faire pour chacune. Relevées
+        // dans une entité mère : « Ramener ici » aussi, pour une fiche arrivée avec ce raccordement (adoptRefusal()).
+        $can_transfer = Session::haveRight(Transfer::$rightname, READ) && Session::isMultiEntitiesMode() && Session::haveAccessToEntity($to);
+        $relations    = [];
+        $adopt        = [];
+        $groups       = ['before' => [], 'after' => [], 'trash_here' => 0, 'after_adoptable' => 0];
+        foreach ($ips as $row) {
+            $printers_id = (int) $row['items_id'];
+            if ((string) ($row['itemtype'] ?? '') !== Printer::class || !isset($printers[$printers_id])) {
+                continue;
+            }
+            $fact     = $printers[$printers_id];
+            $from     = (int) $fact['entities_id'];
+            $relation = $relations[$from] ??= PluginPrintgestionEntityscope::relation($to, $from);
+            $wrong    = $row['result'] === 'wrong_entity';
+            if (!$wrong && $relation !== 'ancestor') {
+                continue;
+            }
+            $flags    = $this->getAdoptFlags($fact, $relation);
+            // Le bandeau ne compte que les imprimantes pas relevées.
+            if ($wrong && $relation === 'same') {
+                $groups['trash_here'] += $flags['in_trash'] ? 1 : 0;
+            } elseif ($wrong) {
+                $key                   = $flags['created_after'] ? 'after' : 'before';
+                $groups[$key][$from] = ($groups[$key][$from] ?? 0) + 1;
+            }
+            // Droits à l'affichage : ceux du profil et l'accès à l'entité de la fiche ; la fiche elle-même est
+            // revérifiée au clic (adoptPrinter()).
+            $access              = Session::haveAccessToEntity($from);
+            $adopt[$printers_id] = self::adoptRefusal($flags + [
+                'can_update'   => Printer::canUpdate() && $access,
+                'can_restore'  => Printer::canDelete() && $access,
+                'can_transfer' => $can_transfer,
+            ]);
+            // Le bandeau ne promet « Ramener ici » que si au moins une de ces fiches l'a vraiment.
+            if ($wrong && $actions && $relation !== 'same' && $flags['created_after'] && $adopt[$printers_id] === '') {
+                $groups['after_adoptable']++;
+            }
+        }
         if (!empty($counts['wrong_entity'])) {
-            echo "<div class='alert alert-danger'><i class='ti ti-alert-octagon me-1'></i><strong>"
-                . $esc(sprintf(_n('%d imprimante est arrivée dans une autre entité.', '%d imprimantes sont arrivées dans une autre entité.', (int) $counts['wrong_entity'], 'printgestion'), (int) $counts['wrong_entity']))
-                . "</strong> " . $esc(__('C\'est irréversible par l\'assistant : les règles d\'affectation ne jouent qu\'au premier import, relancer la découverte ne les déplacera pas. Transférez chaque imprimante à la main (fiche de l\'imprimante, Actions → Transférer), puis corrigez la cause (TAG de l\'agent, règle d\'affectation) avant tout nouveau raccordement.', 'printgestion'))
-                . "</div>";
+            $this->showWrongEntityBanner((int) $counts['wrong_entity'], $groups, $relations, $actions);
         }
 
         $silent  = array_filter($ips, static fn(array $row): bool => $row['result'] === 'no_snmp' && empty($row['itemtype']));
         $group   = count($silent) > self::GROUP_NO_RESPONSE;
         $entries = [];
         // 1.0.3 : imprimantes trouvées que les sondes ne remontent plus, lues en une fois.
-        $excluded = PluginPrintgestionPrinterexclusion::getExcludedIds(array_map(
-            static fn(array $row): int => (int) $row['items_id'],
-            array_filter($ips, static fn(array $row): bool => (string) ($row['itemtype'] ?? '') === Printer::class)
-        ));
+        $excluded = PluginPrintgestionPrinterexclusion::getExcludedIds(array_keys($printers));
         foreach ($ips as $row) {
             if ($group && $row['result'] === 'no_snmp' && empty($row['itemtype'])) {
                 continue;
@@ -1955,12 +2537,13 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             $itemtype        = (string) ($row['itemtype'] ?? '');
             $items_id        = (int) $row['items_id'];
             $item            = '—';
-            $levels          = '—';
+            $level_count     = '—';
             if ($items_id > 0 && is_a($itemtype, CommonDBTM::class, true)) {
-                $item = "<a href='" . $esc($itemtype::getFormURLWithID($items_id)) . "'>" . $esc($itemtype::getFriendlyNameById($items_id)) . "</a>"
+                $name = (string) ($names[$itemtype][$items_id] ?? '');
+                $item = "<a href='" . $esc($itemtype::getFormURLWithID($items_id)) . "'>" . $esc($name !== '' ? $name : sprintf(__('n° %d', 'printgestion'), $items_id)) . "</a>"
                     . " <span class='text-muted small'>" . $esc($itemtype::getTypeName(1)) . "</span>";
                 if ($itemtype === Printer::class) {
-                    $levels = (string) countElementsInTable('glpi_printers_cartridgeinfos', ['printers_id' => $items_id]);
+                    $level_count = (string) ($levels[$items_id] ?? 0);
                     // 1.0.3 : une imprimante trouvée que la sonde ne doit plus remonter.
                     if ($can_edit && Printer::canDelete()) {
                         $item .= isset($excluded[$items_id])
@@ -1969,24 +2552,41 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     }
                 }
             }
-            $entity = $row['items_entities_id'] === null ? '—' : $esc(Dropdown::getDropdownName('glpi_entities', (int) $row['items_entities_id']));
-            // « Ramener ici » : le geste que le technicien ferait à la main (restaurer, puis changer l'entité).
-            if ($row['result'] === 'wrong_entity' && $can_edit && $itemtype === Printer::class && $items_id > 0) {
-                $entity .= "<form method='post' action='" . $esc(self::getPageURL()) . "' class='mt-1'>" . self::stepField()
-                    . Html::hidden('id', ['value' => (int) $this->getID()])
-                    . Html::hidden('printers_id', ['value' => $items_id])
-                    . "<button type='submit' name='adopt_printer' value='1' class='btn btn-sm btn-outline-primary'>"
-                    . "<i class='ti ti-arrow-back-up me-1'></i>" . $esc(__('Ramener ici', 'printgestion')) . "</button>"
-                    . Html::closeForm(false);
+            // Entité lue sur la fiche quand elle est connue (à jour même après un transfert fait ailleurs).
+            $fact     = $itemtype === Printer::class ? ($printers[$items_id] ?? null) : null;
+            $entities = $fact !== null ? (int) $fact['entities_id'] : ($row['items_entities_id'] === null ? null : (int) $row['items_entities_id']);
+            $entity   = $entities === null ? '—' : $esc(self::entityName($entities));
+            $relation = $fact !== null ? ($relations[(int) $fact['entities_id']] ??= PluginPrintgestionEntityscope::relation($to, (int) $fact['entities_id'])) : '';
+            if ($relation !== '' && $relation !== 'same') {
+                $entity .= "<div class='text-muted small'>" . $esc(PluginPrintgestionEntityscope::relationLabel($relation)) . "</div>";
+            }
+            // « Ramener ici » : transfert natif, seulement quand il ne casse rien (adoptRefusal()) ; sinon la raison
+            // (lignes « Dans une autre entité » seulement : une imprimante relevée n'a rien à expliquer).
+            if ($actions && $fact !== null && isset($adopt[$items_id])) {
+                if ($adopt[$items_id] === '') {
+                    // Même entité, ou entité mère à la corbeille : restaurée sur place (adoptPrinter()).
+                    $restore_only = (int) $fact['entities_id'] === $to || ($relation === 'ancestor' && (int) $fact['is_deleted'] === 1);
+                    $confirm      = $restore_only
+                        ? sprintf(__('Sortir « %s » de la corbeille ?', 'printgestion'), (string) $fact['name'])
+                        : sprintf(__('Transférer « %1$s » de « %2$s » vers « %3$s » avec le transfert de GLPI ? Son historique, ses documents, ses tickets et son réseau la suivent.', 'printgestion'), (string) $fact['name'], self::entityName((int) $fact['entities_id']), self::entityName($to));
+                    $entity .= "<form method='post' action='" . $esc(self::getPageURL()) . "' class='mt-1'>" . self::stepField()
+                        . Html::hidden('id', ['value' => $id])
+                        . Html::hidden('printers_id', ['value' => $items_id])
+                        . "<button type='submit' name='adopt_printer' value='1' class='btn btn-sm btn-outline-primary' onclick=\"return confirm(" . $esc(json_encode($confirm)) . ");\">"
+                        . "<i class='ti ti-arrow-back-up me-1'></i>" . $esc($restore_only ? __('Restaurer', 'printgestion') : __('Ramener ici', 'printgestion')) . "</button>"
+                        . Html::closeForm(false);
+                } elseif ($row['result'] === 'wrong_entity' && !in_array($adopt[$items_id], ['nothing', 'ancestor'], true)) {
+                    $entity .= PluginPrintgestionUi::hint(self::getAdoptRefusalText($adopt[$items_id]));
+                }
             }
             $entries[] = [
-                'row_class' => $row['result'] === 'wrong_entity' ? 'table-danger' : '',
+                'row_class' => $row['result'] === 'wrong_entity' ? 'table-warning' : '',
                 'ip'        => "<span class='font-monospace'>" . $esc($row['ip']) . "</span>",
                 'result'    => "<span class='badge {$class}'>" . $esc($label) . "</span>",
                 'item'      => $item,
                 'entity'    => $entity,
-                'levels'    => $levels,
-                'detail'    => "<span class='small'>" . $esc(self::getResultDetail($row)) . "</span>",
+                'levels'    => $level_count,
+                'detail'    => "<span class='small'>" . $esc(self::getResultDetail($row, $fact, $relation, $verify_label)) . "</span>",
             ];
         }
         // Adresses muettes regroupées : la cellule Équipement s'étend sur les quatre dernières colonnes ; Entité,
@@ -2016,24 +2616,116 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         ], $entries, ['ip' => 'raw_html', 'result' => 'raw_html', 'item' => 'raw_html', 'entity' => 'raw_html', 'detail' => 'raw_html']) . "</div>";
     }
 
-    private static function getResultDetail(array $row): string {
+    /**
+     * Bandeau des imprimantes hors de portée de la plage. Orange : rien n'est cassé ni perdu, ces imprimantes ne sont
+     * simplement pas relevées. Il dit d'où viennent les fiches et propose, dans l'ordre : déplacer la sonde (toutes
+     * dans une même autre entité), relever les imprimantes là où elles sont.
+     *
+     * @param array $groups ['before' => [entité => nombre], 'after' => [entité => nombre], 'trash_here' => int,
+     *                      'after_adoptable' => nombre de fiches de 'after' qui ont le bouton « Ramener ici »]
+     * @param array $relations entité => relation vue de celle du raccordement
+     */
+    private function showWrongEntityBanner(int $total, array $groups, array $relations, bool $actions): void {
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $where = static function (array $by_entity) use ($relations): string {
+            if (count($by_entity) === 1) {
+                $entities_id = (int) array_key_first($by_entity);
+                return sprintf(__('« %1$s » (%2$s)', 'printgestion'), self::entityName($entities_id), PluginPrintgestionEntityscope::relationLabel($relations[$entities_id] ?? 'other'));
+            }
+            return sprintf(__('%d autres entités', 'printgestion'), count($by_entity));
+        };
+        $lines = [];
+        if (($before = array_sum($groups['before'])) > 0) {
+            $lines[] = sprintf(
+                _n('%1$d fiche existait avant ce raccordement, dans %2$s : elle y est sans doute à sa place (contrat, facturation), c\'est la collecte qui doit la rejoindre.', '%1$d fiches existaient avant ce raccordement, dans %2$s : elles y sont sans doute à leur place (contrat, facturation), c\'est la collecte qui doit les rejoindre.', $before, 'printgestion'),
+                $before,
+                $where($groups['before'])
+            );
+        }
+        if (($after = array_sum($groups['after'])) > 0) {
+            $lines[] = sprintf(
+                ($groups['after_adoptable'] ?? 0) > 0
+                    ? _n('%1$d fiche est arrivée avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité) : « Ramener ici » la transfère dans cette entité.', '%1$d fiches sont arrivées avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité) : « Ramener ici » les transfère dans cette entité.', $after, 'printgestion')
+                    // Aucune ne peut être ramenée (entité sœur, contrat, droits…) : la bulle de chaque ligne dit pourquoi.
+                    : _n('%1$d fiche est arrivée avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité).', '%1$d fiches sont arrivées avec ce raccordement dans %2$s, par les règles d\'affectation de GLPI (TAG de la sonde, règles d\'entité).', $after, 'printgestion'),
+                $after,
+                $where($groups['after'])
+            );
+        }
+        if ($groups['trash_here'] > 0) {
+            $lines[] = sprintf(
+                _n('%d fiche est à la corbeille de cette entité : « Restaurer » l\'en sort.', '%d fiches sont à la corbeille de cette entité : « Restaurer » les en sort.', $groups['trash_here'], 'printgestion'),
+                $groups['trash_here']
+            );
+        }
+
+        echo "<div class='alert alert-warning'><div class='d-flex align-items-start gap-2'><i class='ti ti-alert-triangle fs-2'></i><div class='flex-fill'><strong>"
+            . $esc(sprintf(_n('%d imprimante répond, mais sa fiche est rangée hors de portée de cette sonde : elle n\'est pas relevée.', '%d imprimantes répondent, mais leur fiche est rangée hors de portée de cette sonde : elles ne sont pas relevées.', $total, 'printgestion'), $total))
+            . "</strong>" . PluginPrintgestionUi::hint(__('GLPI Inventory ne relève que les imprimantes rangées dans l\'entité de la plage IP ou dans une de ses entités mères, jamais dans une entité sœur ou fille, ni à la corbeille.', 'printgestion'));
+        if ($lines !== []) {
+            echo "<ul class='mb-0 mt-1'><li>" . implode('</li><li>', array_map($esc, $lines)) . "</li></ul>";
+        }
+
+        $buttons = '';
+        if ($actions) {
+            // Toutes les fiches hors de portée dans une même autre entité : la sonde peut aller les rejoindre.
+            $elsewhere = array_keys($groups['before'] + $groups['after']);
+            $agents_id = (int) $this->fields['agents_id'];
+            if (count($elsewhere) === 1 && $groups['trash_here'] === 0 && PluginPrintgestionProbemove::canMove($agents_id, (int) $elsewhere[0])) {
+                $buttons .= "<a class='btn btn-primary' href='" . $esc(PluginPrintgestionProbemove::getMoveUrl($agents_id, (int) $elsewhere[0])) . "'>"
+                    . "<i class='ti ti-transfer me-1'></i>" . $esc(sprintf(__('Déplacer la sonde vers « %s »', 'printgestion'), self::entityName((int) $elsewhere[0]))) . "</a>";
+            }
+            $eligible = PluginPrintgestionDirecttarget::countEligible((int) $this->getID());
+            if ($eligible > 0) {
+                $buttons .= "<a class='btn btn-outline-primary' href='" . $esc(PluginPrintgestionDirecttarget::getUrl((int) $this->getID())) . "'>"
+                    . "<i class='ti ti-target-arrow me-1'></i>" . $esc(sprintf(_n('Relever cette imprimante dans son entité actuelle', 'Relever ces %d imprimantes dans leur entité actuelle', $eligible, 'printgestion'), $eligible)) . "</a>";
+            }
+        }
+        if ($buttons !== '') {
+            echo "<div class='d-flex flex-wrap gap-2 mt-2'>{$buttons}</div>";
+        }
+        echo "</div></div></div>";
+    }
+
+    /**
+     * Détail d'une adresse. $fact, $relation : fiche et position de l'imprimante (showResults()), pour « dans une autre
+     * entité » ; $verify : nom du bouton de vérification de l'étape 4.
+     */
+    private static function getResultDetail(array $row, ?array $fact = null, string $relation = '', string $verify = ''): string {
+        // Relevée hors de l'entité du raccordement : fiche d'une entité mère (vue par la sonde), ou cible directe.
+        $elsewhere = $relation !== '' && $relation !== 'same' && $row['result'] !== 'wrong_entity';
+        $where     = $relation === 'ancestor'
+            ? __('fiche rangée dans une entité mère, relevée là où elle est', 'printgestion')
+            : __('fiche rangée dans une autre entité, relevée quand même (cible directe)', 'printgestion');
         switch ($row['result']) {
             case 'found':
-                return __('Dans la bonne entité, niveaux des consommables remontés.', 'printgestion');
+                return $elsewhere
+                    ? sprintf(__('Niveaux des consommables remontés ; %s.', 'printgestion'), $where)
+                    : __('Dans la bonne entité, niveaux des consommables remontés.', 'printgestion');
             case 'no_levels':
-                return __('Dans la bonne entité, mais l\'inventaire SNMP n\'a remonté aucun niveau : modèle mal reconnu, ou consommables non exposés en SNMP.', 'printgestion');
+                return $elsewhere
+                    ? sprintf(__('%s ; l\'inventaire SNMP n\'a remonté aucun niveau : modèle mal reconnu, ou consommables non exposés en SNMP.', 'printgestion'), self::upperFirst($where))
+                    : __('Dans la bonne entité, mais l\'inventaire SNMP n\'a remonté aucun niveau : modèle mal reconnu, ou consommables non exposés en SNMP.', 'printgestion');
             case 'waiting_inventory':
-                return __('Découverte faite ; niveaux attendus au prochain passage de la sonde.', 'printgestion');
+                return $elsewhere
+                    ? sprintf(__('%s ; niveaux attendus au prochain passage de la sonde.', 'printgestion'), self::upperFirst($where))
+                    : __('Découverte faite ; niveaux attendus au prochain passage de la sonde.', 'printgestion');
             case 'waiting_discovery':
                 return __('La sonde n\'a pas encore rendu la découverte.', 'printgestion');
             case 'wrong_entity':
-                $ailleurs = new Printer();
-                $corbeille = (string) ($row['itemtype'] ?? '') === Printer::class
-                    && $ailleurs->getFromDB((int) $row['items_id'])
-                    && (int) $ailleurs->fields['is_deleted'] === 1;
-                return $corbeille
-                    ? sprintf(__('L\'imprimante a répondu, mais sa fiche est dans « %s » ET dans la corbeille : tant qu\'elle y est, aucun relevé n\'est possible.', 'printgestion'), Dropdown::getDropdownName('glpi_entities', (int) $row['items_entities_id']))
-                    : sprintf(__('L\'imprimante a répondu, mais sa fiche est dans « %s » : les relevés iront à cette entité-là.', 'printgestion'), Dropdown::getDropdownName('glpi_entities', (int) $row['items_entities_id']));
+                if ($fact !== null && (int) $fact['is_deleted'] === 1) {
+                    return __('L\'imprimante a répondu, mais sa fiche est à la corbeille : pas de relevé tant qu\'elle y est.', 'printgestion');
+                }
+                if ($relation === 'same' || $relation === 'ancestor') {
+                    // La fiche a changé d'entité depuis la vérification : à portée maintenant.
+                    return sprintf(
+                        $relation === 'same'
+                            ? __('La fiche est maintenant dans cette entité : « %s » met ce résultat à jour.', 'printgestion')
+                            : __('La fiche est maintenant dans une entité mère, à portée de la sonde : « %s » met ce résultat à jour.', 'printgestion'),
+                        $verify !== '' ? $verify : __('Vérifier maintenant', 'printgestion')
+                    );
+                }
+                return __('L\'imprimante a répondu, mais la plage de ce raccordement ne couvre pas l\'entité de sa fiche : pas de relevé.', 'printgestion');
             case 'not_printer':
                 return (int) ($row['items_id'] ?? 0) > 0
                     ? __('Répond en SNMP, mais ce n\'est pas une imprimante.', 'printgestion')
@@ -2044,6 +2736,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                     : __('Aucune réponse : imprimante éteinte, mauvaise adresse, SNMP désactivé ou autre communauté.', 'printgestion');
         }
         return '';
+    }
+
+    /** Première lettre en majuscule (début de phrase). */
+    private static function upperFirst(string $text): string {
+        return mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
     }
 
     /** Journal horodaté du raccordement. */

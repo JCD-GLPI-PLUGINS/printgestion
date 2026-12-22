@@ -10,7 +10,9 @@
  * imprimantes de cette sonde — jamais une commande ou une adresse venues d'ailleurs.
  *
  * Droits : voir la carte = Collecte SNMP / Déploiement en lecture ; envoyer une commande = en modification.
- * Résultats gardés trente jours (une capture contient le nom, le lieu et le numéro de série de l'imprimante).
+ * Historique gardé douze mois (qui, quoi, quand, état) ; le résultat lui-même trente jours seulement (une capture
+ * contient le nom, le lieu et le numéro de série de l'imprimante). Chaque demande et chaque issue laissent aussi une
+ * ligne dans l'onglet Historique natif de l'agent.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -35,8 +37,14 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
     /** Commande remise au PC et sans résultat au-delà de ce délai (secondes) : en échec. */
     const SENT_TIMEOUT = HOUR_TIMESTAMP;
 
-    /** Résultats gardés (jours). */
-    const RETENTION_DAYS = 30;
+    /** Lignes gardées (jours) : l'historique des commandes d'une sonde, pour comprendre un incident ancien. */
+    const RETENTION_DAYS = 365;
+
+    /** Résultat rendu par le PC gardé (jours) : vidé ensuite, la ligne reste. */
+    const OUTPUT_DAYS = 30;
+
+    /** Commandes plus anciennes que les dernières, montrées repliées sous la carte, au plus. */
+    const HISTORY_ROWS = 200;
 
     const STATUS_PENDING = 'pending';
     const STATUS_SENT    = 'sent';
@@ -141,8 +149,11 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
         if (!$ok) {
             return $no(__('Commande non enregistrée.', 'printgestion'));
         }
+        $new_id = (int) $DB->insertId();
         PluginPrintgestionLogger::info('probecommand', sprintf('Commande « %1$s » demandée à la sonde %2$s (agent %3$d)%4$s par %5$s.',
             $command, (string) $key['computer'], $agents_id, $printers_id > 0 ? sprintf(', imprimante %d', $printers_id) : '', getUserName((int) Session::getLoginUserID())));
+        PluginPrintgestionProbekey::agentHistory($agents_id, sprintf(__('Commande à distance « %1$s » (n° %2$d) demandée%3$s : au prochain passage du script.', 'printgestion'),
+            $commands[$command][0], $new_id, $printers_id > 0 ? sprintf(__(', imprimante n° %d', 'printgestion'), $printers_id) : ''));
         return ['ok' => true, 'message' => sprintf(
             __('« %s » partira au prochain passage du script de sonde (trente minutes au plus) ; son résultat s\'affichera ici.', 'printgestion'),
             $commands[$command][0]
@@ -152,8 +163,10 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
     // ── Remise au PC, résultat ─────────────────────────────────────────────────
 
     /**
-     * Commandes en attente d'une sonde, remises à ce passage (a=hello) : marquées « en cours ». Les commandes trop
-     * anciennes expirent d'abord. Jamais d'exception : une commande ne fait pas échouer le passage de la sonde.
+     * Commandes en attente d'une sonde, remises à ce passage (a=hello) : marquées « en cours ». Une commande de plus
+     * de PENDING_TIMEOUT n'est jamais remise, même si la tâche qui l'expire (raccordements, toutes les dix minutes)
+     * n'est pas encore passée : rien n'est écrit ici pour l'entretien. Jamais d'exception : une commande ne fait pas
+     * échouer le passage de la sonde.
      *
      * @param array $probe ligne de la clé de la sonde (agents_id à jour)
      * @return array[] ['id', 'cmd', 'printer' (adresse et identifiants, pour test et capture)]
@@ -165,11 +178,14 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             if (!PluginPrintgestionSchema::ensureLate() || !$DB->tableExists(self::TABLE)) {
                 return [];
             }
-            self::expire();
             $out = [];
             foreach ($DB->request([
                 'FROM'  => self::TABLE,
-                'WHERE' => ['probekeys_id' => (int) $probe['id'], 'status' => self::STATUS_PENDING],
+                'WHERE' => [
+                    'probekeys_id'  => (int) $probe['id'],
+                    'status'        => self::STATUS_PENDING,
+                    'date_creation' => ['>=', date('Y-m-d H:i:s', time() - self::PENDING_TIMEOUT)],
+                ],
                 'ORDER' => ['id'],
                 'LIMIT' => self::MAX_PENDING,
             ]) as $row) {
@@ -227,6 +243,9 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             ], ['id' => $id]);
             PluginPrintgestionLogger::info('probecommand', sprintf('Commande « %1$s » (#%2$d) de la sonde %3$s : %4$s.',
                 (string) $row['command'], $id, (string) $probe['computer'], $ok ? 'faite' : 'en échec — ' . $error));
+            PluginPrintgestionProbekey::agentHistory((int) $row['agents_id'], sprintf(__('Commande à distance « %1$s » (n° %2$d) : %3$s', 'printgestion'),
+                self::getCommands()[(string) $row['command']][0] ?? (string) $row['command'], $id,
+                $ok ? __('faite', 'printgestion') : sprintf(__('en échec — %s', 'printgestion'), $error !== '' ? $error : __('sans détail', 'printgestion'))));
             return true;
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('probecommand', 'Résultat d\'une commande à distance non enregistré.', $e);
@@ -234,18 +253,109 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
         }
     }
 
-    /** Commandes jamais remises (PC éteint) ou sans résultat : refermées ; résultats anciens effacés. */
+    /**
+     * Entretien, par la tâche des raccordements (toutes les dix minutes) et jamais au passage d'une sonde : commandes
+     * jamais remises (PC éteint) ou sans résultat refermées, avec une ligne dans l'historique de l'agent ; résultats de
+     * plus de OUTPUT_DAYS jours vidés ; lignes de plus de RETENTION_DAYS jours effacées.
+     */
     public static function expire(): void {
         global $DB;
 
-        $now = time();
-        $DB->update(self::TABLE, ['status' => self::STATUS_EXPIRED, 'date_done' => self::now(), 'date_mod' => self::now()], [
-            'status' => self::STATUS_PENDING, 'date_creation' => ['<', date('Y-m-d H:i:s', $now - self::PENDING_TIMEOUT)],
-        ]);
-        $DB->update(self::TABLE, ['status' => self::STATUS_FAILED, 'error' => __('aucun résultat du PC (passage interrompu ?)', 'printgestion'), 'date_done' => self::now(), 'date_mod' => self::now()], [
-            'status' => self::STATUS_SENT, 'date_sent' => ['<', date('Y-m-d H:i:s', $now - self::SENT_TIMEOUT)],
+        $now  = time();
+        $done = [self::STATUS_EXPIRED => 0, self::STATUS_FAILED => 0];
+        $ends = [
+            self::STATUS_EXPIRED => [
+                ['status' => self::STATUS_PENDING, 'date_creation' => ['<', date('Y-m-d H:i:s', $now - self::PENDING_TIMEOUT)]],
+                [],
+                __('jamais reçue par le PC (éteint, ou script arrêté)', 'printgestion'),
+            ],
+            self::STATUS_FAILED  => [
+                ['status' => self::STATUS_SENT, 'date_sent' => ['<', date('Y-m-d H:i:s', $now - self::SENT_TIMEOUT)]],
+                ['error' => __('aucun résultat du PC (passage interrompu ?)', 'printgestion')],
+                __('aucun résultat du PC (passage interrompu ?)', 'printgestion'),
+            ],
+        ];
+        foreach ($ends as $status => [$where, $extra, $why]) {
+            $rows = iterator_to_array($DB->request(['SELECT' => ['id', 'agents_id', 'command'], 'FROM' => self::TABLE, 'WHERE' => $where, 'LIMIT' => 500]), false);
+            if ($rows === []) {
+                continue;
+            }
+            $DB->update(self::TABLE, ['status' => $status, 'date_done' => self::now(), 'date_mod' => self::now()] + $extra,
+                ['id' => array_map(static fn(array $r): int => (int) $r['id'], $rows)] + $where);
+            foreach ($rows as $row) {
+                PluginPrintgestionProbekey::agentHistory((int) $row['agents_id'], sprintf(__('Commande à distance « %1$s » (n° %2$d) : %3$s', 'printgestion'),
+                    self::getCommands()[(string) $row['command']][0] ?? (string) $row['command'], (int) $row['id'], $why));
+            }
+            $done[$status] = count($rows);
+        }
+        if ($done[self::STATUS_EXPIRED] + $done[self::STATUS_FAILED] > 0) {
+            PluginPrintgestionLogger::info('probecommand', sprintf('Commandes à distance refermées : %1$d jamais reçue(s) par le PC, %2$d sans résultat.',
+                $done[self::STATUS_EXPIRED], $done[self::STATUS_FAILED]));
+        }
+        $DB->update(self::TABLE, ['output' => null], [
+            'date_creation' => ['<', date('Y-m-d H:i:s', $now - self::OUTPUT_DAYS * DAY_TIMESTAMP)],
+            'NOT'           => ['output' => null],
         ]);
         $DB->delete(self::TABLE, ['date_creation' => ['<', date('Y-m-d H:i:s', $now - self::RETENTION_DAYS * DAY_TIMESTAMP)]]);
+    }
+
+    /** La clé de la sonde a suivi son agent dans une autre entité : ses commandes la suivent (historique compris). */
+    public static function moveEntity(int $probekeys_id, int $entities_id): void {
+        global $DB;
+
+        if ($probekeys_id <= 0) {
+            return;
+        }
+        try {
+            if (PluginPrintgestionSchema::ensureLate()) {
+                $DB->update(self::TABLE, ['entities_id' => $entities_id, 'date_mod' => self::now()], [
+                    'probekeys_id' => $probekeys_id,
+                    'NOT'          => ['entities_id' => $entities_id],
+                ]);
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('probecommand', 'Commandes d\'une sonde non déplacées dans l\'entité de son agent.', $e);
+        }
+    }
+
+    /**
+     * Journal rapatrié (commande « journal ») montré du plus récent au plus ancien : chaque partie (« == fichier »)
+     * garde son titre en tête et ses lignes retournées. Le fichier téléchargé reste dans l'ordre du PC.
+     */
+    public static function journalNewestFirst(string $output): string {
+        $sections = [];
+        $current  = null;
+        foreach (preg_split('/\r\n|\n|\r/', $output) as $line) {
+            if (str_starts_with($line, '== ')) {
+                if ($current !== null) {
+                    $sections[] = $current;
+                }
+                $current = ['title' => $line, 'lines' => []];
+                continue;
+            }
+            if ($current === null) {
+                $current = ['title' => null, 'lines' => []];
+            }
+            if (trim($line) !== '') {
+                $current['lines'][] = $line;
+            }
+        }
+        if ($current !== null) {
+            $sections[] = $current;
+        }
+        $out = [];
+        foreach ($sections as $section) {
+            if ($out !== []) {
+                $out[] = '';
+            }
+            if ($section['title'] !== null) {
+                $out[] = $section['title'];
+            }
+            foreach (array_reverse($section['lines']) as $line) {
+                $out[] = $line;
+            }
+        }
+        return implode("\n", $out);
     }
 
     // ── Écran ──────────────────────────────────────────────────────────────────
@@ -367,18 +477,52 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             'LIMIT' => 10,
         ]), false);
         if ($rows === []) {
-            echo "<p class='text-muted mb-0'>" . $esc(__('Aucune commande envoyée à cette sonde ces trente derniers jours.', 'printgestion')) . "</p></div></div>";
+            echo "<p class='text-muted mb-0'>" . $esc(__('Aucune commande envoyée à cette sonde ces douze derniers mois.', 'printgestion')) . "</p></div></div>";
             return;
         }
+        // Plus anciennes : l'historique (douze mois), replié, sans lire les résultats eux-mêmes.
+        $older = iterator_to_array($DB->request([
+            'SELECT' => ['id', 'agents_id', 'command', 'printers_id', 'status', 'users_id', 'error', 'date_creation', 'date_done'],
+            'FROM'   => self::TABLE,
+            'WHERE'  => ['agents_id' => $agents_id, 'id' => ['<', (int) end($rows)['id']]],
+            'ORDER'  => ['id DESC'],
+            'LIMIT'  => self::HISTORY_ROWS,
+        ]), false);
+        $with_output = [];
+        if ($older !== []) {
+            foreach ($DB->request([
+                'SELECT' => ['id'],
+                'FROM'   => self::TABLE,
+                'WHERE'  => ['id' => array_map(static fn(array $r): int => (int) $r['id'], $older), 'NOT' => ['output' => null]],
+            ]) as $row) {
+                $with_output[(int) $row['id']] = true;
+            }
+        }
         $names = [];
-        $ids   = array_values(array_filter(array_map(static fn(array $r): int => (int) $r['printers_id'], $rows)));
+        $ids   = array_values(array_unique(array_filter(array_map(static fn(array $r): int => (int) $r['printers_id'], array_merge($rows, $older)))));
         if ($ids !== []) {
             foreach ($DB->request(['SELECT' => ['id', 'name'], 'FROM' => Printer::getTable(), 'WHERE' => ['id' => $ids]]) as $printer) {
                 $names[(int) $printer['id']] = (string) $printer['name'];
             }
         }
+        echo self::renderTable($rows, $names, null);
+        if ($older !== []) {
+            echo "<details class='mt-2'><summary class='text-muted small'>" . $esc(sprintf(_n('%d commande plus ancienne (douze mois)', '%d commandes plus anciennes (douze mois)', count($older), 'printgestion'), count($older)))
+                . PluginPrintgestionUi::hint(sprintf(__('Les résultats sont gardés %d jours, la ligne de la commande douze mois. Chaque demande et chaque issue sont aussi dans l\'onglet Historique de l\'agent.', 'printgestion'), self::OUTPUT_DAYS))
+                . "</summary>" . self::renderTable($older, $names, $with_output) . "</details>";
+        }
+        echo "</div></div>";
+    }
+
+    /**
+     * Tableau des commandes. $with_output null : lignes complètes, résultat montré (le journal du plus récent au plus
+     * ancien) ; sinon lignes sans résultat chargé, avec seulement le lien de téléchargement de ceux qui en ont un.
+     */
+    private static function renderTable(array $rows, array $names, ?array $with_output): string {
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $commands = self::getCommands();
         $statuses = self::getStatusLabels();
-        echo "<div class='table-responsive'><table class='table table-sm table-hover mb-0'><thead><tr>"
+        $out      = "<div class='table-responsive'><table class='table table-sm table-hover mb-0'><thead><tr>"
             . "<th>" . $esc(__('Demandée le', 'printgestion')) . "</th><th>" . $esc(__('Commande', 'printgestion')) . "</th><th>" . $esc(__('Par', 'printgestion')) . "</th>"
             . "<th>" . $esc(__('État', 'printgestion')) . "</th><th>" . $esc(__('Résultat', 'printgestion')) . "</th></tr></thead><tbody>";
         foreach ($rows as $row) {
@@ -387,20 +531,28 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             if ((int) $row['printers_id'] > 0) {
                 $what .= ' — ' . ($names[(int) $row['printers_id']] ?? sprintf(__('Imprimante n° %d', 'printgestion'), (int) $row['printers_id']));
             }
-            $result = '';
-            if ((string) ($row['output'] ?? '') !== '') {
-                $url    = self::getFormURL() . '?download=' . (int) $row['id'];
+            $url      = self::getFormURL() . '?download=' . (int) $row['id'];
+            $download = "<a href='" . $esc($url) . "'><i class='ti ti-download me-1'></i>" . $esc(__('Télécharger', 'printgestion')) . "</a>";
+            $result   = '';
+            if ($with_output === null && (string) ($row['output'] ?? '') !== '') {
+                $text = (string) $row['output'];
+                if ((string) $row['command'] === 'journal') {
+                    // Le plus récent d'abord : c'est ce qu'on vient chercher, et l'aperçu est borné.
+                    $text = self::journalNewestFirst($text);
+                }
                 $result = "<details><summary class='text-primary'>" . $esc(__('Voir', 'printgestion')) . "</summary>"
-                    . "<pre class='small border rounded p-2 mt-1 mb-1' style='max-height:20rem;overflow:auto;white-space:pre-wrap'>" . $esc(mb_substr((string) $row['output'], 0, 20000)) . "</pre>"
-                    . "<a href='" . $esc($url) . "'><i class='ti ti-download me-1'></i>" . $esc(__('Télécharger', 'printgestion')) . "</a></details>";
+                    . "<pre class='small border rounded p-2 mt-1 mb-1' style='max-height:20rem;overflow:auto;white-space:pre-wrap'>" . $esc(mb_substr($text, 0, 20000)) . "</pre>"
+                    . $download . "</details>";
+            } elseif ($with_output !== null && isset($with_output[(int) $row['id']])) {
+                $result = $download;
             } elseif ((string) ($row['error'] ?? '') !== '') {
                 $result = "<span class='text-danger'>" . $esc((string) $row['error']) . "</span>";
             }
-            echo "<tr><td class='text-nowrap'>" . $esc(Html::convDateTime((string) $row['date_creation'])) . "</td><td>" . $esc($what) . "</td>"
+            $out .= "<tr><td class='text-nowrap'>" . $esc(Html::convDateTime((string) $row['date_creation'])) . "</td><td>" . $esc($what) . "</td>"
                 . "<td>" . $esc(getUserName((int) $row['users_id'])) . "</td>"
                 . "<td class='text-nowrap'><i class='" . $esc($status_icon) . " me-1'></i>" . $esc($status_label) . "</td><td>" . $result . "</td></tr>";
         }
-        echo "</tbody></table></div></div></div>";
+        return $out . "</tbody></table></div>";
     }
 
     static function uninstall(Migration $migration) {

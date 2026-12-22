@@ -9,12 +9,43 @@
  * l'imprimante), et ces colonnes s'ajoutent aux listes natives des imprimantes (hook getAddSearchOptionsNew) comme
  * à celle du module (PluginPrintgestionPrintercollect).
  *
- * Rafraîchie par la tâche horaire des alertes, à l'affichage quand elle date de plus de STALE_SECONDS, et sur
- * demande (« Recalculer maintenant »). rebuild() recalcule aussi la vue des sondes, qui en dérive.
+ * Rafraîchie par la tâche horaire des alertes et sur demande (« Recalculer maintenant »), jamais dans une page : les
+ * écrans « Sondes » et « Imprimantes collectées » montrent le dernier calcul ; une demande (bouton, ou vue plus vieille
+ * que STALE_SECONDS) est servie par la tâche minute PrintgestionRebuildAlerts, et l'écran se recharge seul quand elle
+ * est faite. rebuild() recalcule aussi la vue des sondes, qui en dérive : un seul calcul à la fois (verrou), les deux
+ * vues remplacées dans une seule transaction — jamais une vue vide ou à moitié remplie à l'écran.
  */
 class PluginPrintgestionCollectview extends CommonDBTM {
 
-    const STALE_SECONDS = 900;
+    /**
+     * Âge au-delà duquel l'écran demande un recalcul (secondes). La tâche horaire PrintgestionCheckAlerts le refait
+     * toutes les heures : une heure et quart, c'est qu'elle ne l'a pas fait (module des alertes coupé, tâche arrêtée).
+     */
+    const STALE_SECONDS = 4500;
+
+    /** Demande pas encore prise par la tâche minute au bout de ce délai (secondes) : l'écran lance le calcul (relais). */
+    const RELAY_AFTER_SECONDS = 90;
+
+    /** Demande en attente depuis plus longtemps (secondes) : la tâche ne passe pas, l'écran le dit. */
+    const REQUEST_LATE_SECONDS = 300;
+
+    /** Verrou du calcul (Logger::lock()) : tâche horaire, tâche minute ou relais, jamais deux calculs en même temps. */
+    const LOCK_NAME = 'collectview';
+
+    /** Cache GLPI : date de la demande de recalcul en attente (la première, gardée jusqu'au calcul qui la sert). */
+    const REQUEST_KEY = 'plugin_printgestion_collectview_request';
+
+    /** Cache GLPI : date de la demande prise par la tâche, le temps du calcul (l'écran attend sa fin). */
+    const RUNNING_KEY = 'plugin_printgestion_collectview_running';
+
+    /** Cache GLPI : date du dernier calcul abouti, posée même quand il n'a rangé aucune ligne (parc vide). */
+    const COMPUTED_KEY = 'plugin_printgestion_collectview_computed';
+
+    /** Cache GLPI : durée (s), imprimantes et agents du dernier calcul abouti (bulle sur la date de l'écran). */
+    const LAST_RUN_KEY = 'plugin_printgestion_collectview_lastrun';
+
+    /** Cache GLPI : date du dernier calcul en échec, effacée au calcul abouti suivant (l'écran le signale). */
+    const FAILED_KEY = 'plugin_printgestion_collectview_failed';
 
     /** Options de recherche ajoutées aux imprimantes : plage réservée au plugin, jamais réutilisée ailleurs. */
     const OPTION_STATE     = 74011;
@@ -37,29 +68,109 @@ class PluginPrintgestionCollectview extends CommonDBTM {
 
     // ── Calcul ─────────────────────────────────────────────────────────────
 
-    /** La table existe — créée si elle manque : installation antérieure à cette vue, sans « Mettre à jour ». */
+    /**
+     * La table existe — créée si elle manque : installation antérieure à cette vue, sans « Mettre à jour ». Contrôle
+     * gardé un jour dans le cache GLPI (clé propre à la base) : la colonne se vérifiait par un SHOW COLUMNS à chaque
+     * page qui construit les options de recherche des imprimantes (listes, actions de masse, historique).
+     */
     public static function ensureTable(): void {
+        global $DB, $GLPI_CACHE;
+
         if (self::$table_checked) {
             return;
         }
         self::$table_checked = true;
+        $key = 'printgestion_collectview_schema_' . md5((string) ($DB->dbdefault ?? '') . '|is_manual');
+        try {
+            if (isset($GLPI_CACHE) && $GLPI_CACHE->get($key) === 1) {
+                return;
+            }
+        } catch (Throwable $e) {
+            // Cache indisponible : vérifié dans la base.
+        }
         PluginPrintgestionSchema::createIfMissing(self::getTable());
         // Colonne arrivée après la création de la vue : ajoutée si elle manque.
         PluginPrintgestionSchema::ensureColumn(self::getTable(), 'is_manual', 'tinyint NOT NULL DEFAULT 0');
+        try {
+            if (isset($GLPI_CACHE)) {
+                $GLPI_CACHE->set($key, 1, DAY_TIMESTAMP);
+            }
+        } catch (Throwable $e) {
+            // Sans cache : revérifié à la requête suivante.
+        }
     }
 
-    /** Recalcule la vue des imprimantes puis celle des sondes ; renvoie le nombre d'imprimantes rangées. */
-    public static function rebuild(): int {
+    /** Dernier appel de rebuild() sauté : un autre calcul tenait déjà le verrou. */
+    private static bool $last_skipped = false;
+
+    /**
+     * Recalcule la vue des imprimantes et celle des sondes, et les remplace ensemble. Un seul calcul à la fois
+     * (verrou LOCK_NAME, sans attente) : si un autre tourne déjà, rien n'est fait (0) — les écrans gardent le
+     * calcul en cours d'écriture, et une demande reste posée pour la tâche minute (processRequest()).
+     *
+     * Calcul lourd (toutes les imprimantes, couverture des sondes) : jamais depuis une page. Tâche horaire, tâche
+     * minute sur demande, relais de l'écran quand la tâche ne passe pas.
+     *
+     * @param ?array $analysis résultat de Collect::analyze(false) déjà fait par l'appelant, ou null
+     * @return int imprimantes rangées ; 0 si le calcul a été sauté
+     */
+    public static function rebuild(?array $analysis = null): int {
+        global $GLPI_CACHE;
+
+        self::$last_skipped = !PluginPrintgestionLogger::lock(self::LOCK_NAME);
+        if (self::$last_skipped) {
+            PluginPrintgestionLogger::info('collectview', 'Recalcul des vues Sondes et Imprimantes collectées sauté : un autre est déjà en cours.');
+            return 0;
+        }
+        $started = microtime(true);
+        try {
+            [$printers, $agents] = self::doRebuild($analysis);
+        } catch (Throwable $e) {
+            // Erreur déjà au journal (doRebuild) : l'écran dit que l'état affiché est le précédent.
+            if (isset($GLPI_CACHE)) {
+                $GLPI_CACHE->set(self::FAILED_KEY, date('Y-m-d H:i:s'), DAY_TIMESTAMP);
+            }
+            throw $e;
+        } finally {
+            PluginPrintgestionLogger::releaseLock(self::LOCK_NAME);
+        }
+        $seconds = microtime(true) - $started;
+        if (isset($GLPI_CACHE)) {
+            $GLPI_CACHE->delete(self::FAILED_KEY);
+            $GLPI_CACHE->set(self::COMPUTED_KEY, date('Y-m-d H:i:s'));
+            $GLPI_CACHE->set(self::LAST_RUN_KEY, ['seconds' => round($seconds, 1), 'printers' => $printers, 'agents' => $agents]);
+            // Une demande faite avant le début de ce calcul est servie par lui ; une demande faite pendant attend la
+            // tâche minute (le calcul a pu lire l'état d'avant).
+            $requested = self::getRequestedAt();
+            if ($requested !== null && strtotime($requested) < (int) floor($started)) {
+                $GLPI_CACHE->delete(self::REQUEST_KEY);
+            }
+        }
+        // Seul un calcul lent se note : c'est lui qu'on cherche quand GLPI rame. La durée du dernier est à l'écran.
+        if ($seconds >= PluginPrintgestionLogger::SLOW_SECONDS) {
+            PluginPrintgestionLogger::duration('collectview', 'Recalcul des vues Sondes et Imprimantes collectées', $started, sprintf('%d imprimante(s), %d agent(s)', $printers, $agents));
+        }
+        return $printers;
+    }
+
+    /**
+     * Le calcul, puis le remplacement des deux vues dans une seule transaction : DELETE (jamais TRUNCATE, qui valide
+     * la transaction en cours) puis insertion par paquets. Pendant le calcul et jusqu'à la validation, les écrans
+     * lisent l'état précédent ; un échec annule tout et le garde.
+     *
+     * @return int[] [imprimantes rangées, agents rangés]
+     */
+    private static function doRebuild(?array $analysis): array {
         global $DB;
 
+        // Schéma d'abord, hors transaction : une création de table ou de colonne y validerait tout d'un coup.
         self::ensureTable();
         PluginPrintgestionAgentview::ensureTable();
         // Calcul lourd, TOUTES entités : la table est lue ensuite avec la restriction d'entité native.
-        $analysis = PluginPrintgestionCollect::analyze(false);
+        $analysis ??= PluginPrintgestionCollect::analyze(false);
+        $agents   = PluginPrintgestionAgentview::prepare($analysis);
         $now      = date('Y-m-d H:i:s');
-        // Toutes les lignes : depuis GLPI 12, un critère doit être un tableau ou une expression (plus « [1] »).
-        $DB->delete(self::getTable(), [new \Glpi\DBAL\QueryExpression('true')]);
-        $records = [];
+        $records  = [];
         foreach ($analysis['printers'] as $printer) {
             $records[] = [
                 'printers_id'    => (int) $printer['id'],
@@ -73,27 +184,173 @@ class PluginPrintgestionCollectview extends CommonDBTM {
                 'date_compute'   => $now,
             ];
         }
-        // Par paquets de 500 : 2 500 imprimantes en 5 requêtes.
-        PluginPrintgestionSchema::insertBulk(self::getTable(), $records);
-        PluginPrintgestionAgentview::rebuild($analysis);
-        return count($analysis['printers']);
+        $DB->beginTransaction();
+        try {
+            // Toutes les lignes : depuis GLPI 12, un critère doit être un tableau ou une expression (plus « [1] »).
+            $DB->delete(self::getTable(), [new \Glpi\DBAL\QueryExpression('true')]);
+            // Par paquets de 500 : 2 500 imprimantes en 5 requêtes.
+            PluginPrintgestionSchema::insertBulk(self::getTable(), $records);
+            PluginPrintgestionAgentview::replaceRows($agents['records'], $now);
+            $DB->commit();
+        } catch (Throwable $e) {
+            try {
+                $DB->rollBack();
+            } catch (Throwable $ignored) {
+                // Transaction déjà close par l'échec : rien à annuler de plus.
+            }
+            PluginPrintgestionLogger::error('collectview', 'Recalcul des vues Sondes et Imprimantes collectées annulé : les écrans gardent le calcul précédent.', $e);
+            throw $e;
+        }
+        PluginPrintgestionAgentview::trackVersions($agents['versions']);
+        return [count($records), count($agents['records'])];
     }
 
-    /** Date du dernier calcul, ou null si la vue est vide. */
+    /**
+     * Date du dernier calcul : celle des lignes, sinon celle du dernier calcul abouti sans aucune ligne (parc sans
+     * imprimante) ; null si aucun calcul n'a encore abouti.
+     */
     public static function getComputedAt(): ?string {
-        global $DB;
+        global $DB, $GLPI_CACHE;
 
         self::ensureTable();
         $row = $DB->request(['SELECT' => [new \Glpi\DBAL\QueryExpression('MAX(`date_compute`) AS `last`')], 'FROM' => self::getTable()])->current();
-        return isset($row['last']) && $row['last'] !== null ? (string) $row['last'] : null;
+        if (isset($row['last']) && $row['last'] !== null) {
+            return (string) $row['last'];
+        }
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::COMPUTED_KEY) : null;
+        return (is_string($value) && $value !== '') ? $value : null;
     }
 
-    /** Recalcule si la vue est vide ou plus vieille que STALE_SECONDS. */
-    public static function rebuildIfStale(): void {
-        $last = self::getComputedAt();
-        if ($last === null || strtotime($last) < time() - self::STALE_SECONDS) {
-            self::rebuild();
+    /** Durée et volume du dernier calcul abouti (['seconds', 'printers', 'agents']), sinon null. */
+    public static function getLastRun(): ?array {
+        global $GLPI_CACHE;
+
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::LAST_RUN_KEY) : null;
+        return (is_array($value) && isset($value['seconds'], $value['printers'], $value['agents'])) ? $value : null;
+    }
+
+    /** Date du dernier calcul en échec (journal printgestion), sinon null. */
+    public static function getFailedAt(): ?string {
+        global $GLPI_CACHE;
+
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::FAILED_KEY) : null;
+        return (is_string($value) && $value !== '') ? $value : null;
+    }
+
+    // ── Recalcul demandé, fait hors de la page ─────────────────────────────
+
+    /**
+     * La vue est-elle à recalculer ? Jamais calculée, ou calculée il y a plus de STALE_SECONDS. Sans base : testée
+     * par la CI.
+     */
+    public static function isStale(?string $computed, int $now): bool {
+        if ($computed === null) {
+            return true;
         }
+        $stamp = strtotime($computed);
+        return $stamp === false || $stamp < $now - self::STALE_SECONDS;
+    }
+
+    /**
+     * L'écran doit-il lancer le calcul lui-même (relais) ? Oui pour une demande que la tâche minute n'a pas prise
+     * (aucun calcul en cours) depuis RELAY_AFTER_SECONDS : la tâche ne passe pas (cron système absent). Sans base.
+     */
+    public static function isRelayDue(?string $requested, ?string $running, int $now): bool {
+        if ($requested === null || $running !== null) {
+            return false;
+        }
+        $stamp = strtotime($requested);
+        return $stamp !== false && $stamp <= $now - self::RELAY_AFTER_SECONDS;
+    }
+
+    /**
+     * Demande un recalcul, fait hors de la page par la tâche minute PrintgestionRebuildAlerts. Une demande déjà en
+     * attente garde sa date. La tâche est enregistrée si elle manque (plugin mis à jour par copie).
+     */
+    public static function requestRebuild(): void {
+        global $GLPI_CACHE;
+
+        if (!isset($GLPI_CACHE)) {
+            return;
+        }
+        if (self::getRequestedAt() === null) {
+            $GLPI_CACHE->set(self::REQUEST_KEY, date('Y-m-d H:i:s'), DAY_TIMESTAMP);
+        }
+        $task = new CronTask();
+        if (!$task->getFromDBbyName(PluginPrintgestionReminder::class, 'PrintgestionRebuildAlerts')) {
+            foreach (PluginPrintgestionReminder::getCronTaskDefinitions() as $definition) {
+                if ($definition['name'] === 'PrintgestionRebuildAlerts') {
+                    CronTask::register($definition['itemtype'], $definition['name'], $definition['frequency'], $definition['options']);
+                }
+            }
+        }
+    }
+
+    /** Écran : vue jamais calculée ou plus vieille que STALE_SECONDS → recalcul demandé, jamais fait dans la page. */
+    public static function requestIfStale(): void {
+        if (self::getPendingRequest() === null && self::isStale(self::getComputedAt(), time())) {
+            self::requestRebuild();
+        }
+    }
+
+    /** Date de la demande pas encore prise par la tâche, sinon null. */
+    public static function getRequestedAt(): ?string {
+        global $GLPI_CACHE;
+
+        $value = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::REQUEST_KEY) : null;
+        return (is_string($value) && $value !== '') ? $value : null;
+    }
+
+    /** Date de la demande en attente ou en cours de calcul, sinon null (affichage, état AJAX). */
+    public static function getPendingRequest(): ?string {
+        global $GLPI_CACHE;
+
+        $requested = self::getRequestedAt();
+        if ($requested !== null || !isset($GLPI_CACHE)) {
+            return $requested;
+        }
+        $value = $GLPI_CACHE->get(self::RUNNING_KEY);
+        return (is_string($value) && $value !== '') ? $value : null;
+    }
+
+    /** Relais dû maintenant (isRelayDue() sur l'état du cache). */
+    public static function needsRelay(): bool {
+        global $GLPI_CACHE;
+
+        $running = isset($GLPI_CACHE) ? $GLPI_CACHE->get(self::RUNNING_KEY) : null;
+        return self::isRelayDue(self::getRequestedAt(), (is_string($running) && $running !== '') ? $running : null, time());
+    }
+
+    /**
+     * Tâche minute (et relais de l'écran) : traite la demande en attente. Elle est retirée avant le calcul — une
+     * demande posée pendant le calcul attend le passage suivant ; un calcul sauté (verrou pris) la remet, avec sa
+     * date d'origine. Un calcul en échec ne la remet pas : l'erreur est au journal, l'écran garde l'état précédent,
+     * et la tâche ne rejoue pas le même échec chaque minute.
+     *
+     * @return ?int imprimantes rangées, null s'il n'y avait rien à faire (ou si un autre calcul tournait déjà)
+     */
+    public static function processRequest(): ?int {
+        global $GLPI_CACHE;
+
+        $requested = self::getRequestedAt();
+        if ($requested === null || !isset($GLPI_CACHE)) {
+            return null;
+        }
+        $GLPI_CACHE->set(self::RUNNING_KEY, $requested, HOUR_TIMESTAMP);
+        $GLPI_CACHE->delete(self::REQUEST_KEY);
+        try {
+            $count = self::rebuild();
+        } finally {
+            $GLPI_CACHE->delete(self::RUNNING_KEY);
+        }
+        if (self::$last_skipped) {
+            // Un autre calcul tenait le verrou : la demande attend le passage suivant (ou ce calcul-là la sert).
+            if (self::getRequestedAt() === null) {
+                $GLPI_CACHE->set(self::REQUEST_KEY, $requested, DAY_TIMESTAMP);
+            }
+            return null;
+        }
+        return $count;
     }
 
     /** Restriction aux entités de l'utilisateur : celle de l'imprimante, récursivité comprise. */
@@ -245,16 +502,20 @@ class PluginPrintgestionCollectview extends CommonDBTM {
 
     // ── Onglets « Sondes » et « Imprimantes collectées » ────────────────────
 
-    /** POST « Recalculer maintenant » : droit Déploiement en modification, recalcul des deux vues, retour à la page. */
+    /**
+     * POST « Recalculer maintenant » : droit Déploiement en modification. Le recalcul des deux vues est demandé, pas
+     * fait dans la page : la tâche minute le fait, l'écran l'annonce et se recharge seul quand il est fini.
+     */
     public static function processRecompute(string $back): void {
         // Jeton CSRF déjà validé par CheckCsrfListener avant le fichier appelant.
         Session::checkRight(self::$rightname, UPDATE);
         if (!isset($_POST['recompute_views'])) {
             throw new \Glpi\Exception\Http\NotFoundHttpException();
         }
-        $printers = self::rebuild();
+        self::requestRebuild();
+        PluginPrintgestionLogger::info('collectview', sprintf('Recalcul des vues Sondes et Imprimantes collectées demandé par %s.', getUserName((int) Session::getLoginUserID())));
         Session::addMessageAfterRedirect(
-            htmlspecialchars(sprintf(__('État de la collecte recalculé : %d imprimante(s), sondes mises à jour.', 'printgestion'), $printers), ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars(__('Recalcul demandé : il tourne en arrière-plan, l\'écran se met à jour tout seul quand il est fini.', 'printgestion'), ENT_QUOTES, 'UTF-8'),
             false,
             INFO
         );
@@ -355,21 +616,49 @@ class PluginPrintgestionCollectview extends CommonDBTM {
             PluginPrintgestionUi::statsBar($tiles, 'printgestionSondesStatsBar');
         }
 
-        // ── Fraîcheur et recalcul : les deux vues sont calculées ensemble ──
+        // ── Fraîcheur et recalcul : les deux vues sont calculées ensemble, hors de la page ──
         $computed = self::getComputedAt();
+        $pending  = self::getPendingRequest();
+        $waiting  = self::getRequestedAt(); // pas encore pris (ni tâche ni relais)
+        $late     = $waiting !== null && strtotime($waiting) < time() - self::REQUEST_LATE_SECONDS;
+        $failed   = self::getFailedAt();
+        $last_run = self::getLastRun();
         echo "<div class='d-flex flex-wrap align-items-center gap-2 mb-3'>";
-        echo "<span class='text-muted small'>" . $esc($computed !== null
-            ? sprintf(__('État calculé le %s', 'printgestion'), Html::convDateTime($computed))
-            : __('État pas encore calculé', 'printgestion')) . "</span>";
+        if ($pending === null) {
+            echo "<span class='text-muted small'" . ($computed !== null && $last_run !== null ? " title='" . $esc(sprintf(
+                __('Dernier calcul : %1$s s pour %2$d imprimante(s) et %3$d agent(s). Détail : journal printgestion et journaux des actions automatiques PrintgestionCheckAlerts et PrintgestionRebuildAlerts.', 'printgestion'),
+                Html::formatNumber((float) $last_run['seconds'], false, 1),
+                (int) $last_run['printers'],
+                (int) $last_run['agents']
+            )) . "' style='cursor: help'" : '') . ">" . $esc($computed !== null
+                ? sprintf(__('État calculé le %s', 'printgestion'), Html::convDateTime($computed))
+                : __('État pas encore calculé', 'printgestion')) . "</span>";
+        } else {
+            // Orange et non rouge : l'écran reste juste, il montre seulement un état plus ancien.
+            echo "<span class='small text-muted' id='pg-collect-pending'>"
+                . ($late ? "<i class='ti ti-alert-triangle text-warning me-1'></i>" : "<span class='spinner-border spinner-border-sm me-1'></span>")
+                . $esc($late
+                    ? sprintf(__('Recalcul demandé le %s, toujours en attente : la tâche « PrintgestionRebuildAlerts » ne passe pas (Configuration → Actions automatiques).', 'printgestion'), Html::convDateTime($pending))
+                    : ($computed === null
+                        ? sprintf(__('Premier calcul en cours (demandé le %s)…', 'printgestion'), Html::convDateTime($pending))
+                        : sprintf(__('Recalcul en cours (demandé le %1$s)… État du %2$s affiché.', 'printgestion'), Html::convDateTime($pending), Html::convDateTime($computed))))
+                . "</span>";
+        }
+        if ($failed !== null && ($computed === null || strtotime($failed) > strtotime($computed))) {
+            echo "<span class='small text-muted'><i class='ti ti-alert-triangle text-warning me-1'></i>"
+                . $esc(sprintf(__('Dernier recalcul en échec le %s : l\'état précédent reste affiché (journal printgestion).', 'printgestion'), Html::convDateTime($failed)))
+                . "</span>";
+        }
         if ($can_update) {
             echo "<form method='post' action='" . $esc($page) . "' class='ms-auto'>";
-            echo "<button type='submit' name='recompute_views' value='1' class='btn btn-sm btn-outline-secondary'>"
+            echo "<button type='submit' name='recompute_views' value='1' class='btn btn-sm btn-outline-secondary'"
+                . ($pending !== null ? ' disabled' : '') . ">"
                 . "<i class='ti ti-refresh me-1'></i>" . $esc(__('Recalculer maintenant', 'printgestion')) . "</button>";
             Html::closeForm();
         }
         echo PluginPrintgestionUi::infoButton($printers ? __('Imprimantes collectées', 'printgestion') : __('Sondes', 'printgestion'), $admin
-            ? "<p>" . $esc(__('Sonde : agent installé avec l\'inventaire réseau, ou qui collecte au moins une imprimante. Imprimante collectée : ce que l\'inventaire GLPI reçoit réellement, avant tout calcul d\'alerte.', 'printgestion')) . "</p>"
-                . "<p>" . $esc(sprintf(__('Date de référence : dernier inventaire réseau (SNMP) du journal d\'import GLPI ; une simple découverte réseau ne compte pas. Muette : aucun inventaire depuis plus de %d jour(s) (Configuration → Print Gestion). L\'état est recalculé toutes les heures, à l\'ouverture de l\'écran s\'il date de plus de quinze minutes, et sur demande.', 'printgestion'), $silent)) . "</p>"
+            ? "<p>" . $esc(__('Sonde : agent qui porte le script de sonde, qui collecte au moins une imprimante, ou qu\'un raccordement utilise. Imprimante collectée : ce que l\'inventaire GLPI reçoit réellement, avant tout calcul d\'alerte.', 'printgestion')) . "</p>"
+                . "<p>" . $esc(sprintf(__('Date de référence : dernier inventaire réseau (SNMP) du journal d\'import GLPI ; une simple découverte réseau ne compte pas. Muette : aucun inventaire depuis plus de %d jour(s) (Configuration → Print Gestion). L\'état est recalculé toutes les heures et sur demande, en arrière-plan : l\'écran montre le dernier calcul et se met à jour tout seul.', 'printgestion'), $silent)) . "</p>"
                 . "<p class='mb-0'>" . $esc(__('Les mêmes colonnes existent dans Administration → Agents et Parc → Imprimantes : c\'est là que se font les actions massives sur ces objets, avec leurs droits natifs.', 'printgestion')) . "</p>"
             : '');
         echo "</div>";
@@ -382,6 +671,46 @@ class PluginPrintgestionCollectview extends CommonDBTM {
         } else {
             self::showProbesList($admin);
         }
+        if ($pending !== null) {
+            self::renderPendingScript();
+        }
+    }
+
+    /**
+     * Recalcul en arrière-plan : l'écran interroge son état toutes les 15 s et se recharge quand il est fini — sauf
+     * fenêtre ouverte (rechargement à sa fermeture). Relais : si la tâche minute n'a pas pris la demande au bout de
+     * RELAY_AFTER_SECONDS (cron système absent), l'écran lance le calcul une fois, dans une requête à part, sans
+     * attendre sa réponse ; le verrou du serveur empêche deux calculs.
+     */
+    private static function renderPendingScript(): void {
+        echo "<script>(function () {
+  var statusUrl = " . json_encode(PLUGIN_PRINTGESTION_WEBDIR . '/ajax/collect_status.php', JSON_UNESCAPED_SLASHES) . ";
+  var relayUrl = " . json_encode(PLUGIN_PRINTGESTION_WEBDIR . '/ajax/collect_rebuild.php', JSON_UNESCAPED_SLASHES) . ";
+  var relayed = false;
+  var reloadWhenFree = function () {
+    if (document.querySelector('.modal.show')) {
+      document.addEventListener('hidden.bs.modal', function () { window.location.reload(); }, { once: true });
+      return;
+    }
+    window.location.reload();
+  };
+  var poll = function () {
+    fetch(statusUrl, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data || data.ok !== true) { return; }
+        if (data.pending === null) { clearInterval(timer); reloadWhenFree(); return; }
+        if (data.relay === true && !relayed) {
+          relayed = true;
+          fetch(relayUrl, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+            .catch(function () { /* la tâche minute reste le chemin normal */ });
+        }
+      })
+      .catch(function () { /* état indisponible : nouvel essai au tour suivant */ });
+  };
+  var timer = setInterval(poll, 15000);
+  poll();
+})();</script>";
     }
 
     /** Sondes : liste native des Agents (type dédié PluginPrintgestionSonde), colonnes du plugin, clic droit. */

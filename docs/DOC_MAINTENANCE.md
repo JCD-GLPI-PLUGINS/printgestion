@@ -205,7 +205,7 @@ affichage ; la carte ne bloque rien. Le détail est toujours replié derrière u
 | Sauvegarde de `config/glpicrypt.key` (recommandé) | non vérifiable automatiquement : « jamais vérifié », ou vérification de plus de six mois ; bouton « J'ai vérifié » (date et auteur mémorisés), la ligne revient d'elle-même au bout de six mois | sauvegarde du serveur, avec la base |
 | Identifiants MBE (recommandé) | sans identifiants : vert, rien ne manque ; saisis sans appel : en attente ; refus 401/403 : rouge tout de suite ; cinq échecs consécutifs : rouge | carte « MBE » : identifiant et passphrase, « Tester la connexion » |
 | Suivi des colis GLS (recommandé) | clés saisies et cinq échecs techniques consécutifs ; « en attente » tant qu'aucun appel n'a réussi ; sans clés : vert, rien ne manque | carte « Suivi GLS » : Client ID, Client Secret, « Tester la connexion » ; détail : clés, dernier appel réussi, échecs (dernière erreur), quota du jour |
-| Journal du plugin inscriptible (recommandé) | dossier ou fichier non inscriptible | droits du serveur web sur `files/_log` |
+| Journal du plugin inscriptible (recommandé) | dossier ou fichier non inscriptible ; la ligne dit aussi si la rotation native des journaux (tâche `circularlogs`) est active, avec un lien quand elle ne l'est pas (1.0.4) | droits du serveur web sur `files/_log` |
 
 Le mode CLI est le prérequis le plus souvent négligé : en mode « GLPI », les actions ne tournent que quand quelqu'un
 navigue (relevés irréguliers, alertes en retard, commande non transmise jamais signalée).
@@ -460,11 +460,16 @@ Une fois pour tout le parc :
 1. Installer et activer le plugin **GLPI Inventory avant de déployer les sondes** : c'est lui qui donne aux
    sondes les plages IP à scanner. L'adresse donnée aux agents est l'URL de l'application GLPI (Configuration →
    Générale), indépendante du plugin : un agent déjà installé n'est pas à reprendre si le plugin change. Versions
-   : 1.6.0 minimum (bloquant en dessous), validée avec 1.6.10 ; plus récente, simple avertissement, avec sa tâche
-   automatique `taskscheduler` programmée et le cron de GLPI qui tourne.
+   : 1.6.0 minimum (bloquant en dessous), validée avec 1.7.0 ; plus récente, jamais bloquante : une note pour
+   l'administrateur (et un point « jamais confirmé par le réel » dans la carte Santé), jusqu'au premier relevé
+   réussi sous cette version (section 7). Avec sa tâche automatique
+   `taskscheduler` programmée et le cron de GLPI qui tourne.
 2. Créer la règle d'affectation d'entité par TAG (Administration → Règles → Règles d'affectation d'un élément
-   à une entité) : critère « Tag d'inventaire » vérifie l'expression régulière `/^(.*)$/`, action « Entité depuis
-   TAG » = `#0`. Ou, en administrateur : bouton « Créer la règle d'affectation par TAG » (onglet Déploiement Agent
+   à une entité) : critère « Tag d'inventaire » vérifie l'expression régulière `/^(.+)$/`, action « Entité depuis
+   TAG » = `#0`. Avec `.+`, un agent sans TAG ne déclenche pas la règle. Une règle « … (Print Gestion) » créée avant
+   la 1.0.4 avec `/^(.*)$/` est corrigée au premier geste d'un administrateur sur le TAG (enregistrer un TAG, activer
+   la règle, déplacer une sonde), s'il peut modifier les règles d'import ; la mise à jour du plugin seule ne la
+   touche pas. Une règle faite à la main n'est jamais touchée. Ou, en administrateur : bouton « Créer la règle d'affectation par TAG » (onglet Déploiement Agent
    d'une entité, bloc 1, ou page Installeur GLPI Agent, carte Prérequis), ou simplement « Créer le TAG et la règle
    d'affectation » sur la première entité sans TAG : une seule règle pour tous les clients, créée en dernière
    position ; si d'autres règles actives passent avant, le chevron du bloc 1 les nomme : les vérifier ou déplacer la
@@ -490,7 +495,11 @@ Une fois pour tout le parc :
 Pour chaque client :
 
 1. Fiche de l'entité → Informations avancées : renseigner le TAG (lettres, chiffres, point, tiret, soulignement ;
-   unique), **avant le premier inventaire** : les règles d'entité ne jouent qu'au premier import.
+   unique), **avant le premier inventaire** : les règles d'entité ne jouent qu'au premier import. Prendre
+   **l'entité où sont rangées les imprimantes** (celle de leurs contrats) : le fichier d'installation y range la
+   sonde, ses plages et ses tâches, et GLPI Inventory ne relève depuis une plage que son entité et ses entités
+   mères. Installée depuis une entité sœur, la sonde ne relève rien : voir « Sonde installée depuis la mauvaise
+   entité (1.0.4) ».
 2. Onglet « Déploiement Agent » de l'entité : corriger ce qui n'est pas vert (le téléchargement reste bloqué tant que
    le TAG manque, que la règle d'affectation par TAG est absente ou désactivée, ou que l'URL de l'application GLPI
    est vide ou locale : une imprimante remontée avant resterait dans la mauvaise entité, un agent avec une URL
@@ -541,24 +550,221 @@ Raccordement :
   seconde.
 - **Découverte « pas encore rendue »** : la sonde n'a pas reçu ou pas exécuté le job ; faire le geste sur place, ou
   attendre son prochain contact. Relancer la découverte ne crée rien de plus.
-- **Mauvaise entité** : l'imprimante était déjà dans GLPI ailleurs, ou le TAG / la règle l'a envoyée ailleurs.
-  Transférer l'imprimante à la main (Actions → Transférer), corriger la cause, puis relancer la découverte.
+- **Dans une autre entité** (1.0.4, libellé de « Mauvaise entité » avant) : l'imprimante répond, mais sa fiche est
+  rangée hors de portée de la sonde (entité sœur, fille, autre, ou corbeille) : elle n'est pas relevée. Le bandeau
+  orange de l'étape 4 dit d'où viennent les fiches. Fiches **là avant le raccordement** : elles sont sans doute à
+  leur place (contrat, facturation), c'est la sonde qui doit les rejoindre : **Déplacer la sonde vers …** (toutes
+  dans une seule entité), sinon **Relever ces N imprimantes dans leur entité actuelle**. Fiches **arrivées avec le
+  raccordement** par les règles d'affectation : **Ramener ici**, quand il est proposé. Fiches **à la corbeille de
+  l'entité** : **Restaurer**. « Ramener ici » n'est jamais proposé pour une fiche rangée
+  dans une entité sœur, ni pour une fiche d'avant le raccordement rangée dans une entité mère, fille ou sans lien, ni
+  quand son contrat ou son lieu est rangé dans son entité actuelle, ni quand des cartouches sont enregistrées sur
+  l'imprimante : la bulle dit pourquoi. Ne pas transférer ces imprimantes à la main : on les sortirait de leur contrat.
 - **Pas de réponse SNMP** : imprimante éteinte, mauvaise adresse, SNMP désactivé ou autre communauté ; un « actif non
   géré » à l'adresse répond sur le réseau mais pas en SNMP avec ces identifiants.
 - **Abandon** : rien n'est supprimé ; le journal le liste. Désactiver la tâche dans GLPI Inventory si la collecte
   ne doit pas avoir lieu.
 - **Étape 5 : « rien n'est appliqué »** : la raison est affichée par adresse. Pas d'imprimante remontée : relancer
-  la découverte ; imprimante dans une autre entité : transfert manuel d'abord ; contrat plein : augmenter son nombre
-  maximal d'éléments ou choisir un autre contrat (carte 2 bis), puis appliquer à nouveau.
+  la découverte ; imprimante dans une autre entité : voir « Dans une autre entité » ci-dessus ; imprimante relevée
+  hors de l'entité du raccordement (entité mère, ou « Relever quand même ») : badge orange avant le clic, son lieu et
+  son contrat se règlent dans son entité ; contrat plein : augmenter son nombre maximal d'éléments ou choisir un autre
+  contrat (carte 2 bis), puis appliquer à nouveau.
 - **Lieu d'une imprimante remplacé par un nom venu de l'imprimante** : sans verrou, l'inventaire SNMP remplace le
   lieu par celui configuré dans l'imprimante (sysLocation). L'étape 5 pose le verrou ; pour une imprimante raccordée
   autrement, modifier son lieu dans GLPI suffit (GLPI verrouille alors le champ). Verrous : Administration →
   Inventaire → Champs verrouillés.
-- Historique : page « Raccordements » du module ; chaque raccordement garde son journal horodaté.
-- **Fiche imprimante : « Aucune sonde trouvée »** : aucune plage IP de GLPI Inventory de son entité (ou d'une entité
-  parente) ne contient l'adresse de l'imprimante, ou aucune tâche ne vise cette plage ; la raccorder avec
-  l'assistant. Le bloc de la sonde est dans la carte « Informations d'inventaire » pour les profils qui ont le droit
-  Inventaire, sinon sous le formulaire ; le lien vers la fiche de l'agent demande le droit Agent.
+- Historique : page « Raccordements » du module ; chaque raccordement garde son journal horodaté, effacé après
+  365 jours (1.0.4, tâche quotidienne `PrintgestionSnapshotReadings`, par lots).
+- **Terminé tout seul** (1.0.4) : « Découverte lancée » passe à « Terminé » quand plus aucune adresse n'attend la sonde
+  (ligne « Plus rien en attente de la sonde : raccordement terminé » au journal). Un raccordement terminé se revérifie
+  (**Vérifier de nouveau**) et se relance (**Relancer la découverte**) ; s'il reste des imprimantes dans une autre
+  entité, il s'ouvre à l'étape 4. La tâche des raccordements revoit une fois par heure les raccordements terminés qui
+  attendent encore des niveaux (20 au plus par passage).
+- **Fiche imprimante : « Aucune sonde ne la relève. »** (1.0.4, à la place de « Aucune sonde trouvée ») : la carte
+  « Sonde responsable » dit la vraie raison — à la corbeille, GLPI Inventory inactif, pas d'adresse IPv4, plage sans
+  tâche d'inventaire réseau active, aucune plage de son entité ou de ses entités filles, pas d'identifiant SNMP, ou
+  plage d'une entité fille dont la sonde ne l'a jamais trouvée. **« Vue par la sonde …, pas relevée »** : la sonde
+  la voit, mais sa plage est dans une entité qui ne l'atteint pas (sœur, fille, autre) ; la bulle donne la raison,
+  puis **Déplacer la sonde…** et **Relever quand même…**. **« Relevée hors de son entité par la sonde … »** : cible
+  directe (« Relever quand même »), **Gérer** mène à la page du raccordement. Sous le nom de l'agent : la relation
+  de son entité (même entité, entité mère, fille, sœur) et sa conséquence en bulle. Les noms des tâches, plages et
+  sondes d'une entité hors des droits de l'utilisateur sont masqués. Le bloc de la sonde est dans la carte
+  « Informations d'inventaire » pour les profils qui ont le droit Inventaire, sinon sous le formulaire ; le lien vers
+  la fiche de l'agent demande le droit Agent.
+
+### Sonde installée depuis la mauvaise entité (1.0.4)
+
+Version pour l'administrateur, avec captures : pages « Une sonde et ses entités » et « Dépannage » (cas pratique)
+du guide administrateur (site de documentation commun aux deux versions : dossier `docs/` de la branche GLPI_11).
+
+**Le cas** (noms fictifs) : sous REVENDEUR DEMO, deux entités sœurs du même client, CABINETDEMO et CABINETDEMO
+SIEGE. Les imprimantes et leur contrat sont dans CABINETDEMO SIEGE, sans TAG. Le fichier d'installation a été pris
+dans l'onglet *Déploiement Agent* de CABINETDEMO, qui porte le TAG. Résultat : le PC, l'agent, la clé de sonde, les
+plages IP, les deux tâches de GLPI Inventory et le raccordement sont dans CABINETDEMO.
+
+**Ce qu'on voit** :
+- raccordement : les imprimantes répondent, mais sont « Dans une autre entité » (entité sœur), bandeau orange ; pas
+  de « Ramener ici » (bulle « entité sœur ») ;
+- page de la sonde : « Imprimantes collectées par cette sonde (0) », avec la raison : « 12 imprimantes vues dans ses
+  plages sont dans … CABINETDEMO SIEGE (entité sœur) : depuis une plage de … CABINETDEMO, GLPI Inventory ne relève
+  que cette entité et ses entités mères » ;
+- carte « Sonde responsable » d'une imprimante : « Vue par la sonde …, pas relevée », relation « entité sœur » ;
+- onglet *Déploiement Agent* de CABINETDEMO SIEGE, carte « Déplacer une sonde » : « La sonde … a trouvé 12
+  imprimantes d'ici : elle ne les relèvera pas tant qu'elle n'est pas ici », bouton **La faire venir ici** ;
+- sur le PC, `sonde.log` : « Etat : … GLPI ne me confie aucune imprimante : 12 imprimante(s) hors de portee :
+  imprimantes dans l entite N (entite soeur), plages dans l entite M ».
+
+**Pourquoi** : GLPI Inventory ne garde dans une plage que les imprimantes de l'entité de la plage ou de ses entités
+mères (`restrict_to_task_entity` = 1 sur les jobs de l'assistant). Une entité sœur n'est jamais relevée. La
+découverte, elle, ne filtre pas l'entité : elle met à jour les fiches de la sœur par leur numéro de série, d'où des
+imprimantes vues mais jamais relevées.
+
+**Le remède** : **Déplacer la sonde vers CABINETDEMO SIEGE** (bandeau du raccordement, « La faire venir ici », ou
+« Déplacer vers une autre entité… » sur la page de la sonde). Lire l'aperçu, lever les blocages s'il y en a,
+lancer. Après les six étapes : TAG seulement sur CABINETDEMO SIEGE, PC, agent, clé, plages, tâches et raccordement
+dedans, relevés préparés de nouveau. Il reste à attendre le prochain contact
+de la sonde avec GLPI : l'« Inventaire immédiat » le fait venir au prochain passage du script (30 minutes au plus) ;
+sans script de sonde, il faut attendre le prochain contact de l'agent. La page de la sonde compte alors ses
+imprimantes. Le raccordement passe à « Trouvée » à sa vérification suivante : GLPI la fait seul pendant les 24 heures
+qui suivent le déplacement, sinon **Vérifier le raccordement** (bouton du suivi).
+Si CABINETDEMO a aussi des imprimantes relevées aujourd'hui par cette sonde,
+l'aperçu le dit : elles ne le seront plus depuis CABINETDEMO SIEGE (entité sœur), sauf avec **Relever quand
+même** ensuite.
+
+**À ne pas faire** :
+- **Ramener ici** les imprimantes dans CABINETDEMO : elles quitteraient l'entité de leur contrat (facturation,
+  tickets). Le plugin ne le propose d'ailleurs pas pour une fiche rangée dans une entité sœur ;
+- poser le même TAG sur les deux entités : GLPI rangerait les nouveaux équipements dans l'entité par défaut ;
+- décocher « Restreindre la portée à l'entité de la tâche » dans GLPI Inventory : la tâche viserait aussi les
+  imprimantes d'autres clients qui ont les mêmes adresses privées ;
+- supprimer l'agent ou les tâches pour « repartir de zéro » : l'agent revient sans ses réglages ni son historique ;
+- ranger les plages dans l'entité mère (REVENDEUR DEMO) : depuis là, GLPI Inventory ne relève pas les entités
+  filles, la sonde ne relèverait toujours rien.
+
+**Sans pouvoir déplacer** (sonde partagée par les deux entités, droits manquants) : **Relever quand même** depuis
+le raccordement. Les imprimantes deviennent des cibles directes de la tâche d'inventaire de la sonde et sont
+relevées dans CABINETDEMO SIEGE, où elles restent. À retirer quand la sonde aura été déplacée : le déplacement
+retire de lui-même les cibles devenues inutiles.
+
+### Déplacer une sonde : étapes, reprise, droits (1.0.4)
+
+- **Où** : page de la sonde (onglet « Sonde Print Gestion » de l'agent, ou page Sondes), bouton **Déplacer vers une
+  autre entité…** ; onglet *Déploiement Agent* d'une entité, carte « Déplacer une sonde » (sondes rangées ici :
+  « Déplacer vers… » ; sondes d'ailleurs qui ont trouvé des imprimantes d'ici : « La faire venir ici ») ; bandeau
+  « Dans une autre entité » d'un raccordement, quand toutes les fiches hors de portée sont dans une seule entité.
+  Page `front/probemove.php`. La cible est proposée d'office quand toutes les imprimantes « Dans une autre entité »
+  de la sonde sont dans une seule entité.
+- **Les six étapes**, dans l'ordre ; chacune reconnaît ce qui est déjà fait (à la main, ou par un inventaire), relit
+  la base après coup et arrête tout à la première erreur :
+  1. **TAG** : retiré de la source (remis à « aucun TAG »), posé sur la cible. Refusé si le TAG est porté par une
+     troisième entité, si d'autres agents l'envoient, ou si l'ancien TAG de la cible sert encore à d'autres agents.
+     Avant d'écrire, les contrôles de l'étape 2 sont refaits : si le transfert du PC serait bloqué, le TAG ne bouge
+     pas (« TAG non déplacé : … »).
+  2. **Ordinateur et agent** : transfert natif de GLPI, réglé pour ne rien supprimer de ce qui a été
+     saisi à la main (historique, composants, disques, ports, réservations, informations financières et lieu gardés ;
+     tickets automatiques de la sonde déplacés), puis l'agent, que le transfert ne touche pas. Bloquent l'étape, avec le geste à faire : contrats,
+     documents, certificats, logiciels et appareils branchés **saisis à la main** sur le PC, tickets venus d'ailleurs.
+     Les liens posés par l'inventaire (système vu comme logiciel, écran) ne bloquent pas : retirés par le transfert,
+     remis par l'inventaire suivant, sauf les logiciels d'un PC sonde, que son inventaire allégé ne remonte plus.
+  3. **Plages IP** de GLPI Inventory : entité, et nom quand il commence par « Print Gestion · <entité> ». Refusé si
+     la cible a déjà une plage pour les mêmes adresses, ou si la plage sert à une tâche qui ne suit pas la sonde.
+  4. **Tâches et jobs** de GLPI Inventory : entité et nom, par écriture directe (GLPI Inventory refuse de modifier
+     une tâche active) ; « Restreindre la portée à l'entité de la tâche » n'est pas touché, c'est revérifié. Les
+     cibles de « Relever quand même » que les plages relèvent désormais d'elles-mêmes sont retirées.
+  5. **Données de Print Gestion** : raccordements, clé de sonde, erreurs, commandes, alertes de sonde, tickets
+     automatiques, vue des sondes, comptes rendus d'installation.
+  6. **Relance** : relevé des niveaux préparé de nouveau, raccordements lancés ou terminés revérifiés depuis la cible
+     (un raccordement terminé qui a de nouveau des imprimantes en attente repasse en cours), tâches d'inventaire
+     relancées, couverture invalidée, « Inventaire immédiat » mis en file pour le script de la sonde. Pas de réveil de
+     l'agent par le réseau : le relevé part à son prochain contact.
+- **Aperçu** : la liste exacte de ce qui sera fait, avec les noms et les nombres, les blocages (bordés de rouge,
+  avec le geste qui les lève), les droits manquants et les avertissements : rythmes de relevé différents (jamais
+  copiés), fichiers d'installation encore valables qui portent le TAG, règle TAG absente ou désactivée, modèle de
+  transfert automatique sur la source, entité qui resterait seule avec un TAG vide, lieux ou contrats du raccordement
+  invisibles depuis la cible, imprimantes relevées aujourd'hui qui ne le seront plus depuis la cible, imprimantes
+  « Dans une autre entité » à portée ou non une fois dans la cible. Une empreinte de l'aperçu est revérifiée au
+  clic : « La situation a changé depuis l'aperçu » et rien ne part.
+- **Arrêt et reprise** : l'état est gardé dans la configuration du plugin (`glpi_configs`, contexte
+  `plugin:printgestion`, clé `probe_move_<agent>`). Un verrou par sonde empêche deux déplacements en même temps.
+  Après un arrêt, la page de la sonde montre **Déplacement interrompu : reprendre** ; le suivi propose **Reprendre à
+  cette étape** (une fois la cause levée) et **Oublier ce déplacement** (rien n'est défait).
+- **Suivi** (« Suivi du dernier déplacement ») : badge « Terminé le … », « Arrêté à l'étape N » ou « Interrompu
+  avant la fin de l'étape N » ; chaque étape avec son heure et son détail ; puis « Ce qu'il reste à attendre » :
+  « Prochain contact de la sonde avec GLPI : au plus tard le … » (contact de l'agent) ; état de l'« Inventaire
+  immédiat », qui le fait venir au prochain passage du script (30 minutes au plus) ; sans script de sonde, rien
+  n'est mis en file et il faut attendre le prochain contact de l'agent ; relevés préparés ; **Vérifier le
+  raccordement** (après le passage de la sonde ; GLPI le fait seul pendant les 24 heures qui suivent le
+  déplacement) ; **Préparer un nouveau déplacement**.
+- **Droits** : *Collecte SNMP / Déploiement Agent* en modification ; droits natifs Entités (modification), Transférer
+  (lecture), Ordinateurs et Agents (modification), GLPI Inventory plages IP et tâches (modification) ; la source et
+  la cible dans les entités du profil. Si l'une n'est que hors de l'entité active : « Votre entité active ne contient
+  pas … » et le bouton **Passer en structure complète**. Une partie dans une entité hors du profil : il faut
+  quelqu'un qui voit les deux entités.
+- **Ce qu'il ne fait pas** : il ne déplace aucune imprimante, aucun contrat, aucun lieu ; il ne copie pas les rythmes
+  de relevé ; il ne touche pas aux autres raccordements de la sonde dans d'autres entités, ni aux tâches ou plages
+  partagées avec d'autres agents (il refuse) ; il ne supprime rien de ce qui a été saisi à la main.
+- **Transfert du PC fait à la main** (action « Ajouter à la liste de transfert » sur la liste des ordinateurs, puis
+  Administration → Règles → Transférer) : message orange « Le PC … porte une sonde Print Gestion : son agent, son
+  TAG, ses plages, ses tâches et son raccordement ne suivent pas un transfert », avec
+  **Terminer le déplacement de la sonde** : l'aperçu reconnaît l'étape 2 comme faite.
+- **Journal** : journal de chaque raccordement déplacé, historique natif (« Print Gestion : … » sur les deux
+  entités, l'agent, l'ordinateur, les plages et les tâches), `printgestion.log` (contexte `probemove`).
+
+### Relever quand même (1.0.4)
+
+- **Où** : bandeau « Dans une autre entité » d'un raccordement (« Relever ces N imprimantes dans leur entité
+  actuelle »), carte « Sonde responsable » (« Relever quand même… »). Page `front/directtarget.php?id=<raccordement>`.
+  Elle propose d'abord « Mieux : déplacer la sonde vers … » quand toutes les imprimantes hors de portée sont dans une
+  seule entité.
+- **Ce que ça fait** : l'imprimante devient une cible directe (`{"Printer":"id"}`) du job d'inventaire réseau de la
+  sonde ; GLPI Inventory ne filtre pas ces cibles par entité. Rien n'est déplacé : niveaux, compteurs et alertes vont
+  à la fiche, dans son entité, avec ses contrats. Le raccordement est revérifié tout de suite ; la ligne passe à
+  « Trouvée, niveaux en attente », puis « Trouvée » après le relevé.
+- **Écartées d'office**, avec la raison (« N imprimantes écartées, et pourquoi ») : à la corbeille, numéro de série
+  vide, générique ou porté par plusieurs fiches (corbeille comprise : la règle « by serial » mettrait à jour une autre
+  fiche), sans identifiant SNMP, déjà relevée par une autre sonde (« Déjà relevée par … »), entité qui transfère
+  d'office les équipements inventoriés, tâche d'inventaire de l'assistant absente ou désactivée.
+- **Retirer** (même page, bloc « N imprimantes relevées hors de leur entité par cette sonde ») : rend l'imprimante à
+  la règle des plages, annule ce qui était préparé pour elle. Une cible que les plages relèvent déjà, ou qu'une autre
+  sonde relève, est signalée « … la cible n'est plus utile ».
+- **Droits** : *Collecte SNMP / Déploiement Agent* en modification et Imprimantes en modification ; l'entité du
+  raccordement et celle de l'imprimante dans vos entités (sinon « Son entité est hors de vos droits »).
+- **Journal** : raccordement, historique de l'imprimante et de l'agent, `printgestion.log`.
+
+### Gros parc : couverture, recalculs, purges (1.0.4)
+
+- **Couverture des sondes** (quelles imprimantes chaque sonde relève) : calculée par la tâche de chaque minute
+  `PrintgestionRebuildAlerts`, toutes les 10 minutes ou dès qu'un changement l'invalide (raccordement, déplacement,
+  « Relever quand même »). La dernière copie est servie à tous, même pendant un calcul ; tant que la tâche tourne,
+  les sondes ne la calculent jamais pendant leur passage. Si la tâche ne tourne pas, une requête (écran ou appel de
+  sonde) la recalcule au-delà de 20 minutes. Une plage ou
+  une tâche modifiée à la main dans GLPI Inventory est donc prise en compte en 20 minutes au plus. Journal de la
+  tâche : « Couverture des sondes recalculée : N sonde(s), x s ».
+- **Pages Sondes et Imprimantes collectées** : elles montrent le dernier calcul (« État calculé le … », durée en
+  bulle). Au-delà de 75 minutes, ou avec **Recalculer maintenant**, un calcul est demandé à la même tâche ; l'écran
+  se recharge seul à la fin. « Recalcul demandé le …, toujours en attente » (orange) : la tâche
+  `PrintgestionRebuildAlerts` ne passe pas (Configuration → Actions automatiques) ; sans cron, l'écran lance lui-même
+  le calcul au bout de 90 secondes. « Dernier recalcul en échec » : l'état précédent reste affiché, la cause est dans
+  `printgestion.log`.
+- **Installeurs de GLPI Agent** : 20 au plus par tranche de 10 minutes pour tout le serveur ; les autres sondes
+  redemandent au passage suivant. « Mettre à jour maintenant » passe toujours (compté dans la tranche).
+- **Fichiers d'installation** : la liste des clés en cours est bornée ; sur un parc très chargé, les plus anciennes,
+  encore valables, sont oubliées et l'écran le dit (« Un fichier généré avant le … est à régénérer »).
+- **Purges** : par lots de 5 000 lignes, 20 secondes au plus par passage, la suite au passage suivant (relevés toner,
+  états d'imprimante, erreurs de sonde, demandes de relevé, journal des raccordements après 365 jours). Un arrêt avant
+  la fin est noté au journal. Les commandes à distance de plus de douze mois partent en une seule requête (petite
+  table).
+- **`printgestion.log`** : une ligne de synthèse par demi-heure pour les relevés d'état reçus ; une ligne répétée
+  n'est écrite qu'une fois par période, suivie de « (N ligne(s) semblable(s) non écrite(s) depuis le …) ».
+- **Panne du cron** : après une coupure de plus d'une heure, aucune nouvelle alerte « imprimante muette » pendant au
+  moins 24 heures, et le temps de panne ne compte pas dans le délai. Journal de `PrintgestionSilentProbes` :
+  « reprise du cron : N alerte(s) d'imprimantes retenue(s) jusqu'au … ».
+- **Mails des sondes** sans contact ou en erreur : un mail par entité, avec la liste des sondes. Au-delà de 10 entités
+  dans un même passage, un seul résumé, adressé à l'entité commune, s'il existe une notification active pour elle ;
+  sinon un mail par entité (« un mail par entité au lieu du résumé » dans `printgestion.log`).
+- **Tâches d'inventaire sans cible** : `PrintgestionCollectSchedule` repousse une tâche due sans aucune imprimante à
+  relever, d'une période de sa fréquence, 2 heures au plus (compteur « sans aucune cible, repoussée »). « Ramener
+  ici » et « Relever quand même » la relancent tout de suite.
 
 ### Sondes : script de sonde, mise à jour et relevé d'état (1.0.3)
 
@@ -692,6 +898,65 @@ Raccordement :
   « Imprimante bloquée : alerte après (heures) » (4 par défaut). Historique : 12 mois, purgé par la tâche quotidienne
   `PrintgestionSilentProbes`.
 
+### Sondes : clé, journal et passages étalés (1.0.4)
+
+- **Clé rattachée dès l'inventaire** : le fichier d'installation enregistre le script avant le premier inventaire du
+  PC ; la clé reste un moment sans agent. Elle est rattachée dès que GLPI crée ou met à jour l'agent (crochet sur
+  Agent), sans attendre le passage suivant : clé sans agent et vivante, rangée dans l'entité de l'agent ou une entité
+  mère, même nom court de PC, une seule correspondance dans les deux sens. `printgestion.log` : « Sonde … (entité N)
+  rattachée à l'agent … dès son inventaire. » En attendant, la fiche et la colonne « Dernière vérification » disent
+  « Script enregistré à hh:mm, rattachement au prochain passage » (bleu, sans bouton) ; la carte Santé ne la compte
+  plus dans l'« ancien mécanisme ».
+- **Au passage du script**, le rattachement se fait par le deviceid du PC. Par le nom seulement dans l'entité exacte
+  de la clé, en écartant un agent dont le deviceid est différent ; dans une sous-entité, seulement pour un PC tout
+  juste apparu dans GLPI ; jamais depuis l'entité racine. Un rattachement faux se corrige au passage suivant :
+  l'agent du même deviceid reprend la clé et ses erreurs ouvertes, l'historique des deux agents le dit.
+- **La clé suit l'entité de son agent** à chaque passage, avec ses erreurs ouvertes et ses commandes (ligne « clé
+  passée de l'entité N à l'entité M » dans `printgestion.log`).
+- **Clé inconnue** (base restaurée, sonde reposée sur un autre GLPI) : une ligne de journal par clé et par heure au
+  plus, avec le nombre de refus entre deux lignes ; la clé est gardée 30 jours (40 au plus) dans la configuration du
+  plugin. Carte Santé : « N PC appellent avec une clé de sonde inconnue de ce GLPI ». Fiche de la sonde, carte « Clé
+  de sonde refusée » (administrateurs seulement) : **Adopter** fait de cette clé celle de la sonde, rien à lancer sur
+  le PC. Proposé seulement pour le même PC (deviceid, sinon nom) et une sonde sans clé, ou dont la clé se tait depuis
+  2 heures. Vérifier l'adresse affichée : c'est celle du PC qui appelle. Droits : configuration du plugin et
+  *Collecte SNMP / Déploiement Agent*, en modification.
+- **Dernier passage du script** (carte « Version et mise à jour ») : date et adresse du dernier appel du PC. Il
+  distingue un PC éteint la nuit d'une tâche arrêtée, bien avant les trois jours de « Sans nouvelles ».
+- **Sonde à zéro imprimante** : la carte « Imprimantes collectées par cette sonde (0) » dit pourquoi : aucune plage
+  ni imprimante confiée ; plages sans tâche d'inventaire réseau active (la découverte seule ne relève pas les
+  niveaux) ; aucune imprimante connue dans ses plages ; imprimantes vues dans ses plages mais rangées dans une autre
+  entité (avec la relation : sœur, fille…) ; imprimantes sans identifiant SNMP ; imprimantes d'une entité mère que
+  cette sonde n'a jamais trouvées. La même raison, avec les numéros d'entités seulement, part au PC (`sonde.log`).
+  Gardée 10 minutes pour l'écran, une heure pour le PC ; oubliée tout de suite après un déplacement, un « Relever
+  quand même », la configuration ou la vérification d'un raccordement.
+- **Journal du PC** (`sonde.log` sous Windows, `/var/log/printgestion-sonde.log` sous Linux et macOS), lignes
+  nouvelles :
+  - « Sonde enregistree aupres de GLPI (…) : entite GLPI N, agent GLPI M » (ou « agent GLPI de ce PC pas encore
+    connu (rattache a son premier inventaire) ») ;
+  - « Etat : agent GLPI M (entite GLPI N) ; K imprimante(s) suivie(s). » ou « … ; GLPI ne me confie aucune
+    imprimante : <raison> », écrite seulement quand l'état change ;
+  - « Bilan du … : N passage(s), GLPI joint N fois, … » au premier passage du jour (heure du PC et décalage UTC) ;
+  - un ennui (GLPI injoignable, sonde refusée, GLPI Agent arrêté, clé absente) : une ligne à son début, « Toujours :
+    … (depuis le …, N passages) » une fois par jour, puis à son retour « GLPI de nouveau joignable apres N
+    passage(s) (depuis le …) », « GLPI accepte de nouveau cette sonde … » ou « GLPI Agent repond de nouveau … ».
+
+  **Rapatrier le journal** montre le plus récent en haut, avec l'ancien journal (`.old`) après une rotation.
+- **Passages étalés** (Windows et Linux) : un passage lancé à son heure (:07 ou :37, heure du PC) attend de 0 à
+  10 minutes, toujours la même durée pour une sonde (calculée depuis sa clé), avant de lire sa clé et son état. Le
+  script ne sait pas qui l'a lancé : un lancement au démarrage du PC ou à la main dans ces 10 minutes attend aussi ;
+  à toute autre minute, il part tout de suite. Pas d'attente au premier passage, dans l'heure qui suit
+  l'enregistrement, ni sous macOS. Relancer le fichier
+  d'installation pendant l'attente fait partir le passage dans les 5 secondes, avec la nouvelle clé. Les nouvelles
+  tâches Windows ont un délai aléatoire de 10 minutes (`RandomDelay`). Le relevé finit toujours au plus tard
+  20 minutes après l'heure prévue.
+- **Mise à jour de nuit et quota** : 20 installeurs de GLPI Agent au plus par tranche de 10 minutes, pour tout le
+  serveur ; une sonde refusée redemande au passage suivant. La nuit, c'est 3 h à l'heure du PC, quel que soit le
+  fuseau du serveur. Un rattrapage de jour (PC éteint à 3 h) est gardé pour la nuit suivante, sauf si la sonde n'a pas
+  été vérifiée depuis 2 jours : il passe alors, dans le quota. « Mettre à jour maintenant » passe toujours.
+- **Dossier `maj` du PC** : il n'existe que pendant une mise à jour (marque `telechargement.encours`, puis
+  `maj.json`) ou après un échec (installeur gardé). Le fichier d'installation ne dit « mise à jour en cours, rien à
+  relancer » que dans ces cas.
+
 ### Commandes à distance d'une sonde (1.0.3)
 
 - **Où** : page de la sonde, carte « Commandes à distance », ou onglet « Commandes à distance » de la fiche Agent de
@@ -708,7 +973,9 @@ Raccordement :
   glpi-agent` ; macOS, `launchctl kickstart -k system/com.teclib.glpi-agent`. Le résultat dit si l'agent répond cinq
   secondes après.
 - Une **capture** contient le nom, le lieu et le numéro de série de l'imprimante : à transmettre, jamais à publier.
-  Résultats effacés après 30 jours.
+  Résultat vidé après 30 jours ; la ligne de la commande reste douze mois (1.0.4), les plus anciennes repliées sous
+  la carte. Chaque demande et chaque issue (faite, en échec, jamais reçue, sans résultat) s'écrivent aussi dans
+  l'onglet Historique de l'agent.
 - Journal : `printgestion.log`, contexte `probecommand` (« Commande « test » demandée à la sonde … par … », « … :
   faite » ou « en échec — … ») ; sur le PC, `sonde.log` (« Commande test (#12) demandee par GLPI : faite. »).
 
@@ -774,6 +1041,20 @@ Raccordement :
   serveur de mail.
 - **Mesures** : les chiffres du banc grande échelle précèdent le relevé par roulement, les commandes et les tickets
   (DOC_TECHNIQUE).
+
+### Limites connues (1.0.4)
+
+- **Déplacer une sonde** : un agent à la fois ; une plage ou une tâche partagée avec d'autres agents bloque (rien
+  n'est fait à moitié). Pas de réveil de l'agent par le réseau à l'étape 6 : le relevé part à son prochain contact.
+  GLPI revérifie seul les raccordements pendant les 24 heures qui suivent le déplacement, sauf dans deux cas : un
+  raccordement lancé il y a plus de 24 heures dont la découverte n'était pas finie (**Vérifier le raccordement**,
+  depuis le suivi, après le passage de la sonde) ; un raccordement terminé dont la découverte n'est plus connue de
+  GLPI Inventory (« résultats gardés tels quels », à regarder sur sa page après le prochain relevé).
+- **Clé rattachée sur le nom seul** (PC sans deviceid lisible, rare) : une ancienne clé du même PC peut rester
+  « sans nouvelles » ; la retirer à la main.
+- **Une seule sonde par raccordement** : « Plusieurs sondes », « Remplacer la sonde » et le mode local ne sont pas
+  dans cette version.
+- **Mac** : toujours pas de Mac au banc ; checklist en §8.
 
 ### Fréquence des relevés d'imprimantes
 
@@ -973,14 +1254,23 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 
 ## 7. Compatibilité et montée de version GLPI
 
-- Bornes dans `setup.php` : `PLUGIN_PRINTGESTION_MIN_GLPI` / `MAX_GLPI` (actuel : 11.0.0 → 11.0.99, la série 11.1 n'étant pas testée) ; version de PHP et extensions déclarées dans `plugin_version_printgestion()`, vérifiées par GLPI avant l'installation.
+- Bornes dans `setup.php` : `PLUGIN_PRINTGESTION_MIN_GLPI` / `MAX_GLPI` (actuel : 12.0.0 → 12.0.99, les séries suivantes n'étant pas testées) ; version de PHP et extensions déclarées dans `plugin_version_printgestion()`, vérifiées par GLPI avant l'installation.
   Après validation sur une nouvelle version GLPI, relever la borne max.
-- GLPI Inventory : bornes `GLPIINVENTORY_MIN_VERSION` / `GLPIINVENTORY_MAX_VERSION` dans
-  `inc/collectsetup.class.php` (actuel : minimum 1.6.0, validé avec 1.6.10). Plus ancienne que le minimum : assistant
-  de raccordement arrêté. Plus récente que la version validée (série 1.7 comprise) : avertissement seulement, pour
-  ne jamais bloquer les techniciens à la sortie d'une version. À chaque nouvelle version : refaire un raccordement
-  complet sur une instance de test (tâches, jobs, plages IP, préparation des jobs, états des jobs), puis mettre à
-  jour `GLPIINVENTORY_TESTED_VERSION`.
+- GLPI Inventory : bornes dans `inc/collectsetup.class.php` (actuel : `GLPIINVENTORY_MIN_VERSION` 1.6.0,
+  `GLPIINVENTORY_TESTED_VERSION` 1.7.0, `GLPIINVENTORY_MAX_VERSION` 1.8.0, première de la série suivante ; branche
+  GLPI 11 : validée 1.6.12, série suivante 1.7.0). Plus ancienne que le minimum : assistant de raccordement arrêté.
+  Plus récente que la version validée, nouvelle série comprise : jamais bloquant, et rien pour les techniciens à la
+  sortie d'une version. Pour l'administrateur : une note bleue (assistant, bloc 3 de l'onglet de l'entité ; même
+  texte dans la fenêtre Prérequis) et, dans la carte Santé, un point « Jamais confirmée par le réel » (« Actif,
+  version X : pas encore confirmée par un relevé », compté dans « N points à voir »), jusqu'au
+  premier relevé de niveaux réussi sous cette version par une tâche « Print Gestion · », daté d'après la première
+  détection de la version (un relevé d'avant la mise à jour ne compte pas). La vérification d'un raccordement ou la
+  tâche des raccordements (10 minutes au plus) le constatent ; la version est alors notée dans `glpi_configs`
+  (contexte `plugin:printgestion`, clé `glpiinventory_validated_versions` ; date de première détection :
+  `glpiinventory_seen_version`) et la note revient à la version suivante. À chaque nouvelle version : refaire un
+  raccordement complet sur une instance de test (tâches, jobs, plages IP, préparation des jobs, états des jobs, règle
+  d'entité des plages : entité de la plage et ses entités mères, `networkinventory.class.php`), puis mettre à jour
+  `GLPIINVENTORY_TESTED_VERSION`.
 - Points sensibles à re-tester lors d'une montée GLPI :
   - notifications natives (`NotificationTarget`, envoi immédiat par `getEventsToSendImmediately()`, lecture de
     `glpi_queuednotifications` par `Notify::raise()`, pièces jointes par `glpi_documents_items`) ;
@@ -1004,6 +1294,8 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 - [ ] Nouveau point d'entrée `front/` ou `ajax/` : garde « plugin actif ET module activé » en tête (même 404).
 - [ ] Écran du module Déploiement : le technicien (droit Déploiement seul) voit l'état et l'action ; commandes, propriétés, chemins de menu, noms de règles et versions seulement pour l'administrateur (`PluginPrintgestionUi::statusLine()`, `adminDetails()`, `infoButton()`, `data-pg-admin`).
 - [ ] Toute nouvelle table de données client porte `entities_id` / `is_recursive`, posés à l'écriture par `PluginPrintgestionEntityscope`.
+- [ ] Règle d'entité des sondes touchée (couverture, carte « Sonde responsable », résultats du raccordement) : passer par `PluginPrintgestionEntityscope` (`inventoryReaches()`, `probeReaches()`, `relation()`), jamais une règle à part ; `test_entityscope.php` et `test_regle.php`.
+- [ ] Déplacement de sonde modifié (`inc/probemove.class.php`) : un déplacement complet au banc (aperçu comparé à la base, six étapes, suivi), une reprise après une erreur provoquée, et `test_probemove.php`.
 - [ ] Sonde macOS (pas de Mac au banc), environ 20 minutes : fiche de la sonde → « Poser le script de sonde et mettre à
       jour » (macOS), `sudo sh <fichier>` sur le Mac → « OK », sans « Bootstrap failed: 5 » ;
       `sudo launchctl print system/com.printgestion.sonde` : `program` = `/var/lib/printgestion/printgestion-sonde`
@@ -1025,5 +1317,5 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
       test, déposer à la main un `printgestion-sonde.pl.new` qui meurt (`die`), lancer le lanceur → `sonde.log` et
       carte « Erreurs de la sonde » : « remise en arrière » ; `printgestion-sonde.pl` est l'ancien, `sonde.retour`
       consommé au passage suivant.
-- [ ] Script de sonde modifié (`resources/sonde/`) : `SONDE_VERSION` augmentée (sinon les sondes posées ne le reprennent pas), fichier
+- [ ] Script de sonde modifié (`resources/sonde/`) : `SONDE_VERSION` augmentée quand le protocole change (une retouche au même numéro part aussi : le PC compare l'empreinte du script), fichier
       en ASCII, essai réel sur un PC Windows (tâche planifiée, compte SYSTEM) et un Linux (cron, root), journal `sonde.log` relu.

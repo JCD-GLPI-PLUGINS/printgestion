@@ -223,6 +223,56 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
     }
 
     /**
+     * Clé rattachée à son agent (passage du script, inventaire du PC, clé adoptée) : les erreurs notées sur la seule
+     * clé lui reviennent, et la colonne « Erreurs de la sonde » suit tout de suite.
+     */
+    public static function attachToAgent(int $probekeys_id, int $agents_id): void {
+        global $DB;
+
+        if ($probekeys_id <= 0 || $agents_id <= 0) {
+            return;
+        }
+        try {
+            if (self::ensureSchema()) {
+                $DB->update(self::TABLE, ['agents_id' => $agents_id, 'date_mod' => self::now()], ['probekeys_id' => $probekeys_id, 'agents_id' => 0]);
+                self::syncView($agents_id);
+            }
+        } catch (Throwable $e) {
+            self::fail('Erreurs d\'une clé de sonde non reprises par son agent.', $e);
+        }
+    }
+
+    /**
+     * La clé a suivi son agent dans une autre entité : ses erreurs ouvertes la suivent, pour être vues par ceux qui
+     * voient la sonde. L'historique refermé garde l'entité du moment.
+     */
+    public static function moveEntity(int $probekeys_id, int $agents_id, int $entities_id): void {
+        global $DB;
+
+        $owners = [];
+        if ($probekeys_id > 0) {
+            $owners['probekeys_id'] = $probekeys_id;
+        }
+        if ($agents_id > 0) {
+            $owners['agents_id'] = $agents_id;
+        }
+        if ($owners === []) {
+            return;
+        }
+        try {
+            if (self::ensureSchema()) {
+                $DB->update(self::TABLE, ['entities_id' => $entities_id, 'date_mod' => self::now()], [
+                    'date_end'    => null,
+                    'NOT'         => ['entities_id' => $entities_id],
+                    'OR'          => $owners,
+                ]);
+            }
+        } catch (Throwable $e) {
+            self::fail('Erreurs d\'une sonde non déplacées dans l\'entité de son agent.', $e);
+        }
+    }
+
+    /**
      * Agent supprimé de GLPI (purge native, nettoyage des agents anciens) : ses erreurs restent à sa clé, qui retrouvera
      * l'agent au passage suivant si le PC revient (nouvel inventaire, même deviceid ou même nom).
      */
@@ -408,9 +458,8 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
                 return;
             }
             $owner = self::fromProbekey($probe);
-            if ($agent_found && $owner['agents_id'] > 0 && $owner['probekeys_id'] > 0) {
-                $DB->update(self::TABLE, ['agents_id' => $owner['agents_id']], ['probekeys_id' => $owner['probekeys_id'], 'agents_id' => 0]);
-                self::syncView($owner['agents_id']);
+            if ($agent_found) {
+                self::attachToAgent($owner['probekeys_id'], $owner['agents_id']);
             }
             $previous_ok = isset($payload['previous_ok']) && (int) $payload['previous_ok'] === 1;
             $agent_up    = isset($payload['agent_up']) && (int) $payload['agent_up'] === 1;
@@ -680,7 +729,8 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
         ]) as $row) {
             self::closeIds([(int) $row['id']], ['agents_id' => (int) $row['agents_id'], 'computer' => (string) $row['computer']]);
         }
-        $DB->delete(self::TABLE, ['date_end' => ['<', date('Y-m-d H:i:s', $now - self::RETENTION_DAYS * DAY_TIMESTAMP)]]);
+        // Historique ancien : par paquets (PluginPrintgestionPurge), un rattrapage ne bloque pas la table.
+        PluginPrintgestionPurge::deleteInBatches(self::TABLE, ['date_end' => ['<', date('Y-m-d H:i:s', $now - self::RETENTION_DAYS * DAY_TIMESTAMP)]], 'probeevent');
         return $done;
     }
 

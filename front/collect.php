@@ -37,8 +37,9 @@ if ((string) ($_GET['report'] ?? '') === 'models') {
     // 1.0.3 : ce que remonte chaque modèle d'imprimante (onglet natif « Cartouches »).
     PluginPrintgestionCartridgefill::showModelReport();
 } else {
-    // Vues fraîches (quinze minutes au plus), puis l'onglet : tuiles, prérequis, liste native, analyses.
-    PluginPrintgestionCollectview::rebuildIfStale();
+    // Le dernier calcul, jamais refait dans la page : trop vieux, il est demandé à la tâche minute et l'écran se met
+    // à jour seul. Puis l'onglet : tuiles, prérequis, liste native, analyses.
+    PluginPrintgestionCollectview::requestIfStale();
     PluginPrintgestionCollectview::showPage('imprimantes');
 }
 echo "</div>";

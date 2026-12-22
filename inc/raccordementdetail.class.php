@@ -259,18 +259,31 @@ class PluginPrintgestionRaccordementdetail {
 
     // ── Étape 5 : application ─────────────────────────────────────────────────
 
-    /** Pourquoi rien n'est appliqué à cette adresse ; vide si l'adresse est prête. */
-    public static function getBlockReason(array $row): string {
+    /**
+     * Pourquoi rien n'est appliqué à cette adresse ; vide si l'adresse est prête. $entities_id : entité du raccordement
+     * (-1 : non contrôlée) — une imprimante relevée hors de cette entité (entité mère, cible directe) ne reçoit pas le
+     * lieu ni le contrat de celle-ci, et le dire avant le clic évite un refus qui parlerait d'imprimante introuvable.
+     */
+    public static function getBlockReason(array $row, int $entities_id = -1): string {
         if (!self::hasValues($row)) {
             return __('rien de déclaré', 'printgestion');
         }
         if ($row['result'] === 'wrong_entity') {
-            return __('imprimante dans une autre entité : rien n\'y est appliqué', 'printgestion');
+            // Même mot que le résultat de l'étape 4 ; les gestes possibles sont dans son bandeau.
+            return __('imprimante dans une autre entité : rien n\'y est appliqué (voir l\'étape 4)', 'printgestion');
         }
         if (!in_array($row['result'], self::APPLICABLE_RESULTS, true) || ($row['itemtype'] ?? '') !== Printer::class || (int) $row['items_id'] <= 0) {
             return __('aucune imprimante remontée à cette adresse pour l\'instant', 'printgestion');
         }
+        if (self::isElsewhere($row, $entities_id)) {
+            return __('imprimante dans une autre entité, relevée quand même : lieu et contrat se règlent dans son entité', 'printgestion');
+        }
         return '';
+    }
+
+    /** Imprimante de l'adresse rangée hors de l'entité $entities_id (-1 : non contrôlée), d'après la dernière vérification. */
+    private static function isElsewhere(array $row, int $entities_id): bool {
+        return $entities_id >= 0 && ($row['items_entities_id'] ?? null) !== null && (int) $row['items_entities_id'] !== $entities_id;
     }
 
     /** Verrou natif du champ sur cette imprimante (glpi_lockedfields), s'il n'existe pas déjà. */
@@ -302,7 +315,7 @@ class PluginPrintgestionRaccordementdetail {
             if (!empty($row['date_applied'])) {
                 continue;
             }
-            $reason = self::getBlockReason($row);
+            $reason = self::getBlockReason($row, $entities_id);
             if ($reason !== '') {
                 if (self::hasValues($row)) {
                     $events[] = ['warning', sprintf(__('%1$s : %2$s.', 'printgestion'), $row['ip'], $reason)];
@@ -400,9 +413,10 @@ class PluginPrintgestionRaccordementdetail {
 
     /** Adresses prêtes pour l'étape 5. */
     public static function countReady(PluginPrintgestionRaccordement $racc): int {
-        $ready = 0;
+        $ready       = 0;
+        $entities_id = (int) $racc->fields['entities_id'];
         foreach ($racc->getIps() as $row) {
-            if (empty($row['date_applied']) && self::getBlockReason($row) === '') {
+            if (empty($row['date_applied']) && self::getBlockReason($row, $entities_id) === '') {
                 $ready++;
             }
         }
@@ -570,7 +584,7 @@ class PluginPrintgestionRaccordementdetail {
             if ((int) $row['contracts_id'] > 0) {
                 $parts[] = sprintf(__('contrat « %s »', 'printgestion'), isset($contracts[(int) $row['contracts_id']]) ? self::getContractLabel($contracts[(int) $row['contracts_id']]) : '#' . (int) $row['contracts_id']);
             }
-            $reason = self::getBlockReason($row);
+            $reason = self::getBlockReason($row, (int) $racc->fields['entities_id']);
             if (!empty($row['date_applied'])) {
                 $state = "<span class='badge bg-green text-green-fg'>" . $esc(sprintf(__('Appliqué le %s', 'printgestion'), Html::convDateTime((string) $row['date_applied']))) . "</span>";
                 $item  = "<a href='" . $esc(Printer::getFormURLWithID((int) $row['applied_items_id'])) . "'>" . $esc(Printer::getFriendlyNameById((int) $row['applied_items_id'])) . "</a>";
@@ -578,7 +592,8 @@ class PluginPrintgestionRaccordementdetail {
                 $state = "<span class='badge bg-blue text-blue-fg'>" . $esc(__('Prêt', 'printgestion')) . "</span>";
                 $item  = self::getItemHtml($row);
             } else {
-                $state = "<span class='badge " . ($row['result'] === 'wrong_entity' ? 'bg-red text-red-fg' : 'bg-secondary text-secondary-fg') . "'>" . $esc(ucfirst($reason)) . "</span>";
+                $other = $row['result'] === 'wrong_entity' || self::isElsewhere($row, (int) $racc->fields['entities_id']);
+                $state = "<span class='badge " . ($other ? 'bg-orange text-orange-fg' : 'bg-secondary text-secondary-fg') . "'>" . $esc(ucfirst($reason)) . "</span>";
                 $item  = self::getItemHtml($row);
             }
             $entries[] = [

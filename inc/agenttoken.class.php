@@ -66,11 +66,20 @@ class PluginPrintgestionAgenttoken {
     const LENGTH = 48;
 
     /**
-     * Garde-fou : au-delà, les plus anciens jetons encore valides sont oubliés. Quarante fichiers (trois clés chacun)
-     * ouverts sur sept jours n'arrivent pas ; une boucle qui régénère le fichier, si. La valeur borne la ligne de
-     * configuration : 120 clés tiennent en 40 Ko environ, sous les 64 Ko du champ.
+     * Garde-fou : au-delà, les plus anciens jetons encore valides sont oubliés (fitList()), avec un avertissement à
+     * l'écran et au journal. Quarante fichiers ouverts sur sept jours (trois ou quatre clés chacun) y arrivent sur un
+     * gros parc ou pendant une campagne d'installation ; une boucle qui régénère le fichier aussi.
      */
     const MAX_KEPT = 120;
+
+    /**
+     * Taille visée pour la ligne de configuration, une fois encodée (octets) : marge sous les 65 535 du champ TEXT de
+     * glpi_configs.value. Au-delà, les plus anciennes entrées sont oubliées, comme pour MAX_KEPT.
+     */
+    const MAX_VALUE_BYTES = 60000;
+
+    /** Taille du champ glpi_configs.value (TEXT) : une valeur plus longue serait coupée, donc illisible. */
+    const FIELD_BYTES = 65535;
 
     /** Nombre de tentatives d'écriture avant d'abandonner : une perte de pari se rejoue, elle ne se subit pas. */
     const WRITE_TRIES = 3;
@@ -206,15 +215,62 @@ class PluginPrintgestionAgenttoken {
             $state = self::read();
             $list  = self::prune($state['list']);
             $list[] = $entry;
-            if (count($list) > self::MAX_KEPT) {
-                $list = array_slice($list, -self::MAX_KEPT);
+            $fit   = self::fitList($list, self::MAX_KEPT);
+            if ($fit['list'] === []) {
+                // La nouvelle clé seule dépasse la taille du champ : rien n'est promis, rien n'est oublié.
+                PluginPrintgestionLogger::error('agenttoken', sprintf('Clé « %s » non enregistrée : trop longue pour la configuration (%d octets).', $usage, self::encodedSize([$entry])));
+                return null;
             }
-            if (self::write($state, $list)) {
+            if (self::write($state, $fit['list'])) {
+                if ($fit['dropped'] !== []) {
+                    self::warnDropped($fit['dropped']);
+                }
                 return $token;
             }
         }
         PluginPrintgestionLogger::error('agenttoken', 'Jeton de récupération non enregistré : configuration non écrite.');
         return null;
+    }
+
+    /**
+     * Clés encore valides oubliées pour faire de la place : au journal (usage, entité, date, dix au plus), et à l'écran
+     * de celui qui vient de générer un fichier. Sans session (appel d'un PC), le journal seul.
+     */
+    private static function warnDropped(array $dropped): void {
+        $labels = [
+            self::USAGE_PULL     => 'téléchargement',
+            self::USAGE_REPORT   => 'compte rendu',
+            self::USAGE_PROGRESS => 'suivi',
+            self::USAGE_ENROLL   => 'enregistrement du script de sonde',
+        ];
+        $details = [];
+        $newest  = 0;
+        foreach ($dropped as $entry) {
+            $newest = max($newest, (int) ($entry['created_at'] ?? 0));
+        }
+        foreach (array_slice(array_reverse($dropped), 0, 10) as $entry) {
+            $details[] = sprintf(
+                '%s, entité %s, créée le %s',
+                $labels[(string) ($entry['usage'] ?? self::USAGE_PULL)] ?? (string) ($entry['usage'] ?? ''),
+                Dropdown::getDropdownName('glpi_entities', (int) ($entry['entities_id'] ?? 0)),
+                date('Y-m-d H:i', (int) ($entry['created_at'] ?? 0))
+            );
+        }
+        PluginPrintgestionLogger::warning('agenttoken', sprintf(
+            '%d clé(s) encore valide(s) oubliée(s) pour faire de la place (au plus %d clés et %d octets) : %s%s.',
+            count($dropped),
+            self::MAX_KEPT,
+            self::MAX_VALUE_BYTES,
+            implode(' ; ', $details),
+            count($dropped) > 10 ? ' ; …' : ''
+        ));
+        if (Session::getLoginUserID()) {
+            Session::addMessageAfterRedirect(htmlspecialchars(sprintf(
+                __('Beaucoup de fichiers d\'installation en cours : %1$d clé(s) plus ancienne(s), encore valide(s), ont été oubliée(s). Un fichier généré avant le %2$s est à régénérer.', 'printgestion'),
+                count($dropped),
+                Html::convDateTime(date('Y-m-d H:i:s', $newest))
+            ), ENT_QUOTES, 'UTF-8'), false, WARNING);
+        }
     }
 
     /**
@@ -280,6 +336,48 @@ class PluginPrintgestionAgenttoken {
     // ── Rangement d'une liste courte dans la configuration ────────────────────
 
     /**
+     * Borne une liste avant écriture : au plus $max entrées et MAX_VALUE_BYTES une fois encodée (JSON puis base64).
+     * Les plus anciennes (en tête) partent d'abord ; l'ordre des autres est gardé. Sans base : testée par la CI.
+     *
+     * @return array ['list' => entrées gardées, 'dropped' => entrées oubliées, plus ancienne en premier]
+     */
+    public static function fitList(array $list, int $max, int $max_bytes = self::MAX_VALUE_BYTES): array {
+        $list    = array_values($list);
+        $dropped = [];
+        if ($max >= 0 && count($list) > $max) {
+            $dropped = array_slice($list, 0, count($list) - $max);
+            $list    = array_slice($list, count($list) - $max);
+        }
+        // Taille du JSON de la liste : « [ » + entrées séparées par « , » + « ] », chaque entrée encodée à part
+        // comme json_encode() le fait dans la liste.
+        $sizes = [];
+        foreach ($list as $i => $entry) {
+            $json      = json_encode($entry);
+            $sizes[$i] = $json === false ? 0 : strlen($json);
+        }
+        $count = count($list);
+        $json  = 2 + array_sum($sizes) + max(0, $count - 1);
+        $first = 0;
+        while ($first < $count && self::base64Length($json) > $max_bytes) {
+            $json -= $sizes[$first] + ($count - $first > 1 ? 1 : 0);
+            $dropped[] = $list[$first];
+            $first++;
+        }
+        return ['list' => array_slice($list, $first), 'dropped' => $dropped];
+    }
+
+    /** Taille d'une liste une fois encodée comme writeList() l'écrit (octets). */
+    public static function encodedSize(array $list): int {
+        $json = json_encode(array_values($list));
+        return $json === false ? 0 : self::base64Length(strlen($json));
+    }
+
+    /** Longueur base64 de $bytes octets. */
+    private static function base64Length(int $bytes): int {
+        return 4 * (int) ceil($bytes / 3);
+    }
+
+    /**
      * Lecture d'une liste rangée dans la configuration du plugin, et écriture avec pari sur l'ancienne valeur.
      * Partagé avec les comptes rendus d'installation (PluginPrintgestionAgentreport) : deux copies de ce code
      * auraient fini par diverger sur le détail qui compte — le pari.
@@ -312,6 +410,12 @@ class PluginPrintgestionAgenttoken {
             return false;
         }
         $raw = base64_encode($json);
+        if (strlen($raw) > self::FIELD_BYTES) {
+            // Le champ couperait la valeur : liste illisible ensuite, toutes les clés perdues. Les appelants bornent
+            // la liste (fitList()) ; ceci ne devrait jamais arriver.
+            PluginPrintgestionLogger::error('agenttoken', sprintf('Liste « %1$s » non écrite : %2$d octets, plus que les %3$d du champ.', $key, strlen($raw), self::FIELD_BYTES));
+            return false;
+        }
         if ($state['raw'] === null) {
             // Première écriture : la ligne n'existe pas encore. Config la crée, ou la met à jour si un autre
             // l'a créée entre-temps — le tour suivant de la boucle appelante repartira alors d'une lecture fraîche.

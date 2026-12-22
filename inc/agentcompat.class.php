@@ -698,6 +698,10 @@ class PluginPrintgestionAgentcompat {
         } elseif (!self::isValidated($served)) {
             $state  = PluginPrintgestionConfighealth::STATE_PENDING;
             $status = sprintf(__('GLPI Agent %s servie sans être validée : en attente du relevé réussi d\'une sonde dans cette version.', 'printgestion'), $served);
+        } elseif (PluginPrintgestionAgentsetting::isValidVersion($latest) && version_compare($latest, $served, '>') && PluginPrintgestionAgentdeploy::isVersionPinned()) {
+            // Version épinglée exprès dans les réglages : la plus récente publiée n'est pas un retard, rien à signaler.
+            $state  = PluginPrintgestionConfighealth::STATE_OK;
+            $status = sprintf(__('GLPI Agent %1$s servie, épinglée dans les réglages : version validée (%2$s publiée depuis).', 'printgestion'), $served, $latest);
         } elseif (PluginPrintgestionAgentsetting::isValidVersion($latest) && version_compare($latest, $served, '>') && !self::isValidated($latest)) {
             $report = self::getReport($latest);
             $state  = PluginPrintgestionConfighealth::STATE_INFO;

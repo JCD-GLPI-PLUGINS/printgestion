@@ -143,24 +143,47 @@ class PluginPrintgestionDependencies {
      * Tables et classes de GLPI Inventory : vérifiées **seulement s'il est actif**. Absent, ce n'est pas une
      * panne — les sondes scannent alors en local (voir la carte de santé).
      *
+     * Colonnes et méthodes relues dans GLPI Inventory 1.6.12 (GLPI 11) et 1.7.0 (GLPI 12) : identiques. Une version
+     * plus récente qui en retirerait une est signalée ici, avant la première tâche cassée.
+     *
      * @return array[]
      */
     public static function inventoryPlugin(): array {
         return [
             [
                 'table'    => 'glpi_plugin_glpiinventory_taskjoblogs',
-                'colonnes' => ['plugin_glpiinventory_taskjobstates_id', 'date', 'comment'],
+                'colonnes' => ['plugin_glpiinventory_taskjobstates_id', 'date', 'state', 'comment'],
                 'sert'     => __('Dater les passages réels des tâches de relevé, et montrer ce qu\'elles ont répondu.', 'printgestion'),
             ],
             [
                 'table'    => 'glpi_plugin_glpiinventory_taskjobstates',
-                'colonnes' => ['id', 'plugin_glpiinventory_taskjobs_id', 'agents_id'],
+                'colonnes' => ['id', 'plugin_glpiinventory_taskjobs_id', 'agents_id', 'itemtype', 'items_id', 'state'],
                 'sert'     => __('Savoir quelle sonde a fait le dernier inventaire réseau d\'une imprimante (alertes, imprimantes muettes, couverture des sondes).', 'printgestion'),
             ],
             [
                 'table'    => 'glpi_plugin_glpiinventory_taskjobs',
-                'colonnes' => ['id', 'method'],
-                'sert'     => __('Reconnaître les travaux d\'inventaire réseau parmi les tâches de GLPI Inventory.', 'printgestion'),
+                'colonnes' => ['id', 'plugin_glpiinventory_tasks_id', 'entities_id', 'name', 'method', 'targets', 'actors', 'restrict_to_task_entity'],
+                'sert'     => __('Reconnaître les travaux d\'inventaire réseau parmi les tâches de GLPI Inventory, et poser ceux d\'un raccordement : plages, sondes, limite à l\'entité de la tâche.', 'printgestion'),
+            ],
+            [
+                'table'    => 'glpi_plugin_glpiinventory_tasks',
+                'colonnes' => ['id', 'entities_id', 'name', 'is_active', 'datetime_start', 'datetime_end', 'reprepare_if_successful'],
+                'sert'     => __('Créer les tâches d\'un raccordement et régler la fréquence des relevés (date de début des tâches).', 'printgestion'),
+            ],
+            [
+                'table'    => 'glpi_plugin_glpiinventory_ipranges',
+                'colonnes' => ['id', 'name', 'entities_id', 'ip_start', 'ip_end'],
+                'sert'     => __('Retrouver et créer les plages d\'adresses scannées par les sondes, dans l\'entité du client.', 'printgestion'),
+            ],
+            [
+                'table'    => 'glpi_plugin_glpiinventory_ipranges_snmpcredentials',
+                'colonnes' => ['plugin_glpiinventory_ipranges_id', 'snmpcredentials_id', 'rank'],
+                'sert'     => __('Lire et poser les identifiants SNMP d\'une plage, dans l\'ordre d\'essai.', 'printgestion'),
+            ],
+            [
+                'table'    => 'glpi_plugin_glpiinventory_agentmodules',
+                'colonnes' => ['id', 'modulename', 'is_active', 'exceptions'],
+                'sert'     => __('Autoriser une sonde à exécuter la découverte et l\'inventaire réseau.', 'printgestion'),
             ],
             [
                 'table'    => 'glpi_plugin_glpiinventory_configs',
@@ -175,14 +198,14 @@ class PluginPrintgestionDependencies {
             ],
             [
                 'classe'     => 'PluginGlpiinventoryTaskjobstate',
-                'methodes'   => ['getTable'],
+                'methodes'   => ['getTable', 'cancel'],
                 'constantes' => ['PREPARED', 'SERVER_HAS_SENT_DATA', 'AGENT_HAS_SENT_DATA', 'FINISHED', 'IN_ERROR'],
                 'sert'       => __('Suivre l\'avancement d\'un relevé pendant une installation de sonde.', 'printgestion'),
             ],
             [
                 'classe'   => 'PluginGlpiinventoryTask',
-                'methodes' => ['getTable'],
-                'sert'     => __('Créer et piloter les tâches de découverte et d\'inventaire réseau d\'un raccordement.', 'printgestion'),
+                'methodes' => ['getTable', 'forceRunning'],
+                'sert'     => __('Créer et piloter les tâches de découverte et d\'inventaire réseau d\'un raccordement (démarrage forcé natif).', 'printgestion'),
             ],
             [
                 'classe'   => 'PluginGlpiinventoryTaskjob',

@@ -535,9 +535,12 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
     // ── Imprimantes collectées ────────────────────────────────────────────────
 
     /**
-     * Imprimantes collectées par chaque sonde : celles que visent ses jobs GLPI Inventory (plage contenant une
-     * adresse IPv4 de l'imprimante, l'imprimante étant dans l'entité de la plage ou une de ses sous-entités ;
-     * ou imprimante ciblée), et celles dont elle a fait le dernier inventaire réseau.
+     * Imprimantes collectées par chaque sonde, selon la règle de GLPI Inventory (PluginPrintgestionEntityscope) :
+     * celles que relèvent ses jobs d'inventaire réseau actifs — plage contenant une adresse IPv4 de l'imprimante,
+     * l'imprimante étant dans l'entité de la plage ou une de ses entités mères (job restreint à l'entité de la tâche ;
+     * entité mère : vue par la sonde), ou imprimante ciblée directement (« Relever quand même ») ; imprimante avec un
+     * identifiant SNMP existant —, et
+     * celles dont elle a fait le dernier inventaire réseau.
      *
      * Calcul global (toutes les imprimantes, tous les jobs, toutes les plages) : un écran passe par le cache
      * ($use_cache), un traitement qui décide (alertes, vue des sondes) par le calcul. Le calcul met le cache à jour.
@@ -555,139 +558,154 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
      * Le calcul lui-même, sans cache : à n'appeler que par PluginPrintgestionAgentalert, qui tient le cache, son
      * verrou et son invalidation.
      *
+     * Ce qui n'entre plus (aligné sur ce que GLPI Inventory relève vraiment) : une imprimante d'une entité fille de
+     * la plage, une plage de découverte seule, une tâche désactivée, une imprimante sans identifiant SNMP. Une imprimante
+     * d'une entité mère de la plage (racine, revendeur) n'entre que pour une sonde qui l'a vue (raccordement, import :
+     * Entityscope::probeReaches()), ses adresses privées se répétant d'un client à l'autre. Une sonde qui n'a plus rien
+     * le dit par PluginPrintgestionEntityscope::zeroReason().
+     *
      * @return array agents_id => [printers_id => true]
      */
     public static function computeCoverage(): array {
         global $DB;
 
-        $started  = microtime(true);
-        $printers = [];
+        $started     = microtime(true);
+        $all         = [];
+        $readable    = [];
+        $credentials = [];
+        foreach ($DB->request(['SELECT' => ['id'], 'FROM' => SNMPCredential::getTable()]) as $row) {
+            $credentials[(int) $row['id']] = true;
+        }
         foreach ($DB->request([
-            'SELECT' => ['id', 'entities_id'],
+            'SELECT' => ['id', 'entities_id', 'snmpcredentials_id'],
             'FROM'   => Printer::getTable(),
             'WHERE'  => ['is_deleted' => 0, 'is_template' => 0],
         ]) as $row) {
-            $printers[(int) $row['id']] = (int) $row['entities_id'];
+            $all[(int) $row['id']] = (int) $row['entities_id'];
+            // GLPI Inventory ne relève que les imprimantes dont l'identifiant SNMP existe (corbeille des
+            // identifiants comprise, comme lui).
+            if (isset($credentials[(int) $row['snmpcredentials_id']])) {
+                $readable[(int) $row['id']] = (int) $row['entities_id'];
+            }
         }
-        if (empty($printers)) {
+        if (empty($all)) {
             return [];
         }
 
         $coverage = [];
-        if (PluginPrintgestionCollectsetup::isAvailable()) {
+        $ranges   = [];
+        $imports  = PluginPrintgestionCollect::getImportDates(array_keys($all));
+        // Imprimante d'une entité mère de la plage : seulement pour une sonde qui l'a vue (Entityscope::probeReaches()).
+        $seen     = [];
+        // L'état du moment : un passage de la tâche automatique ne doit pas lire l'index d'un calcul précédent.
+        PluginPrintgestionEntityscope::resetInventoryCache();
+        $index = PluginPrintgestionEntityscope::getInventoryJobs();
+        if ($index['available']) {
+            // Plage => sondes, séparées selon que le job restreint à l'entité de la tâche (règle des entités mères) ou
+            // non (toutes les imprimantes de la plage).
             $range_agents = [];
-            foreach (array_keys(PluginPrintgestionCollectsetup::METHODS) as $method) {
-                foreach (PluginPrintgestionCollectsetup::getJobs($method) as $job) {
-                    $agents = array_map('intval', $job['agent_ids']);
-                    if (!empty($job['computer_ids'])) {
-                        foreach ($DB->request([
-                            'SELECT' => ['id'],
-                            'FROM'   => Agent::getTable(),
-                            'WHERE'  => ['itemtype' => Computer::class, 'items_id' => $job['computer_ids']],
-                        ]) as $row) {
-                            $agents[] = (int) $row['id'];
-                        }
-                    }
-                    foreach ($agents as $agents_id) {
-                        foreach ($job['range_ids'] as $range_id) {
-                            $range_agents[(int) $range_id][$agents_id] = true;
-                        }
-                        foreach ($job['printer_ids'] as $printers_id) {
-                            if (isset($printers[(int) $printers_id])) {
-                                $coverage[$agents_id][(int) $printers_id] = true;
-                            }
-                        }
-                    }
+            foreach ($index['jobs'] as $job) {
+                if ($job['method'] !== 'networkinventory' || !$job['task_active']) {
+                    continue;
                 }
-            }
-            $ranges = [];
-            if (!empty($range_agents)) {
-                foreach ($DB->request([
-                    'SELECT' => ['id', 'entities_id', 'ip_start', 'ip_end'],
-                    'FROM'   => PluginGlpiinventoryIPRange::getTable(),
-                    'WHERE'  => ['id' => array_keys($range_agents)],
-                ]) as $row) {
-                    $start = ip2long(trim((string) $row['ip_start']));
-                    $end   = ip2long(trim((string) $row['ip_end']));
-                    if ($start === false || $end === false) {
-                        continue;
-                    }
-                    $ranges[(int) $row['id']] = [
-                        'start'    => min($start, $end),
-                        'end'      => max($start, $end),
-                        'entities' => array_flip(array_map('intval', getSonsOf(Entity::getTable(), (int) $row['entities_id']))),
-                    ];
-                }
-            }
-            if (!empty($ranges)) {
-                // Plages triées par début, avec la plus grande fin atteinte jusque-là : chaque adresse cherche ses
-                // plages par dichotomie au lieu de les parcourir toutes. Les plages trouvées sont reprises dans leur
-                // ordre de lecture : la couverture est construite dans le même ordre qu'avant (l'ordre des sondes
-                // d'une imprimante décide de la sonde d'une alerte, Agentalert::findSilentPrinters()).
-                $sorted  = [];
-                $ordinal = 0;
-                foreach ($ranges as $range_id => $range) {
-                    $sorted[] = ['start' => $range['start'], 'end' => $range['end'], 'id' => $range_id, 'ordinal' => $ordinal++];
-                }
-                usort($sorted, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
-                $max_end = [];
-                $max     = PHP_INT_MIN;
-                foreach ($sorted as $index => $range) {
-                    $max             = max($max, $range['end']);
-                    $max_end[$index] = $max;
-                }
-                $last_index = count($sorted) - 1;
-                foreach ($DB->request([
-                    'SELECT'   => ['name', 'mainitems_id'],
-                    'DISTINCT' => true,
-                    'FROM'     => 'glpi_ipaddresses',
-                    'WHERE'    => ['mainitemtype' => Printer::class, 'version' => 4, 'is_deleted' => 0],
-                ]) as $row) {
-                    $printers_id = (int) $row['mainitems_id'];
-                    $long        = ip2long(trim((string) $row['name']));
-                    if (!isset($printers[$printers_id]) || $long === false) {
-                        continue;
-                    }
-                    // Dernière plage qui commence au plus tard à cette adresse.
-                    $low   = 0;
-                    $high  = $last_index;
-                    $found = -1;
-                    while ($low <= $high) {
-                        $middle = ($low + $high) >> 1;
-                        if ($sorted[$middle]['start'] <= $long) {
-                            $found = $middle;
-                            $low   = $middle + 1;
-                        } else {
-                            $high = $middle - 1;
-                        }
-                    }
-                    // En remontant : on s'arrête dès qu'aucune plage précédente ne va jusqu'à l'adresse.
-                    $matched = [];
-                    for ($index = $found; $index >= 0 && $max_end[$index] >= $long; $index--) {
-                        $range = $sorted[$index];
-                        if ($long <= $range['end'] && isset($ranges[$range['id']]['entities'][$printers[$printers_id]])) {
-                            $matched[$range['ordinal']] = $range['id'];
-                        }
-                    }
-                    ksort($matched);
-                    foreach ($matched as $range_id) {
-                        foreach (array_keys($range_agents[$range_id]) as $agents_id) {
+                foreach ($job['agent_ids'] as $agents_id) {
+                    foreach ($job['printer_ids'] as $printers_id) {
+                        // Cible directe : ni plage ni entité, seulement l'identifiant SNMP.
+                        if (isset($readable[$printers_id])) {
                             $coverage[$agents_id][$printers_id] = true;
                         }
+                    }
+                    foreach ($job['range_ids'] as $range_id) {
+                        if (isset($index['ranges'][$range_id])) {
+                            $range_agents[$range_id][$job['restrict'] ? 'strict' : 'open'][$agents_id] = true;
+                        }
+                    }
+                }
+            }
+            foreach (array_keys($range_agents) as $range_id) {
+                $ranges[$range_id] = $index['ranges'][$range_id];
+            }
+            // Ordre de lecture d'avant : les plages par numéro.
+            ksort($ranges);
+            if ($ranges !== []) {
+                $seen = PluginPrintgestionEntityscope::getSightings(null, $imports);
+            }
+        }
+        if (!empty($ranges)) {
+            // Plages triées par début, avec la plus grande fin atteinte jusque-là : chaque adresse cherche ses
+            // plages par dichotomie au lieu de les parcourir toutes. Les plages trouvées sont reprises dans leur
+            // ordre de lecture : la couverture est construite dans le même ordre qu'avant (l'ordre des sondes
+            // d'une imprimante décide de la sonde d'une alerte, Agentalert::findSilentPrinters()).
+            $sorted  = [];
+            $ordinal = 0;
+            foreach ($ranges as $range_id => $range) {
+                $sorted[] = ['start' => $range['start'], 'end' => $range['end'], 'id' => $range_id, 'ordinal' => $ordinal++];
+            }
+            usort($sorted, static fn(array $a, array $b): int => $a['start'] <=> $b['start']);
+            $max_end = [];
+            $max     = PHP_INT_MIN;
+            foreach ($sorted as $index_sorted => $range) {
+                $max                    = max($max, $range['end']);
+                $max_end[$index_sorted] = $max;
+            }
+            $last_index = count($sorted) - 1;
+            foreach ($DB->request([
+                'SELECT'   => ['name', 'mainitems_id'],
+                'DISTINCT' => true,
+                'FROM'     => 'glpi_ipaddresses',
+                'WHERE'    => ['mainitemtype' => Printer::class, 'version' => 4, 'is_deleted' => 0],
+            ]) as $row) {
+                $printers_id = (int) $row['mainitems_id'];
+                $long        = ip2long(trim((string) $row['name']));
+                if (!isset($readable[$printers_id]) || $long === false) {
+                    continue;
+                }
+                // Dernière plage qui commence au plus tard à cette adresse.
+                $low   = 0;
+                $high  = $last_index;
+                $found = -1;
+                while ($low <= $high) {
+                    $middle = ($low + $high) >> 1;
+                    if ($sorted[$middle]['start'] <= $long) {
+                        $found = $middle;
+                        $low   = $middle + 1;
+                    } else {
+                        $high = $middle - 1;
+                    }
+                }
+                // En remontant : on s'arrête dès qu'aucune plage précédente ne va jusqu'à l'adresse.
+                $matched = [];
+                for ($position = $found; $position >= 0 && $max_end[$position] >= $long; $position--) {
+                    $range = $sorted[$position];
+                    if ($long <= $range['end']) {
+                        $matched[$range['ordinal']] = $range['id'];
+                    }
+                }
+                ksort($matched);
+                foreach ($matched as $range_id) {
+                    $agents = $range_agents[$range_id]['open'] ?? [];
+                    foreach (array_keys($range_agents[$range_id]['strict'] ?? []) as $agents_id) {
+                        if (PluginPrintgestionEntityscope::probeReaches($ranges[$range_id]['entities_id'], $readable[$printers_id], isset($seen[$agents_id][$printers_id]))) {
+                            $agents[$agents_id] = true;
+                        }
+                    }
+                    foreach (array_keys($agents) as $agents_id) {
+                        $coverage[$agents_id][$printers_id] = true;
                     }
                 }
             }
         }
-        foreach (PluginPrintgestionCollect::getImportDates(array_keys($printers)) as $printers_id => $dates) {
+        foreach ($imports as $printers_id => $dates) {
             if ((int) $dates['agents_id'] > 0 && !empty($dates['snmp'])) {
                 $coverage[(int) $dates['agents_id']][$printers_id] = true;
             }
         }
         PluginPrintgestionLogger::duration('agentsetting', 'Couverture des sondes calculée', $started, sprintf(
-            '%d sonde(s), %d imprimante(s), %d plage(s) IP',
+            '%d sonde(s), %d imprimante(s) dont %d sans identifiant SNMP, %d plage(s) IP',
             count($coverage),
-            count($printers),
-            count($ranges ?? [])
+            count($all),
+            count($all) - count($readable),
+            count($ranges)
         ));
         return $coverage;
     }
@@ -1284,13 +1302,14 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
     }
 
     /**
-     * Trois onglets dans la fiche native de l'agent : la sonde (version, mise à jour, imprimantes collectées), ses
-     * erreurs, ses commandes à distance — chacun à sa place, comme les onglets natifs. Les nombres (erreurs ouvertes,
+     * Trois onglets dans la fiche native de l'agent, s'il est une sonde (isProbeForTabs()) : la sonde (version, mise
+     * à jour, imprimantes collectées), ses erreurs, ses commandes à distance — chacun à sa place, comme les onglets natifs. Les nombres (erreurs ouvertes,
      * commandes pas encore rendues) seulement si GLPI affiche les nombres sur les onglets.
      */
     function getTabNameForItem(CommonGLPI $item, $withtemplate = 0) {
         if ($item instanceof Agent && (int) $item->getID() > 0
-            && PluginPrintgestionConfig::isFeatureEnabled('deploiement') && Session::haveRight(self::$rightname, READ)) {
+            && PluginPrintgestionConfig::isFeatureEnabled('deploiement') && Session::haveRight(self::$rightname, READ)
+            && self::isProbeForTabs((int) $item->getID())) {
             $agents_id = (int) $item->getID();
             $count     = !empty($_SESSION['glpishow_count_on_tabs']);
             return [
@@ -1302,6 +1321,20 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             ];
         }
         return '';
+    }
+
+    /** Réponses de isProbeForTabs() déjà calculées pendant cette requête. */
+    private static array $probe_tabs = [];
+
+    /**
+     * Les trois onglets de sonde seulement sur un agent qui est une sonde (1.0.4) : clé de sonde posée par le fichier
+     * d'installation, agent utilisé par Print Gestion (raccordement, tâche « Print Gestion · »), ou agent qui relève
+     * des imprimantes (couverture). Un agent de poste ordinaire n'a rien à y montrer.
+     */
+    private static function isProbeForTabs(int $agents_id): bool {
+        return self::$probe_tabs[$agents_id] ??= PluginPrintgestionProbekey::getForAgent($agents_id) !== null
+            || PluginPrintgestionProbe::isUsedByPrintgestion($agents_id)
+            || !empty(PluginPrintgestionAgentalert::getCachedCoverage()[$agents_id]);
     }
 
     static function displayTabContentForItem(CommonGLPI $item, $tabnum = 1, $withtemplate = 0) {
@@ -1507,6 +1540,8 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         $probe    = PluginPrintgestionProbekey::getForAgent($agents_id);
         $platform = self::getHostPlatform($agent->fields) ?? (($probe['platform'] ?? '') !== '' ? (string) $probe['platform'] : null);
         $page     = self::getPageURL($agents_id);
+        // 1.0.4 : déplacer la sonde vers une autre entité (rien sans les droits du geste).
+        echo PluginPrintgestionProbemove::getButtonHtml($agents_id);
         // 1.0.3 : une carte, trois lignes — la version, ce que le script de sonde a rendu compte, et les gestes. Le
         // détail est derrière le « i ».
         echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Version et mise à jour', 'printgestion')) . "</h3>"
@@ -1528,8 +1563,10 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         }
         echo "</div>";
 
-        // Ce que le script de sonde a rendu compte : la seule chose que GLPI sache du PC.
-        [$level, $text, $detail] = PluginPrintgestionProbekey::describe($probe);
+        // Ce que le script de sonde a rendu compte : la seule chose que GLPI sache du PC. Sans clé, celle que le PC a
+        // peut-être déjà enregistrée, en attente de rattachement : rien à faire, aucun bouton.
+        $pending = $probe === null ? PluginPrintgestionProbekey::findPending($agents_id) : null;
+        [$level, $text, $detail] = PluginPrintgestionProbekey::describe($probe, $pending);
         echo "<div class='d-flex flex-wrap align-items-center gap-2 py-1 mb-2'><i class='" . PluginPrintgestionProbekey::levelIcon($level) . " fs-2'></i>"
             . "<span class='fw-bold'>" . $esc($text) . "</span>" . ($detail !== '' ? PluginPrintgestionUi::hint($detail) : '') . "</div>";
 
@@ -1561,11 +1598,14 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
                 echo PluginPrintgestionUi::hint(__('Les deux premiers boutons agissent depuis GLPI : le PC les applique à son prochain passage, rien à lancer sur place. « Reposer le script de sonde » fabrique un fichier à lancer sur le PC, si le script en a disparu.', 'printgestion'));
             }
             echo "</div>";
+            // Dernier passage du script : un silence normal (PC éteint la nuit) se distingue d'une tâche arrêtée bien
+            // avant les trois jours de « Sans nouvelles ».
+            echo "<p class='text-muted small mt-2 mb-0'><i class='ti ti-clock me-1'></i>" . $esc(PluginPrintgestionProbekey::lastPassText($probe)) . "</p>";
             // Le relevé d'état : quand, et combien d'imprimantes ont répondu.
-            echo "<p class='text-muted small mt-2 mb-0'><i class='ti ti-activity me-1'></i>" . $esc(empty($probe['status_date'])
+            echo "<p class='text-muted small mb-0'><i class='ti ti-activity me-1'></i>" . $esc(empty($probe['status_date'])
                 ? __('Relevé d\'état des imprimantes : pas encore reçu (au rythme des relevés de l\'entité, dès que la sonde suit des imprimantes).', 'printgestion')
                 : sprintf(__('Relevé d\'état des imprimantes : %1$s — %2$d imprimante(s) lue(s) sur %3$d.', 'printgestion'), Html::convDateTime((string) $probe['status_date']), (int) $probe['status_read'], (int) $probe['status_printers'])) . "</p>";
-        } elseif ($can_act) {
+        } elseif ($can_act && $pending === null) {
             // Ancien mécanisme : un fichier à lancer une fois sur le PC pose le script de sonde ; ensuite tout se fait d'ici.
             echo "<div class='d-flex flex-wrap align-items-center gap-2'>";
             foreach ($systems as $os) {
@@ -1578,6 +1618,9 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             echo "</div>";
         }
         echo "</div></div>";
+
+        // 1.0.4 : le PC de cette sonde appelle avec une clé que ce GLPI ne connaît pas : « Adopter » (administrateurs).
+        PluginPrintgestionProbekey::showRefusedForAgent($agent);
 
         if ($with_probe_cards) {
             // 1.0.3 : erreurs de la sonde (où, pourquoi, depuis quand) et leur historique — jamais celles des imprimantes.
@@ -1602,7 +1645,12 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         }
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(sprintf(__('Imprimantes collectées par cette sonde (%d)', 'printgestion'), count($coverage))) . "</h3></div><div class='card-body'>";
         if (empty($coverage)) {
-            echo "<p class='text-muted mb-0'>" . $esc(__('Aucune imprimante collectée par cette sonde pour l\'instant.', 'printgestion')) . "</p></div></div>";
+            // 1.0.4 : pourquoi zéro (plages, tâches, entités), plutôt qu'un « pour l'instant » qui n'apprend rien. Les
+            // noms des entités hors des droits de l'utilisateur sont masqués par zeroReason().
+            $reason = PluginPrintgestionEntityscope::zeroReason($agents_id);
+            echo "<p class='text-muted mb-0'>" . ($reason !== null
+                ? "<i class='ti ti-info-circle text-info me-1'></i>" . $esc((string) $reason['text'])
+                : $esc(__('Aucune imprimante collectée par cette sonde.', 'printgestion'))) . "</p></div></div>";
             return;
         }
         $dates  = PluginPrintgestionCollect::getImportDates($coverage);
@@ -1635,11 +1683,16 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         ]) as $printer) {
             $printers_id = (int) $printer['id'];
             $snmp        = $dates[$printers_id]['snmp'] ?? null;
+            // Cible directe d'une entité sœur, imprimante d'une entité mère : la ligne reste (le nombre est juste), le
+            // nom de l'imprimante et de son entité ne se montrent qu'avec l'accès à cette entité.
+            $visible     = Session::haveAccessToEntity((int) $printer['entities_id']);
             $entries[]   = [
                 'itemtype'  => Printer::class,
                 'id'        => $printers_id,
-                'printer'   => "<a href='" . $esc(Printer::getFormURLWithID($printers_id)) . "'>" . $esc($printer['name']) . "</a>",
-                'entity'    => Dropdown::getDropdownName(Entity::getTable(), (int) $printer['entities_id']),
+                'printer'   => $visible
+                    ? "<a href='" . $esc(Printer::getFormURLWithID($printers_id)) . "'>" . $esc($printer['name']) . "</a>"
+                    : $esc(sprintf(__('Imprimante n° %d', 'printgestion'), $printers_id)),
+                'entity'    => PluginPrintgestionEntityscope::entityLabel((int) $printer['entities_id']),
                 'ip'        => "<span class='font-monospace small'>" . $esc(implode(', ', $ips[$printers_id] ?? []) ?: '—') . "</span>",
                 'state'     => $states[$printers_id] ?? "<span class='text-muted'>—</span>",
                 'inventory' => $esc($snmp !== null ? Html::convDateTime((string) $snmp) : __('aucun connu', 'printgestion'))

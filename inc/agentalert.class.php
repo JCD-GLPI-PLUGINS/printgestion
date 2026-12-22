@@ -53,19 +53,38 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     /** Délais proposés (heures). */
     const PROBE_HOURS_CHOICES = [0, 1, 2, 4, 8, 24];
 
-    /** Couverture des sondes gardée en cache pour les écrans et les cartes du tableau de bord (secondes). */
+    /**
+     * Couverture des sondes : calculée par la tâche planifiée (préchauffage, preheatCoverage()), jamais pendant la
+     * vague des sondes. La dernière copie est gardée longtemps et servie à tous, même pendant un calcul.
+     * COVERAGE_CACHE_TTL : âge auquel la tâche la recalcule (secondes).
+     */
     const COVERAGE_CACHE_KEY = 'printgestion_probe_coverage';
     const COVERAGE_CACHE_TTL = 600;
 
+    /** Durée de conservation de la dernière copie dans le cache GLPI (7 jours) : elle sert de secours. */
+    const COVERAGE_KEEP = 604800;
+
     /**
-     * Génération du cache : changée par invalidateCoverageCache(). Un calcul commencé avant une invalidation
-     * n'écrit pas son résultat, et une entrée d'une autre génération n'est jamais relue.
+     * Au-delà de cet âge (20 min, deux passages manqués de la tâche), la copie reste servie, mais une requête la
+     * recalcule si personne d'autre ne le fait (verrou libre) : filet de sécurité quand la tâche ne tourne pas. Pas plus
+     * long : une plage ou une tâche modifiée dans les écrans de GLPI Inventory n'invalide pas la couverture.
+     */
+    const COVERAGE_MAX_AGE = 1200;
+
+    /**
+     * Génération du cache : changée par invalidateCoverageCache(). Une copie d'une autre génération est périmée : la
+     * tâche de chaque minute la recalcule, et l'écran d'un technicien la recalcule tout de suite (verrou libre).
      */
     const COVERAGE_GENERATION_KEY = 'printgestion_probe_coverage_generation';
 
-    /** Verrou du calcul (Logger::lock()), et attente maximale du résultat d'un calcul déjà en cours (secondes). */
+    /** Verrou du calcul (Logger::lock()), et attente maximale quand aucune copie n'existe encore (secondes). */
     const COVERAGE_LOCK      = 'probe_coverage';
     const COVERAGE_LOCK_WAIT = 20;
+
+    /** Que faire d'une copie (coverageDecision()). */
+    const COVERAGE_SERVE   = 'serve';
+    const COVERAGE_REFRESH = 'refresh';
+    const COVERAGE_COMPUTE = 'compute';
 
     /** Couverture calculée une fois par requête (la tâche native appelle l'action pour chaque agent). */
     private static ?array $coverage = null;
@@ -92,20 +111,22 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         return date('Y-m-d H:i:s', time() - PluginPrintgestionCollect::getSilentDays() * DAY_TIMESTAMP);
     }
 
-    /** @param bool $use_cache true : cache GLPI de COVERAGE_CACHE_TTL secondes (écrans, cartes du tableau de bord). */
+    /** @param bool $use_cache true : dernière copie calculée (écrans, cartes, sondes) ; false : calcul à jour. */
     private static function getCoverage(bool $use_cache = false): array {
         if (self::$coverage !== null) {
             return self::$coverage;
         }
         if ($use_cache) {
-            return self::$coverage = self::readCoverageCache() ?? self::computeCoverageOnce();
+            return self::$coverage = self::serveCoverage();
         }
         return self::$coverage = self::computeAndStoreCoverage();
     }
 
     /**
-     * Couverture des sondes (PluginPrintgestionAgentsetting::getCoverage()) de moins de COVERAGE_CACHE_TTL
-     * secondes : pour un écran. Calculée une fois par requête au plus.
+     * Couverture des sondes (PluginPrintgestionAgentsetting::getCoverage()) : la dernière copie calculée, tenue à jour
+     * par la tâche de chaque minute (preheatCoverage(), toutes les COVERAGE_CACHE_TTL secondes). Une requête ne la
+     * calcule que si aucune copie n'existe, ou si elle a plus de COVERAGE_MAX_AGE secondes ; l'écran d'un technicien
+     * aussi après un changement (invalidateCoverageCache()). Un seul calcul à la fois : les autres servent la copie.
      *
      * @return array agents_id => [printers_id => true]
      */
@@ -114,35 +135,94 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     }
 
     /**
-     * Calcul à jour, qui remplace le cache — sauf si celui-ci a été invalidé pendant le calcul. Pour ce qui décide
-     * (tâches automatiques, vue des sondes) : jamais d'attente, un calcul déjà en cours n'empêche pas celui-ci.
+     * Calcul à jour, qui remplace la copie gardée — sauf par une copie plus récente, ou d'une génération dépassée par une
+     * de la génération courante. Pour ce qui décide (tâche quotidienne des alertes) : jamais d'attente, un calcul déjà en
+     * cours n'empêche pas celui-ci.
      *
      * @return array agents_id => [printers_id => true]
      */
     public static function computeAndStoreCoverage(): array {
-        $generation = self::getCoverageGeneration();
-        $locked     = PluginPrintgestionLogger::lock(self::COVERAGE_LOCK);
+        $locked = PluginPrintgestionLogger::lock(self::COVERAGE_LOCK);
         try {
-            $coverage = PluginPrintgestionAgentsetting::computeCoverage();
-            self::writeCoverageCache($coverage, $generation);
+            return self::computeLocked();
         } finally {
             if ($locked) {
                 PluginPrintgestionLogger::releaseLock(self::COVERAGE_LOCK);
             }
         }
-        return $coverage;
     }
 
     /**
-     * Oublie la couverture en cache : à appeler après un changement de ce qui la fait (plages IP, jobs GLPI
-     * Inventory, imprimante rattachée à une autre entité), pour que l'écran suivant la recalcule.
+     * Après un changement de ce qui fait la couverture (plages IP, jobs GLPI Inventory, imprimante rattachée à une autre
+     * entité) : la copie gardée devient périmée. Elle reste servie aux sondes jusqu'au calcul suivant (tâche de chaque
+     * minute) ; l'écran suivant d'un technicien la recalcule.
      */
     public static function invalidateCoverageCache(): void {
         global $GLPI_CACHE;
 
         self::$coverage = null;
         $GLPI_CACHE->set(self::COVERAGE_GENERATION_KEY, bin2hex(random_bytes(8)));
-        $GLPI_CACHE->delete(self::COVERAGE_CACHE_KEY);
+    }
+
+    /**
+     * Préchauffage, par la tâche de chaque minute (PrintgestionRebuildAlerts) : recalcule la couverture quand la copie a
+     * COVERAGE_CACHE_TTL secondes ou plus, qu'elle a été invalidée, ou qu'elle manque. Rien si un calcul est déjà en
+     * cours ailleurs.
+     *
+     * @return ?int nombre de sondes de la couverture recalculée ; null si rien n'était à faire
+     */
+    public static function preheatCoverage(): ?int {
+        $entry = self::readCoverageEntry();
+        if ($entry !== null && $entry['generation'] === self::getCoverageGeneration()
+            && time() - $entry['computed_at'] < self::COVERAGE_CACHE_TTL && time() >= $entry['computed_at']) {
+            return null;
+        }
+        if (!PluginPrintgestionLogger::lock(self::COVERAGE_LOCK)) {
+            return null;
+        }
+        try {
+            $coverage = self::computeLocked();
+        } finally {
+            PluginPrintgestionLogger::releaseLock(self::COVERAGE_LOCK);
+        }
+        self::$coverage = null;
+        return count($coverage);
+    }
+
+    /**
+     * Ce qu'une requête fait de la copie gardée, sans cache ni base : la servir, la recalculer d'abord si personne ne le
+     * fait déjà (trop vieille, ou invalidée et demandée par un technicien), ou la calculer (aucune copie).
+     *
+     * @param ?array $entry       copie gardée (readCoverageEntry()) ou null
+     * @param bool   $interactive requête d'un utilisateur connecté (écran) ; faux pour une sonde (sans session)
+     */
+    public static function coverageDecision(?array $entry, string $generation, int $now, bool $interactive): string {
+        if ($entry === null) {
+            return self::COVERAGE_COMPUTE;
+        }
+        $age = $now - (int) $entry['computed_at'];
+        if ($age >= self::COVERAGE_MAX_AGE || $age < -self::COVERAGE_CACHE_TTL) {
+            return self::COVERAGE_REFRESH;
+        }
+        if ($interactive && (string) $entry['generation'] !== $generation) {
+            return self::COVERAGE_REFRESH;
+        }
+        return self::COVERAGE_SERVE;
+    }
+
+    /**
+     * Une copie calculée peut-elle remplacer celle qui est gardée ? Jamais par un calcul commencé avant elle, ni par un
+     * calcul d'une génération dépassée quand la copie gardée est de la génération courante. Un calcul invalidé pendant
+     * qu'il tournait est gardé quand même (comme copie périmée) s'il est plus récent : mieux que rien pour les sondes.
+     */
+    public static function shouldStoreCoverage(?array $current, string $current_generation, string $computed_generation, int $started): bool {
+        if ($current === null) {
+            return true;
+        }
+        if ((int) $current['computed_at'] > $started) {
+            return false;
+        }
+        return !($computed_generation !== $current_generation && (string) $current['generation'] === $current_generation);
     }
 
     private static function getCoverageGeneration(): string {
@@ -151,47 +231,98 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         return (string) ($GLPI_CACHE->get(self::COVERAGE_GENERATION_KEY) ?? '');
     }
 
-    /** Couverture en cache, null si absente, périmée, d'une autre génération ou de l'ancien format. */
-    private static function readCoverageCache(): ?array {
+    /**
+     * Copie gardée : ['generation' => string, 'coverage' => array, 'computed_at' => int (début du calcul)], null si
+     * absente ou illisible. Une copie de l'ancien format (sans date) compte comme très ancienne.
+     */
+    private static function readCoverageEntry(): ?array {
         global $GLPI_CACHE;
 
-        $cached = $GLPI_CACHE->get(self::COVERAGE_CACHE_KEY);
-        if (!is_array($cached) || !isset($cached['coverage']) || !is_array($cached['coverage'])
-            || ($cached['generation'] ?? null) !== self::getCoverageGeneration()) {
+        try {
+            $cached = $GLPI_CACHE->get(self::COVERAGE_CACHE_KEY);
+        } catch (Throwable $e) {
             return null;
         }
-        return $cached['coverage'];
+        if (!is_array($cached) || !isset($cached['coverage']) || !is_array($cached['coverage'])) {
+            return null;
+        }
+        return [
+            'generation'  => (string) ($cached['generation'] ?? ''),
+            'coverage'    => $cached['coverage'],
+            'computed_at' => (int) ($cached['computed_at'] ?? 0),
+        ];
     }
 
-    private static function writeCoverageCache(array $coverage, string $generation): void {
+    /** Calcul sous le verrou déjà pris (ou sans verrou : computeAndStoreCoverage()), puis copie gardée si elle le mérite. */
+    private static function computeLocked(): array {
         global $GLPI_CACHE;
 
-        // Invalidé pendant le calcul : ce résultat a pu lire l'état d'avant le changement.
-        if (self::getCoverageGeneration() !== $generation) {
-            return;
+        $generation = self::getCoverageGeneration();
+        $started    = time();
+        $coverage   = PluginPrintgestionAgentsetting::computeCoverage();
+        try {
+            if (self::shouldStoreCoverage(self::readCoverageEntry(), self::getCoverageGeneration(), $generation, $started)) {
+                $GLPI_CACHE->set(self::COVERAGE_CACHE_KEY, ['generation' => $generation, 'coverage' => $coverage, 'computed_at' => $started], self::COVERAGE_KEEP);
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::warning('agentalert', 'Couverture des sondes calculée mais non gardée (cache GLPI).', $e);
         }
-        $GLPI_CACHE->set(self::COVERAGE_CACHE_KEY, ['generation' => $generation, 'coverage' => $coverage], self::COVERAGE_CACHE_TTL);
+        return $coverage;
+    }
+
+    /** Copie à servir à cette requête (getCachedCoverage()). */
+    private static function serveCoverage(): array {
+        $entry       = self::readCoverageEntry();
+        // Écran d'un utilisateur connecté ; ni une sonde (sans session), ni un inventaire d'agent, ni une tâche planifiée.
+        $interactive = !Session::isInventory() && !Session::isCron() && Session::getLoginUserID() !== false;
+        $decision    = self::coverageDecision($entry, self::getCoverageGeneration(), time(), $interactive);
+        if ($decision === self::COVERAGE_SERVE) {
+            return $entry['coverage'];
+        }
+        if ($decision === self::COVERAGE_REFRESH) {
+            // Un seul recalcul à la fois ; les autres servent la copie telle quelle, sans attendre.
+            if (!PluginPrintgestionLogger::lock(self::COVERAGE_LOCK)) {
+                return $entry['coverage'];
+            }
+            try {
+                $again = self::readCoverageEntry();
+                if ($again !== null && self::coverageDecision($again, self::getCoverageGeneration(), time(), $interactive) === self::COVERAGE_SERVE) {
+                    return $again['coverage'];
+                }
+                // Copie invalidée et demandée par un écran : recalcul attendu, sans ligne. Copie trop vieille : la tâche
+                // qui la tient à jour ne tourne pas, c'est à dire.
+                if (time() - $entry['computed_at'] >= self::COVERAGE_MAX_AGE) {
+                    PluginPrintgestionLogger::throttled('warning', 'agentalert', 'coverage-stale', sprintf(
+                        'Couverture des sondes de plus de %d min recalculée pendant %s : la tâche « PrintgestionRebuildAlerts » ne la tient plus à jour (cron arrêté, tâche désactivée ?).',
+                        intdiv(self::COVERAGE_MAX_AGE, 60),
+                        $interactive ? 'un écran' : 'un appel de sonde'
+                    ), 3600);
+                }
+                return self::computeLocked();
+            } finally {
+                PluginPrintgestionLogger::releaseLock(self::COVERAGE_LOCK);
+            }
+        }
+        return self::computeCoverageOnce();
     }
 
     /**
-     * Cache vide : un seul calcul à la fois (verrou). Une requête qui trouve le calcul en cours attend son
-     * résultat, au plus COVERAGE_LOCK_WAIT secondes, ou reprend le verrou s'il se libère sans résultat ; passé
-     * ce délai, elle calcule elle-même, sans écrire le cache.
+     * Aucune copie (cache vidé, première fois) : un seul calcul à la fois (verrou). Une requête qui trouve le calcul en
+     * cours attend son résultat, au plus COVERAGE_LOCK_WAIT secondes, ou reprend le verrou s'il se libère sans résultat.
+     * Passé ce délai : couverture vide pour cette requête (une sonde ne reçoit rien à relever à ce passage), jamais un
+     * calcul de plus en parallèle — c'est ce qui saturait le serveur pendant une vague.
      */
     private static function computeCoverageOnce(): array {
         $deadline = microtime(true) + self::COVERAGE_LOCK_WAIT;
         while (true) {
             if (PluginPrintgestionLogger::lock(self::COVERAGE_LOCK)) {
                 try {
-                    // Écrit par une autre requête entre la lecture du cache et la prise du verrou.
-                    $cached = self::readCoverageCache();
-                    if ($cached !== null) {
-                        return $cached;
+                    // Écrite par une autre requête entre la lecture et la prise du verrou.
+                    $entry = self::readCoverageEntry();
+                    if ($entry !== null) {
+                        return $entry['coverage'];
                     }
-                    $generation = self::getCoverageGeneration();
-                    $coverage   = PluginPrintgestionAgentsetting::computeCoverage();
-                    self::writeCoverageCache($coverage, $generation);
-                    return $coverage;
+                    return self::computeLocked();
                 } finally {
                     PluginPrintgestionLogger::releaseLock(self::COVERAGE_LOCK);
                 }
@@ -200,17 +331,18 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 break;
             }
             usleep(250000);
-            $cached = self::readCoverageCache();
-            if ($cached !== null) {
-                return $cached;
+            $entry = self::readCoverageEntry();
+            if ($entry !== null) {
+                return $entry['coverage'];
             }
         }
-        PluginPrintgestionLogger::info('agentalert', sprintf('Couverture des sondes : calcul en cours ailleurs depuis plus de %d s, calculée ici sans cache.', self::COVERAGE_LOCK_WAIT));
-        return PluginPrintgestionAgentsetting::computeCoverage();
+        PluginPrintgestionLogger::throttled('warning', 'agentalert', 'coverage-wait', sprintf('Couverture des sondes : calcul en cours ailleurs depuis plus de %d s, aucune copie encore ; requête servie sans imprimante, sans calcul de plus.', self::COVERAGE_LOCK_WAIT), 600);
+        return [];
     }
 
     /**
-     * Sondes : agents qui gèrent l'inventaire réseau ou qui collectent au moins une imprimante.
+     * Sondes : définition unique de PluginPrintgestionProbe::getProbeAgentIds() — clé de sonde, couverture, ou agent
+     * utilisé par un raccordement (1.0.4 : plus le simple module « inventaire réseau »).
      *
      * @param bool  $restrict_to_session true : entités de l'utilisateur ; false : toutes (tâche automatique)
      * @param array $coverage            PluginPrintgestionAgentsetting::getCoverage()
@@ -219,11 +351,11 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
     public static function getProbes(bool $restrict_to_session, array $coverage): array {
         global $DB;
 
-        $or = ['a.use_module_network_inventory' => 1];
-        if (!empty($coverage)) {
-            $or['a.id'] = array_keys($coverage);
+        $ids = PluginPrintgestionProbe::getProbeAgentIds($coverage);
+        if ($ids === []) {
+            return [];
         }
-        $where = [['OR' => $or]];
+        $where = [['a.id' => $ids]];
         if ($restrict_to_session) {
             $where[] = getEntitiesRestrictCriteria('a', '', '', true);
         }
@@ -267,10 +399,13 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
      * Fondé sur les journaux d'inventaire réseau. Passage aux relevés toner : dépendance notée dans
      * Tonerreading::snapshotAllPrinters() (correction 3), à traiter avec le moteur d'alertes.
      *
+     * Panne du cron système ($outage, getCronOutage()) : le temps de la panne ne compte pas dans le délai, aucun relevé
+     * n'ayant pu être préparé pendant ce temps (shiftCutoff()).
+     *
      * @return array ['problems' => [printers_id => ['entities_id', 'agents_id', 'reason', 'since']],
      *                'skipped'  => [printers_id => true] (toutes leurs sondes sont muettes)]
      */
-    private static function findSilentPrinters(array $coverage, array $probes): array {
+    private static function findSilentPrinters(array $coverage, array $probes, ?array $outage = null): array {
         global $DB;
 
         $result            = ['problems' => [], 'skipped' => []];
@@ -306,7 +441,8 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 continue;
             }
             // Seuil de l'entité de l'imprimante : une entité relevée moins souvent n'est pas muette plus tôt.
-            $printer_cutoff = date('Y-m-d H:i:s', time() - PluginPrintgestionCollectfrequency::getSilentDaysForEntity((int) $row['entities_id']) * DAY_TIMESTAMP);
+            $now            = time();
+            $printer_cutoff = date('Y-m-d H:i:s', self::shiftCutoff($now - PluginPrintgestionCollectfrequency::getSilentDaysForEntity((int) $row['entities_id']) * DAY_TIMESTAMP, $outage, $now));
             $snmp  = $dates[$printers_id]['snmp'] ?? null;
             $state = PluginPrintgestionCollect::getState($snmp, PluginPrintgestionCollect::hasReadableLevel($levels[$printers_id] ?? []), $printer_cutoff);
             if ($state === PluginPrintgestionCollect::STATE_OK
@@ -363,11 +499,20 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
      * Ouvre et ferme les alertes d'après l'état courant, puis notifie les alertes ouvertes pas encore notifiées
      * dont la notification est activée.
      *
+     * Après une panne du cron système, aucune nouvelle alerte d'imprimante muette pendant le délai de grâce
+     * (getCronGraceUntil()) : les alertes déjà ouvertes se ferment et se mettent à jour comme d'habitude.
+     *
      * @param ?int $agents_id seulement l'alerte de cette sonde (action native « Agent cleanup ») ; null : tout
-     * @return array ['agents', 'printers' (ouvertes), 'closed', 'notified', 'errors']
+     * @param bool $notify    false : alertes ouvertes et fermées seulement, notifiées par le passage suivant de la tâche
+     *                        des raccordements (toutes les dix minutes), groupées par entité
+     * @return array ['agents', 'printers' (ouvertes), 'closed', 'notified', 'errors', 'grace' (non ouvertes : délai de
+     *               grâce), 'grace_until' (horodatage, 0 sans délai)]
      */
-    public static function refresh(?int $agents_id = null): array {
-        $stats    = ['agents' => 0, 'printers' => 0, 'closed' => 0, 'notified' => 0, 'errors' => 0];
+    public static function refresh(?int $agents_id = null, bool $notify = true): array {
+        $stats    = ['agents' => 0, 'printers' => 0, 'closed' => 0, 'notified' => 0, 'errors' => 0, 'grace' => 0, 'grace_until' => 0];
+        $outage   = self::getCronOutage();
+        $grace    = self::getCronGraceUntil($outage);
+        $stats['grace_until'] = $grace > time() ? $grace : 0;
         $coverage = self::getCoverage();
         $probes   = self::getProbes(false, $coverage);
         $open     = self::getOpenAlerts();
@@ -384,10 +529,13 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 }
             }
 
-            $silent = self::findSilentPrinters($coverage, $probes);
+            $silent = self::findSilentPrinters($coverage, $probes, $outage);
             foreach ($silent['problems'] as $printers_id => $problem) {
                 $row = $open[self::TYPE_PRINTER][$printers_id] ?? null;
-                if ($row === null) {
+                if ($row === null && $stats['grace_until'] > 0) {
+                    // Reprise du cron : les relevés n'ont pas encore pu repartir, l'alerte serait fausse.
+                    $stats['grace']++;
+                } elseif ($row === null) {
                     $stats['printers'] += self::open(self::TYPE_PRINTER, $problem['entities_id'], $problem['agents_id'], $printers_id, $problem['reason'], $problem['since'], $stats);
                 } elseif ((string) $row['reason'] !== $problem['reason'] || (int) $row['agents_id'] !== $problem['agents_id'] || (int) $row['entities_id'] !== $problem['entities_id']) {
                     // Même épisode : motif, sonde ou entité mis à jour, sans nouvelle notification.
@@ -404,7 +552,9 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             }
         }
 
-        self::notifyPending($stats);
+        if ($notify) {
+            self::notifyPending($stats);
+        }
         return $stats;
     }
 
@@ -463,9 +613,20 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
         return $stats;
     }
 
+    /** Au-delà de ce nombre d'entités à prévenir pour un même événement dans un passage : un seul mail de résumé. */
+    const NOTIFY_SUMMARY_OVER = 10;
+
+    /** Lignes au plus dans les listes d'un mail (sondes, imprimantes, erreurs) : le reste est compté. */
+    const NOTIFY_LIST_MAX = 200;
+
     /**
-     * Notifications natives des alertes ouvertes pas encore notifiées : une par sonde muette ou en erreur, une par
-     * entité pour les imprimantes. Rien si le réglage correspondant est désactivé ; l'alerte reste à notifier.
+     * Notifications natives des alertes ouvertes pas encore notifiées, groupées par entité et par événement : une pour
+     * les sondes muettes d'une entité, une pour ses sondes en erreur, une pour ses imprimantes. Au-delà de
+     * NOTIFY_SUMMARY_OVER entités pour un même événement dans le même passage (cause commune : fermeture de fin
+     * d'année, reprise après une panne, version refusée partout), un seul mail de résumé, adressé à l'entité commune
+     * — seulement si une notification active de cet événement la couvre (posée sur elle ou un parent, récursive) :
+     * GLPI ne cherche jamais dans les sous-entités, et dirait « envoyé » sans rien envoyer. Sinon, un mail par entité,
+     * comme sous le seuil. Rien si le réglage correspondant est désactivé ; l'alerte reste à notifier.
      */
     private static function notifyPending(array &$stats): void {
         global $DB;
@@ -485,33 +646,270 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             return;
         }
 
-        $groups = [];
+        $pending = [];
         foreach ($DB->request([
             'SELECT' => ['id', 'type', 'entities_id'],
             'FROM'   => self::getTable(),
             'WHERE'  => ['type' => $types, 'date_end' => null, 'date_notified' => null],
             'ORDER'  => ['entities_id', 'id'],
         ]) as $row) {
-            $key            = $row['type'] === self::TYPE_PRINTER ? 'printers-' . $row['entities_id'] : $row['type'] . '-' . $row['id'];
-            $groups[$key][] = (int) $row['id'];
+            $pending[(string) $row['type']][(int) $row['entities_id']][] = (int) $row['id'];
         }
-        foreach ($groups as $ids) {
+        $labels = [
+            self::TYPE_AGENT   => 'sondes sans contact',
+            self::TYPE_PRINTER => 'imprimantes qui ne remontent plus',
+            self::TYPE_PROBE   => 'sondes en erreur',
+        ];
+        $summary_entity = static function (string $type, array $entities) use ($labels): ?int {
+            $common = self::getCommonEntity($entities);
+            if (self::hasNotification($type, $common)) {
+                return $common;
+            }
+            PluginPrintgestionLogger::throttled('info', 'notifications', 'summary-uncovered-' . $type, sprintf(
+                'Alertes %1$s dans %2$d entités : aucune notification active pour leur entité commune (%3$d), un mail par entité au lieu du résumé.',
+                $labels[$type] ?? $type,
+                count($entities),
+                $common
+            ), 3600);
+            return null;
+        };
+        foreach (self::planNotifications($pending, self::NOTIFY_SUMMARY_OVER, $summary_entity) as $group) {
+            $ids   = $group['ids'];
             $alert = new self();
             if (!$alert->getFromDB($ids[0])) {
                 continue;
             }
+            $options = ['alerts_ids' => $ids];
+            if ($group['summary']) {
+                // Destinataires : ceux de l'entité commune (notifications posées sur elle ou un parent, récursives).
+                $options['entities_id']      = (int) $group['entities_id'];
+                $options['summary_entities'] = count($group['entities']);
+            }
             try {
-                $raised = NotificationEvent::raiseEvent((string) $alert->fields['type'], $alert, ['alerts_ids' => $ids]);
+                $raised = NotificationEvent::raiseEvent($group['type'], $alert, $options);
             } catch (Throwable $e) {
-                PluginPrintgestionLogger::error('notifications', sprintf('Notification %s des alertes %s non émise.', $alert->fields['type'], implode(', ', $ids)), $e);
+                PluginPrintgestionLogger::error('notifications', sprintf('Notification %s des alertes %s non émise.', $group['type'], implode(', ', array_slice($ids, 0, 50))), $e);
                 $stats['errors']++;
                 continue;
             }
             if ($raised) {
-                $DB->update(self::getTable(), ['date_notified' => self::now(), 'date_mod' => self::now()], ['id' => $ids]);
+                foreach (array_chunk($ids, 1000) as $chunk) {
+                    $DB->update(self::getTable(), ['date_notified' => self::now(), 'date_mod' => self::now()], ['id' => $chunk]);
+                }
                 $stats['notified'] += count($ids);
+                if ($group['summary']) {
+                    PluginPrintgestionLogger::info('notifications', sprintf(
+                        'Un seul mail de résumé pour %1$d alerte(s) %2$s dans %3$d entités (plus de %4$d entités dans le même passage).',
+                        count($ids),
+                        $labels[$group['type']] ?? $group['type'],
+                        count($group['entities']),
+                        self::NOTIFY_SUMMARY_OVER
+                    ));
+                }
             }
         }
+    }
+
+    /**
+     * Mails à émettre, sans base : un par événement et par entité, ou un seul résumé par événement au-delà de $over
+     * entités, adressé à l'entité que donne $summary_entity — qui répond null quand aucune notification ne la couvre :
+     * alors un mail par entité, comme sous le seuil.
+     *
+     * @param array     $pending        type => entities_id => [alerts_id, …]
+     * @param ?callable $summary_entity fn(string $type, int[] $entities): ?int ; null : résumé sans entité désignée
+     * @return array[] ['type' => string, 'ids' => int[], 'entities' => int[], 'summary' => bool] ; un résumé porte en
+     *                 plus 'entities_id' (?int)
+     */
+    public static function planNotifications(array $pending, int $over, ?callable $summary_entity = null): array {
+        $out = [];
+        foreach ($pending as $type => $by_entity) {
+            $by_entity = array_filter($by_entity, static fn($ids) => !empty($ids));
+            if (empty($by_entity)) {
+                continue;
+            }
+            if (count($by_entity) > $over) {
+                $entities = array_map('intval', array_keys($by_entity));
+                $target   = $summary_entity !== null ? $summary_entity((string) $type, $entities) : null;
+                if ($summary_entity === null || $target !== null) {
+                    $out[] = [
+                        'type'        => (string) $type,
+                        'ids'         => array_values(array_map('intval', array_merge(...array_values($by_entity)))),
+                        'entities'    => $entities,
+                        'summary'     => true,
+                        'entities_id' => $target !== null ? (int) $target : null,
+                    ];
+                    continue;
+                }
+            }
+            foreach ($by_entity as $entities_id => $ids) {
+                $out[] = ['type' => (string) $type, 'ids' => array_values(array_map('intval', $ids)), 'entities' => [(int) $entities_id], 'summary' => false];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Entité commune la plus basse d'un groupe d'entités, sans base : $chains donne, pour chaque entité, elle-même et
+     * ses parents ; $levels le niveau de chaque entité (glpi_entities.level). La racine (0) à défaut.
+     */
+    public static function commonEntity(array $chains, array $levels): int {
+        $chains = array_values(array_filter($chains, 'is_array'));
+        if (empty($chains)) {
+            return 0;
+        }
+        $common = array_map('intval', $chains[0]);
+        foreach (array_slice($chains, 1) as $chain) {
+            $common = array_values(array_intersect($common, array_map('intval', $chain)));
+        }
+        $best = 0;
+        $best_level = -1;
+        foreach ($common as $id) {
+            $level = (int) ($levels[$id] ?? 0);
+            if ($level > $best_level) {
+                $best       = $id;
+                $best_level = $level;
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * Une notification active de cet événement couvre-t-elle l'entité (posée sur elle, ou sur un parent en récursif) ?
+     * Même recherche que GLPI à l'envoi. En cas d'erreur : non (un mail par entité, rien de perdu).
+     */
+    private static function hasNotification(string $event, int $entities_id): bool {
+        try {
+            return count(Notification::getNotificationsByEventAndType($event, self::class, $entities_id)) > 0;
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('notifications', sprintf('Notifications de l\'événement %s non lues pour l\'entité %d.', $event, $entities_id), $e);
+            return false;
+        }
+    }
+
+    /** Entité commune la plus basse (commonEntity()) d'après glpi_entities. */
+    private static function getCommonEntity(array $entities_ids): int {
+        global $DB;
+
+        $chains = [];
+        $all    = [];
+        foreach (array_unique(array_map('intval', $entities_ids)) as $id) {
+            $chain       = array_merge(array_map('intval', array_values(getAncestorsOf('glpi_entities', $id))), [$id]);
+            $chains[$id] = $chain;
+            $all         = array_merge($all, $chain);
+        }
+        $levels = [];
+        if (!empty($all)) {
+            foreach ($DB->request(['SELECT' => ['id', 'level'], 'FROM' => 'glpi_entities', 'WHERE' => ['id' => array_values(array_unique($all))]]) as $row) {
+                $levels[(int) $row['id']] = (int) $row['level'];
+            }
+        }
+        return self::commonEntity($chains, $levels);
+    }
+
+    // ── Panne du cron système : délai de grâce des imprimantes muettes ─────────
+
+    /** Dernière panne du cron (configuration du plugin, JSON) et battement du témoin du cron (cache GLPI). */
+    const CRON_OUTAGE_KEY    = 'cron_outage';
+    const CRON_HEARTBEAT_KEY = 'printgestion_cron_heartbeat';
+
+    /** Trou entre deux passages du témoin au-delà duquel le cron est dit en panne (secondes). */
+    const CRON_GAP = 3600;
+
+    /** Après la reprise, au moins 24 h sans nouvelle alerte d'imprimante muette : le temps que les relevés repartent. */
+    const CRON_GRACE = 86400;
+
+    /**
+     * Témoin du cron système (PrintgestionTemoinCron : chaque minute, CLI seulement) : note son passage. Un trou de plus
+     * de CRON_GAP depuis le précédent est une panne du cron : gardée dans la configuration du plugin (historique natif
+     * de la configuration) et journalisée. Battement en heure du serveur PHP, jamais comparé à une date de la base (le
+     * fuseau de la base peut différer). Sans cache (vidé pendant la panne) : rien de détecté, comme avant.
+     *
+     * @return ?array la panne notée ['start', 'end', 'lost'] (secondes), null sinon
+     */
+    public static function noteCronHeartbeat(): ?array {
+        global $GLPI_CACHE;
+
+        if (!isset($GLPI_CACHE)) {
+            return null;
+        }
+        $now = time();
+        try {
+            $previous = (int) ($GLPI_CACHE->get(self::CRON_HEARTBEAT_KEY) ?? 0);
+            $GLPI_CACHE->set(self::CRON_HEARTBEAT_KEY, $now, 60 * DAY_TIMESTAMP);
+        } catch (Throwable $e) {
+            return null;
+        }
+        if ($previous <= 0 || $now - $previous < self::CRON_GAP) {
+            return null;
+        }
+        $outage = self::mergeOutage(self::getCronOutage(), $previous, $now, self::CRON_GRACE);
+        Config::setConfigurationValues(PluginPrintgestionSchema::CONFIG_CONTEXT, [self::CRON_OUTAGE_KEY => json_encode($outage)]);
+        $until = self::getCronGraceUntil($outage);
+        PluginPrintgestionLogger::warning('cron', sprintf(
+            'Cron système sans passage du %1$s au %2$s (%3$s) : aucun relevé GLPI Inventory préparé pendant ce temps. Aucune nouvelle alerte « imprimante muette » avant le %4$s, et ce temps ne compte pas dans le délai.',
+            date('Y-m-d H:i', $previous),
+            date('Y-m-d H:i', $now),
+            self::formatDuration($now - $previous),
+            date('Y-m-d H:i', $until)
+        ));
+        return $outage;
+    }
+
+    /** Dernière panne du cron notée : ['start', 'end', 'lost'] (secondes), null sans panne. */
+    public static function getCronOutage(): ?array {
+        $raw = Config::getConfigurationValue(PluginPrintgestionSchema::CONFIG_CONTEXT, self::CRON_OUTAGE_KEY);
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+        if (!is_array($data) || (int) ($data['end'] ?? 0) <= 0 || (int) ($data['start'] ?? 0) <= 0) {
+            return null;
+        }
+        return ['start' => (int) $data['start'], 'end' => (int) $data['end'], 'lost' => max(0, (int) ($data['lost'] ?? ((int) $data['end'] - (int) $data['start'])))];
+    }
+
+    /** Fin du délai de grâce après une panne : au moins CRON_GRACE après la reprise, ou un contact des agents + 2 h. */
+    public static function getCronGraceUntil(?array $outage): int {
+        if ($outage === null) {
+            return 0;
+        }
+        return self::graceUntil($outage, PluginPrintgestionCollectfrequency::getContactHours());
+    }
+
+    /** Délai de grâce, sans base : les agents prennent leurs travaux à leur contact suivant. */
+    public static function graceUntil(array $outage, int $contact_hours): int {
+        return (int) $outage['end'] + max(self::CRON_GRACE, max(0, $contact_hours) * HOUR_TIMESTAMP + 2 * HOUR_TIMESTAMP);
+    }
+
+    /**
+     * Panne notée, sans base : une panne qui reprend pendant le délai de grâce de la précédente s'y ajoute (même
+     * épisode, temps perdu additionné) ; sinon elle la remplace.
+     */
+    public static function mergeOutage(?array $current, int $start, int $end, int $grace): array {
+        if ($current !== null && $start <= (int) $current['end'] + $grace && $start >= (int) $current['start']) {
+            return ['start' => (int) $current['start'], 'end' => max($end, (int) $current['end']), 'lost' => (int) $current['lost'] + max(0, $end - $start)];
+        }
+        return ['start' => $start, 'end' => $end, 'lost' => max(0, $end - $start)];
+    }
+
+    /**
+     * Seuil « muette » décalé du temps de panne du cron, sans base : la part de la panne comprise entre le seuil et
+     * maintenant ne compte pas (au plus le temps réellement perdu).
+     */
+    public static function shiftCutoff(int $cutoff, ?array $outage, int $now): int {
+        if ($outage === null) {
+            return $cutoff;
+        }
+        $overlap = min((int) $outage['end'], $now) - max((int) $outage['start'], $cutoff);
+        if ($overlap <= 0) {
+            return $cutoff;
+        }
+        return $cutoff - min($overlap, (int) $outage['lost']);
+    }
+
+    /** Durée lisible : « 3 j 4 h », « 5 h 12 min ». */
+    private static function formatDuration(int $seconds): string {
+        $days    = intdiv($seconds, DAY_TIMESTAMP);
+        $hours   = intdiv($seconds % DAY_TIMESTAMP, HOUR_TIMESTAMP);
+        $minutes = intdiv($seconds % HOUR_TIMESTAMP, MINUTE_TIMESTAMP);
+        return $days > 0 ? sprintf('%d j %d h', $days, $hours) : sprintf('%d h %d min', $hours, $minutes);
     }
 
     public static function cronInfo($name) {
@@ -542,7 +940,11 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 $stats['notified'],
                 $stats['errors'],
                 $events
-            ));
+            ) . ($stats['grace_until'] > 0 ? sprintf(
+                ' — reprise du cron : %d alerte(s) d\'imprimantes retenue(s) jusqu\'au %s',
+                $stats['grace'],
+                date('Y-m-d H:i', $stats['grace_until'])
+            ) : ''));
         }
         return $stats['errors'] > 0 ? -1 : ($stats['agents'] + $stats['printers'] + $stats['closed'] > 0 ? 1 : 0);
     }
@@ -661,7 +1063,7 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             . $field(self::CONF_NOTIFY_PROBES, __('Sondes en « Erreur rencontrée » (script, agent, mise à jour, relevé…)', 'printgestion'))
             . $hours_field
             . "</div>"
-            . "<div class='text-muted small'>" . $esc(__('Sondes et imprimantes muettes : contrôle quotidien du plugin ; délai « Imprimante muette après (jours) » de Configuration > Print Gestion, indépendant du délai et des actions de la carte « Nettoyage de l\'agent ». Sondes en erreur : contrôle toutes les dix minutes, un mail par sonde. Modèles et destinataires : Configuration > Notifications.', 'printgestion')) . "</div>"
+            . "<div class='text-muted small'>" . $esc(__('Sondes et imprimantes muettes : contrôle quotidien du plugin ; délai « Imprimante muette après (jours) » de Configuration > Print Gestion, indépendant du délai et des actions de la carte « Nettoyage de l\'agent ». Sondes en erreur : contrôle toutes les dix minutes. Un mail par entité, un seul résumé au-delà de dix entités. Modèles et destinataires : Configuration > Notifications.', 'printgestion')) . "</div>"
             . "</div>"
             . $warning
             . "</div>"
@@ -692,7 +1094,9 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
             if (countElementsInTable(Agent::getTable(), ['id' => (int) $agent->getID()]) === 0) {
                 return true;
             }
-            return self::refresh((int) $agent->getID())['errors'] === 0;
+            // Notification laissée au passage suivant de la tâche des raccordements (dix minutes) : les sondes muettes
+            // trouvées par la tâche native partent alors groupées par entité, pas une par une.
+            return self::refresh((int) $agent->getID(), false)['errors'] === 0;
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('agentalert', sprintf('Alerte de la sonde #%d non traitée par la tâche native.', (int) $agent->getID()), $e);
             return false;
