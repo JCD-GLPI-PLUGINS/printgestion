@@ -366,7 +366,7 @@ Ce que fait la sonde selon la fiche qu'elle trouve :
 | Même numéro de série, saisie à la main | Fiche reprise, pas de doublon ; la saisie reste, la sonde complète |
 | Déjà remontée par une sonde | Mise à jour de la même fiche ; un champ modifié à la main ensuite est verrouillé par GLPI |
 | Même numéro, dans une autre entité | Fiche reprise, elle reste dans son entité ; le raccordement la classe « Dans une autre entité » et dit quoi faire : déplacer la sonde, relever quand même, ou la ramener si elle est arrivée avec le raccordement ([Une sonde et ses entités](sonde-entite.md)) |
-| Même numéro, à la corbeille | Fiche reprise mais toujours à la corbeille, donc sans relevé ; le raccordement la restaure si on la ramène |
+| Même numéro, à la corbeille | Fiche reprise mais toujours à la corbeille, donc sans relevé ; le raccordement propose **Restaurer** (sauf si une autre fiche, hors corbeille, porte ce numéro) |
 | Sans numéro de série, ou un numéro différent (faute de frappe) | Pas reconnue : **seconde fiche créée**, le seul cas de doublon |
 | Deux fiches avec ce numéro | Une seule est reprise ; *Imprimantes collectées → Numéros de série en double* les liste, à corriger |
 

@@ -45,7 +45,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_regle.php` | 1.0.4, base simulée : couverture des sondes alignée sur GLPI Inventory, raison d'une sonde à zéro, « Relever quand même » (garde-fous, ajout, retrait) ; sonde dans MAIRIEEXEMPLE, imprimantes dans l'entité sœur CABINETDEMO |
 | `test_probemove.php` | 1.0.4 : déplacement d'une sonde — noms des plages et des tâches, décision de l'étape TAG, job propre à la sonde, entité proposée, empreinte de l'aperçu |
 | `test_sonde.php` | 1.0.4 : rattachement d'une clé à son agent (nom court, deviceid, jamais depuis la racine), texte envoyé au journal du PC, journal rapatrié du plus récent au plus ancien |
-| `test_textes.php` | 1.0.4 : version de GLPI Inventory (bloquante, note, validée), vérification d'un raccordement, « Découverte lancée » terminée, « Ramener ici » et ses refus |
+| `test_textes.php` | 1.0.4 : version de GLPI Inventory (bloquante, note, validée), vérification d'un raccordement, « Découverte lancée » terminée, « Ramener ici » et ses refus (doublon de numéro de série compris), bandeau du raccordement, « Déplacer la sonde » jamais proposé si elle y perdait des imprimantes |
 | `test_grosparc.php` | 1.0.4 : couverture servie ou recalculée, contrôle du schéma, journal résumé, tâches sans cible repoussées, quota d'installeurs |
 | `test_parcpages.php` | 1.0.4 : purge par paquets, clés d'installation bornées, pages Sondes et Imprimantes collectées (calcul à refaire, relais de l'écran) |
 | `test_sonde_script.pl` | 1.0.4, en Perl : le script de sonde joué avec une horloge simulée (attente d'étalement, pose pendant l'attente, bilan de la veille, fin du relevé) |
