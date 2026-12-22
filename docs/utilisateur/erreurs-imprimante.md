@@ -40,9 +40,9 @@ traite toujours dans [Alertes toner](alertes-toner.md).
 |---|---|---|
 | **Intervention** | L'imprimante demande un technicien (panne, erreur moteur, « appelez le service ») | Tout de suite |
 | **Entretien** | Bac de récupération plein, tambour, développeur, kit de maintenance ou de fusion à changer | Tout de suite, sauf si le niveau de ce consommable est déjà suivi dans [Alertes toner](alertes-toner.md) |
-| **Blocage** | Bourrage, capot ouvert, plus de papier, bac de sortie plein | Si cela dure plus de 4 heures (réglage de l'administrateur) |
+| **Blocage** | Bourrage, capot ouvert, bac de sortie plein, plus de papier (l'imprimante est arrêtée) | Si cela dure plus de 4 heures (réglage de l'administrateur) |
 | **Consommable** | Toner, tambour ou développeur bas ou vide, suivi dans Alertes toner | Non : c'est le travail d'[Alertes toner](alertes-toner.md) |
-| **Information** | Papier bientôt épuisé, bac de sortie presque plein… | Non |
+| **Information** | Un bac vide alors que l'imprimante marche, papier bientôt épuisé, bac de sortie presque plein, « intervention demandée » sans autre précision alors que l'imprimante marche… | Non |
 
 Un bourrage que quelqu'un dégage dans l'heure reste ainsi dans l'historique, sans déranger personne. Ce qui dure, ou ce
 qui demande un technicien, arrive dans l'onglet [Alertes](alertes.md) — et, si l'administrateur l'a voulu, en ticket
@@ -52,6 +52,9 @@ qu'aucun technicien n'y a écrit.
 Besoin de savoir tout de suite ce que dit l'imprimante ? Page de sa sonde, carte *Commandes à distance* : **Tester une
 imprimante** (réservé au droit *Collecte SNMP / Déploiement Agent → Mettre à jour* ; résultat au passage suivant de la
 sonde, 30 minutes au plus).
+
+Un bac vide que l'on n'utilise pas ne dérange donc personne. Si l'imprimante s'arrête faute de papier, une ligne **Plus
+de papier** s'ouvre à part, avec sa propre durée.
 
 > **Ce qui se passe en coulisses**
 > Pour ses alertes, l'imprimante donne l'heure à laquelle elles ont commencé : le début est juste, même si la sonde ne
