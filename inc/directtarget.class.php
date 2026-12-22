@@ -239,24 +239,7 @@ class PluginPrintgestionDirecttarget {
 
         // Numéros de série : nombre de fiches qui les portent, corbeille comprise, modèles exclus — ce que lit la règle
         // d'import « by serial ». Comparaison de la base (majuscules et espaces finaux ignorés), recomptée ici pareil.
-        $normalize = static fn(string $serial): string => mb_strtolower(rtrim($serial));
-        $serials   = [];
-        foreach ($printers as $row) {
-            $serial = trim((string) $row['serial']);
-            if ($serial !== '') {
-                $serials[$serial] = true;
-            }
-        }
-        $holders = [];
-        foreach (array_chunk(array_keys($serials), 500) as $chunk) {
-            foreach ($DB->request([
-                'SELECT' => ['id', 'serial'],
-                'FROM'   => Printer::getTable(),
-                'WHERE'  => ['serial' => $chunk, 'is_template' => 0],
-            ]) as $row) {
-                $holders[$normalize((string) $row['serial'])][(int) $row['id']] = true;
-            }
-        }
+        $holders = PluginPrintgestionPrinterexclusion::getSerialHolders(array_column($printers, 'serial'));
 
         // Identifiants SNMP existants (corbeille des identifiants comprise, comme GLPI Inventory).
         $credentials = [];
@@ -310,7 +293,7 @@ class PluginPrintgestionDirecttarget {
                 $transfers_id       = (int) Entity::getUsedConfig('transfers_strategy', $entity, 'transfers_id', 0);
                 $transfers[$entity] = $transfers_id > 0 && countElementsInTable(Transfer::getTable(), ['id' => $transfers_id]) > 0;
             }
-            $count         = count($holders[$normalize($c['serial'])] ?? []);
+            $count         = count($holders[PluginPrintgestionPrinterexclusion::serialKey($c['serial'])] ?? []);
             $c['reason']   = match (true) {
                 $c['deleted']                                             => __('À la corbeille.', 'printgestion'),
                 !Session::haveAccessToEntity($entity)                     => __('Son entité est hors de vos droits.', 'printgestion'),
