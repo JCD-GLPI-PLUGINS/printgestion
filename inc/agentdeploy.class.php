@@ -129,6 +129,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return ['windows' => __('Windows', 'printgestion'), 'linux' => __('Linux', 'printgestion'), 'macos' => __('macOS', 'printgestion')];
     }
 
+    /** Icône de chaque système (carte « Télécharger l'installeur »). */
+    const PLATFORM_ICONS = ['windows' => 'ti-brand-windows', 'linux' => 'ti-brand-ubuntu', 'macos' => 'ti-brand-apple'];
+
     /** Fichiers officiels nécessaires au paquet de chaque système. */
     const PLATFORM_ASSETS = [
         'windows' => ['windows'],
@@ -695,7 +698,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $blockers = [];
         $tag      = trim((string) ($entity->fields['tag'] ?? ''));
         if ($tag === '') {
-            $blockers[] = __('TAG de l\'entité vide : sans lui, les équipements découverts par la sonde n\'arrivent pas dans cette entité.', 'printgestion');
+            // TAG parti avec sa sonde (« Déplacer vers… ») : la vraie raison, et où installer.
+            $moved      = PluginPrintgestionProbemove::getDeparture((int) $entity->getID());
+            $blockers[] = $moved !== null
+                ? PluginPrintgestionProbemove::describeDeparture($moved) . ($moved['name'] !== '' && $moved['date'] !== '' ? ' ' . __('Installez depuis cette entité-là.', 'printgestion') : '')
+                : __('TAG de l\'entité vide : sans lui, les équipements découverts par la sonde n\'arrivent pas dans cette entité.', 'printgestion');
         } elseif (!self::isValidTag($tag)) {
             $blockers[] = __('TAG inutilisable dans la commande d\'installation : lettres, chiffres, point, tiret et soulignement uniquement (100 caractères au plus).', 'printgestion');
         } elseif (countElementsInTable(Entity::getTable(), ['tag' => $tag]) > 1) {
@@ -888,6 +895,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '',
             '$infos = New-Object System.Windows.Forms.Label',
             '$infos.Text = ' . self::psQuote(implode("\r\n", $infos)),
+            '$infos.UseMnemonic = $false', // un « & » dans un nom de client s'affiche, au lieu de souligner la lettre suivante
             '$infos.BackColor = [System.Drawing.Color]::Transparent',
             '$infos.MaximumSize = New-Object System.Drawing.Size(' . ($large - 84) . ', 0)',
             '$infos.AutoSize = $true',
@@ -897,6 +905,16 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '$suite = $carte.Bottom + 14',
             '',
         ];
+    }
+
+    /** Le cadre des fenêtres d'installation : celle des réglages, et celle qui dit que le fichier ne vaut plus. */
+    private static function buildWindowsInstallFrameLines(string $version, array $infos): array {
+        return self::buildWindowsFrameLines(
+            sprintf(__('Installation de GLPI Agent %s', 'printgestion'), $version),
+            __('Sonde d\'inventaire des imprimantes', 'printgestion'),
+            sprintf(__('GLPI Agent %s — installation préparée par Print Gestion', 'printgestion'), $version),
+            $infos
+        );
     }
 
     /**
@@ -924,8 +942,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * @param array $notes lignes grises sous la carte : ce que « Installer » va faire
      * @param bool  $impose vrai : le serveur a déjà tranché, la fenêtre l'annonce et ne demande rien ; faux : la
      *                      case apparaît, décochée, et le technicien peut l'ajouter sur place
+     * @param string $ips_prevues adresses d'imprimantes données d'avance (fichier d'un lien) : le champ en est prérempli
      */
-    private static function buildWindowsDialogLines(string $version, array $infos, array $notes, string $target, bool $impose, bool $reseau = false, string $pose_note = ''): array {
+    private static function buildWindowsDialogLines(string $version, array $infos, array $notes, string $target, bool $impose, bool $reseau = false, string $pose_note = '', string $ips_prevues = ''): array {
         // Paquet ZIP (1.0.3) : il ne pose plus rien qui mette à jour ; la fenêtre dit où le faire, sans case.
         $impose = $impose || $pose_note !== '';
         // « Version visée : la dernière publiée » n'est pas une version : la ligne n'a de sens qu'épinglée.
@@ -947,12 +966,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             $var . '.Location = New-Object System.Drawing.Point(' . $x . ', $suite)',
         ];
 
-        return array_merge(self::buildWindowsFrameLines(
-            sprintf(__('Installation de GLPI Agent %s', 'printgestion'), $version),
-            __('Sonde d\'inventaire des imprimantes', 'printgestion'),
-            sprintf(__('GLPI Agent %s — installation préparée par Print Gestion', 'printgestion'), $version),
-            $infos
-        ),
+        return array_merge(self::buildWindowsInstallFrameLines($version, $infos),
         $notes === [] ? [] : array_merge([
             '$notes = New-Object System.Windows.Forms.Label',
             '$notes.Text = ' . self::psQuote(implode("\r\n", $notes)),
@@ -1025,13 +1039,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '$suite = $titre_ips.Bottom + 4',
             '',
             '$ips = New-Object System.Windows.Forms.TextBox',
+            '$ips.Text = ' . self::psQuote($ips_prevues),
             '$ips.Size = New-Object System.Drawing.Size(552, 24)',
             '$ips.Location = New-Object System.Drawing.Point(24, $suite)',
             $pageB . '.Controls.Add($ips)',
             '$suite = $ips.Bottom + 4',
             '',
             '$aide_ips = New-Object System.Windows.Forms.Label',
-            '$aide_ips.Text = ' . self::psQuote(__('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . PluginPrintgestionRaccordement::emptyIpsHelp()),
+            '$aide_ips.Text = ' . self::psQuote(__('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . self::emptyIpsTexts($ips_prevues)['aide']),
             '$aide_ips.ForeColor = [System.Drawing.Color]::FromArgb(120, 128, 140)',
             '$aide_ips.MaximumSize = New-Object System.Drawing.Size(552, 0)',
             '$aide_ips.AutoSize = $true',
@@ -1151,7 +1166,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '  $ok.Visible = ($n -eq 3)',
             '  if ($n -eq 3) { $f.AcceptButton = $ok } else { $f.AcceptButton = $suiv }',
             '}',
-            '# Une adresse fausse se corrige ici : une fois l installation lancee, la cle du fichier est utilisee.',
+            '# Une adresse fausse se corrige ici : une fois l installation finie, le fichier a servi.',
             '# Memes regles que GLPI, qui reste seul juge.',
             'function AdressesFausses([string]$texte) {',
             '  $fausses = @()',
@@ -1510,7 +1525,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             'chmod 644 "$PG_JOURNAL" 2>/dev/null',
             'pg_journal() { printf "%s  %s\\n" "$(date "+%Y-%m-%d %H:%M:%S")" "$*" >> "$PG_JOURNAL"; }',
         ], array_map(static fn(string $ligne): string => 'pg_journal ' . self::shQuote($ligne), $header), [
-            'pg_journal "PC : $(hostname)   compte : ${SUDO_USER:-root}"',
+            'pg_journal "PC : $(hostname 2>/dev/null || uname -n)   compte : ${SUDO_USER:-root}"',
             '',
         ]);
     }
@@ -1530,10 +1545,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '# sous macOS, le « nom de l ordinateur » (module MacOS/Hostname de l agent, system_profiler), que scutil',
             '# rend ; ailleurs, le nom coupe au premier point (getHostname(short => 1)). Windows envoie COMPUTERNAME.',
             '# Avec « hostname » (« Mac.local »), GLPI ne retrouvait pas la sonde : dix minutes d attente pour rien.',
+            '# uname : certaines distributions n ont pas la commande hostname, et un nom vide ne reserve pas le fichier.',
             'pg_poste() {',
             '  pg_nom_poste=""',
             '  if command -v scutil >/dev/null 2>&1; then pg_nom_poste=$(scutil --get ComputerName 2>/dev/null); fi',
-            '  if [ -z "$pg_nom_poste" ]; then pg_nom_poste=$(hostname 2>/dev/null | cut -d. -f1); fi',
+            '  if [ -z "$pg_nom_poste" ]; then pg_nom_poste=$({ hostname 2>/dev/null || uname -n; } | cut -d. -f1); fi',
             '  printf "%s" "$pg_nom_poste"',
             '}',
             '# Telechargement suivi dans la fenetre, comme sous Windows : « 12 Mo sur 22 Mo » sous la barre, qui avance',
@@ -1588,10 +1604,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '  return 127',
             '}',
             '',
-            '# Corps d une page web, vide en cas d echec. $2 : delai maximal en secondes (5 par defaut).',
+            '# Corps d une page web, vide en cas d echec. $2 : delai maximal en secondes (5 par defaut). Redirections suivies',
+            '# comme au telechargement ; un seul essai (wget en ferait vingt), l appelant recommence s il le veut.',
             'pg_http() {',
-            '  if command -v curl >/dev/null 2>&1; then curl -fsS --max-time "${2:-5}" "$1" 2>/dev/null; return $?; fi',
-            '  if command -v wget >/dev/null 2>&1; then wget -q -T "${2:-5}" -O - "$1" 2>/dev/null; return $?; fi',
+            '  if command -v curl >/dev/null 2>&1; then curl -fsSL --max-time "${2:-5}" "$1" 2>/dev/null; return $?; fi',
+            '  if command -v wget >/dev/null 2>&1; then wget -q -t 1 -T "${2:-5}" -O - "$1" 2>/dev/null; return $?; fi',
             '  return 127',
             '}',
             '',
@@ -2063,9 +2080,6 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * réponse brute $pg_reponse (NOAGENT : GLPI ne connaît pas encore la sonde).
      */
     private static function buildShellReportLines(string $report, string $pose): array {
-        if ($report === '') {
-            return ['pg_etape declaration saute ""', 'pg_etape decouverte saute ""', 'pg_reponse=""', 'pg_decouverte=0', 'pg_scan_local=0', ''];
-        }
         return array_merge([
             '# ── Compte rendu : ce qui a ete fait sur ce poste, et ce que GLPI en fait ──',
             'pg_etape declaration encours ""',
@@ -2460,7 +2474,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             '    Start-Sleep -Milliseconds 100',
             '  }',
             '}',
-            '# Le script temporaire s efface : PowerShell l a deja lu en entier, et il porte une cle a usage unique.',
+            '# Le script temporaire s efface : PowerShell l a deja lu en entier, et il porte une cle.',
             'try { if ($PSCommandPath) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } } catch { }',
         ], array_map(static fn(string $ligne): string => 'Journal ' . self::psQuote($ligne), $header), [
             'Journal ("PC : " + $env:COMPUTERNAME + "   compte : " + $env:USERNAME)',
@@ -2874,29 +2888,339 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             . " (\$e | ForEach-Object { 'Ligne ' + \$_.Extent.StartLineNumber + ' : ' + \$_.Message }) | Set-Content -LiteralPath \$j -Encoding UTF8;"
             . " Remove-Item -LiteralPath \$env:PGPS -Force -ErrorAction SilentlyContinue;"
             . " Add-Type -AssemblyName System.Windows.Forms;"
-            . " [void][System.Windows.Forms.MessageBox]::Show('Ce fichier est abime : PowerShell ne peut pas le lire. Retelechargez-le depuis GLPI.' + [Environment]::NewLine + [Environment]::NewLine + 'Journal : ' + \$j, 'Print Gestion', 'OK', 'Error');"
+            . " [void][System.Windows.Forms.MessageBox]::Show('Ce fichier est abime : PowerShell ne peut pas le lire. Retelechargez-le.' + [Environment]::NewLine + [Environment]::NewLine + 'Journal : ' + \$j, 'Print Gestion', 'OK', 'Error');"
             . " exit 2 }";
     }
 
+    // ── Fichier unique : ses clés, et sa vérification à l'ouverture ───────────
+
     /**
-     * Fichier unique d'installation Windows : un seul .bat, ni ZIP à extraire, ni fichier à deviner. Il ouvre la
-     * fenêtre d'installation, va chercher le MSI officiel sur ce serveur GLPI avec une clé temporaire, vérifie son
-     * empreinte SHA-256, l'installe, et pose la mise à jour automatique si la case était cochée.
+     * Ce qu'un fichier unique porte et montre : ses clés et leur fin (celles du lien, sinon un lot neuf), le client, les
+     * adresses d'imprimantes données d'avance. Le fichier d'un lien est lu par le client : nom court de l'entité,
+     * jamais son arborescence.
+     *
+     * @param ?array $link ['pull', 'report', 'enroll', 'expires' (epoch), 'ips'], ou null : fichier téléchargé dans GLPI
+     *
+     * @return ?array ['pull', 'report', 'enroll', 'expires' (epoch), 'fin' (jj/mm/aaaa hh:mm), 'link' (bool), 'client',
+     *                'ips'], ou null si les clés n'ont pas pu être écrites
+     */
+    private static function getFileKeys(Entity $entity, string $platform, array $installers, ?array $link): ?array {
+        $keys = $link ?? PluginPrintgestionAgenttoken::createBundle((int) $entity->getID(), trim((string) $entity->fields['tag']), $platform, $installers);
+        if ($keys === null) {
+            return null;
+        }
+        return [
+            'pull'    => (string) $keys['pull'],
+            'report'  => (string) $keys['report'],
+            'enroll'  => (string) $keys['enroll'],
+            'expires' => (int) $keys['expires'],
+            'fin'     => PluginPrintgestionAgenttoken::localDate((int) $keys['expires']),
+            'link'    => $link !== null,
+            'client'  => (string) $entity->fields[$link === null ? 'completename' : 'name'],
+            // Une par ligne dans GLPI ; ici, un champ d'une seule ligne.
+            'ips'     => implode(', ', preg_split('/[\s,;]+/', (string) ($link['ips'] ?? ''), -1, PREG_SPLIT_NO_EMPTY)),
+        ];
+    }
+
+    /** Le contrôle des adresses saisies, pour les fichiers Linux et macOS. */
+    private static function shellAddressCheckLines(): array {
+        return [
+            '# Ce qui ne va pas dans les adresses saisies, vide quand tout va. Memes regles que la fenetre de Windows et que',
+            '# GLPI, qui reste seul juge. Une fois l installation finie, le fichier a servi : l erreur se corrige avant.',
+            'pg_adresses_refus() {',
+            '  pg_faux=$(printf "%s\\n" "$1" | awk -v max=' . PluginPrintgestionRaccordement::MAX_IPS . ' \'',
+            '    function nombre(t,  p, i) {',
+            '      if (split(t, p, /[.]/) != 4) return -1',
+            '      for (i = 1; i <= 4; i++) if (p[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || p[i] + 0 > 255) return -1',
+            '      return ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4]',
+            '    }',
+            '    {',
+            '      gsub(/[,;\\t\\r]/, " ")',
+            '      for (m = 1; m <= NF; m++) {',
+            '        mot = $m',
+            '        if (mot in vus) continue',
+            '        vus[mot] = 1',
+            '        if (split(mot, b, "/") == 2) {',
+            '          if (nombre(b[1]) >= 0 && b[2] ~ /^(2[2-9]|3[0-2])$/) { t = 2 ^ (32 - b[2]); total += t > 2 ? t - 2 : t; continue }',
+            '        } else if (split(mot, b, "-") == 2) {',
+            '          debut = nombre(b[1])',
+            '          if (b[2] !~ /[.]/) { sub(/[^.]*$/, "", b[1]); b[2] = b[1] b[2] }',
+            '          fin = nombre(b[2])',
+            '          if (debut >= 0 && fin >= debut) { total += fin - debut + 1; continue }',
+            '        } else if (nombre(mot) >= 0) { total++; continue }',
+            '        gsub(/[<>&]/, "?", mot)',
+            '        faux = faux (faux == "" ? "" : ", ") mot',
+            '      }',
+            '    }',
+            '    END { if (faux != "") print (length(faux) > 80 ? substr(faux, 1, 80) "..." : faux); else if (total > max) print "+" }\')',
+            '  case "$pg_faux" in',
+            '    "") ;;',
+            '    +) printf "%s" ' . self::shQuote(sprintf(__('Plus de %d adresses : en saisir moins ici, les autres se déclarent dans GLPI.', 'printgestion'), PluginPrintgestionRaccordement::MAX_IPS)) . ' ;;',
+            '    *) printf "%s %s\\n%s" ' . self::shQuote(__('À corriger avant de continuer :', 'printgestion')) . ' "$pg_faux" '
+                . self::shQuote(__('Attendu : 192.168.1.30, 192.168.1.30-35 ou 192.168.1.0/24 (de /22 à /32).', 'printgestion')) . ' ;;',
+            '  esac',
+            '}',
+            '',
+        ];
+    }
+
+    /** La question des adresses en console (Linux, macOS), reposée tant que la réponse est à corriger. */
+    private static function shellAddressQuestionLines(string $empty): array {
+        return [
+            '  pg_refus=""',
+            '  while :; do',
+            '    printf "%s : " ' . self::shQuote(sprintf(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : %s)', 'printgestion'), $empty)),
+            '    if ! read -r pg_ips && [ -n "$pg_refus" ]; then',
+            '      # Reponses donnees d avance et deja refusees : plus personne pour corriger.',
+            '      pg_journal "Adresses a corriger, plus de reponse : rien n a ete installe"',
+            '      echo; echo ' . self::shQuote(__('Installation annulée : rien n\'a été installé.', 'printgestion')),
+            '      exit 1',
+            '    fi',
+            '    pg_refus=$(pg_adresses_refus "$pg_ips")',
+            '    if [ -z "$pg_refus" ]; then break; fi',
+            '    pg_journal "Adresses a corriger : $pg_ips"',
+            '    printf "%s\\n" "$pg_refus"',
+            '  done',
+        ];
+    }
+
+    /** Ce que vaut le champ des adresses laissé vide : les adresses données d'avance, sinon le réglage du plugin. */
+    private static function emptyIpsTexts(string $ips): array {
+        return $ips !== ''
+            ? ['aide' => __('Laissé vide : les adresses prévues sont prises.', 'printgestion'), 'court' => __('les adresses prévues', 'printgestion')]
+            : ['aide' => PluginPrintgestionRaccordement::emptyIpsHelp(), 'court' => PluginPrintgestionRaccordement::emptyIpsShort()];
+    }
+
+    /** Les adresses données d'avance, en une ligne de présentation : là où le champ ne peut pas être prérempli. */
+    private static function plannedIpsLines(string $ips): array {
+        return $ips !== '' ? [sprintf(__('Adresses prévues des imprimantes : %s', 'printgestion'), mb_strimwidth($ips, 0, 300, '…', 'UTF-8'))] : [];
+    }
+
+    /**
+     * Ce que le fichier dit à l'ouverture quand il ne peut pas servir, et la suite à donner, qui dépend de qui le tient :
+     * le technicien (fichier téléchargé dans GLPI) ou le client (fichier d'un lien).
+     *
+     * Clés : les mots de la réponse « PGCLE … » de GLPI (« @DATE@ » : la date qu'elle porte), puis PERIME (GLPI ne répond
+     * pas, mais la fin écrite dans le fichier est passée) et INJOIGNABLE (tout le reste, jamais « expiré »).
+     */
+    private static function refusalTexts(array $keys): array {
+        $suite   = $keys['link'] ? __('Demandez un nouveau lien à votre technicien.', 'printgestion') : __('Téléchargez-en un nouveau dans GLPI.', 'printgestion');
+        $expired = __('Ce fichier a expiré le @DATE@.', 'printgestion') . ' ' . $suite;
+        return [
+            'EXPIREE'     => $expired,
+            'UTILISEE'    => __('Ce fichier a déjà servi le @DATE@ : l\'installation a été faite.', 'printgestion') . ' ' . $suite,
+            'EPUISEE'     => $keys['link']
+                ? __('Ce fichier a été relancé trop de fois sans aller au bout.', 'printgestion') . ' ' . $suite
+                : __('Ce fichier a été relancé trop de fois sans aller au bout : refaites-en un depuis GLPI.', 'printgestion'),
+            'AUTRE'       => __('Ce fichier est réservé au premier PC qui l\'a lancé.', 'printgestion') . ' ' . $suite,
+            'ANNULEE'     => __('Ce lien a été annulé.', 'printgestion') . ' ' . $suite,
+            'REFAIRE'     => __('Ce fichier n\'est plus à jour.', 'printgestion') . ' '
+                . ($keys['link'] ? __('Téléchargez-le de nouveau depuis le même lien.', 'printgestion') : $suite),
+            'INCONNUE'    => __('GLPI ne reconnaît pas ce fichier (trop ancien ou supprimé).', 'printgestion') . ' ' . $suite,
+            'PERIME'      => str_replace('@DATE@', $keys['fin'], $expired),
+            'INJOIGNABLE' => sprintf(__('Ce PC ne joint pas GLPI (%s), ou GLPI est en maintenance. Vérifiez la connexion, puis relancez le fichier.', 'printgestion'), self::getServerUrl()['url']),
+        ];
+    }
+
+    /** Téléchargement coupé après une vérification réussie : la clé vaut toujours, le même fichier se relance. */
+    private static function downloadFailedText(array $keys): string {
+        return sprintf(__('Téléchargement impossible : rien n\'a été installé. Vérifiez la connexion à GLPI, puis relancez le fichier (valable jusqu\'au %s).', 'printgestion'), $keys['fin']);
+    }
+
+    /** Ce que le fichier dit pendant qu'il interroge GLPI, à l'ouverture. */
+    private static function checkingText(): string {
+        return __('Vérification du fichier auprès de GLPI...', 'printgestion');
+    }
+
+    /**
+     * Windows, avant les questions : GLPI dit si le fichier vaut encore, sans rien consommer. Sinon la phrase dans une
+     * fenêtre au même habillage, un seul bouton, et rien d'autre : ni question, ni installation.
+     *
+     * Un GLPI qui ne répond pas coûte deux fois vingt secondes : au-delà de deux, cette même fenêtre dit « Vérification… ».
+     * Sans elle, un double-clic restait quarante secondes sans rien montrer, et un second répondait « déjà en cours ».
+     *
+     * Attend $Pc (« &pc=… ») et les fonctions du journal.
+     */
+    private static function buildWindowsCheckLines(string $version, array $infos, array $keys): array {
+        $large  = self::WIN_WIDTH;
+        $texts  = self::refusalTexts($keys);
+        $textes = implode('; ', array_map(
+            static fn(string $mot): string => $mot . ' = ' . self::psQuote($texts[$mot]),
+            ['EXPIREE', 'UTILISEE', 'EPUISEE', 'AUTRE', 'ANNULEE', 'REFAIRE', 'INCONNUE']
+        ));
+        return array_merge([
+            '# ── Avant toute question : GLPI dit si ce fichier vaut encore, sans rien consommer ──',
+            '# TLS 1.2 : un Windows plus ancien ne le choisit pas seul, et un serveur GLPI en HTTPS n accepte que lui.',
+            'try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }',
+        ], self::buildWindowsInstallFrameLines($version, $infos), [
+            '$message = New-Object System.Windows.Forms.Label',
+            '$message.Text = ' . self::psQuote(self::checkingText()),
+            '$message.Font = New-Object System.Drawing.Font("Segoe UI", 10)',
+            '$message.MaximumSize = New-Object System.Drawing.Size(' . ($large - 52) . ', 0)',
+            '$message.AutoSize = $true',
+            '$message.Location = New-Object System.Drawing.Point(26, ($suite + 4))',
+            '$f.Controls.Add($message)',
+            '$f.ClientSize = New-Object System.Drawing.Size(' . $large . ', ($message.Bottom + 26))',
+            '# Tant que GLPI n a pas repondu, la croix ne ferme rien : la suite se deciderait sans personne devant.',
+            '$script:occupe = $true',
+            '$script:ferme = $false',
+            '$f.Add_FormClosing({ param($s, $e) if ($script:occupe) { $e.Cancel = $true } })',
+            '$f.Add_FormClosed({ $script:ferme = $true })',
+            'function Montrer() {',
+            '  # Show, Hide, Show : le premier affichage d un PowerShell lance masque reste invisible.',
+            '  if (-not $f.Visible) { $f.Show(); $f.Hide(); $f.Show(); $f.Activate() }',
+            '}',
+            '# La phrase a montrer, vide si le fichier vaut encore. Seule une ligne « PGCLE » est une reponse : une page de',
+            '# connexion ou de maintenance n en est pas une. Rien de l adresse au journal : elle porte la cle.',
+            'function Refus($adresse) {',
+            '  $textes = @{ ' . $textes . ' }',
+            '  for ($essai = 0; $essai -lt 2; $essai++) {',
+            '    if ($essai -gt 0) { Attendre 2 }',
+            '    try {',
+            '      $requete = [System.Net.HttpWebRequest]::Create($adresse)',
+            '      $requete.UserAgent = "PrintGestion"',
+            '      $requete.ReadWriteTimeout = 20000',
+            '      # Sans bloquer : GetResponse figerait la fenetre. Le delai de vingt secondes se compte donc ici.',
+            '      $montre = [System.Diagnostics.Stopwatch]::StartNew()',
+            '      $attente = $requete.BeginGetResponse($null, $null)',
+            '      while (-not $attente.IsCompleted) {',
+            '        if ($montre.Elapsed.TotalSeconds -gt 20) { $requete.Abort(); throw "aucune reponse en vingt secondes" }',
+            '        if ($montre.Elapsed.TotalSeconds -gt 2) { Montrer }',
+            '        [System.Windows.Forms.Application]::DoEvents()',
+            '        Start-Sleep -Milliseconds 50',
+            '      }',
+            '      $http = $requete.EndGetResponse($attente)',
+            '      try { $mot = ([string](New-Object System.IO.StreamReader($http.GetResponseStream(), [System.Text.Encoding]::UTF8)).ReadLine()).Trim() } finally { $http.Close() }',
+            '      if ($mot -cmatch ' . self::psQuote('^PGCLE (?:(OK|EPUISEE|AUTRE|ANNULEE|REFAIRE|INCONNUE)|(EXPIREE|UTILISEE) (\d\d/\d\d/\d{4} \d\d:\d\d))$') . ') {',
+            '        Journal ("Fichier verifie aupres de GLPI : " + $mot)',
+            '        if ($matches[1] -eq "OK") { return "" }',
+            '        if ($matches[1]) { return $textes[$matches[1]] }',
+            '        return $textes[$matches[2]].Replace("@DATE@", $matches[3])',
+            '      }',
+            '      Journal "        GLPI n a pas repondu a la verification (page de connexion ou de maintenance)"',
+            '    } catch { Journal ("        " + $_.Exception.Message) }',
+            '  }',
+            '  if (([DateTime]::UtcNow - [DateTime]"1970-01-01").TotalSeconds -gt ' . $keys['expires'] . ') { return ' . self::psQuote($texts['PERIME']) . ' }',
+            '  return ' . self::psQuote($texts['INJOIGNABLE']),
+            '}',
+            '$refus = Refus (' . self::psQuote(PluginPrintgestionAgenttoken::getCheckURL($keys['pull'], 'windows', $version)) . ' + $Pc)',
+            '$script:occupe = $false',
+            'if ($refus -eq "") {',
+            '  $f.Dispose()',
+            '} else {',
+            'Journal ("ERREUR  " + $refus)',
+            '$message.Text = $refus',
+            '',
+            '$pied = New-Object System.Windows.Forms.Panel',
+            '$pied.Location = New-Object System.Drawing.Point(0, ($message.Bottom + 22))',
+            '$pied.Size = New-Object System.Drawing.Size(' . $large . ', 64)',
+            '$pied.BackColor = [System.Drawing.Color]::FromArgb(241, 243, 246)',
+            '$f.Controls.Add($pied)',
+            '',
+            '$fermer = New-Object System.Windows.Forms.Button',
+            '$fermer.Text = ' . self::psQuote(__('Fermer', 'printgestion')),
+            '$fermer.Location = New-Object System.Drawing.Point(' . ($large - 24 - 120) . ', 16)',
+            '$fermer.Size = New-Object System.Drawing.Size(120, 32)',
+            '$fermer.Add_Click({ $f.Close() })',
+            '$pied.Controls.Add($fermer)',
+            '$f.AcceptButton = $fermer',
+            '$f.CancelButton = $fermer',
+            '$f.ClientSize = New-Object System.Drawing.Size(' . $large . ', $pied.Bottom)',
+            '',
+            'Montrer',
+            'while (-not $script:ferme) {',
+            '  [System.Windows.Forms.Application]::DoEvents()',
+            '  Start-Sleep -Milliseconds 50',
+            '}',
+            'exit 1',
+            '}',
+            '',
+        ]);
+    }
+
+    /**
+     * La même vérification sous Linux et macOS : la phrase dans le terminal, et dans une fenêtre quand le poste en a une
+     * (zenity, ou l'alerte de macOS). Attend $PG_VERIF, vide quand aucun paquet ne convient au poste (Mac inconnu, dit
+     * plus loin), et l'interface du système.
+     */
+    private static function buildShellCheckLines(array $keys, bool $macos): array {
+        $texts = self::refusalTexts($keys);
+        // « PGCLE EXPIREE 29/12/2026 10:00 » : la date est ce qui suit les deux premiers mots.
+        $dated = static fn(string $mot): string => str_replace('@DATE@', '\'"${pg_rep#PGCLE * }"\'', self::shQuote($texts[$mot]));
+        return array_merge([
+            '# ── Avant toute question : GLPI dit si ce fichier vaut encore, sans rien consommer ──',
+            '# Laisse la phrase a montrer dans $pg_refus. Seule une ligne « PGCLE » est une reponse : une page de connexion ou',
+            '# de maintenance n en est pas une. Rien de l adresse au journal : elle porte la cle.',
+            'pg_verifier() {',
+            '  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then',
+            '    pg_refus=' . self::shQuote(__('Ni curl ni wget sur ce poste : installez l\'un des deux, puis relancez le fichier.', 'printgestion')),
+            '    return 1',
+            '  fi',
+            '  for pg_essai in 1 2; do',
+            '    if [ "$pg_essai" = 2 ]; then sleep 2; fi',
+            '    pg_rep=$(pg_http "$1" 20)',
+            '    pg_rc=$?',
+            '    pg_rep=$(printf "%s\n" "$pg_rep" | head -n 1 | tr -d "\r")',
+            '    pg_refus=""',
+            '    case "$pg_rep" in',
+            '      "PGCLE OK") ;;',
+            '      "PGCLE EXPIREE "??/??/????" "??:??) pg_refus=' . $dated('EXPIREE') . ' ;;',
+            '      "PGCLE UTILISEE "??/??/????" "??:??) pg_refus=' . $dated('UTILISEE') . ' ;;',
+            '      "PGCLE EPUISEE") pg_refus=' . self::shQuote($texts['EPUISEE']) . ' ;;',
+            '      "PGCLE AUTRE") pg_refus=' . self::shQuote($texts['AUTRE']) . ' ;;',
+            '      "PGCLE ANNULEE") pg_refus=' . self::shQuote($texts['ANNULEE']) . ' ;;',
+            '      "PGCLE REFAIRE") pg_refus=' . self::shQuote($texts['REFAIRE']) . ' ;;',
+            '      "PGCLE INCONNUE") pg_refus=' . self::shQuote($texts['INCONNUE']) . ' ;;',
+            '      *) pg_journal "        GLPI n a pas repondu a la verification (code $pg_rc)"; continue ;;',
+            '    esac',
+            '    pg_journal "Fichier verifie aupres de GLPI : $pg_rep"',
+            '    [ -z "$pg_refus" ]',
+            '    return $?',
+            '  done',
+            '  pg_refus=' . self::shQuote($texts['INJOIGNABLE']),
+            '  if [ "$(date +%s)" -gt ' . $keys['expires'] . ' ]; then pg_refus=' . self::shQuote($texts['PERIME']) . '; fi',
+            '  return 1',
+            '}',
+            'printf "%s\n" ' . self::shQuote(self::checkingText()),
+            'if [ -n "$PG_VERIF" ] && ! pg_verifier "$PG_VERIF"; then',
+            '  pg_journal "ERREUR  $pg_refus"',
+            '  printf "\n%s\n\n" "$pg_refus"',
+        ], $macos ? [
+            '  if [ "$PG_CONSOLE" = 0 ] && [ -n "$pg_user" ] && [ "$pg_user" != root ] && command -v osascript >/dev/null 2>&1; then',
+            '    launchctl asuser "$(id -u "$pg_user")" sudo -u "$pg_user" osascript -e "on run argv" -e "display alert (item 1 of argv) message (item 2 of argv) as critical buttons {item 3 of argv} default button 1" -e "end run" "$PG_TITRE" "$pg_refus" ' . self::shQuote(__('Fermer', 'printgestion')) . ' >/dev/null 2>&1',
+            '  fi',
+        ] : [
+            '  if [ "$pg_gui" = zenity ]; then',
+            '    pg_zen --warning --width=480 --title="$PG_TITRE" --ok-label=' . self::shQuote(__('Fermer', 'printgestion')) . ' --text="$(printf "%s" "$pg_refus" | sed "s/&/\&amp;/g; s/</\&lt;/g")" >/dev/null 2>&1',
+            '  fi',
+        ], [
+            '  exit 1',
+            'fi',
+            '',
+        ]);
+    }
+
+    /**
+     * Fichier unique d'installation Windows : un seul .bat, ni ZIP à extraire, ni fichier à deviner. Il demande à GLPI
+     * s'il vaut encore, ouvre la fenêtre d'installation, va chercher le MSI officiel sur ce serveur GLPI avec une clé
+     * temporaire, vérifie son empreinte SHA-256, l'installe, et pose la mise à jour automatique si la case était cochée.
      *
      * Pourquoi la clé plutôt que le MSI dans le fichier : 22 Mo de MSI encodés dans un script sont le motif que les
      * antivirus refusent le plus volontiers, et un .exe fabriqué ici ne serait pas signé — SmartScreen le bloquerait
      * chez le client. Le binaire reste donc celui de Teclib', et son empreinte est vérifiée avant l'installation :
      * un fichier modifié en route n'est jamais installé.
      *
-     * Ce que le fichier contient : l'URL de ce serveur, le TAG du client, l'empreinte attendue et **une clé à usage
-     * unique valable sept jours**. C'est le seul livrable du plugin qui porte un secret : il se donne au
-     * technicien pour l'intervention, il ne s'archive pas. Le paquet ZIP reste le chemin sans aucun secret.
+     * Ce que le fichier contient : l'URL de ce serveur, le TAG du client, l'empreinte attendue et **des clés valables
+     * sept jours, pour un seul PC**. C'est le seul livrable du plugin qui porte un secret : il se donne pour une
+     * installation, il ne s'archive pas. Le paquet ZIP reste le chemin sans aucun secret.
      *
      * Le contenu est rendu tel quel, sans fichier temporaire : quelques kilo-octets de texte.
      *
+     * @param ?array $link clés et adresses d'un lien donné au client (getFileKeys()), null : fichier téléchargé dans GLPI
+     *
      * @return array ['ok' => bool, 'errors' => string[], 'content', 'filename', 'version', 'tag', 'expires']
      */
-    public static function buildWindowsSingleFile(Entity $entity): array {
+    public static function buildWindowsSingleFile(Entity $entity, ?array $link = null): array {
         $blockers = self::getPackageBlockers($entity);
         if (!empty($blockers)) {
             return ['ok' => false, 'errors' => $blockers];
@@ -2905,11 +3229,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         if ($installer === null) {
             return ['ok' => false, 'errors' => [__('Installeur absent ou modifié depuis sa vérification : refaites la vérification (page « Installeur GLPI Agent »).', 'printgestion')]];
         }
-        // La clé est créée maintenant, pas au téléchargement : le fichier ne vaut que par elle, et elle n'est écrite
-        // nulle part ailleurs qu'ici. Si la base la refuse, aucun fichier n'est rendu — un .bat qui ne pourrait rien
-        // télécharger ne rendrait service à personne.
-        $token = PluginPrintgestionAgenttoken::create((int) $entity->getID(), ['windows' => $installer]);
-        if ($token === null) {
+        // Les clés sont créées maintenant, pas au téléchargement : le fichier ne vaut que par elles, et elles ne sont
+        // écrites nulle part ailleurs qu'ici. Si la base les refuse, aucun fichier n'est rendu — un .bat qui ne pourrait
+        // rien télécharger ne rendrait service à personne.
+        $keys = self::getFileKeys($entity, 'windows', ['windows' => $installer], $link);
+        if ($keys === null) {
             return ['ok' => false, 'errors' => [__('Clé de téléchargement non enregistrée : le fichier unique serait incapable de récupérer l\'agent (détail dans le journal printgestion). Le paquet ZIP, lui, reste disponible.', 'printgestion')]];
         }
         $tag     = trim((string) $entity->fields['tag']);
@@ -2917,11 +3241,11 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return [
             'ok'       => true,
             'errors'   => [],
-            'content'  => self::buildWindowsSingleFileScript($entity, $installer, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'windows'), (string) PluginPrintgestionAgenttoken::createEnroll((int) $entity->getID(), 'windows')),
+            'content'  => self::buildWindowsSingleFileScript($installer, $tag, $keys),
             'filename' => self::getSingleFileName($tag, $version, 'windows'),
             'version'  => $version,
             'tag'      => $tag,
-            'expires'  => date('Y-m-d H:i:s', time() + PluginPrintgestionAgenttoken::TTL),
+            'expires'  => date('Y-m-d H:i:s', $keys['expires']),
         ];
     }
 
@@ -2934,35 +3258,33 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * « exit /b », si bien que tout ce qui suit le marqueur n'est jamais lu par cmd. Rien n'est encodé ni caché :
      * le technicien et l'antivirus peuvent lire l'intégralité de ce qui va se passer.
      */
-    private static function buildWindowsSingleFileScript(Entity $entity, array $installer, string $tag, string $token, string $report, string $enroll = ''): string {
+    private static function buildWindowsSingleFileScript(array $installer, string $tag, array $keys): string {
         $version = (string) $installer['version'];
         $config  = PluginPrintgestionConfig::getInstance()->fields;
         $update  = (int) ($config['agent_update_default'] ?? 1) === 1;
         // Une seule version pour tout : celle que ce serveur distribue est aussi celle que les sondes visent.
         $target  = PluginPrintgestionAgentsetting::getTargetVersion();
-        $expires = date('d/m/Y H:i', time() + PluginPrintgestionAgenttoken::TTL);
         $size_mb = max(1, (int) round(((int) ($installer['size'] ?? 0)) / 1048576));
 
         // « 12 Mo sur 22 Mo » sous la barre : la phrase se traduit, {0} et {1} sont les repères de PowerShell.
         $recus = str_replace(['@RECU@', '@TOTAL@'], ['{0:N0}', '{1:N0}'], __('@RECU@ Mo sur @TOTAL@ Mo', 'printgestion'));
 
         // La fenêtre dit en plus ce que « Installer » va faire — il télécharge, ce que le paquet ZIP n'a pas à faire
-        // — et jusqu'à quand la clé vaut : un fichier retrouvé la semaine suivante doit s'expliquer tout seul.
-        $infos = self::dialogInfoLines((string) $entity->fields['completename'], $tag, self::getServerUrl()['url']);
+        // — et jusqu'à quand le fichier vaut : retrouvé la semaine suivante, il doit s'expliquer tout seul.
+        $client = $keys['client'];
+        $server = self::getServerUrl()['url'];
+        $infos  = self::dialogInfoLines($client, $tag, $server);
         $notes = [
             sprintf(__('« Installer » télécharge l\'agent officiel depuis ce serveur (%d Mo), vérifie son empreinte, puis l\'installe sans rien demander.', 'printgestion'), $size_mb),
-            sprintf(__('Clé de téléchargement : une seule utilisation, jusqu\'au %s.', 'printgestion'), $expires),
+            sprintf(__('Fichier valable jusqu\'au %s, pour un seul PC.', 'printgestion'), $keys['fin']),
         ];
-
-        $client = (string) $entity->fields['completename'];
-        $server = self::getServerUrl()['url'];
 
         $batch = self::buildWindowsLauncherLines('Installation de GLPI Agent ' . $version, [
             'GLPI Agent ' . $version . ' - fichier unique d installation, pre-parametre pour le TAG ' . $tag . '.',
             'Double-clic, puis Oui quand Windows demande l autorisation. Rien a extraire, rien a saisir.',
             'Il ouvre une fenetre, telecharge l agent officiel signe depuis ce serveur GLPI, verifie son',
             'empreinte SHA-256, puis l installe. Journal de chaque etape : dossier temporaire, PrintGestion.',
-            'Cle de telechargement : une seule utilisation, jusqu au ' . $expires . '. Ce fichier ne vaut plus rien ensuite.',
+            'Fichier valable jusqu au ' . $keys['fin'] . ', pour un seul PC.',
         ], 'printgestion-installation');
 
         // Les étapes, dans l'ordre où elles s'exécutent : ce sont elles que la deuxième page coche.
@@ -2981,8 +3303,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# Installation de GLPI Agent ' . $version . ', posee par Print Gestion pour le TAG ' . $tag . '.',
                 '# Lu par PowerShell seulement : cmd s arrete avant (exit /b).',
                 '# ' . (self::carriesAgentSecret()
-                    ? 'Porte l authentification des agents exigee par GLPI, avec une URL, un TAG, une empreinte SHA-256 et une cle a usage unique : a ne pas conserver.'
-                    : 'Aucun mot de passe ici : une URL, un TAG, une empreinte SHA-256 et une cle a usage unique.'),
+                    ? 'Porte l authentification des agents exigee par GLPI, avec une URL, un TAG, une empreinte SHA-256 et des cles temporaires : a ne pas conserver.'
+                    : 'Aucun mot de passe ici : une URL, un TAG, une empreinte SHA-256 et des cles temporaires.'),
             ],
             self::psFormsHeader(),
             self::buildWindowsJournalLines('installation', [
@@ -2990,7 +3312,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 sprintf('Client : %s   TAG : %s   serveur : %s', $client, $tag, $server),
             ]),
             [
-                '$Url = ' . self::psQuote(PluginPrintgestionAgenttoken::getPullURL($token)),
+                '# Le nom de ce PC accompagne la verification et la recuperation : le premier PC servi garde le fichier pour lui.',
+                '$Pc = "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME)',
+                '$Url = ' . self::psQuote(PluginPrintgestionAgenttoken::getPullURL($keys['pull'], 'windows')) . ' + $Pc',
                 '$Sha = ' . self::psQuote(strtolower((string) $installer['sha256'])),
                 '$Msi = Join-Path $env:TEMP ' . self::psQuote(self::getMsiName($version)),
                 '',
@@ -3010,7 +3334,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '}',
                 '',
             ],
-            self::buildWindowsDialogLines($version, $infos, $notes, $target, $update, true),
+            self::buildWindowsCheckLines($version, $infos, $keys),
+            self::buildWindowsDialogLines($version, $infos, $notes, $target, $update, true, '', $keys['ips']),
             self::buildWindowsWizardLines($steps),
             self::buildWindowsChoiceLines(__('Installation annulée par le technicien : rien n\'a été installé.', 'printgestion')),
             [
@@ -3020,6 +3345,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '$communaute = ""',
                 '$frequence = ""',
                 'if ($null -ne $ips) { $adresses = $ips.Text.Trim() }',
+                ...($keys['ips'] !== '' ? ['if ($adresses -eq "") { $adresses = ' . self::psQuote($keys['ips']) . ' }'] : []),
                 'if ($null -ne $snmp) { $communaute = $snmp.Text.Trim() }',
                 '# Le code seul, avant le tiret : le libelle n est la que pour l oeil.',
                 'if ($null -ne $freq -and $null -ne $freq.SelectedItem) { $frequence = $freq.SelectedItem.ToString().Split(" ")[0] }',
@@ -3038,8 +3364,6 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# ── Telechargement ──',
                 'Etape "telechargement" "encours" ""',
                 'Avancement ' . self::psQuote(__('Téléchargement de l\'agent officiel...', 'printgestion')) . ' 0 ""',
-                '# TLS 1.2 : un Windows plus ancien ne le choisit pas seul, et un serveur GLPI en HTTPS n accepte que lui.',
-                'try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }',
                 'if (Test-Path -LiteralPath $Msi) { Remove-Item -LiteralPath $Msi -Force -ErrorAction SilentlyContinue }',
                 '# Morceau par morceau : DownloadFile ne rend la main qu a la fin, il ne sait rien dire pendant.',
                 '$entree = $null',
@@ -3063,6 +3387,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '    }',
                 '    $lu = $entree.Read($tampon, 0, $tampon.Length)',
                 '  }',
+                '  # Liaison coupee en route : Read rend 0, comme a la fin du fichier. Sans ce controle, l empreinte accusait',
+                '  # le fichier recu, alors qu il suffit de relancer.',
+                '  if ($taille -gt 0 -and $recu -lt $taille) { throw (' . self::psQuote(__('Connexion coupée :', 'printgestion')) . ' + " " + (' . self::psQuote($recus) . ' -f ($recu / 1MB), ($taille / 1MB))) }',
                 '  $sortie.Close()',
                 '  $entree.Close()',
                 '  $reponse_http.Close()',
@@ -3071,7 +3398,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  try { if ($null -ne $entree) { $entree.Close() } } catch { }',
                 '  # Le message de .NET, pas l URL : elle porte la cle de telechargement.',
                 '  Journal ("        " + $_.Exception.Message)',
-                '  Echec((' . self::psQuote(__('Téléchargement impossible : rien n\'a été installé. Causes habituelles : clé déjà utilisée ou expirée (régénérer le fichier dans GLPI), serveur GLPI injoignable depuis ce PC, ou certificat HTTPS inconnu de ce PC.', 'printgestion')) . ' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message))',
+                '  Echec((' . self::psQuote(self::downloadFailedText($keys)) . ' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message))',
                 '}',
                 'Etape "telechargement" "ok" (($recu / 1MB).ToString("N1") + " Mo")',
                 '',
@@ -3120,7 +3447,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '}',
                 'Journal ("        code de retour : " + $p.ExitCode + "   journal du MSI : " + (Join-Path $env:TEMP "GLPI-Agent-install.log"))',
                 '# 0 installe, 3010 redemarrage demande, 1641 redemarrage lance : les trois sont des succes.',
-                'if ($p.ExitCode -eq 1618) { Echec(' . self::psQuote(__('Une autre installation occupe Windows Installer sur ce PC depuis cinq minutes. Attendre qu\'elle finisse (ou redémarrer le PC), puis refaire ce fichier dans GLPI.', 'printgestion')) . ') }',
+                'if ($p.ExitCode -eq 1618) { Echec(' . self::psQuote(__('Une autre installation occupe Windows Installer sur ce PC depuis cinq minutes. Attendre qu\'elle finisse (ou redémarrer le PC), puis relancer ce fichier.', 'printgestion')) . ') }',
                 'if (@(0, 3010, 1641) -notcontains $p.ExitCode) {',
                 '  Echec(' . self::psQuote(sprintf(__('Installation non terminée (code @CODE@). Journal : %s', 'printgestion'), '@LOG@'))
                     . '.Replace("@CODE@", [string]$p.ExitCode).Replace("@LOG@", (Join-Path $env:TEMP "GLPI-Agent-install.log")))',
@@ -3136,7 +3463,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '',
                 '# ── Script de sonde : il remplace la tache mensuelle de mise a jour (1.0.3) ──',
             ],
-            PluginPrintgestionProbeinstall::buildWindowsPoseLines($enroll, '$avec_maj'),
+            PluginPrintgestionProbeinstall::buildWindowsPoseLines($keys['enroll'], '$avec_maj'),
             [
                 '# Pas un echec de l installation : l agent est la et fonctionne, seuls sa mise a jour et le releve manquent.',
                 'if (-not $script:sonde_ok) { $maj_ratee = $true; $avec_maj = $false }',
@@ -3168,12 +3495,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '}',
                 '',
             ],
-            $report === '' ? [
-                'Etape "declaration" "saute" ""',
-                'Etape "decouverte" "saute" ""',
-                '$reponse = ""',
-                '',
-            ] : [
+            [
                 '# ── Compte rendu : ce qui a ete fait sur ce PC, et ce que GLPI en fait ──',
                 '$script:noms = $null',
                 '$script:niveaux = 0',
@@ -3189,7 +3511,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  if ($script:sonde_ok) { $pose_sonde = "ok" }',
                 '  $cause_sonde = [string]$script:sonde_note',
                 '  if ($cause_sonde.Length -gt 200) { $cause_sonde = $cause_sonde.Substring(0, 200) }',
-                '  $rendu = ' . self::psQuote(PluginPrintgestionAgenttoken::getReportURL($report)) . ' + "&maj=" + $fait + "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME) + "&ips=" + [Uri]::EscapeDataString($adresses) + "&snmp=" + [Uri]::EscapeDataString($communaute) + "&freq=" + [Uri]::EscapeDataString($frequence) + "&mode=" + $script:pilotage + "&plages=1&sonde=" + $pose_sonde + "&sondecause=" + [Uri]::EscapeDataString($cause_sonde)',
+                '  $rendu = ' . self::psQuote(PluginPrintgestionAgenttoken::getReportURL($keys['report'])) . ' + "&maj=" + $fait + "&pc=" + [Uri]::EscapeDataString($env:COMPUTERNAME) + "&ips=" + [Uri]::EscapeDataString($adresses) + "&snmp=" + [Uri]::EscapeDataString($communaute) + "&freq=" + [Uri]::EscapeDataString($frequence) + "&mode=" + $script:pilotage + "&plages=1&sonde=" + $pose_sonde + "&sondecause=" + [Uri]::EscapeDataString($cause_sonde)',
                 '  # Reponse en UTF-8 : sans ce reglage, WebClient la lit dans le jeu de caracteres de Windows.',
                 '  $wc2 = New-Object System.Net.WebClient',
                 '  $wc2.Encoding = [System.Text.Encoding]::UTF8',
@@ -3400,7 +3722,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '$final = ' . self::psQuote(sprintf(__('GLPI Agent %s est installé sur ce PC.', 'printgestion'), $version)),
                 'if ($avec_maj) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Mise à jour automatique : chaque nuit à 3 h, pilotée par GLPI.', 'printgestion')) . ' }',
                 'if ($script:sonde_ok -and -not $avec_maj) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Mise à jour : laissée au technicien (bouton « Mettre à jour maintenant » de la fiche de la sonde dans GLPI).', 'printgestion')) . ' }',
-                'if ($maj_ratee) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. Relancer ce fichier.', 'printgestion')) . ' }',
+                'if ($maj_ratee) { $final = $final + [Environment]::NewLine + ' . self::psQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. À reprendre dans GLPI : fiche de la sonde, bouton « Poser le script de sonde ».', 'printgestion')) . ' }',
                 '$final = $final + [Environment]::NewLine + [Environment]::NewLine',
                 'if ($decouverte) {',
                 '  $final = $final + ' . self::psQuote(__('Les imprimantes sont déclarées dans GLPI et la découverte vient de partir : rien d\'autre à faire sur ce PC. Le résultat s\'affiche dans GLPI, fiche de l\'entité, onglet « Déploiement Agent ».', 'printgestion')),
@@ -4502,11 +4824,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      * tâche cron mensuelle de mise à jour si on l'a voulu.
      *
      * Comme pour Windows : la clé plutôt que l'installeur dans le fichier, parce qu'un script de plusieurs mégaoctets
-     * encodés se fait refuser, et parce que le binaire doit rester celui de Teclib'. La clé vaut une fois et un jour.
+     * encodés se fait refuser, et parce que le binaire doit rester celui de Teclib'. Les clés valent sept jours, pour un
+     * seul poste.
+     *
+     * @param ?array $link clés et adresses d'un lien donné au client (getFileKeys()), null : fichier téléchargé dans GLPI
      *
      * @return array ['ok' => bool, 'errors' => string[], 'content', 'filename', 'version', 'tag', 'expires']
      */
-    public static function buildLinuxSingleFile(Entity $entity): array {
+    public static function buildLinuxSingleFile(Entity $entity, ?array $link = null): array {
         $blockers = self::getPackageBlockers($entity, 'linux');
         if (!empty($blockers)) {
             return ['ok' => false, 'errors' => $blockers];
@@ -4515,8 +4840,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         if ($installer === null) {
             return ['ok' => false, 'errors' => [__('Installeur Linux absent ou modifié depuis sa vérification : refaites la vérification (page « Installeur GLPI Agent »).', 'printgestion')]];
         }
-        $token = PluginPrintgestionAgenttoken::create((int) $entity->getID(), ['linux' => $installer]);
-        if ($token === null) {
+        $keys = self::getFileKeys($entity, 'linux', ['linux' => $installer], $link);
+        if ($keys === null) {
             return ['ok' => false, 'errors' => [__('Clé de téléchargement non enregistrée : le fichier unique serait incapable de récupérer l\'agent (détail dans le journal printgestion).', 'printgestion')]];
         }
         $tag     = trim((string) $entity->fields['tag']);
@@ -4524,29 +4849,29 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return [
             'ok'       => true,
             'errors'   => [],
-            'content'  => self::buildLinuxSingleFileScript($entity, $installer, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'linux'), (string) PluginPrintgestionAgenttoken::createEnroll((int) $entity->getID(), 'linux')),
+            'content'  => self::buildLinuxSingleFileScript($installer, $tag, $keys),
             'filename' => self::getSingleFileName($tag, $version, 'linux'),
             'version'  => $version,
             'tag'      => $tag,
-            'expires'  => date('Y-m-d H:i:s', time() + PluginPrintgestionAgenttoken::TTL),
+            'expires'  => date('Y-m-d H:i:s', $keys['expires']),
         ];
     }
 
-    private static function buildLinuxSingleFileScript(Entity $entity, array $installer, string $tag, string $token, string $report, string $enroll = ''): string {
+    private static function buildLinuxSingleFileScript(array $installer, string $tag, array $keys): string {
         $version = (string) $installer['version'];
         $config  = PluginPrintgestionConfig::getInstance()->fields;
         $update  = (int) ($config['agent_update_default'] ?? 1) === 1;
         // Une seule version pour tout : celle que ce serveur distribue est aussi celle que les sondes visent.
         $target  = PluginPrintgestionAgentsetting::getTargetVersion();
-        $expires = date('d/m/Y H:i', time() + PluginPrintgestionAgenttoken::TTL);
         $size_mb = max(1, (int) round(((int) ($installer['size'] ?? 0)) / 1048576));
-        $client  = (string) $entity->fields['completename'];
+        $client  = $keys['client'];
         $server  = self::getServerUrl()['url'];
         $title   = sprintf(__('Installation de GLPI Agent %s', 'printgestion'), $version);
-        $infos   = array_merge(self::dialogInfoLines($client, $tag, $server), [
+        $vide    = self::emptyIpsTexts($keys['ips']);
+        $infos   = array_merge(self::dialogInfoLines($client, $tag, $server), self::plannedIpsLines($keys['ips']), [
             '',
             sprintf(__('« Installer » télécharge l\'agent officiel depuis ce serveur (%d Mo), vérifie son empreinte, puis l\'installe.', 'printgestion'), $size_mb),
-            sprintf(__('Clé de téléchargement : une seule utilisation, jusqu\'au %s.', 'printgestion'), $expires),
+            sprintf(__('Fichier valable jusqu\'au %s, pour un seul PC.', 'printgestion'), $keys['fin']),
         ]);
         $steps = [
             'telechargement' => __('Téléchargement de l\'agent officiel', 'printgestion'),
@@ -4572,7 +4897,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 [__('Mise à jour automatique : « Non », l\'agent fonctionne normalement mais restera dans cette version jusqu\'à une intervention sur ce poste.', 'printgestion')],
                 $target !== '' ? [sprintf(__('Version visée : %s.', 'printgestion'), $target)] : []
             ),
-            [__('Adresses IP : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . PluginPrintgestionRaccordement::emptyIpsHelp()],
+            [__('Adresses IP : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . $vide['aide']],
             [__('Relevés : tous les combien les imprimantes sont relevées. Ce choix règle aussi le délai au-delà duquel GLPI signale qu\'une imprimante ne remonte plus.', 'printgestion')],
             PluginPrintgestionCollectsetup::isAvailable()
                 ? array_map(static fn(array $texte): string => $texte[0] . ' : ' . $texte[1], array_values(self::pilotChoices()))
@@ -4587,9 +4912,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# A lancer en root : sudo sh ' . self::getSingleFileName($tag, $version, 'linux'),
                 '# Il telecharge l installeur Perl officiel depuis ce serveur GLPI, verifie son empreinte SHA-256,',
                 '# puis l installe. ' . (self::carriesAgentSecret()
-                    ? 'Porte l authentification des agents exigee par GLPI, avec une URL, un TAG, une empreinte et une cle a usage unique : a ne pas conserver.'
-                    : 'Aucun mot de passe ici : une URL, un TAG, une empreinte et une cle a usage unique.'),
-                '# Cle de telechargement : une seule utilisation, jusqu au ' . $expires . '. Journal : /var/tmp.',
+                    ? 'Porte l authentification des agents exigee par GLPI, avec une URL, un TAG, une empreinte et des cles temporaires : a ne pas conserver.'
+                    : 'Aucun mot de passe ici : une URL, un TAG, une empreinte et des cles temporaires.'),
+                '# Fichier valable jusqu au ' . $keys['fin'] . ', pour un seul poste. Journal : /var/tmp.',
                 'set -u',
                 'if [ "$(id -u)" -ne 0 ]; then',
                 '  echo "A lancer en root : sudo sh $0"',
@@ -4602,15 +4927,24 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 sprintf('Client : %s   TAG : %s   serveur : %s', $client, $tag, $server),
             ]),
             self::buildShellToolLines(),
+            self::shellAddressCheckLines(),
             self::buildLinuxUiLines($title, $infos, $steps, $mort),
             self::buildLinuxServiceLines(),
             [
-                'PG_FORM_Z=' . self::shQuote(htmlspecialchars(implode("\n", array_merge($infos, $aides)), ENT_NOQUOTES, 'UTF-8')),
-                'PG_URL=' . self::shQuote(PluginPrintgestionAgenttoken::getPullURL($token, 'linux')),
+                // zenity ne coupe pas les lignes d'un formulaire : la fenêtre prenait la largeur de la plus longue, 1 340
+                // pixels, et « Installer » sortait des petits écrans.
+                'PG_FORM_Z=' . self::shQuote(htmlspecialchars(wordwrap(implode("\n", array_merge($infos, $aides)), 125), ENT_NOQUOTES, 'UTF-8')),
+                '# Le nom du poste accompagne la verification et la recuperation : le premier servi garde le fichier pour lui.',
+                'PG_PC="&pc=$(pg_url "$(pg_poste)")"',
+                'PG_VERIF=' . self::shQuote(PluginPrintgestionAgenttoken::getCheckURL($keys['pull'], 'linux', $version)) . '"$PG_PC"',
+                'PG_URL=' . self::shQuote(PluginPrintgestionAgenttoken::getPullURL($keys['pull'], 'linux')) . '"$PG_PC"',
                 'PG_SHA=' . self::shQuote(strtolower((string) $installer['sha256'])),
                 'PG_FICHIER="${TMPDIR:-/tmp}/' . $installer['file'] . '"',
                 'PG_TAILLE=' . (int) ($installer['size'] ?? 0),
                 '',
+            ],
+            self::buildShellCheckLines($keys, false),
+            [
                 '# ── Premiere page : les questions, toutes ensemble ──',
                 'pg_ips=""',
                 'pg_snmp=""',
@@ -4621,7 +4955,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'if [ "$pg_gui" = zenity ]; then',
                 '  pg_form=$(pg_zen --forms --width=640 --title="$PG_TITRE" --text="$PG_FORM_Z" \\',
                 '    --ok-label=' . self::shQuote(__('Installer', 'printgestion')) . ' --cancel-label=' . self::shQuote(__('Annuler', 'printgestion')) . ' --separator="|" \\',
-                '    --add-entry=' . self::shQuote(sprintf(__('Adresses IP (vide : %s)', 'printgestion'), PluginPrintgestionRaccordement::emptyIpsShort())) . ' \\',
+                '    --add-entry=' . self::shQuote(sprintf(__('Adresses IP (vide : %s)', 'printgestion'), $vide['court'])) . ' \\',
                 '    --add-entry=' . self::shQuote(__('Communauté SNMP (vide : public)', 'printgestion')) . ' \\',
                 // Chaque option finit par une continuation, la dernière comprise : sans elle, la redirection de la ligne
                 // suivante deviendrait une commande à part, et $? vaudrait toujours 0 — « Annuler » lancerait l'installation.
@@ -4640,6 +4974,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  case "$pg_rc" in',
                 '    0)',
                 '      pg_ips=$(printf "%s" "$pg_form" | cut -d"|" -f1)',
+                '      while pg_refus=$(pg_adresses_refus "$pg_ips"); [ -n "$pg_refus" ]; do',
+                '        pg_journal "Adresses a corriger : $pg_ips"',
+                '        if ! pg_ips=$(pg_zen --entry --width=640 --title="$PG_TITRE" --text="$pg_refus" --entry-text="$pg_ips" \\',
+                '          --ok-label=' . self::shQuote(__('Installer', 'printgestion')) . ' --cancel-label=' . self::shQuote(__('Annuler', 'printgestion')) . ' 2>/dev/null); then',
+                '          pg_journal ' . self::shQuote(__('Installation annulée par le technicien : rien n\'a été installé.', 'printgestion')),
+                '          exit 0',
+                '        fi',
+                '      done',
                 '      pg_snmp=$(printf "%s" "$pg_form" | cut -d"|" -f2)',
                 '      pg_freq=$(printf "%s" "$pg_form" | cut -d"|" -f3 | cut -d" " -f1)',
             ],
@@ -4676,8 +5018,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '      exit 0',
                 '      ;;',
                 '  esac',
-                '  printf "%s : " ' . self::shQuote(sprintf(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : %s)', 'printgestion'), PluginPrintgestionRaccordement::emptyIpsShort())),
-                '  read -r pg_ips',
+                ...self::shellAddressQuestionLines($vide['court']),
                 '  printf "%s [public] : " ' . self::shQuote(__('Communauté SNMP des imprimantes', 'printgestion')),
                 '  read -r pg_snmp',
                 '  printf "%s\\n" ' . self::shQuote(__('Tous les combien les imprimantes sont-elles relevées ?', 'printgestion')),
@@ -4700,6 +5041,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             self::buildShellPilotConsoleLines(),
             [
                 'fi',
+                ...($keys['ips'] !== '' ? ['if [ -z "$pg_ips" ]; then pg_ips=' . self::shQuote($keys['ips']) . '; fi'] : []),
                 'if [ -z "$pg_snmp" ]; then pg_snmp=public; fi',
                 'if [ -z "$pg_freq" ]; then pg_freq=' . PluginPrintgestionCollectfrequency::INSTALLER_DEFAULT . '; fi',
                 'if [ -n "$pg_ips" ]; then pg_journal "Adresses des imprimantes : $pg_ips"; else pg_journal "Adresses des imprimantes : aucune"; fi',
@@ -4714,7 +5056,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 2',
                 '  pg_etape telechargement encours ""',
                 '  if [ "$pg_gui" = zenity ]; then pg_telecharger_suivi "$PG_URL" "$PG_FICHIER" "$PG_TAILLE"; else pg_telecharger "$PG_URL" "$PG_FICHIER"; fi',
-                '  if [ "$?" -ne 0 ]; then pg_echec ' . self::shQuote(__('Téléchargement impossible : rien n\'a été installé. Causes habituelles : clé déjà utilisée ou expirée (régénérer le fichier dans GLPI), serveur GLPI injoignable depuis ce poste, certificat HTTPS inconnu, ou ni curl ni wget sur ce poste.', 'printgestion')) . '; fi',
+                '  if [ "$?" -ne 0 ]; then pg_echec ' . self::shQuote(self::downloadFailedText($keys)) . '; fi',
                 '  pg_journal "        recu : $(wc -c < "$PG_FICHIER") octets"',
                 '  pg_etape telechargement ok ""',
                 '  pg_pct 40',
@@ -4754,7 +5096,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  PG_RC=$?',
                 '  if [ "$PG_RC" -ne 0 ] && command -v apt-get >/dev/null 2>&1; then',
                 '    # Liste des paquets jamais telechargee ou perimee, ou mise a jour du systeme en cours : l installeur',
-                '    # officiel s arrete (code 100). La cle du fichier est deja consommee : un second essai, ici meme.',
+                '    # officiel s arrete (code 100). Un second essai, ici meme : la personne n a pas a relancer le fichier.',
                 '    pg_journal "        code de retour : $PG_RC ; liste des paquets mise a jour, puis nouvel essai"',
                 '    pg_detail ' . self::shQuote(__('Mise à jour de la liste des paquets, puis nouvel essai.', 'printgestion')),
                 '    pg_apt="$PG_FICHIER.apt"',
@@ -4783,7 +5125,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '',
                 '  pg_maj_ratee=0',
             ],
-            PluginPrintgestionProbeinstall::buildShellPoseLines($enroll, false),
+            PluginPrintgestionProbeinstall::buildShellPoseLines($keys['enroll'], false),
             [
                 '  if [ "$pg_sonde" != ok ]; then pg_maj=non; pg_maj_ratee=1; fi',
                 '  pg_pct 78',
@@ -4791,13 +5133,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             ],
             self::buildShellContactLines(),
             ['  pg_pct 88', ''],
-            self::buildShellReportLines($report, '"$pg_maj"'),
+            self::buildShellReportLines($keys['report'], '"$pg_maj"'),
             [
                 '  # ── Resultat : ce qui s est reellement passe, jamais une promesse ──',
                 '  pg_final=' . self::shQuote(sprintf(__('GLPI Agent %s est installé sur ce poste.', 'printgestion'), $version)),
                 '  if [ "$pg_maj" = oui ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : chaque nuit à 3 h, pilotée par GLPI.', 'printgestion')) . '; fi',
                 '  if [ "$pg_maj" != oui ] && [ "$pg_maj_ratee" != 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour : laissée au technicien (bouton « Mettre à jour maintenant » de la fiche de la sonde dans GLPI).', 'printgestion')) . '; fi',
-                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. Relancer ce fichier.', 'printgestion')) . '; fi',
+                '  if [ "$pg_sonde" = sanscron ]; then pg_final="${pg_final}¶"' . self::shQuote(__('cron est absent de ce poste : installez-le (paquet cron ou cronie), le script de sonde partira tout seul. D\'ici là, ni mise à jour de l\'agent, ni relevé d\'état des imprimantes.', 'printgestion')),
+                '  elif [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. À reprendre dans GLPI : fiche de la sonde, bouton « Poser le script de sonde ».', 'printgestion')) . '; fi',
                 '  pg_final="${pg_final}¶¶"',
                 '  if [ "$pg_decouverte" = 1 ]; then',
                 '    pg_final="$pg_final"' . self::shQuote(__('Les imprimantes sont déclarées dans GLPI et la découverte vient de partir : rien d\'autre à faire sur ce poste. Le résultat s\'affiche dans GLPI, fiche de l\'entité, onglet « Déploiement Agent ».', 'printgestion')),
@@ -4846,14 +5189,15 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
      *
      * Il lit la puce avec uname -m et ne télécharge QUE le paquet de cette puce : la clé ouvre les deux (Apple
      * Silicon et Intel) parce que GLPI ne sait pas, au moment où l'on fabrique le fichier, sur quel Mac il tournera.
-     * Elle ne sert quand même qu'une fois, puisque le Mac n'en télécharge qu'un.
      *
      * Aucune question de mise à jour : sur macOS elle est manuelle (réinstaller un paquet plus récent, local.cfg est
      * gardé). Une case à cocher qui ne ferait rien serait un mensonge.
      *
+     * @param ?array $link clés et adresses d'un lien donné au client (getFileKeys()), null : fichier téléchargé dans GLPI
+     *
      * @return array ['ok' => bool, 'errors' => string[], 'content', 'filename', 'version', 'tag', 'expires']
      */
-    public static function buildMacosSingleFile(Entity $entity): array {
+    public static function buildMacosSingleFile(Entity $entity, ?array $link = null): array {
         $blockers = self::getPackageBlockers($entity, 'macos');
         if (!empty($blockers)) {
             return ['ok' => false, 'errors' => $blockers];
@@ -4865,8 +5209,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 return ['ok' => false, 'errors' => [__('Paquet macOS absent ou modifié depuis sa vérification : refaites la vérification (page « Installeur GLPI Agent »).', 'printgestion')]];
             }
         }
-        $token = PluginPrintgestionAgenttoken::create((int) $entity->getID(), $installers);
-        if ($token === null) {
+        $keys = self::getFileKeys($entity, 'macos', $installers, $link);
+        if ($keys === null) {
             return ['ok' => false, 'errors' => [__('Clé de téléchargement non enregistrée : le fichier unique serait incapable de récupérer l\'agent (détail dans le journal printgestion).', 'printgestion')]];
         }
         $tag     = trim((string) $entity->fields['tag']);
@@ -4874,30 +5218,30 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return [
             'ok'       => true,
             'errors'   => [],
-            'content'  => self::buildMacosSingleFileScript($entity, $installers, $tag, $token, (string) PluginPrintgestionAgenttoken::createReport((int) $entity->getID(), $tag, 'macos'), (string) PluginPrintgestionAgenttoken::createEnroll((int) $entity->getID(), 'macos')),
+            'content'  => self::buildMacosSingleFileScript($installers, $tag, $keys),
             'filename' => self::getSingleFileName($tag, $version, 'macos'),
             'version'  => $version,
             'tag'      => $tag,
-            'expires'  => date('Y-m-d H:i:s', time() + PluginPrintgestionAgenttoken::TTL),
+            'expires'  => date('Y-m-d H:i:s', $keys['expires']),
         ];
     }
 
-    private static function buildMacosSingleFileScript(Entity $entity, array $installers, string $tag, string $token, string $report, string $enroll = ''): string {
+    private static function buildMacosSingleFileScript(array $installers, string $tag, array $keys): string {
         $version = (string) $installers['macos-arm64']['version'];
         $config  = PluginPrintgestionConfig::getInstance()->fields;
         // « Imposée » : l'administrateur a tranché pour tout le monde, le technicien n'a pas à choisir.
         $update  = (int) ($config['agent_update_default'] ?? 1) === 1;
         $target  = PluginPrintgestionAgentsetting::getTargetVersion();
-        $expires = date('d/m/Y H:i', time() + PluginPrintgestionAgenttoken::TTL);
         $size_mb = max(1, (int) round(((int) ($installers['macos-arm64']['size'] ?? 0)) / 1048576));
-        $client  = (string) $entity->fields['completename'];
+        $client  = $keys['client'];
         $server  = self::getServerUrl()['url'];
         $title   = sprintf(__('Installation de GLPI Agent %s', 'printgestion'), $version);
         $plist   = '/Library/LaunchDaemons/com.teclib.glpi-agent.plist';
         $infos   = self::dialogInfoLines($client, $tag, $server);
+        $vide    = self::emptyIpsTexts($keys['ips']);
         $notes   = [
             sprintf(__('« Installer » télécharge le paquet officiel de ce Mac depuis ce serveur (%d Mo), vérifie son empreinte, l\'installe, puis relance l\'agent.', 'printgestion'), $size_mb),
-            sprintf(__('Clé de téléchargement : une seule utilisation, jusqu\'au %s.', 'printgestion'), $expires),
+            sprintf(__('Fichier valable jusqu\'au %s, pour un seul PC.', 'printgestion'), $keys['fin']),
         ];
         $steps = [
             'telechargement' => __('Téléchargement du paquet officiel', 'printgestion'),
@@ -4939,7 +5283,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             )),
             'lib_ips'     => __('Adresses IP des imprimantes de ce client', 'printgestion'),
             'exemple_ips' => '192.168.1.0/24',
-            'aide_ips'    => __('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . PluginPrintgestionRaccordement::emptyIpsHelp(),
+            'ips'         => $keys['ips'],
+            'aide_ips'    => __('Exemples : 192.168.1.0/24 (tout le réseau), 192.168.1.30-35 (une plage), ou des adresses séparées par des virgules.', 'printgestion') . ' ' . $vide['aide'],
             'lib_snmp'    => __('Communauté SNMP des imprimantes', 'printgestion'),
             'lib_freq'    => __('Fréquence des relevés', 'printgestion'),
             'aide_freq'   => __('Tous les combien les imprimantes sont relevées. Ce choix règle aussi le délai au-delà duquel GLPI signale qu\'une imprimante ne remonte plus.', 'printgestion'),
@@ -4977,7 +5322,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '# A lancer en root dans le Terminal : sudo sh ' . self::getSingleFileName($tag, $version, 'macos'),
                 '# Il ouvre une fenetre, lit la puce du Mac, telecharge le paquet officiel signe qui lui correspond depuis',
                 '# ce serveur GLPI, verifie son empreinte SHA-256, l installe, pose local.cfg et relance l agent.',
-                '# Cle de telechargement : une seule utilisation, jusqu au ' . $expires . '. Journal : /var/tmp.',
+                '# Fichier valable jusqu au ' . $keys['fin'] . ', pour un seul poste. Journal : /var/tmp.',
                 'set -u',
                 'if [ "$(id -u)" -ne 0 ]; then',
                 '  echo "A lancer en root : sudo sh $0"',
@@ -4990,24 +5335,30 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 sprintf('Client : %s   TAG : %s   serveur : %s', $client, $tag, $server),
             ]),
             self::buildShellToolLines(),
-            self::buildMacosUiLines($title, array_merge($infos, [''], $notes), $steps, $fenetre),
+            self::shellAddressCheckLines(),
+            self::buildMacosUiLines($title, array_merge($infos, self::plannedIpsLines($keys['ips']), [''], $notes), $steps, $fenetre),
             self::buildMacosServiceLines($plist),
             [
                 '# Le bon paquet, et lui seul : les paquets sont signes et notarises par Teclib, le mauvais est refuse.',
                 'PG_ARCH=$(uname -m)',
+                '# Le nom du Mac accompagne la verification et la recuperation : le premier servi garde le fichier pour lui.',
+                'PG_PC="&pc=$(pg_url "$(pg_poste)")"',
+                'PG_VERIF=""',
                 'PG_URL=""',
                 'PG_SHA=""',
                 'PG_FICHIER=""',
                 'PG_TAILLE=0',
                 'case "$PG_ARCH" in',
                 '  arm64)',
-                '    PG_URL=' . self::shQuote(PluginPrintgestionAgenttoken::getPullURL($token, 'macos-arm64')),
+                '    PG_VERIF=' . self::shQuote(PluginPrintgestionAgenttoken::getCheckURL($keys['pull'], 'macos-arm64', $version)) . '"$PG_PC"',
+                '    PG_URL=' . self::shQuote(PluginPrintgestionAgenttoken::getPullURL($keys['pull'], 'macos-arm64')) . '"$PG_PC"',
                 '    PG_SHA=' . self::shQuote(strtolower((string) $installers['macos-arm64']['sha256'])),
                 '    PG_FICHIER="${TMPDIR:-/tmp}/' . $installers['macos-arm64']['file'] . '"',
                 '    PG_TAILLE=' . (int) ($installers['macos-arm64']['size'] ?? 0),
                 '    ;;',
                 '  x86_64)',
-                '    PG_URL=' . self::shQuote(PluginPrintgestionAgenttoken::getPullURL($token, 'macos-x86_64')),
+                '    PG_VERIF=' . self::shQuote(PluginPrintgestionAgenttoken::getCheckURL($keys['pull'], 'macos-x86_64', $version)) . '"$PG_PC"',
+                '    PG_URL=' . self::shQuote(PluginPrintgestionAgenttoken::getPullURL($keys['pull'], 'macos-x86_64')) . '"$PG_PC"',
                 '    PG_SHA=' . self::shQuote(strtolower((string) $installers['macos-x86_64']['sha256'])),
                 '    PG_FICHIER="${TMPDIR:-/tmp}/' . $installers['macos-x86_64']['file'] . '"',
                 '    PG_TAILLE=' . (int) ($installers['macos-x86_64']['size'] ?? 0),
@@ -5015,6 +5366,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 'esac',
                 'pg_journal "Processeur : $PG_ARCH"',
                 '',
+            ],
+            self::buildShellCheckLines($keys, true),
+            [
                 '# ── Premiere page : la fenetre, ou la console si elle ne peut pas s ouvrir ──',
                 'pg_ips=""',
                 'pg_snmp=""',
@@ -5047,8 +5401,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '      exit 0',
                 '      ;;',
                 '  esac',
-                '  printf "%s : " ' . self::shQuote(sprintf(__('Adresses IP des imprimantes (192.168.1.0/24, 192.168.1.30-35, ou une liste ; vide : %s)', 'printgestion'), PluginPrintgestionRaccordement::emptyIpsShort())),
-                '  read -r pg_ips',
+                ...self::shellAddressQuestionLines($vide['court']),
                 '  printf "%s [public] : " ' . self::shQuote(__('Communauté SNMP des imprimantes', 'printgestion')),
                 '  read -r pg_snmp',
                 '  printf "%s\\n" ' . self::shQuote(__('Tous les combien les imprimantes sont-elles relevées ?', 'printgestion')),
@@ -5071,6 +5424,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             ],
             [
                 'fi',
+                ...($keys['ips'] !== '' ? ['if [ -z "$pg_ips" ]; then pg_ips=' . self::shQuote($keys['ips']) . '; fi'] : []),
                 'if [ -z "$pg_snmp" ]; then pg_snmp=public; fi',
                 'if [ -z "$pg_freq" ]; then pg_freq=' . PluginPrintgestionCollectfrequency::INSTALLER_DEFAULT . '; fi',
                 'if [ -n "$pg_ips" ]; then pg_journal "Adresses des imprimantes : $pg_ips"; else pg_journal "Adresses des imprimantes : aucune"; fi',
@@ -5084,8 +5438,14 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '  pg_pct 2',
                 '  pg_etape telechargement encours ""',
                 '  if [ -z "$PG_URL" ]; then pg_echec "' . __('Processeur inconnu ($PG_ARCH) : ce Mac n\'est ni Apple Silicon ni Intel. Rien n\'a été installé.', 'printgestion') . '"; fi',
+                '  # La fenetre du Mac ne juge pas les adresses : une faute se dit ici, tant que le fichier n a pas servi.',
+                '  pg_refus=$(pg_adresses_refus "$pg_ips" | awk \'NR > 1 { printf "¶" } { printf "%s", $0 }\')',
+                '  if [ -n "$pg_refus" ]; then',
+                '    pg_journal "Adresses a corriger : $pg_ips"',
+                '    pg_echec "${pg_refus}¶"' . self::shQuote(__('Rien n\'a été installé : relancez le même fichier.', 'printgestion')),
+                '  fi',
                 '  if [ "$pg_gui" = cocoa ]; then pg_telecharger_suivi "$PG_URL" "$PG_FICHIER" "$PG_TAILLE"; else pg_telecharger "$PG_URL" "$PG_FICHIER"; fi',
-                '  if [ "$?" -ne 0 ]; then pg_echec ' . self::shQuote(__('Téléchargement impossible : rien n\'a été installé. Causes habituelles : clé déjà utilisée ou expirée (régénérer le fichier dans GLPI), serveur GLPI injoignable depuis ce Mac, ou certificat HTTPS inconnu.', 'printgestion')) . '; fi',
+                '  if [ "$?" -ne 0 ]; then pg_echec ' . self::shQuote(self::downloadFailedText($keys)) . '; fi',
                 '  pg_journal "        recu : $(wc -c < "$PG_FICHIER" | tr -d " ") octets"',
                 '  pg_etape telechargement ok ""',
                 '  pg_pct 40',
@@ -5124,7 +5484,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
                 '',
                 '  pg_maj_ratee=0',
             ],
-            PluginPrintgestionProbeinstall::buildShellPoseLines($enroll, true),
+            PluginPrintgestionProbeinstall::buildShellPoseLines($keys['enroll'], true),
             [
                 '  if [ "$pg_sonde" != ok ]; then pg_maj=non; pg_maj_ratee=1; fi',
                 '  pg_pct 78',
@@ -5132,12 +5492,12 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             ],
             self::buildShellContactLines(),
             ['  pg_pct 88', ''],
-            self::buildShellReportLines($report, '"$pg_maj"'),
+            self::buildShellReportLines($keys['report'], '"$pg_maj"'),
             [
                 '  pg_final=' . self::shQuote(sprintf(__('GLPI Agent %s est installé sur ce Mac.', 'printgestion'), $version)),
                 '  if [ "$pg_maj" = oui ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour automatique : chaque nuit à 3 h, pilotée par GLPI.', 'printgestion')) . '; fi',
                 '  if [ "$pg_maj" != oui ] && [ "$pg_maj_ratee" != 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Mise à jour : laissée au technicien (bouton « Mettre à jour maintenant » de la fiche de la sonde dans GLPI).', 'printgestion')) . '; fi',
-                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. Relancer ce fichier.', 'printgestion')) . '; fi',
+                '  if [ "$pg_maj_ratee" = 1 ]; then pg_final="${pg_final}¶"' . self::shQuote(__('Script de sonde non posé (voir le journal) : l\'agent fonctionne, mais ni sa mise à jour ni le relevé d\'état des imprimantes ne se feront. À reprendre dans GLPI : fiche de la sonde, bouton « Poser le script de sonde ».', 'printgestion')) . '; fi',
                 '  pg_final="${pg_final}¶¶"',
                 '  if [ "$pg_decouverte" = 1 ]; then',
                 '    pg_final="$pg_final"' . self::shQuote(__('Les imprimantes sont déclarées dans GLPI et la découverte vient de partir : rien d\'autre à faire sur ce Mac. Le résultat s\'affiche dans GLPI, fiche de l\'entité, onglet « Déploiement Agent ».', 'printgestion')),
@@ -5527,6 +5887,22 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         return mb_substr((string) preg_replace('/[^A-Z0-9]+/', '', strtoupper($text)), 0, 100);
     }
 
+    /**
+     * TAG à proposer pour une entité : normalizeTag() de son nom, puis « -2 », « -3 »… tant qu'il est pris par une autre
+     * entité ou encore envoyé par ses PC (les refus de createTag()). $never : TAG à ne jamais proposer, celui qui est parti
+     * avec la sonde de l'entité.
+     */
+    public static function proposeTag(string $name, int $entities_id, string $never = ''): string {
+        $base = mb_substr(self::normalizeTag($name), 0, 95);
+        for ($n = 1; $base !== '' && $n < 100; $n++) {
+            $tag = $n === 1 ? $base : $base . '-' . $n;
+            if (strcasecmp($tag, trim($never)) !== 0 && self::getTagOwners($tag, $entities_id) === [] && PluginPrintgestionTagrename::getUseElsewhere($tag, $entities_id) === '') {
+                return $tag;
+            }
+        }
+        return '';
+    }
+
     /** Autres entités portant ce TAG (identifiant => nom complet). */
     public static function getTagOwners(string $tag, int $except_entities_id): array {
         global $DB;
@@ -5562,7 +5938,18 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         }
         $owners = self::getTagOwners($tag, $entities_id);
         if (!empty($owners)) {
-            return ['ok' => false, 'message' => sprintf(__('TAG « %1$s » déjà utilisé par l\'entité « %2$s » : choisissez-en un autre.', 'printgestion'), $tag, reset($owners))];
+            return ['ok' => false, 'message' => sprintf(__('TAG « %1$s » déjà utilisé par l\'entité « %2$s » : choisissez-en un autre.', 'printgestion'), $tag, PluginPrintgestionProbemove::visibleName((int) array_key_first($owners), (string) reset($owners)))];
+        }
+        // Encore envoyé par les PC d'un autre client (son entité vient de changer de TAG) : ils arriveraient ici.
+        $used = strcasecmp(trim((string) ($entity->fields['tag'] ?? '')), $tag) !== 0 ? PluginPrintgestionTagrename::getUseElsewhere($tag, $entities_id) : '';
+        if ($used !== '') {
+            return ['ok' => false, 'message' => $used . ' ' . __('Choisissez un autre TAG.', 'printgestion')];
+        }
+        // Formulaire resté ouvert (autre onglet, collègue) : « Créer » ne remplace pas le TAG posé entre-temps, que des PC et
+        // des fichiers portent peut-être déjà.
+        $current = trim((string) ($entity->fields['tag'] ?? ''));
+        if ($current !== '' && strcasecmp($current, $tag) !== 0) {
+            return ['ok' => false, 'message' => sprintf(__('Cette entité a déjà le TAG « %s » : rien n\'a changé. Pour en mettre un autre, modifiez-le dans sa fiche.', 'printgestion'), $current)];
         }
         if (!$entity->update(['id' => $entities_id, 'tag' => $tag])) {
             return ['ok' => false, 'message' => __('TAG non enregistré : modification refusée par GLPI.', 'printgestion')];
@@ -5822,6 +6209,10 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $id    = (int) $entity->getID();
         $tag   = trim((string) ($entity->fields['tag'] ?? ''));
         $admin = PluginPrintgestionUi::isAdmin();
+        // TAG parti avec sa sonde (« Déplacer vers… ») : une situation normale, dite en information. Un nouveau TAG l'efface.
+        $moved = $tag === '' ? PluginPrintgestionProbemove::getDeparture($id) : null;
+        // Arrêté en route : à reprendre, jamais un TAG à créer d'abord.
+        $halted = $moved !== null && $moved['date'] === '';
 
         // ── 1. État du rattachement ──
         $rule       = self::getTagRuleStatus();
@@ -5838,7 +6229,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             echo "<div class='alert alert-danger mb-2'><i class='ti ti-alert-octagon me-1'></i>" . $esc(sprintf(
                 __('TAG « %1$s » déjà utilisé par l\'entité « %2$s » : un équipement partirait chez ce client, sans retour possible. Ne rien installer avant correction.', 'printgestion'),
                 $tag,
-                implode(', ', $owners)
+                implode(', ', array_map([PluginPrintgestionProbemove::class, 'visibleName'], array_keys($owners), $owners))
             )) . "</div>";
         }
 
@@ -5846,10 +6237,13 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         if ($admin) {
             $tag_url  = Entity::getFormURLWithID($id) . '&forcetab=' . urlencode('Entity$3');
             $checks   = [];
-            $checks[] = self::checkItem($tag_ok, __('TAG de l\'entité', 'printgestion'), $tag === ''
-                ? $esc(__('Vide.', 'printgestion'))
-                : "<code>" . $esc($tag) . "</code> " . (!self::isValidTag($tag) ? $esc(__('— caractères refusés dans la commande d\'installation.', 'printgestion')) : '')
-                    . " <a href='" . $esc($tag_url) . "'>" . $esc(__('Modifier', 'printgestion')) . "</a>");
+            $checks[] = self::checkItem($tag_ok || $moved !== null, __('TAG de l\'entité', 'printgestion'), match (true) {
+                $halted         => $esc(__('Vide : déplacement de la sonde à terminer.', 'printgestion')),
+                $moved !== null => $esc(__('Vide : la sonde a été déplacée.', 'printgestion')),
+                $tag === ''     => $esc(__('Vide.', 'printgestion')),
+                default         => "<code>" . $esc($tag) . "</code> " . (!self::isValidTag($tag) ? $esc(__('— caractères refusés dans la commande d\'installation.', 'printgestion')) : '')
+                    . " <a href='" . $esc($tag_url) . "'>" . $esc(__('Modifier', 'printgestion')) . "</a>",
+            });
             $rule_detail = $esc(self::describeTagRule($rule));
             if ($rule['active'] !== null) {
                 $rule_detail .= " <a href='" . $esc(RuleImportEntity::getFormURLWithID((int) $rule['active']['id'])) . "'>" . $esc(__('Voir', 'printgestion')) . "</a>";
@@ -5859,15 +6253,27 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         }
         $rule_disabled = $rule['active'] === null && !empty($rule['rules']);
         echo PluginPrintgestionUi::statusLine(
-            $tag_ok && $rule_ok ? 'ok' : 'error',
+            match (true) {
+                $tag_ok && $rule_ok => 'ok',
+                $halted             => 'warning',
+                $moved !== null     => 'info',
+                default             => 'error',
+            },
             match (true) {
                 $tag_ok && $rule_ok => __('Rattachement : correct', 'printgestion'),
+                $halted             => __('Pas de TAG : déplacement de la sonde à terminer', 'printgestion'),
+                $moved !== null     => __('Pas de TAG : la sonde a été déplacée', 'printgestion'),
                 $rule_disabled      => __('Règle d\'affectation présente mais désactivée — les équipements n\'iront pas dans la bonne entité', 'printgestion'),
                 $tag === ''         => __('TAG de l\'entité absent', 'printgestion'),
                 default             => __('Rattachement incomplet', 'printgestion'),
             },
             $details
         );
+        // TAG de l'entité changé dans GLPI : où en sont ses sondes.
+        $new_tag = PluginPrintgestionTagrename::getEntityLine($id);
+        if ($new_tag !== null) {
+            echo PluginPrintgestionUi::statusLine($new_tag[0], $new_tag[1], hint: $new_tag[2]);
+        }
         echo "</div></div></div>";
 
         // Actions qui lèvent le blocage du rattachement, affichées dans le bloc 2 à côté du blocage.
@@ -5881,14 +6287,15 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         }
 
         // Action : TAG absent et droit natif de modifier l'entité (la règle est créée ou activée du même clic si besoin).
+        // Entité quittée par sa sonde : la même action, repliée dans le bloc 2, avec un autre TAG que celui qui est parti.
         if ($tag === '' && $can_tag) {
-            $proposed  = self::normalizeTag((string) $entity->fields['name']);
+            $proposed  = self::proposeTag((string) $entity->fields['name'], $id, $moved['tag'] ?? '');
             $with_rule = $rule_form !== '';
             echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='row g-2 align-items-end mt-1'>"
                 . Html::hidden('entities_id', ['value' => $id])
                 . "<div class='col-sm-6 col-lg-4'><label class='form-label'>" . $esc(__('TAG proposé (nom de l\'entité)', 'printgestion')) . "</label>"
                 . "<input type='text' class='form-control' name='tag' maxlength='100' pattern='[A-Za-z0-9][A-Za-z0-9._-]*' required value='" . $esc($proposed) . "'></div>"
-                . "<div class='col-auto'><button type='submit' name='create_tag' value='1' data-pg-submit-once='1' class='btn btn-primary'"
+                . "<div class='col-auto'><button type='submit' name='create_tag' value='1' data-pg-submit-once='1' class='btn " . ($moved !== null ? 'btn-outline-primary' : 'btn-primary') . "'"
                 . ($with_rule ? " onclick=\"return confirm(" . $esc(json_encode($rule_disabled
                     ? __('Créer le TAG de cette entité ET activer la règle d\'affectation par TAG, qui servira ensuite à TOUS les clients ?', 'printgestion')
                     : __('Créer le TAG de cette entité ET la règle d\'affectation par TAG, qui servira ensuite à TOUS les clients ?', 'printgestion'))) . ");\"" : '')
@@ -5905,77 +6312,28 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         $can_fix = ($tag_ok || ($tag === '' && $can_tag)) && ($rule['active'] !== null || $rule_form !== '') && self::getApplicationUrlIssue() === '';
 
         // ── 2. Télécharger l'installeur ──
-        $version   = self::getServedVersion();
-        $platforms = self::getPlatforms();
-        $icons     = ['windows' => 'ti-brand-windows', 'linux' => 'ti-brand-ubuntu', 'macos' => 'ti-brand-apple'];
-        $blockers  = [];
-        foreach (array_keys($platforms) as $platform) {
-            $blockers[$platform] = self::getPackageBlockers($entity, $platform);
-        }
+        $version = self::getServedVersion();
         echo "<div class='col-xl-7'><div class='card h-100'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('2. Télécharger l\'installeur', 'printgestion')) . "</h3>"
             // Panneau replié : « comment lancer » pour tout le monde (il n'y a plus de LISEZMOI dans une archive,
             // puisqu'il n'y a plus d'archive), le détail technique et les archives de recours pour l'administrateur.
-            . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(
+            . "<div class='ms-auto'>" . ($moved !== null ? '' : PluginPrintgestionUi::infoButton(
                 __('Comment lancer le fichier téléchargé', 'printgestion'),
                 self::getLaunchHelpHtml() . ($admin ? "<div data-pg-admin='1'>" . self::getPackageDetailsHtml($tag, $version, $id) . "</div>" : ''),
                 true
-            ) . "</div></div><div class='card-body'>";
-        $attachment   = self::getDeployBlockers($entity);
-        $all_blockers = array_values(array_diff(array_unique(array_merge(...array_values($blockers))), $attachment));
-        $list         = static fn(array $items) => "<ul class='mb-0'>" . implode('', array_map(static fn(string $b) => '<li>' . $esc($b) . '</li>', $items)) . "</ul>";
-        if (!empty($attachment)) {
-            // Seul blocage de l'écran : geste irréversible (règles d'affectation jouées au premier import seulement).
-            echo PluginPrintgestionUi::statusLine('error', __('Configuration incomplète — le déploiement est bloqué', 'printgestion'), $list($attachment));
-            echo "<p class='mb-1'>" . $esc(__('Les imprimantes seraient rattachées au mauvais client, sans correction possible ensuite.', 'printgestion'))
-                . ($can_fix ? '' : ' ' . $esc(__('Contactez l\'administrateur.', 'printgestion'))) . "</p>";
-            echo $fix_html;
+            )) . "</div></div><div class='card-body'>";
+        if ($moved !== null) {
+            self::showDeparture($id, $moved, $can_tag ? $fix_html : '');
+        } else {
+            self::showDownloads($entity, $fix_html, $can_fix);
         }
-        if (!empty($all_blockers)) {
-            echo PluginPrintgestionUi::statusLine('error', __('Installeur indisponible — contactez l\'administrateur', 'printgestion'), $list($all_blockers));
-        }
-        // Le bouton en avant est celui du système depuis lequel on regarde, et non Windows pour tout le monde :
-        // sur un Mac, on cherchait le sien parmi les trois. Les deux autres restent à côté, également cliquables.
-        $sien = self::getVisitorPlatform();
-        // Une phrase à la fois, celle du système choisi : le mode d'emploi des trois systèmes en un seul paragraphe
-        // ne se lisait pas. Elle suit le bouton survolé ou cliqué ; l'aide complète est derrière le « i » de la carte.
-        $gestes = [
-            'windows' => __('Sur le PC : double-clic sur le fichier téléchargé, puis « Oui » quand Windows demande l\'autorisation.', 'printgestion'),
-            'linux'   => __('Sur le PC : dans un terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
-            'macos'   => __('Sur le Mac : dans Terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
-        ];
-        echo "<div class='d-flex flex-wrap align-items-center gap-2 my-2' id='pg-installers'>";
-        foreach ($platforms as $platform => $label) {
-            $class = $platform === $sien ? 'btn-primary' : 'btn-outline-primary';
-            $geste = " data-pg-geste='" . $esc($gestes[$platform] ?? '') . "'";
-            if (empty($blockers[$platform])) {
-                echo "<a class='btn {$class}' href='" . $esc(self::getDownloadURL($id, $platform)) . "'{$geste}><i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</a>";
-            } else {
-                echo "<button type='button' class='btn {$class}' disabled{$geste}><i class='ti {$icons[$platform]} me-1'></i>" . $esc($label) . "</button>";
-            }
-        }
-        // Retirer une sonde : au même endroit que ce qui l'installe, mais en retrait — c'est le geste rare, et un
-        // droit à part (« Retirer une sonde »). Sans lui, pas de menu — et l'URL est refusée de la même façon.
-        if (Session::haveRight('plugin_printgestion_deploiement', PURGE)) {
-            echo "<div class='dropdown ms-auto'><button type='button' class='btn btn-sm btn-ghost-secondary dropdown-toggle' data-bs-toggle='dropdown' aria-expanded='false'>"
-                . "<i class='ti ti-plug-connected-x me-1'></i>" . $esc(__('Retirer l\'agent d\'un PC', 'printgestion')) . "</button><div class='dropdown-menu dropdown-menu-end'>";
-            foreach ($platforms as $platform => $label) {
-                echo "<a class='dropdown-item' href='" . $esc(self::getDownloadURL($id, self::REMOVE_OS[$platform])) . "'>"
-                    . "<i class='ti {$icons[$platform]} me-2'></i>" . $esc($label) . "</a>";
-            }
-            echo "</div></div>";
-        }
-        echo "</div>";
-        echo "<p class='text-muted small mb-2'><i class='ti ti-hand-click me-1'></i><span id='pg-installers-geste'>" . $esc($gestes[$sien] ?? $gestes['windows']) . "</span></p>";
-        echo "<script>(function () { var zone = document.getElementById('pg-installers'), cible = document.getElementById('pg-installers-geste'); if (!zone || !cible) { return; }"
-            . " var suivre = function (e) { var b = e.target.closest('[data-pg-geste]'); if (b) { cible.textContent = b.getAttribute('data-pg-geste'); } };"
-            . " zone.addEventListener('mouseover', suivre); zone.addEventListener('focusin', suivre); zone.addEventListener('click', suivre); })();</script>";
+        echo PluginPrintgestionInstalllink::getListHtml($entity);
 
         // Ce qui empêche toute remontée sans bloquer le déploiement (réparable après coup, à distance) : le
         // technicien voit l'état, l'administrateur ce qui manque et où le corriger. « Rien ne remontera » seulement
         // pour les vrais bloquants de la collecte (BLOCKING_CHECKS) : un réglage d'ailleurs (export, notifications,
         // fichiers d'installation…) ne l'a jamais empêchée. Les tâches de collecte de CETTE entité en retard : une
-        // ligne orange à part — les relevés arrivent, en retard.
-        $checks      = PluginPrintgestionConfighealth::getChecks();
+        // ligne orange à part — les relevés arrivent, en retard. Sans objet dans une entité que sa sonde a quittée.
+        $checks      = $moved !== null ? [] : PluginPrintgestionConfighealth::getChecks();
         $environment = array_filter($checks, static fn(array $c) => in_array($c['key'], self::BLOCKING_CHECKS, true)
             && $c['state'] === PluginPrintgestionConfighealth::STATE_ERROR);
         $late_here   = [];
@@ -6019,7 +6377,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         // Sans GLPI Inventory, ce n'est pas une panne : le fichier bascule sur le scan local, et les imprimantes
         // remontent. Le technicien doit seulement savoir ce qui change pour lui — et ne pas chercher un
         // raccordement qui n'existera pas.
-        if (!PluginPrintgestionCollectsetup::isAvailable()) {
+        if ($moved === null && !PluginPrintgestionCollectsetup::isAvailable()) {
             echo PluginPrintgestionUi::statusLine(
                 'info',
                 __('Mode local : chaque PC sonde scannera lui-même', 'printgestion'),
@@ -6036,6 +6394,105 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
 
         // ── 4. Fréquence des relevés (administrateur) ──
         PluginPrintgestionCollectfrequency::showForEntity($entity);
+    }
+
+    /**
+     * Carte 2 : ce qui bloque et comment le lever, sinon un bouton par système, « Partager un lien… » et le retrait.
+     * $fix_html : actions qui lèvent le blocage du rattachement ; $can_fix : l'utilisateur peut le lever en entier.
+     */
+    private static function showDownloads(Entity $entity, string $fix_html, bool $can_fix): void {
+        $esc       = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $id        = (int) $entity->getID();
+        $platforms = self::getPlatforms();
+        $blockers  = [];
+        foreach (array_keys($platforms) as $platform) {
+            $blockers[$platform] = self::getPackageBlockers($entity, $platform);
+        }
+        $attachment   = self::getDeployBlockers($entity);
+        $all_blockers = array_values(array_diff(array_unique(array_merge(...array_values($blockers))), $attachment));
+        $list         = static fn(array $items) => "<ul class='mb-0'>" . implode('', array_map(static fn(string $b) => '<li>' . $esc($b) . '</li>', $items)) . "</ul>";
+        if (!empty($attachment)) {
+            // Seul blocage de l'écran : geste irréversible (règles d'affectation jouées au premier import seulement).
+            echo PluginPrintgestionUi::statusLine('error', __('Configuration incomplète — le déploiement est bloqué', 'printgestion'), $list($attachment));
+            echo "<p class='mb-1'>" . $esc(__('Les imprimantes seraient rattachées au mauvais client, sans correction possible ensuite.', 'printgestion'))
+                . ($can_fix ? '' : ' ' . $esc(__('Contactez l\'administrateur.', 'printgestion'))) . "</p>";
+            echo $fix_html;
+        }
+        if (!empty($all_blockers)) {
+            echo PluginPrintgestionUi::statusLine('error', __('Installeur indisponible — contactez l\'administrateur', 'printgestion'), $list($all_blockers));
+        }
+        // Le bouton en avant est celui du système depuis lequel on regarde, et non Windows pour tout le monde :
+        // sur un Mac, on cherchait le sien parmi les trois. Les deux autres restent à côté, également cliquables.
+        $sien = self::getVisitorPlatform();
+        // Une phrase à la fois, celle du système choisi : le mode d'emploi des trois systèmes en un seul paragraphe
+        // ne se lisait pas. Elle suit le bouton survolé ou cliqué ; l'aide complète est derrière le « i » de la carte.
+        $gestes = [
+            'windows' => __('Sur le PC : double-clic sur le fichier téléchargé, puis « Oui » quand Windows demande l\'autorisation.', 'printgestion'),
+            'linux'   => __('Sur le PC : dans un terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
+            'macos'   => __('Sur le Mac : dans Terminal, taper « sudo sh » et un espace, glisser le fichier dans la fenêtre, puis Entrée.', 'printgestion'),
+        ];
+        echo "<div class='d-flex flex-wrap align-items-center gap-2 my-2' id='pg-installers'>";
+        foreach ($platforms as $platform => $label) {
+            $class = $platform === $sien ? 'btn-primary' : 'btn-outline-primary';
+            $icon  = self::PLATFORM_ICONS[$platform];
+            $geste = " data-pg-geste='" . $esc($gestes[$platform] ?? '') . "'";
+            if (empty($blockers[$platform])) {
+                echo "<a class='btn {$class}' href='" . $esc(self::getDownloadURL($id, $platform)) . "'{$geste}><i class='ti {$icon} me-1'></i>" . $esc($label) . "</a>";
+            } else {
+                echo "<button type='button' class='btn {$class}' disabled{$geste}><i class='ti {$icon} me-1'></i>" . $esc($label) . "</button>";
+            }
+        }
+        // Le client installe lui-même : un lien, valable comme le fichier et protégé par un code envoyé à son adresse.
+        echo PluginPrintgestionInstalllink::getShareButton($id, in_array([], $blockers, true));
+        echo self::getRemovalMenu($id);
+        echo "</div>";
+        echo "<p class='text-muted small mb-2'><i class='ti ti-hand-click me-1'></i><span id='pg-installers-geste'>" . $esc($gestes[$sien] ?? $gestes['windows']) . "</span></p>";
+        echo "<script>(function () { var zone = document.getElementById('pg-installers'), cible = document.getElementById('pg-installers-geste'); if (!zone || !cible) { return; }"
+            . " var suivre = function (e) { var b = e.target.closest('[data-pg-geste]'); if (b) { cible.textContent = b.getAttribute('data-pg-geste'); } };"
+            . " zone.addEventListener('mouseover', suivre); zone.addEventListener('focusin', suivre); zone.addEventListener('click', suivre); })();</script>";
+    }
+
+    /**
+     * Carte 2 d'une entité dont la sonde est partie avec son TAG : rien à télécharger ici, on installe depuis l'entité qui
+     * l'a reçue. Déplacement arrêté en route : le reprendre. $tag_form : formulaire du TAG, replié, pour donner l'entité à
+     * un autre client ('' : pas le droit).
+     */
+    private static function showDeparture(int $id, array $moved, string $tag_form): void {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        echo PluginPrintgestionUi::statusLine($moved['date'] === '' ? 'warning' : 'info', PluginPrintgestionProbemove::describeDeparture($moved), hint: $moved['name'] === '' || $moved['open']
+            ? $moved['path']
+            : sprintf(__('%s : hors de votre entité active. Changez d\'entité pour l\'ouvrir.', 'printgestion'), $moved['path']));
+        echo "<div class='d-flex flex-wrap align-items-center gap-2 my-2'>";
+        if ($moved['date'] === '') {
+            echo $moved['resume'] === '' ? '' : "<a class='btn btn-primary' href='" . $esc($moved['resume']) . "'>"
+                . "<i class='ti ti-player-play me-1'></i>" . $esc(__('Reprendre le déplacement', 'printgestion')) . '</a>';
+        } elseif ($moved['open']) {
+            echo "<a class='btn btn-primary' href='" . $esc(Entity::getFormURLWithID($moved['target']) . '&forcetab=' . urlencode(self::class . '$1')) . "'>"
+                . "<i class='ti ti-arrow-right me-1'></i>" . $esc(sprintf(__('Aller sur %s', 'printgestion'), mb_strimwidth($moved['name'], 0, 60, '…', 'UTF-8'))) . '</a>';
+        }
+        echo self::getRemovalMenu($id) . '</div>';
+        if ($tag_form !== '') {
+            echo PluginPrintgestionUi::foldedNote(__('Réutiliser cette entité…', 'printgestion'),
+                "<p class='text-muted small mb-2'>" . $esc(__('Pour y installer une autre sonde : un nouveau TAG.', 'printgestion')) . '</p>' . $tag_form);
+        }
+    }
+
+    /**
+     * Retirer une sonde : au même endroit que ce qui l'installe, mais en retrait — c'est le geste rare, et un droit à part
+     * (« Retirer une sonde »). Sans lui, pas de menu — et l'URL est refusée de la même façon.
+     */
+    private static function getRemovalMenu(int $id): string {
+        if (!Session::haveRight('plugin_printgestion_deploiement', PURGE)) {
+            return '';
+        }
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $html = "<div class='dropdown ms-auto'><button type='button' class='btn btn-sm btn-ghost-secondary dropdown-toggle' data-bs-toggle='dropdown' aria-expanded='false'>"
+            . "<i class='ti ti-plug-connected-x me-1'></i>" . $esc(__('Retirer l\'agent d\'un PC', 'printgestion')) . "</button><div class='dropdown-menu dropdown-menu-end'>";
+        foreach (self::getPlatforms() as $platform => $label) {
+            $html .= "<a class='dropdown-item' href='" . $esc(self::getDownloadURL($id, self::REMOVE_OS[$platform])) . "'>"
+                . "<i class='ti " . self::PLATFORM_ICONS[$platform] . " me-2'></i>" . $esc($label) . "</a>";
+        }
+        return $html . "</div></div>";
     }
 
     /** Contenu technique des paquets (fenêtre « i » de l'administrateur) : commandes, propriétés, procédures. */
@@ -6055,13 +6512,13 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             // soupçonne le fichier, et l'on cherche du côté des droits ou de l'antivirus.
             . "<li>" . $esc(__('« permission denied » sous Linux ou macOS : c\'est qu\'on a validé après « sudo sh », ce qui ouvre un shell root ; le fichier glissé ensuite est lancé au lieu d\'être lu, et un fichier téléchargé n\'a pas le droit d\'exécution. Taper « exit », puis recommencer en une seule ligne.', 'printgestion')) . "</li>"
             . "</ul>"
-            . "<p class='mb-3'>" . $esc(__('Le fichier va chercher l\'agent officiel sur ce serveur GLPI avec une clé qui ne vaut qu\'une fois et qu\'un jour : le télécharger au moment de partir, et le régénérer ici s\'il a déjà servi ou si le téléchargement a été interrompu. Ensuite, dans GLPI : vérifier que la sonde apparaît, puis raccorder les imprimantes (bloc 3) avant de partir.', 'printgestion')) . "</p>";
+            . "<p class='mb-3'>" . $esc(__('Le fichier vaut 7 jours, pour un seul PC : après une coupure, relancer le même fichier. Expiré ou déjà utilisé, il le dit dès l\'ouverture ; en télécharger alors un nouveau ici. Ensuite, dans GLPI : vérifier que la sonde apparaît, puis raccorder les imprimantes (bloc 3) avant de partir.', 'printgestion')) . "</p>";
     }
 
     private static function getPackageDetailsHtml(string $tag, string $version, int $entities_id = 0): string {
         $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $html = "<div class='fw-bold mb-1'>" . $esc(__('Ce que contient le fichier unique', 'printgestion')) . "</div>"
-            . "<p class='small'>" . $esc(sprintf(__('GLPI Agent %s. Le fichier porte l\'adresse du serveur GLPI, le TAG, l\'empreinte SHA-256 attendue et une clé de récupération à usage unique valable 7 jours : %s. Il télécharge l\'installeur officiel de Teclib\' depuis ce serveur, refuse d\'installer quoi que ce soit si l\'empreinte diffère, puis l\'installe avec les propriétés ci-dessous. C\'est le seul livrable du plugin qui porte un secret : il se donne au technicien pour l\'intervention, il ne s\'archive pas.', 'printgestion'), $version, self::carriesAgentSecret()
+            . "<p class='small'>" . $esc(sprintf(__('GLPI Agent %s. Le fichier porte l\'adresse du serveur GLPI, le TAG, l\'empreinte SHA-256 attendue et des clés valables 7 jours, pour un seul PC : %s. Il télécharge l\'installeur officiel de Teclib\' depuis ce serveur, refuse d\'installer quoi que ce soit si l\'empreinte diffère, puis l\'installe avec les propriétés ci-dessous. C\'est le seul livrable du plugin qui porte un secret : il se donne pour une installation, il ne s\'archive pas.', 'printgestion'), $version, self::carriesAgentSecret()
                 ? sprintf(__('il porte aussi l\'authentification des agents exigée par GLPI (%s)', 'printgestion'), self::getAgentAuth()['label'])
                 : __('aucun identifiant, aucun mot de passe', 'printgestion'))) . "</p>"
             . "<p class='small'>" . $esc(__('Windows : un .bat dont la seconde moitié est du PowerShell (fenêtre WinForms). Linux : un .sh (fenêtre zenity si le poste en a une, question en console sinon) qui pose aussi les réessais SNMP en conf.d. macOS : un .sh qui lit la puce du Mac, ne télécharge que le paquet correspondant, l\'installe, dépose local.cfg et relance le service. Tous trois posent ensuite le script de sonde (mise à jour de l\'agent chaque nuit à 3 h si elle est cochée, relevé d\'état des imprimantes) et l\'enregistrent auprès de GLPI.', 'printgestion')) . "</p>";

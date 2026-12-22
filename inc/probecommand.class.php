@@ -52,6 +52,9 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
     const STATUS_FAILED  = 'failed';
     const STATUS_EXPIRED = 'expired';
 
+    /** « Inventaire immédiat » accepté par GLPI Agent et toujours aucun contact reçu au-delà de ce délai (secondes) : dit à l'écran. */
+    const CONTACT_DELAY = 10 * MINUTE_TIMESTAMP;
+
     static function getTypeName($nb = 0) {
         return _n('Commande à distance', 'Commandes à distance', $nb, 'printgestion');
     }
@@ -78,7 +81,7 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
         return [
             'test'          => [__('Tester une imprimante', 'printgestion'), true, __('Lit l\'imprimante tout de suite (état, alertes, écran, consommables), comme le relevé d\'état, avec les identifiants SNMP de GLPI.', 'printgestion'), 'json'],
             'capture'       => [__('Capturer une imprimante', 'printgestion'), true, __('Relevé brut de l\'imprimante (système, Host-Resources, Printer-MIB), en lecture seule, à rejouer dans un simulateur pour reproduire un défaut. Contient son nom, son lieu et son numéro de série : à transmettre, jamais à publier.', 'printgestion'), 'snmprec'],
-            'journal'       => [__('Rapatrier le journal', 'printgestion'), false, __('Les dernières lignes du journal de la sonde et ses dernières erreurs de perl.', 'printgestion'), 'txt'],
+            'journal'       => [__('Rapatrier le journal', 'printgestion'), false, __('Les dernières lignes du journal de la sonde, ses dernières erreurs de perl, l\'état de GLPI Agent et la fin de son journal.', 'printgestion'), 'txt'],
             'agent_now'     => [__('Inventaire immédiat', 'printgestion'), false, __('Demande à GLPI Agent de contacter GLPI tout de suite (inventaire, tâches de découverte et de relevé), sans attendre son prochain contact.', 'printgestion'), 'txt'],
             'agent_restart' => [__('Relancer GLPI Agent', 'printgestion'), false, __('Redémarre le service GLPI Agent du PC (agent bloqué, configuration changée).', 'printgestion'), 'txt'],
         ];
@@ -92,6 +95,42 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             self::STATUS_FAILED  => [__('En échec', 'printgestion'), 'ti ti-alert-circle text-danger'],
             self::STATUS_EXPIRED => [__('Jamais reçue par le PC', 'printgestion'), 'ti ti-clock-off text-warning'],
         ];
+    }
+
+    /**
+     * « Inventaire immédiat » rendu par le PC : l'agent a-t-il vraiment contacté GLPI ? L'agent accepte la demande même
+     * occupé, et ne la joue qu'une fois sa tâche finie : seul son contact, depuis la remise de la commande, fait foi.
+     *
+     * @param array   $row          status, date_sent, date_done de la commande
+     * @param ?string $last_contact dernier contact de l'agent (glpi_agents)
+     *
+     * @return string 'contact' reçu, 'wait' attendu, 'silent' aucun après CONTACT_DELAY, '' commande pas rendue « faite »
+     */
+    public static function contactState(array $row, ?string $last_contact, int $now): string {
+        if ((string) ($row['status'] ?? '') !== self::STATUS_DONE) {
+            return '';
+        }
+        $done = (int) strtotime((string) ($row['date_done'] ?? ''));
+        $sent = (int) strtotime((string) ($row['date_sent'] ?? '')) ?: $done;
+        if ($sent <= 0 || ((int) strtotime((string) $last_contact)) >= $sent) {
+            return 'contact';
+        }
+        return $now - max($sent, $done) < self::CONTACT_DELAY ? 'wait' : 'silent';
+    }
+
+    /**
+     * Ce que l'écran dit d'un « Inventaire immédiat » accepté par l'agent.
+     *
+     * @return ?array [libellé, icône, bulle], ou null si la commande n'a pas été rendue « faite »
+     */
+    public static function getContactLabel(array $row, ?string $last_contact, ?int $now = null): ?array {
+        return match (self::contactState($row, $last_contact, $now ?? time())) {
+            'contact' => [__('Faite', 'printgestion'), 'ti ti-circle-check text-success', ''],
+            'wait'    => [__('Acceptée, contact attendu', 'printgestion'), 'ti ti-clock text-info', __('GLPI Agent a accepté la demande. GLPI attend son contact.', 'printgestion')],
+            'silent'  => [__('Acceptée, aucun contact reçu', 'printgestion'), 'ti ti-alert-triangle text-warning',
+                __('GLPI Agent a accepté la demande mais n\'a pas contacté GLPI depuis : il est sans doute resté sur une tâche. Envoyez « Relancer GLPI Agent », puis « Inventaire immédiat ».', 'printgestion')],
+            default   => null,
+        };
     }
 
     // ── Demande, depuis GLPI ───────────────────────────────────────────────────
@@ -303,6 +342,27 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
         $DB->delete(self::TABLE, ['date_creation' => ['<', date('Y-m-d H:i:s', $now - self::RETENTION_DAYS * DAY_TIMESTAMP)]]);
     }
 
+    /**
+     * Clés remplacées (fichier d'installation relancé, script reposé, clé adoptée) : les commandes que le même agent
+     * attend encore passent à la nouvelle clé. Sinon le PC ne les reçoit jamais, et l'écran les dit en attente.
+     */
+    public static function moveToKey(array $old_ids, int $new_id, int $agents_id): void {
+        global $DB;
+
+        $old_ids = array_values(array_filter(array_map('intval', $old_ids), static fn(int $id): bool => $id > 0 && $id !== $new_id));
+        if ($old_ids === [] || $new_id <= 0 || $agents_id <= 0) {
+            return;
+        }
+        try {
+            if (PluginPrintgestionSchema::ensureLate()) {
+                $DB->update(self::TABLE, ['probekeys_id' => $new_id, 'date_mod' => self::now()],
+                    ['probekeys_id' => $old_ids, 'agents_id' => $agents_id, 'status' => [self::STATUS_PENDING, self::STATUS_SENT]]);
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('probecommand', 'Commandes en attente d\'une clé de sonde remplacée non reprises par la nouvelle.', $e);
+        }
+    }
+
     /** La clé de la sonde a suivi son agent dans une autre entité : ses commandes la suivent (historique compris). */
     public static function moveEntity(int $probekeys_id, int $entities_id): void {
         global $DB;
@@ -486,7 +546,7 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
         }
         // Plus anciennes : l'historique (douze mois), replié, sans lire les résultats eux-mêmes.
         $older = iterator_to_array($DB->request([
-            'SELECT' => ['id', 'agents_id', 'command', 'printers_id', 'status', 'users_id', 'error', 'date_creation', 'date_done'],
+            'SELECT' => ['id', 'agents_id', 'command', 'printers_id', 'status', 'users_id', 'error', 'date_creation', 'date_sent', 'date_done'],
             'FROM'   => self::TABLE,
             'WHERE'  => ['agents_id' => $agents_id, 'id' => ['<', (int) end($rows)['id']]],
             'ORDER'  => ['id DESC'],
@@ -509,11 +569,13 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
                 $names[(int) $printer['id']] = (string) $printer['name'];
             }
         }
-        echo self::renderTable($rows, $names, null);
+        $agent        = $DB->request(['SELECT' => ['last_contact'], 'FROM' => 'glpi_agents', 'WHERE' => ['id' => $agents_id]])->current();
+        $last_contact = is_array($agent) ? $agent['last_contact'] : null;
+        echo self::renderTable($rows, $names, null, $last_contact);
         if ($older !== []) {
             echo "<details class='mt-2'><summary class='text-muted small'>" . $esc(sprintf(_n('%d commande plus ancienne (douze mois)', '%d commandes plus anciennes (douze mois)', count($older), 'printgestion'), count($older)))
                 . PluginPrintgestionUi::hint(sprintf(__('Les résultats sont gardés %d jours, la ligne de la commande douze mois. Chaque demande et chaque issue sont aussi dans l\'onglet Historique de l\'agent.', 'printgestion'), self::OUTPUT_DAYS))
-                . "</summary>" . self::renderTable($older, $names, $with_output) . "</details>";
+                . "</summary>" . self::renderTable($older, $names, $with_output, $last_contact) . "</details>";
         }
         echo "</div></div>";
     }
@@ -521,8 +583,9 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
     /**
      * Tableau des commandes. $with_output null : lignes complètes, résultat montré (le journal du plus récent au plus
      * ancien) ; sinon lignes sans résultat chargé, avec seulement le lien de téléchargement de ceux qui en ont un.
+     * $last_contact : dernier contact de l'agent, qui dit si un « Inventaire immédiat » accepté a eu lieu.
      */
-    private static function renderTable(array $rows, array $names, ?array $with_output): string {
+    private static function renderTable(array $rows, array $names, ?array $with_output, ?string $last_contact): string {
         $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $commands = self::getCommands();
         $statuses = self::getStatusLabels();
@@ -531,6 +594,10 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             . "<th>" . $esc(__('État', 'printgestion')) . "</th><th>" . $esc(__('Résultat', 'printgestion')) . "</th></tr></thead><tbody>";
         foreach ($rows as $row) {
             [$status_label, $status_icon] = $statuses[(string) $row['status']] ?? [(string) $row['status'], 'ti ti-help'];
+            $status_hint = '';
+            if ((string) $row['command'] === 'agent_now' && ($contact = self::getContactLabel($row, $last_contact)) !== null) {
+                [$status_label, $status_icon, $status_hint] = $contact;
+            }
             $what = $commands[(string) $row['command']][0] ?? (string) $row['command'];
             if ((int) $row['printers_id'] > 0) {
                 $what .= ' — ' . ($names[(int) $row['printers_id']] ?? sprintf(__('Imprimante n° %d', 'printgestion'), (int) $row['printers_id']));
@@ -554,7 +621,7 @@ class PluginPrintgestionProbecommand extends CommonDBTM {
             }
             $out .= "<tr><td class='text-nowrap'>" . $esc(Html::convDateTime((string) $row['date_creation'])) . "</td><td>" . $esc($what) . "</td>"
                 . "<td>" . $esc(getUserName((int) $row['users_id'])) . "</td>"
-                . "<td class='text-nowrap'><i class='" . $esc($status_icon) . " me-1'></i>" . $esc($status_label) . "</td><td>" . $result . "</td></tr>";
+                . "<td class='text-nowrap'><i class='" . $esc($status_icon) . " me-1'></i>" . $esc($status_label) . ($status_hint !== '' ? PluginPrintgestionUi::hint($status_hint) : '') . "</td><td>" . $result . "</td></tr>";
         }
         return $out . "</tbody></table></div>";
     }

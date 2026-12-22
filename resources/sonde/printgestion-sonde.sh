@@ -4,7 +4,7 @@
 # demandees depuis GLPI.
 # Ce qui empeche le script de tourner (GLPI Agent ou script introuvable, script arrete net, GLPI injoignable depuis
 # perl) est signale a GLPI par curl, avec les premieres lignes d erreur : la sonde ne se tait jamais sans dire
-# pourquoi. Une nouvelle version du script qui s arrete net a son premier passage est remplacee par l ancienne.
+# pourquoi. Une nouvelle version du script qui rate son premier passage (arret net, erreur) est remplacee par l ancienne.
 # Pose dans le dossier de la sonde, lisible et modifiable par root seul.
 # Aucun secret ici. Journal : /var/log/printgestion-sonde.log
 PG=/var/lib/printgestion
@@ -83,10 +83,12 @@ cd "$PG" || exit 0
 while :; do
   "$PG_PERL" "$PG/printgestion-sonde.pl" run 2>"$PG/sonde.err"
   pg_rc=$?
-  # Arret net juste apres la mise en place d une nouvelle version : l ancienne revient et repasse tout de suite ; le
-  # script ne redemande plus cette version tant que celle du serveur ne change pas (marque sonde.retour).
+  # Arret net, ou erreur dite par le script (252), juste apres la mise en place d une nouvelle version : l ancienne
+  # revient et repasse tout de suite ; le script ne redemande plus cette version tant que celle du serveur ne change
+  # pas (marque sonde.retour). 10 sans commande d installation est un arret net.
   case "$pg_rc" in
-    0|250|251|10) break ;;
+    0|250|251) break ;;
+    10) if [ -f "$PG/maj/commande.sh" ]; then break; fi ;;
   esac
   if [ "$pg_nouveau" = oui ] && [ -f "$PG/printgestion-sonde.pl.old" ]; then
     pg_signal retour_arriere "code $pg_rc"
@@ -98,9 +100,9 @@ while :; do
   break
 done
 # 0 : passage normal ; 250 : erreur deja confiee a la file du script ; 251 : GLPI injoignable depuis le script
-# plusieurs passages de suite ; 10 : l installeur officiel est verifie et pret (sa commande est la). Tout autre code :
-# perl s est arrete net (il sort alors avec le dernier code d erreur du systeme, 10 compris : d ou la commande
-# verifiee).
+# plusieurs passages de suite ; 252 : premier passage d une nouvelle version en erreur, l ancienne est revenue ;
+# 10 : l installeur officiel est verifie et pret (sa commande est la). Tout autre code : perl s est arrete net (il sort
+# alors avec le dernier code d erreur du systeme, 10 compris : d ou la commande verifiee).
 case "$pg_rc" in
   0|250) ;;
   251) pg_signal connexion_perl "GLPI injoignable depuis le script de sonde" ;;

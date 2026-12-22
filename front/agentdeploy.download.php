@@ -9,7 +9,7 @@
  * Qui peut télécharger ce fichier a le droit de le faire : c'est là que la décision se prend, une fois.
  *
  * Les paquets ne contiennent que l'URL du serveur GLPI et le TAG de l'entité. Le fichier unique, lui, porte en plus
- * une clé de téléchargement à usage unique : l'historique le dit, avec sa date de péremption.
+ * des clés temporaires, valables pour un seul PC : l'historique le dit, avec leur date de fin.
  */
 
 Session::checkLoginUser();
@@ -57,10 +57,12 @@ if (in_array($os, PluginPrintgestionAgentdeploy::REMOVE_OS, true)) {
 
 $package = call_user_func($builders[$os], $entity);
 if (!$package['ok']) {
-    // Rattachement incomplet (TAG, règle d'affectation absente ou désactivée) : déploiement bloqué, même par l'URL.
+    // Rattachement incomplet (TAG, règle d'affectation absente ou désactivée) : déploiement bloqué, même par l'URL. Sonde
+    // partie avec le TAG : les raisons telles quelles, elles disent d'où installer.
+    $moved = trim((string) ($entity->fields['tag'] ?? '')) === '' ? PluginPrintgestionProbemove::getDeparture($entities_id) : null;
     Session::addMessageAfterRedirect(implode('<br>', array_map(
         static fn(string $error) => htmlspecialchars($error, ENT_QUOTES, 'UTF-8'),
-        empty(PluginPrintgestionAgentdeploy::getDeployBlockers($entity))
+        $moved !== null || empty(PluginPrintgestionAgentdeploy::getDeployBlockers($entity))
             ? $package['errors']
             : [__('Configuration incomplète — le déploiement est bloqué. Les imprimantes seraient rattachées au mauvais client, sans correction possible ensuite. Contactez l\'administrateur.', 'printgestion')]
     )), false, ERROR);
@@ -69,7 +71,7 @@ if (!$package['ok']) {
 
 Log::history($entities_id, Entity::class, [0, '', isset($package['expires'])
     ? sprintf(
-        __('Installeur GLPI Agent %1$s pour %2$s téléchargé (TAG « %3$s ») — clé de récupération à usage unique, valable jusqu\'au %4$s.', 'printgestion'),
+        __('Installeur GLPI Agent %1$s pour %2$s téléchargé (TAG « %3$s ») — valable jusqu\'au %4$s, pour un seul PC.', 'printgestion'),
         $package['version'],
         $labels[$os],
         $package['tag'],

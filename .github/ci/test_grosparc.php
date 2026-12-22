@@ -129,6 +129,16 @@ $check('second constat trop tôt, ou planificateur pas repassé : encore observ�
 ], ['watch', 'watch', 'watch']);
 $check('relevé rendu depuis le premier constat : observation reprise', $F::idleDecision(false, $now - 300, $memo, $now - 60, $now), ['action' => 'watch', 'since' => $now]);
 $check('report échu (date posée passée) : observation reprise', $F::idleDecision(false, null, ['since' => $now - DAY_TIMESTAMP, 'until' => '2026-12-20 10:00:00'], $now - 60, $now), ['action' => 'watch', 'since' => $now]);
+
+// ── Relevé demandé à la main : gardé jusqu'à ce que la sonde l'ait rendu ─────────────────────────
+$check('demandé, préparé, la sonde n\'a pas encore appelé (17 h 45 → 18 h 39) : aucune date de début, même avec un relevé du matin', [
+    $F::askedDecision($now - 60, $now - 6 * 3600, true, $now), $F::askedDecision($now - 54 * 60, $now - 6 * 3600, true, $now), $F::askedDecision($now - 23 * 3600, null, true, $now),
+], ['keep', 'keep', 'keep']);
+$check('rendu depuis la demande : la fréquence reprend', [$F::askedDecision($now - 3600, $now - 60, false, $now), $F::askedDecision($now - 3600, $now - 3600, true, $now)], ['drop', 'drop']);
+$check('demandé à l\'instant, le planificateur n\'a encore rien préparé : gardé dix minutes', [$F::askedDecision($now - 599, null, false, $now), $F::askedDecision($now - 600, null, false, $now)], ['keep', 'drop']);
+$check('sonde jamais revenue en deux jours : la fréquence reprend', [$F::askedDecision($now - 2 * DAY_TIMESTAMP + 1, null, true, $now), $F::askedDecision($now - 2 * DAY_TIMESTAMP, null, true, $now)], ['keep', 'drop']);
+$check('agents appelés tous les trois jours : la demande tient deux contacts', $F::askedDecision($now - 5 * DAY_TIMESTAMP, null, true, $now, 6 * DAY_TIMESTAMP), 'keep');
+$check('horloge reculée depuis la demande : oubliée', $F::askedDecision($now + DAY_TIMESTAMP, null, true, $now), 'drop');
 $check('report d\'une tâche sans cible : une période de la fréquence, deux heures au plus (plage peuplée ensuite relevée vite)', [
     $F::idleDeferral(1),
     $F::idleDeferral(0),

@@ -67,6 +67,27 @@
 .btn.pg-chevron[aria-expanded="true"] .ti-chevron-down {
     rotate: 180deg;
 }
+/* Lignes repliables natives (<details>, PluginPrintgestionProbemove) : même chevron, le détail aligné sous le titre. */
+.pg-fold > summary {
+    cursor: pointer;
+    list-style: none;
+}
+.pg-fold > summary::-webkit-details-marker {
+    display: none;
+}
+.pg-fold-chevron {
+    flex: 0 0 1em;
+    transition: rotate .2s ease;
+}
+.pg-fold[open] > summary > .pg-fold-chevron {
+    rotate: 180deg;
+}
+.pg-fold-body {
+    padding: 0.5rem 0 0.25rem 1.75rem;
+}
+.pg-fold-columns {
+    columns: 14rem;
+}
 /* Toute la barre d'un détail repliable l'ouvre et le ferme (printgestion.js). */
 [data-pg-toggle] {
     cursor: pointer;
@@ -101,4 +122,9 @@
     left: 1.75rem;
     right: 1.75rem;
     border-top: 1px solid var(--tblr-border-color, #e6e7e9);
+}
+
+/* Champ « copier » natif : GLPI 12.0 demande encore la police d'icônes de GLPI 11, l'icône y est un carré vide. */
+.copy_to_clipboard_wrapper.pg-copy.flex-fill::after {
+    font-family: "Font Awesome 7 Free", "Font Awesome 6 Free", sans-serif;
 }

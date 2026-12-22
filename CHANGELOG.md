@@ -1,5 +1,41 @@
 # Journal des changements
 
+## 1.0.5 — 2026-12-22
+
+Installer une sonde chez un client : dans l'onglet *Déploiement Agent* de l'entité, le fichier se télécharge comme avant, ou se donne par un lien avec le nouveau bouton **Partager un lien…**. Le lien vaut 7 jours, pour un seul PC, et s'annule à tout moment ; la liste sous les boutons dit s'il est en attente, téléchargé, installé, expiré ou annulé. **Préparer un mail** et **Copier le lien** servent à l'envoyer. Les adresses des imprimantes peuvent être données d'avance : la fenêtre d'installation les propose.
+
+Lien, côté client : la page s'ouvre sans compte GLPI. Le client clique **Recevoir mon code**, tape le code à 6 chiffres reçu par mail (15 minutes, cinq essais), puis télécharge le fichier de son système avec les étapes à suivre. Rien n'est donné sans code vérifié : un robot de messagerie qui ouvre le lien n'envoie rien et ne télécharge rien. GLPI ne garde ni le lien ni le code, seulement leur empreinte. Création, premier téléchargement, installation et annulation sont dans l'historique de l'entité. Sans envoi de mail possible dans GLPI, le bouton est gris et dit pourquoi.
+
+Fichier d'installation : dès l'ouverture, avant toute question, il demande à GLPI s'il est encore bon. Expiré, déjà utilisé, réservé à un autre PC, annulé ou plus à jour (TAG de l'entité ou version de GLPI Agent changés), il dit pourquoi et quoi faire, et n'installe rien. Avant, un fichier périmé ne le disait qu'après toutes les questions, avec « téléchargement impossible ». La fenêtre affiche la date de fin.
+
+Fichier d'installation interrompu : il vaut toujours 7 jours et pour un seul PC, mais il ne se perd plus à la première coupure. Le même PC peut le relancer (dix fois au plus) jusqu'à la fin de l'installation. Une installation commencée avant la date de fin se termine. Un fichier fait avec la 1.0.4 et encore valable marche après la mise à jour, comme avant.
+
+Colonne **Script de sonde** (liste Sondes, liste des agents de GLPI, onglet *Déploiement Agent*, page de la sonde) : « À jour », « En attente du prochain passage », « En retard » avec la raison, ou « Pas de script ». Elle se trie et se filtre.
+
+Déplacer plusieurs sondes d'un coup : cocher les sondes, puis action **Déplacer vers…** (dix au plus). Elles passent l'une après l'autre ; à la première erreur tout s'arrête, et **Reprendre à l'étape …** repart de là. Une sonde de même TAG oubliée est signalée, avec **L'ajouter**.
+
+Aperçu et suivi du déplacement, plus lisibles : un résumé en haut (d'où, vers où, ordinateurs, plages, tâches, imprimantes retrouvées), le bouton **Déplacer la sonde** à côté, puis une ligne par étape avec son détail sous un chevron. Une étape bloquée est déjà ouverte. Les étapes portent des noms plus courts : TAG de l'entité, Ordinateur et agent, Plages IP, Tâches de collecte, Données de Print Gestion, Relance des relevés.
+
+Déplacer en gardant ou en changeant de TAG : l'aperçu propose **Garder le TAG** (comme avant) ou **Changer de TAG**. Le PC prend alors le TAG de la cible, ou celui que vous tapez, au passage suivant du script de sonde (30 minutes au plus). Une sonde peut ainsi partir vers une entité qui a déjà son TAG, ou laisser les autres sondes dans l'ancienne entité. Bloqué sans script de sonde, ou quand il ne s'est pas manifesté depuis plus de 24 heures.
+
+Entité que sa sonde a quittée : l'onglet *Déploiement Agent* disait « TAG de l'entité vide ». Il dit maintenant où la sonde est partie et quand, avec **Aller sur …**. Le téléchargement et le lien y sont bloqués. **Réutiliser cette entité…** lui donne un nouveau TAG, jamais celui qui est parti.
+
+TAG d'une entité changé dans GLPI : ses sondes prennent le nouveau toutes seules, au passage suivant du script (30 minutes au plus ; un ou deux passages de plus pour une sonde dont le script n'est pas à jour), puis GLPI Agent est relancé une fois, au repos. D'ici là, ce qui arrive avec l'ancien TAG est rangé dans la bonne entité. L'onglet *Déploiement Agent* et la page de la sonde disent où ça en est (« Nouveau TAG : reçu par 1 sonde sur 2 »). L'ancien TAG est refusé pour un autre client tant qu'un PC l'envoie encore. Il faut la règle d'affectation par TAG active. Avant, il fallait relancer un fichier d'installation sur chaque PC.
+
+Commandes à distance : « Inventaire immédiat » n'est « Faite » que lorsque GLPI Agent a vraiment contacté GLPI. S'il a accepté sans rien envoyer, la commande passe à « Acceptée, aucun contact reçu » après dix minutes et dit d'envoyer **Relancer GLPI Agent**. Avant, elle était donnée pour faite alors que l'agent restait sur une autre tâche. Les deux commandes en attente ensemble sont jouées dans le bon ordre : la relance, puis l'inventaire.
+
+Commande **Rapatrier le journal** : elle ajoute l'état de GLPI Agent et la fin de son propre journal, sans les mots de passe.
+
+Découverte ou relevé relancé à la main : il n'est plus annulé avant l'appel de la sonde. La planification remettait une date de début dans le futur, et GLPI Inventory annulait le travail au contact de l'agent. La demande est maintenant gardée jusqu'à la réponse de la sonde, deux jours au plus.
+
+**Relancer la découverte** et **Demander le statut** sur un PC injoignable : GLPI n'attend plus que huit secondes. Avant, la page pouvait durer plus de trente secondes, ou finir en erreur alors que la découverte était préparée.
+
+Script de sonde version 5, donné aux sondes à leur passage suivant. Si le premier passage d'une nouvelle version échoue, le PC remet l'ancienne.
+
+Ajouts en base : tables `glpi_plugin_printgestion_installkeys`, `glpi_plugin_printgestion_installlinks` et `glpi_plugin_printgestion_tagrenames` ; colonnes `sonde_sha`, `sonde_due_sha` et `sonde_old_since` de `glpi_plugin_printgestion_probekeys`, `gabarit_lien_code` de `glpi_plugin_printgestion_configs`. Une notification nouvelle : « Print Gestion - Code du lien d'installation ». Aucune tâche automatique ni aucun droit nouveau. Les clés et les liens finis sont effacés après 90 jours.
+
+Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
+
 ## 1.0.4 — 2026-12-10
 
 Les paramètres des modules, des alertes, des envois, de la collecte et de la facturation sont présentés dans des cartes avec les champs natifs de GLPI.

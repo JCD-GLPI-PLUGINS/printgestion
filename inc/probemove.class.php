@@ -28,6 +28,16 @@
  *    bloque l'étape 2 avec la raison et le geste à faire ; seuls les liens posés par l'inventaire passent (il les
  *    remet au passage suivant).
  * Les fréquences de relevé sont des réglages d'entité : jamais copiées, seulement montrées quand elles diffèrent.
+ *
+ * Plusieurs sondes d'un coup (1.0.5, action massive « Déplacer vers… ») : un plan par sonde, les autres sondes choisies
+ * étant ses compagnes. Ce qu'elles ont en commun (TAG, plages) n'est alors plus un blocage : il part une fois, avec la
+ * première. Toutes sont contrôlées avant de toucher au TAG, puis déplacées l'une après l'autre ; la première qui s'arrête
+ * arrête tout. Chaque sonde garde son propre état, qui nomme les autres (« group ») : le suivi et la reprise les
+ * retrouvent. Une sonde seule est un geste d'une sonde : même code, même comportement.
+ *
+ * TAG, au choix (1.0.5). « Garder » : l'étape 1 ci-dessus, le TAG part avec la sonde. « Changer » : la sonde prend celui de
+ * la cible, ou un nouveau posé dessus ; son script le pose sur le PC au passage suivant (PluginPrintgestionTagrename). La
+ * source ne perd le sien que si plus aucun PC ne compte dessus. Chaque sonde du geste change alors pour elle seule.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -39,6 +49,8 @@ class PluginPrintgestionProbemove {
     /** État d'un déplacement : configuration GLPI du plugin, une clé par agent (JSON lisible, écrit directement). */
     const CONTEXT      = 'plugin:printgestion';
     const STATE_PREFIX = 'probe_move_';
+    /** Départ d'une entité, gardé quand la sonde repart plus loin (suivi du numéro de l'entité ; même début, lu avec eux). */
+    const LEFT_PREFIX  = self::STATE_PREFIX . 'left_';
 
     const STEPS         = 6;
     const STEP_TAG      = 1;
@@ -47,6 +59,9 @@ class PluginPrintgestionProbemove {
     const STEP_TASKS    = 4;
     const STEP_DATA     = 5;
     const STEP_RELAUNCH = 6;
+
+    /** Sondes déplacées d'un même geste, au plus : elles passent l'une après l'autre, dans la même requête. */
+    const MAX_PROBES = 10;
 
     /** Tables de GLPI Inventory écrites directement (étapes 3 et 4) et lues pour le suivi. */
     const RANGES_TABLE    = 'glpi_plugin_glpiinventory_ipranges';
@@ -124,13 +139,31 @@ class PluginPrintgestionProbemove {
 
     // ── Contrats ──────────────────────────────────────────────────────────────
 
-    /** Page d'aperçu du déplacement d'une sonde, l'entité cible déjà choisie si elle est donnée. */
-    public static function getMoveUrl(int $agents_id, int $target_entities_id = 0): string {
-        return PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php?agents_id=' . $agents_id
-            . ($target_entities_id > 0 ? '&target=' . $target_entities_id : '');
+    /**
+     * Page d'aperçu du déplacement d'une sonde (ou de plusieurs), l'entité cible déjà choisie si elle est donnée.
+     *
+     * @param ?string $new_tag null : garder le TAG ; sinon en changer ('' : celui que la page propose)
+     */
+    public static function getMoveUrl(int|array $agents_id, int $target_entities_id = 0, ?string $new_tag = null): string {
+        $ids = is_array($agents_id) && count($agents_id) === 1 ? (int) reset($agents_id) : $agents_id;
+        return PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php?'
+            . (is_array($ids) ? implode('&', array_map(static fn(int $id): string => 'agents_id%5B%5D=' . $id, $ids)) : 'agents_id=' . $ids)
+            . ($target_entities_id > 0 ? '&target=' . $target_entities_id : '')
+            . ($new_tag !== null ? '&tag_choice=change' . ($new_tag !== '' ? '&new_tag=' . rawurlencode($new_tag) : '') : '');
     }
 
-    /** Suivi du dernier déplacement d'une sonde (toujours montré tant qu'un déplacement est interrompu). */
+    /** Choix du TAG reçu par la page : null pour le garder, sinon le nouveau ('' : celui que la page propose). */
+    public static function parseTagChoice(array $input): ?string {
+        if (($input['tag_choice'] ?? '') !== 'change') {
+            return null;
+        }
+        return is_string($input['new_tag'] ?? null) ? trim($input['new_tag']) : '';
+    }
+
+    /**
+     * Suivi du dernier déplacement d'une sonde (toujours montré tant qu'un déplacement est interrompu), avec les
+     * sondes parties du même geste.
+     */
     public static function getFollowUpUrl(int $agents_id): string {
         return PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php?agents_id=' . $agents_id . '&suivi=1';
     }
@@ -309,6 +342,31 @@ class PluginPrintgestionProbemove {
         return $out;
     }
 
+    /**
+     * Décision de l'étape 1 quand la sonde prend un autre TAG.
+     *
+     * @param string $new        TAG demandé, ou celui que la cible a déjà
+     * @param string $target_tag TAG actuel de la cible ('' : le nouveau y est posé)
+     * @param bool   $taken      une autre entité porte déjà $new
+     * @param bool   $used       des PC d'une autre entité envoient encore $new
+     * @param bool   $leaves     le TAG de la source est celui de cette sonde
+     * @param int    $dependents autres PC qui comptent encore sur ce TAG de la source
+     * @return array ['clear_source' => bool, 'set_target' => bool,
+     *               'blockers' => codes new_empty|new_invalid|target_tag_invalid|new_taken|new_used]
+     */
+    public static function decideNewTag(string $new, string $target_tag, bool $taken, bool $used, bool $leaves, int $dependents): array {
+        $new      = trim($new);
+        $fixed    = trim($target_tag) !== '';
+        $blockers = match (true) {
+            $new === ''                                         => ['new_empty'],
+            !PluginPrintgestionAgentdeploy::isValidTag($new)    => [$fixed ? 'target_tag_invalid' : 'new_invalid'],
+            $taken                                              => ['new_taken'],
+            $used && !$fixed                                    => ['new_used'],
+            default                                             => [],
+        };
+        return ['clear_source' => $leaves && $dependents === 0, 'set_target' => !$fixed, 'blockers' => $blockers];
+    }
+
     /** Liste de GLPI Inventory ([{"Type":"id"}, …]) → [[type, id], …]. */
     public static function parseRefs(?string $json): array {
         $list = json_decode((string) $json, true);
@@ -328,9 +386,23 @@ class PluginPrintgestionProbemove {
         return $refs;
     }
 
-    /** Job qui ne sert qu'à cette sonde : un seul acteur, l'agent lui-même. */
-    public static function isOwnActors(array $refs, int $agents_id): bool {
-        return count($refs) === 1 && $refs[0] === [Agent::class, $agents_id];
+    /** Sondes demandées à la page (une, ou une liste) : numéros valables, sans doublon, dans un ordre stable. */
+    public static function parseIds(mixed $value): array {
+        $ids = array_map(static fn($id): int => is_scalar($id) ? (int) $id : 0, is_array($value) ? $value : [$value]);
+        $ids = array_values(array_unique(array_filter($ids, static fn(int $id): bool => $id > 0)));
+        sort($ids);
+        return $ids;
+    }
+
+    /** Job qui ne sert qu'à cette sonde, ou qu'aux sondes d'un même geste : aucun autre acteur. */
+    public static function isOwnActors(array $refs, int|array $agents): bool {
+        $agents = (array) $agents;
+        foreach ($refs as [$type, $id]) {
+            if ($type !== Agent::class || !in_array($id, $agents, true)) {
+                return false;
+            }
+        }
+        return $refs !== [] && count($refs) <= count($agents);
     }
 
     /** Cette liste vise-t-elle cet objet ? */
@@ -397,9 +469,9 @@ class PluginPrintgestionProbemove {
         return match ($step) {
             self::STEP_TAG      => __('TAG de l\'entité', 'printgestion'),
             self::STEP_TRANSFER => __('Ordinateur et agent', 'printgestion'),
-            self::STEP_RANGES   => __('Plages IP (GLPI Inventory)', 'printgestion'),
-            self::STEP_TASKS    => __('Tâches de collecte (GLPI Inventory)', 'printgestion'),
-            self::STEP_DATA     => __('Données de la sonde dans Print Gestion', 'printgestion'),
+            self::STEP_RANGES   => __('Plages IP', 'printgestion'),
+            self::STEP_TASKS    => __('Tâches de collecte', 'printgestion'),
+            self::STEP_DATA     => __('Données de Print Gestion', 'printgestion'),
             self::STEP_RELAUNCH => __('Relance des relevés', 'printgestion'),
             default             => sprintf(__('Étape %d', 'printgestion'), $step),
         };
@@ -407,9 +479,16 @@ class PluginPrintgestionProbemove {
 
     // ── Sonde, entités, droits ────────────────────────────────────────────────
 
-    private static function canUse(): bool {
+    /** Module Déploiement actif et droit Déploiement en modification : sans eux, aucune entrée ne mène au déplacement. */
+    public static function canUse(): bool {
         return PluginPrintgestionConfig::isFeatureEnabled('deploiement')
             && Session::haveRight('plugin_printgestion_deploiement', UPDATE);
+    }
+
+    /** Nom du PC de la sonde, ou celui de l'agent s'il n'a pas de fiche d'ordinateur. */
+    private static function pcName(array $agent): string {
+        $name = PluginPrintgestionAgentsetting::getHostName($agent);
+        return $name !== '' ? $name : (string) $agent['name'];
     }
 
     private static function openable(int $agents_id): ?Agent {
@@ -431,14 +510,15 @@ class PluginPrintgestionProbemove {
     /**
      * Entité d'où part la sonde : celle du déplacement interrompu, sinon celle de son dernier raccordement (c'est là
      * que vivent ses plages et ses tâches, même si un inventaire a déjà rangé l'agent ailleurs), sinon celle de sa
-     * clé de sonde (l'entité d'où le script a été installé), sinon la sienne.
+     * clé de sonde (l'entité d'où le script a été installé), sinon la sienne. Une entité supprimée depuis ne compte pas :
+     * GLPI ne la met dans les droits de personne, la sonde ne pourrait plus être déplacée ni son déplacement oublié.
      */
     private static function detectSource(Agent $agent): int {
         global $DB;
 
         $agents_id = (int) $agent->getID();
         $state     = self::readState($agents_id);
-        if ($state !== null && empty($state['finished'])) {
+        if ($state !== null && empty($state['finished']) && self::entityExists((int) $state['source'])) {
             return (int) $state['source'];
         }
         $row = $DB->request([
@@ -448,11 +528,11 @@ class PluginPrintgestionProbemove {
             'ORDER'  => ['id DESC'],
             'LIMIT'  => 1,
         ])->current();
-        if (is_array($row)) {
+        if (is_array($row) && self::entityExists((int) $row['entities_id'])) {
             return (int) $row['entities_id'];
         }
         $key = PluginPrintgestionProbekey::getForAgent($agents_id);
-        if ($key !== null && isset($key['entities_id'])) {
+        if ($key !== null && isset($key['entities_id']) && self::entityExists((int) $key['entities_id'])) {
             return (int) $key['entities_id'];
         }
         return (int) $agent->fields['entities_id'];
@@ -468,11 +548,12 @@ class PluginPrintgestionProbemove {
 
     /**
      * Nom d'une entité pour l'écran : jamais celui d'une entité hors du profil de l'utilisateur. Une entité du profil
-     * hors de l'entité active garde son nom : l'utilisateur la voit en changeant d'entité active.
+     * hors de l'entité active garde son nom : l'utilisateur la voit en changeant d'entité active. Supprimée depuis, GLPI ne
+     * la compte plus dans aucun droit : dite comme telle, sans nom.
      */
-    private static function visibleName(int $entities_id, string $stored = ''): string {
+    public static function visibleName(int $entities_id, string $stored = ''): string {
         if (!Session::haveAccessToEntity($entities_id) && !self::inProfile($entities_id)) {
-            return __('une entité hors de vos droits', 'printgestion');
+            return self::entityExists($entities_id) ? __('une entité hors de vos droits', 'printgestion') : __('une entité supprimée depuis', 'printgestion');
         }
         return $stored !== '' ? $stored : self::entityName($entities_id);
     }
@@ -526,18 +607,32 @@ class PluginPrintgestionProbemove {
         return "<div class='list-group list-group-flush mb-2'>" . PluginPrintgestionUi::statusRow('warning', $text, $button) . "</div>";
     }
 
-    /** Page d'une sonde rangée hors de l'entité active (blockedByActiveEntity) : le dire, rien d'autre. */
-    public static function showActiveEntityPage(int $agents_id): void {
-        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $agent = new Agent();
-        if (!$agent->getFromDB($agents_id)) {
+    /** Page de sondes dont une au moins est rangée hors de l'entité active (blockedByActiveEntity) : le dire, rien d'autre. */
+    public static function showActiveEntityPage(int|array $agents_id): void {
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $names    = [];
+        $entities = [];
+        foreach (self::parseIds($agents_id) as $id) {
+            $agent = new Agent();
+            if ($agent->getFromDB($id)) {
+                $names[]    = self::pcName($agent->fields);
+                $entities[] = (int) $agent->fields['entities_id'];
+            }
+        }
+        if ($names === []) {
             echo PluginPrintgestionUi::emptyState(__('Sonde introuvable.', 'printgestion'));
             return;
         }
-        $pc = PluginPrintgestionAgentsetting::getHostName($agent->fields);
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>"
-            . $esc(sprintf(__('Déplacer la sonde « %s » vers une autre entité', 'printgestion'), $pc !== '' ? $pc : (string) $agent->fields['name'])) . "</h3></div>"
-            . "<div class='card-body'>" . self::activeEntityHtml([(int) $agent->fields['entities_id']]) . "</div></div>";
+            . $esc(self::moveTitle($names)) . "</h3></div>"
+            . "<div class='card-body'>" . self::activeEntityHtml($entities) . "</div></div>";
+    }
+
+    /** @param string[] $names PC du geste */
+    private static function moveTitle(array $names): string {
+        return count($names) === 1
+            ? sprintf(__('Déplacer la sonde « %s »', 'printgestion'), reset($names))
+            : sprintf(__('Déplacer %d sondes', 'printgestion'), count($names));
     }
 
     private static function entityTag(int $entities_id): string {
@@ -630,8 +725,14 @@ class PluginPrintgestionProbemove {
     /**
      * Ce qui sera fait pour déplacer la sonde vers $target, étape par étape : lignes (ce qui sera fait, ou déjà
      * fait), blocages (avec le geste qui les lève), avertissements, droits manquants, et l'empreinte du tout.
+     *
+     * @param array  $companions autres sondes du même geste (agents_id => entité de départ) : ce qu'elles ont en commun
+     *                           avec celle-ci part avec elles, et ne bloque pas
+     * @param string $tag_with   nom de la compagne qui part avant celle-ci avec le même TAG ('' : c'est celle-ci qui le porte)
+     * @param ?string $new_tag   null : la sonde garde son TAG ; sinon celui qu'elle prend (celui de la cible, si elle en a un)
+     * @param int[]  $gone       sondes du geste parties avant celle-ci (seulement avec $new_tag)
      */
-    public static function buildPlan(int $agents_id, int $target): array {
+    public static function buildPlan(int $agents_id, int $target, array $companions = [], string $tag_with = '', ?string $new_tag = null, array $gone = []): array {
         $agent = new Agent();
         if (!$agent->getFromDB($agents_id)) {
             throw new RuntimeException(sprintf('agent %d introuvable', $agents_id));
@@ -641,6 +742,8 @@ class PluginPrintgestionProbemove {
             'agents_id'       => $agents_id,
             'agent_name'      => (string) $agent->fields['name'],
             'agent_entity'    => (int) $agent->fields['entities_id'],
+            'companions'      => $companions,
+            'tag_with'        => $tag_with,
             'source'          => $source,
             'target'          => $target,
             'source_name'     => self::entityName($source),
@@ -651,9 +754,13 @@ class PluginPrintgestionProbemove {
             'tag'             => ['value' => '', 'clear_source' => false, 'set_target' => false, 'old_target' => ''],
             'ranges'          => [],
             'tasks'           => [],
+            'following'       => [],
             'raccordements'   => [],
             'keys'            => [],
             'pc_names'        => [],
+            'printers'        => [],
+            'add'             => [],
+            'offer'           => false,
             'steps'           => [],
             'warnings'        => [],
             'rights'          => [],
@@ -661,7 +768,11 @@ class PluginPrintgestionProbemove {
         for ($n = 1; $n <= self::STEPS; $n++) {
             $plan['steps'][$n] = ['todo' => false, 'lines' => [], 'blockers' => []];
         }
-        self::planTag($plan, $agent);
+        if ($new_tag === null) {
+            self::planTag($plan, $agent);
+        } else {
+            self::planTagChange($plan, $agent, $new_tag, $gone);
+        }
         self::planBalance($plan);
         self::planTransfer($plan, $agent);
         self::planInventory($plan);
@@ -674,7 +785,8 @@ class PluginPrintgestionProbemove {
         $blocked = false;
         foreach ($plan['steps'] as $n => $step) {
             $status = $step['blockers'] !== [] ? 'blocked' : ($step['todo'] ? 'todo' : 'already');
-            $plan['steps'][$n]['status'] = $status;
+            $plan['steps'][$n]['status']  = $status;
+            $plan['steps'][$n]['summary'] = self::stepSummary((int) $n, $plan);
             $todo    = $todo || $status === 'todo';
             $blocked = $blocked || $status === 'blocked';
         }
@@ -683,24 +795,154 @@ class PluginPrintgestionProbemove {
         return $plan;
     }
 
+    /** Une étape de l'aperçu en quelques mots, sur sa ligne repliée. */
+    private static function stepSummary(int $n, array $plan): string {
+        $ranges = count(array_filter($plan['ranges'], static fn(array $r): bool => $r['todo']));
+        $tasks  = count(array_filter($plan['tasks'], static fn(array $t): bool => $t['todo']));
+        $raccs  = array_keys($plan['raccordements']);
+        return match ($n) {
+            self::STEP_TAG      => implode(' → ', array_map(static fn(string $tag): string => '« ' . $tag . ' »',
+                array_filter(array_unique([$plan['tag']['value'], $plan['tag']['new'] ?? '']), static fn(string $tag): bool => $tag !== ''))),
+            self::STEP_TRANSFER => self::memberName($plan),
+            self::STEP_RANGES   => $ranges > 0 ? sprintf(_n('%d plage', '%d plages', $ranges, 'printgestion'), $ranges) : '',
+            self::STEP_TASKS    => $tasks > 0 ? sprintf(_n('%d tâche', '%d tâches', $tasks, 'printgestion'), $tasks) : '',
+            self::STEP_DATA     => $raccs !== [] ? sprintf(_n('raccordement n° %s', 'raccordements n° %s', count($raccs), 'printgestion'), implode(', ', $raccs)) : '',
+            self::STEP_RELAUNCH => __('au prochain contact de la sonde', 'printgestion'),
+            default             => '',
+        };
+    }
+
+    /**
+     * Le geste entier : un plan par sonde qui part, dans l'ordre où elles partiront, et ce qui bloque leur ensemble. Une
+     * seule sonde : son plan, et son empreinte. Plusieurs : une empreinte commune, revérifiée au clic.
+     *
+     * @param int[] $ids sondes choisies ; celles déjà dans la cible sont écartées (« there »), mais comptent comme
+     *                   compagnes : le TAG qu'elles partagent peut venir les rejoindre
+     * @param ?string $new_tag null : garder le TAG ; sinon le nouveau, le même pour toutes ('' : celui que GLPI propose)
+     * @return array ['target', 'new_tag' => ?string, 'plans' => agents_id => plan, 'there' => agents_id => PC, 'blockers',
+     *               'offer' => blocage que « Changer de TAG » lèverait, 'can_run', 'signature']
+     */
+    public static function buildGroup(array $ids, int $target, ?string $new_tag = null): array {
+        if ($new_tag !== null) {
+            $target_tag = self::entityTag($target);
+            $new_tag    = $target_tag !== '' ? $target_tag : (trim($new_tag) !== '' ? trim($new_tag) : self::proposeTag($target, $ids));
+        }
+        $sources = [];
+        $tags    = [];
+        $names   = [];
+        $bearers = [];
+        foreach ($ids as $id) {
+            $agent = new Agent();
+            if (!$agent->getFromDB($id)) {
+                throw new RuntimeException(sprintf('agent %d introuvable', $id));
+            }
+            $sources[$id] = self::detectSource($agent);
+            $tags[$id]    = trim((string) ($agent->fields['tag'] ?? ''));
+            $names[$id]   = self::pcName($agent->fields);
+        }
+        $moving = count($ids) > 1 ? array_keys(array_filter($sources, static fn(int $source): bool => $source !== $target)) : $ids;
+        // La première à partir emporte le TAG : une sonde dont l'entité de départ le porte, s'il y en a une.
+        foreach (count($moving) > 1 ? $moving : [] as $id) {
+            $bearers[$id] = $tags[$id] !== '' && strcasecmp(self::entityTag($sources[$id]), $tags[$id]) === 0;
+        }
+        usort($moving, static fn(int $a, int $b): int => [$bearers[$b] ?? false, $a] <=> [$bearers[$a] ?? false, $b]);
+
+        $plans    = [];
+        $carriers = []; // TAG => première sonde qui part avec
+        $ranges   = []; // adresses => [plage, sonde]
+        $blockers = [];
+        foreach ($moving as $id) {
+            $tag        = mb_strtolower($tags[$id]);
+            $companions = array_diff_key($sources, [$id => true]);
+            $plans[$id] = $new_tag === null
+                ? self::buildPlan($id, $target, $companions, $tag !== '' ? ($carriers[$tag] ?? '') : '')
+                : self::buildPlan($id, $target, $companions, $plans === [] ? '' : $names[array_key_first($plans)], $new_tag, array_keys($plans));
+            if ($tag !== '') {
+                $carriers[$tag] ??= $names[$id];
+            }
+            foreach ($plans[$id]['ranges'] as $range_id => $range) {
+                if ($range['entities_id'] === $target) {
+                    continue; // déjà dans la cible : le plan de la sonde la compare lui-même aux autres
+                }
+                // Deux plages aux mêmes adresses sur une seule sonde : elles partent telles quelles, comme pour un geste d'une sonde.
+                [$other_id, $other] = $ranges[$range['ips']] ??= [$range_id, $id];
+                if ($other_id !== $range_id && $other !== $id) {
+                    $blockers[] = sprintf(__('« %1$s » et « %2$s » ont chacune leur plage %3$s : la cible n\'en garde qu\'une. Supprimez l\'une des deux, puis revenez.', 'printgestion'), $names[$other], $names[$id], $range['ips']);
+                }
+            }
+        }
+        $mixed = $new_tag === null && count($carriers) > 1;
+        if ($mixed) {
+            $list = [];
+            foreach ($moving as $id) {
+                $list[] = sprintf(__('« %1$s » (TAG « %2$s »)', 'printgestion'), $names[$id], $tags[$id]);
+            }
+            array_unshift($blockers, sprintf(__('Une entité n\'a qu\'un TAG, et ces sondes en envoient plusieurs : %s. Déplacez ensemble seulement celles qui ont le même.', 'printgestion'), implode(', ', $list)));
+        }
+        $there = array_diff_key($names, $plans);
+        return [
+            'target'    => $target,
+            'new_tag'   => $new_tag,
+            'plans'     => $plans,
+            'there'     => $there,
+            'blockers'  => $blockers,
+            'offer'     => $mixed || in_array(true, array_column($plans, 'offer'), true),
+            'can_run'   => $blockers === [] && $plans !== [] && !in_array(false, array_column($plans, 'can_run'), true),
+            'signature' => count($ids) === 1 && $plans !== []
+                ? reset($plans)['signature']
+                : sha1((string) json_encode([$target, array_keys($plans), array_keys($there), $blockers, array_column($plans, 'signature')], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)),
+        ];
+    }
+
     private static function planTag(array &$plan, Agent $agent): void {
         $agents_id = $plan['agents_id'];
         $tag       = trim((string) ($agent->fields['tag'] ?? ''));
+        $coming    = self::comingTag($agent);
+        if ($coming !== '') {
+            $plan['offer']                               = true;
+            $plan['steps'][self::STEP_TAG]['todo']       = true;
+            // Sans script qui parle, attendre ne servirait à rien : dire ce qui manque.
+            $stuck                                       = self::changeBlocker($tag, PluginPrintgestionProbekey::getForAgent($agents_id));
+            $plan['steps'][self::STEP_TAG]['blockers'][] = $stuck === ''
+                ? sprintf(__('Un nouveau TAG « %s » est en route vers ce PC : attendez qu\'il l\'ait pris (prochain passage du script, 30 minutes au plus), ou changez de TAG.', 'printgestion'), $coming)
+                : sprintf(__('Ce PC n\'a pas encore pris le nouveau TAG « %s » de son entité.', 'printgestion'), $coming) . ' ' . $stuck;
+        }
+        if ($plan['tag_with'] !== '') {
+            $plan['tag']['value']                     = $tag;
+            $plan['steps'][self::STEP_TAG]['lines'][] = sprintf(__('Le TAG « %1$s » est déplacé une seule fois, avec « %2$s ».', 'printgestion'), $tag, $plan['tag_with']);
+            return;
+        }
+        $group     = array_merge([$agents_id], array_keys($plan['companions']));
         $src_tag   = self::entityTag($plan['source']);
         $tgt_tag   = self::entityTag($plan['target']);
         $owners    = $tag !== '' ? array_map('intval', array_keys(PluginPrintgestionAgentdeploy::getTagOwners($tag, -1))) : [];
-        $others    = $tag !== '' ? countElementsInTable(Agent::getTable(), ['tag' => $tag, 'NOT' => ['id' => $agents_id]]) : 0;
-        $on_target = $tgt_tag !== '' && strcasecmp($tgt_tag, $tag) !== 0
-            ? countElementsInTable(Agent::getTable(), ['tag' => $tgt_tag, 'NOT' => ['id' => $agents_id]])
-            : 0;
-        $decision = self::decideTag($tag, $owners, $plan['source'], $plan['target'], $tgt_tag, $others, $on_target);
+        [$others, $apart] = self::othersWithTag($tag, $group);
+        $on_target = $tgt_tag !== '' && strcasecmp($tgt_tag, $tag) !== 0 ? self::countingOn($plan['target'], $tgt_tag, [$agents_id]) : [];
+        $decision  = self::decideTag($tag, $owners, $plan['source'], $plan['target'], $tgt_tag, $others, count($on_target));
+        $awaiting  = $decision['clear_source'] ? self::awaiting($plan['source'], $tag, $group) : [];
+        // Autres sondes au même TAG : elles se déplacent avec celle-ci, d'un clic. Les autres agents, eux, bloquent.
+        $mates         = in_array('tag_shared', $decision['blockers'], true) ? array_diff_key(self::tagMates($tag, $group), array_flip($apart)) : [];
+        $plan['add']   = array_keys($mates);
+        $plan['offer'] = $plan['offer'] || $decision['blockers'] !== [] || $awaiting !== [];
         // Le TAG posé sur la cible est celui de la source, à la lettre, quand c'est elle qui le porte.
         $value = in_array($plan['source'], $owners, true) && strcasecmp($src_tag, $tag) === 0 ? $src_tag : $tag;
         $plan['tag'] = ['value' => $value, 'clear_source' => $decision['clear_source'], 'set_target' => $decision['set_target'], 'old_target' => $tgt_tag];
 
         $step = &$plan['steps'][self::STEP_TAG];
         $step['todo'] = $decision['status'] === 'todo' || $decision['status'] === 'blocked';
+        if ($mates !== []) {
+            $step['blockers'][] = sprintf(_n(
+                'La sonde « %1$s » envoie le même TAG « %2$s » : elle partirait aussi vers la cible à son prochain inventaire. Les deux se déplacent ensemble.',
+                'Les sondes « %1$s » envoient le même TAG « %2$s » : elles partiraient aussi vers la cible à leur prochain inventaire. Elles se déplacent toutes ensemble.',
+                count($mates),
+                'printgestion'
+            ), implode(' », « ', $mates), $tag);
+            $others -= count($mates);
+        }
         foreach ($decision['blockers'] as $code) {
+            if ($code === 'tag_shared' && $others <= 0) {
+                continue;
+            }
             $step['blockers'][] = match ($code) {
                 'agent_no_tag'    => __('L\'agent n\'envoie aucun TAG : GLPI ne saurait pas où ranger les prochains inventaires du PC.', 'printgestion'),
                 'tag_elsewhere'   => sprintf(__('Le TAG « %s » est aussi porté par une autre entité : un TAG ne doit mener qu\'à une seule entité, à corriger d\'abord.', 'printgestion'), $tag),
@@ -709,15 +951,18 @@ class PluginPrintgestionProbemove {
                     '%1$d autres agents envoient le même TAG « %2$s » (%3$s) : ils partiraient eux aussi vers la cible à leur prochain inventaire. S\'ils doivent suivre, déplacez le TAG vous-même (fiches des deux entités), puis revenez : l\'étape sera reconnue comme faite.',
                     $others,
                     'printgestion'
-                ), $others, $tag, self::agentNames($tag, $agents_id)),
+                ), $others, $tag, self::agentNames($tag, array_merge($apart, array_keys($mates)))),
                 'target_tag_used' => sprintf(_n(
-                    'La cible a déjà son propre TAG « %1$s », envoyé par %2$d agent (%3$s) : le remplacer l\'enverrait ailleurs. Réglez le TAG de la cible vous-même, puis revenez.',
-                    'La cible a déjà son propre TAG « %1$s », envoyé par %2$d agents (%3$s) : le remplacer les enverrait ailleurs. Réglez le TAG de la cible vous-même, puis revenez.',
-                    $on_target,
+                    'La cible a déjà son propre TAG « %1$s », envoyé ou attendu par %2$d agent (%3$s) : le remplacer l\'enverrait ailleurs. Réglez le TAG de la cible vous-même, puis revenez.',
+                    'La cible a déjà son propre TAG « %1$s », envoyé ou attendu par %2$d agents (%3$s) : le remplacer les enverrait ailleurs. Réglez le TAG de la cible vous-même, puis revenez.',
+                    count($on_target),
                     'printgestion'
-                ), $tgt_tag, $on_target, self::agentNames($tgt_tag, $agents_id)),
+                ), $tgt_tag, count($on_target), self::rowNames($on_target)),
                 default           => $code,
             };
+        }
+        if ($awaiting !== []) {
+            $step['blockers'][] = self::awaitingText($awaiting, $tag, $plan['source_name']);
         }
         if ($decision['status'] === 'already') {
             $step['lines'][] = sprintf(__('Le TAG « %1$s » est déjà sur « %2$s », et seulement là.', 'printgestion'), $tag, $plan['target_name']);
@@ -734,6 +979,221 @@ class PluginPrintgestionProbemove {
             $step['lines'][] = __('Règle d\'affectation par TAG de Print Gestion : corrigée au lancement pour refuser un TAG vide.', 'printgestion');
         }
         unset($step);
+    }
+
+    /** TAG que ce PC doit encore recevoir (entité renommée, ou sonde qui vient d'en changer), '' sinon. */
+    private static function comingTag(Agent $agent): string {
+        $tag = trim((string) ($agent->fields['tag'] ?? ''));
+        return $tag === '' ? '' : (string) PluginPrintgestionTagrename::getNewTag((int) $agent->fields['entities_id'], $tag, (int) $agent->getID());
+    }
+
+    /**
+     * Agents hors du geste qui suivraient ce TAG s'il changeait d'entité : [combien, agents qui ne comptent pas]. Une sonde
+     * qui a déjà changé de TAG dans GLPI n'en est pas, même si son PC envoie encore celui-ci.
+     */
+    private static function othersWithTag(string $tag, array $group): array {
+        $others = $tag !== '' ? countElementsInTable(Agent::getTable(), ['tag' => $tag, 'NOT' => ['id' => $group]]) : 0;
+        if ($others === 0) {
+            return [0, $group];
+        }
+        $apart = array_merge($group, PluginPrintgestionTagrename::getLeaving($tag));
+        return [countElementsInTable(Agent::getTable(), ['tag' => $tag, 'NOT' => ['id' => $apart]]), $apart];
+    }
+
+    /**
+     * Agents qui comptent sur le TAG de cette entité : ils l'envoient, ou ils envoient encore un ancien et l'attendent.
+     *
+     * @param int[] $except agents qui ne comptent pas
+     */
+    private static function countingOn(int $entities_id, string $tag, array $except): array {
+        return array_values(array_filter(PluginPrintgestionTagrename::getDependents($entities_id, $tag, $except), static fn(array $row): bool => (int) $row['id'] > 0));
+    }
+
+    /** Agents qui n'ont pas encore pris ce TAG : ce qu'ils envoient ne mène à l'entité que tant qu'elle le porte. */
+    private static function awaiting(int $entities_id, string $tag, array $except): array {
+        return array_values(array_filter(self::countingOn($entities_id, $tag, $except), static fn(array $row): bool => strcasecmp(trim((string) $row['tag']), $tag) !== 0));
+    }
+
+    private static function awaitingText(array $rows, string $tag, string $source_name): string {
+        return sprintf(_n(
+            '%1$d autre agent (%2$s) n\'a pas encore pris le TAG « %3$s » de « %4$s » : si ce TAG partait, GLPI ne saurait plus où le ranger. Attendez qu\'il l\'ait pris, ou changez de TAG.',
+            '%1$d autres agents (%2$s) n\'ont pas encore pris le TAG « %3$s » de « %4$s » : si ce TAG partait, GLPI ne saurait plus où les ranger. Attendez qu\'ils l\'aient pris, ou changez de TAG.',
+            count($rows),
+            'printgestion'
+        ), count($rows), self::rowNames($rows), $tag, $source_name);
+    }
+
+    /** Noms d'agents déjà lus : cinq au plus, pour l'écran. */
+    private static function rowNames(array $rows): string {
+        return implode(', ', array_map('strval', array_column(array_slice($rows, 0, 5), 'name'))) . (count($rows) > 5 ? ', …' : '');
+    }
+
+    /**
+     * TAG proposé pour la cible quand la sonde en change : le nom de l'entité, suivi d'un numéro s'il est déjà porté par une
+     * entité, ou encore envoyé par des PC d'une autre. '' : le nom n'en donne aucun.
+     *
+     * @param int[] $group sondes du geste
+     */
+    private static function proposeTag(int $target, array $group): string {
+        $name = self::entityName($target);
+        $at   = strrpos($name, ' > ');
+        $base = PluginPrintgestionAgentdeploy::normalizeTag($at === false ? $name : substr($name, $at + 3));
+        for ($n = 1; $base !== '' && $n <= 50; $n++) {
+            $tag = $n === 1 ? $base : mb_substr($base, 0, 96) . '-' . $n;
+            if (PluginPrintgestionAgentdeploy::getTagOwners($tag, $target) === [] && PluginPrintgestionTagrename::getUseElsewhere($tag, $target, $group) === '') {
+                return $tag;
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Ce que « Changer de TAG » fait pour une sonde, d'après la base : le choix proposé, l'aperçu et l'étape 1 s'en servent.
+     *
+     * @param string $wanted TAG demandé (la cible garde le sien si elle en a un)
+     * @param int[]  $group  sondes du geste
+     * @param int[]  $gone   celles qui seront parties avant celle-ci
+     * @return array ['sent' => TAG que GLPI connaît au PC, 'new', 'old' => TAG à remplacer sur le PC, 'from' => TAG de la source,
+     *               'leaves', 'dependents' => agents, 'clear_source', 'set_target', 'late' => script à mettre d'abord à jour,
+     *               'blockers' => ce qui bloque le TAG, 'probe' => ce qui bloque sur le PC ('' : rien)]
+     */
+    private static function tagChange(Agent $agent, int $source, int $target, string $wanted, array $group, array $gone = []): array {
+        $agents_id  = (int) $agent->getID();
+        $sent       = trim((string) ($agent->fields['tag'] ?? ''));
+        $from       = self::entityTag($source);
+        $target_tag = self::entityTag($target);
+        $new        = $target_tag !== '' ? $target_tag : trim($wanted);
+        $tags       = PluginPrintgestionTagrename::getPossibleTags($agents_id, (int) $agent->fields['entities_id'], $sent);
+        $leaves     = $from !== '' && isset($tags[mb_strtolower($from)]);
+        $dependents = $leaves ? PluginPrintgestionTagrename::getDependents($source, $from, array_merge([$agents_id], $gone)) : [];
+        $owners     = array_keys(PluginPrintgestionAgentdeploy::getTagOwners($new, $target));
+        $used       = $target_tag === '' && $new !== '' && $owners === [] ? PluginPrintgestionTagrename::getUseElsewhere($new, $target, $group) : '';
+        $decision   = self::decideNewTag($new, $target_tag, $owners !== [], $used !== '', $leaves, count($dependents));
+        $old        = array_values(array_diff_key($tags, [mb_strtolower($new) => true]));
+        $key        = PluginPrintgestionProbekey::getForAgent($agents_id);
+        $blockers   = array_map(static fn(string $code): string => match ($code) {
+            'new_empty'          => __('Donnez le nouveau TAG : le nom de la cible n\'en propose aucun.', 'printgestion'),
+            'new_invalid'        => sprintf(__('TAG « %s » invalide : lettres, chiffres, point, tiret ou soulignement, 100 caractères au plus.', 'printgestion'), $new),
+            'target_tag_invalid' => sprintf(__('Le TAG « %s » de la cible contient un caractère refusé : corrigez-le sur sa fiche, puis revenez.', 'printgestion'), $new),
+            'new_taken'          => $target_tag !== ''
+                ? sprintf(__('Le TAG « %s » est aussi porté par une autre entité : un TAG ne doit mener qu\'à une seule entité, à corriger d\'abord.', 'printgestion'), $new)
+                : sprintf(__('Le TAG « %1$s » est déjà celui de « %2$s » : choisissez-en un autre.', 'printgestion'), $new, self::visibleName((int) reset($owners))),
+            'new_used'           => $used . ' ' . __('Choisissez un autre TAG.', 'printgestion'),
+            default              => $code,
+        }, $decision['blockers']);
+        return [
+            'sent'         => $sent,
+            'new'          => $new,
+            'old'          => $old,
+            'from'         => $from,
+            'leaves'       => $leaves,
+            'dependents'   => $dependents,
+            'clear_source' => $decision['clear_source'],
+            'set_target'   => $decision['set_target'],
+            'late'         => $old !== [] && $sent !== '' && $key !== null && (int) ($key['sonde_version'] ?? 0) < PluginPrintgestionTagrename::SCRIPT_MIN,
+            'blockers'     => $blockers,
+            'probe'        => $old === [] ? '' : self::changeBlocker($sent, $key),
+        ];
+    }
+
+    /** Pourquoi ce PC ne peut pas prendre un autre TAG maintenant ('' : il peut). */
+    private static function changeBlocker(string $sent, ?array $key): string {
+        return match (true) {
+            PluginPrintgestionAgentdeploy::getTagRuleStatus()['active'] === null
+                => __('Règle d\'affectation par TAG absente ou désactivée : un nouveau TAG ne mènerait nulle part (onglet « Déploiement Agent » de l\'entité).', 'printgestion'),
+            $key === null
+                => __('Pas de script de sonde sur ce PC : GLPI ne peut pas lui envoyer un autre TAG. Posez-le d\'abord, depuis la page de la sonde.', 'printgestion'),
+            (int) strtotime((string) ($key['last_contact'] ?? '')) < time() - DAY_TIMESTAMP
+                => __('Script de sonde muet depuis plus de 24 heures : il ne recevrait pas le nouveau TAG.', 'printgestion') . ' ' . PluginPrintgestionProbekey::lastPassText($key),
+            $sent !== '' && !PluginPrintgestionAgentdeploy::isValidTag($sent)
+                => sprintf(__('Le TAG « %s » de ce PC contient un caractère refusé : il ne se remplace pas à distance. Relancez-y le fichier d\'installation de la cible.', 'printgestion'), $sent),
+            default => '',
+        };
+    }
+
+    /**
+     * « A » garde son TAG, et pour qui.
+     *
+     * @param int[] $next autres sondes du geste parties de la même entité : la dernière emporte le TAG
+     */
+    private static function keptTagLine(string $source_name, array $change, array $next): string {
+        if (array_diff(array_map('intval', array_column($change['dependents'], 'id')), $next) === []) {
+            return sprintf(__('« %1$s » garde son TAG « %2$s » jusqu\'à la dernière sonde de ce déplacement.', 'printgestion'), $source_name, $change['from']);
+        }
+        $names = array_map([self::class, 'pcName'], array_slice($change['dependents'], 0, 3));
+        return sprintf(__('« %1$s » garde son TAG « %2$s », encore utilisé par %3$s.', 'printgestion'), $source_name, $change['from'],
+            implode(', ', $names) . (count($change['dependents']) > 3 ? ', …' : ''));
+    }
+
+    /**
+     * Étape 1 quand la sonde prend un autre TAG : ce qui est écrit dans GLPI, et ce qui part au PC. La première sonde du geste
+     * pose le TAG sur la cible ; la dernière à compter sur celui de la source le lui retire.
+     *
+     * @param int[] $gone sondes du geste parties avant celle-ci
+     */
+    private static function planTagChange(array &$plan, Agent $agent, string $wanted, array $gone): void {
+        $agents_id   = $plan['agents_id'];
+        $change      = self::tagChange($agent, $plan['source'], $plan['target'], $wanted, array_merge([$agents_id], array_keys($plan['companions'])), $gone);
+        $set         = $change['set_target'] && $plan['tag_with'] === '';
+        // from : le TAG de la source, qui n'est pas celui du PC quand elle a été renommée et que le PC ne l'a pas encore pris.
+        $plan['tag'] = ['value' => $change['sent'], 'clear_source' => $change['clear_source'], 'set_target' => $set,
+            'old_target' => $change['set_target'] ? '' : $change['new'], 'new' => $change['new'], 'from' => $change['from']];
+
+        $step             = &$plan['steps'][self::STEP_TAG];
+        $step['blockers'] = array_merge($change['blockers'], $change['probe'] !== '' ? [$change['probe']] : []);
+        $step['todo']     = $set || $change['clear_source'] || !PluginPrintgestionTagrename::isFollowing($agents_id, $plan['target'], $change['old']);
+        $step['lines'][]  = match (true) {
+            $set                  => sprintf(__('Poser le TAG « %1$s » sur « %2$s ».', 'printgestion'), $change['new'], $plan['target_name']),
+            $change['set_target'] => sprintf(__('Le TAG « %1$s » est posé sur « %2$s » avec « %3$s ».', 'printgestion'), $change['new'], $plan['target_name'], $plan['tag_with']),
+            default               => sprintf(__('« %1$s » garde son TAG « %2$s ».', 'printgestion'), $plan['target_name'], $change['new']),
+        };
+        if ($change['clear_source']) {
+            $step['lines'][] = sprintf(__('Retirer le TAG « %1$s » de « %2$s ».', 'printgestion'), $change['from'], $plan['source_name']);
+        } elseif ($change['leaves']) {
+            $step['lines'][] = self::keptTagLine($plan['source_name'], $change, array_keys($plan['companions'], $plan['source'], true));
+        }
+        if ($change['old'] === []) {
+            $step['lines'][] = sprintf(__('La sonde envoie déjà le TAG « %s » : rien à lui envoyer.', 'printgestion'), $change['new']);
+        } elseif ($change['sent'] === '') {
+            $step['lines'][] = sprintf(__('Ce PC n\'envoie aucun TAG : GLPI le reconnaît à l\'identifiant de son agent, et le range dans « %1$s ». Pour qu\'il porte « %2$s », relancez-y ensuite le fichier d\'installation de cette entité.', 'printgestion'), $plan['target_name'], $change['new']);
+        } else {
+            $sent            = strcasecmp($change['sent'], $change['new']) !== 0 ? $change['sent'] : $change['old'][0];
+            $step['lines'][] = sprintf(__('Envoyer le TAG « %1$s » au PC, à la place de « %2$s » : au prochain passage de son script (30 minutes au plus).', 'printgestion'), $change['new'], $sent);
+            $step['lines'][] = sprintf(__('D\'ici là, ce que cette sonde envoie avec « %1$s » est rangé dans « %2$s ». Les autres PC ne changent pas.', 'printgestion'), $sent, $plan['target_name']);
+            if ($change['late']) {
+                $step['lines'][] = __('Son script de sonde se met d\'abord à jour : un ou deux passages de plus.', 'printgestion');
+            }
+        }
+        if ($step['todo'] && PluginPrintgestionAgentdeploy::canActivateTagRule() && PluginPrintgestionAgentdeploy::findLooseTagCriteria() !== []) {
+            $step['lines'][] = __('Règle d\'affectation par TAG de Print Gestion : corrigée au lancement pour refuser un TAG vide.', 'printgestion');
+        }
+        unset($step);
+    }
+
+    /**
+     * Le choix « Changer de TAG », pour des sondes et une cible : le TAG qu'elles prendraient, et ce qui l'empêche.
+     *
+     * @return array ['tag' => string, 'target' => c'est celui de la cible, 'reason' => '' si c'est possible]
+     */
+    private static function changeOffer(array $ids, int $target): array {
+        $target_tag = self::entityTag($target);
+        $tag        = $target_tag !== '' ? $target_tag : self::proposeTag($target, $ids);
+        $reason     = '';
+        foreach ($ids as $id) {
+            $agent  = new Agent();
+            $source = $agent->getFromDB($id) ? self::detectSource($agent) : $target;
+            if ($source === $target) {
+                continue;
+            }
+            $change = self::tagChange($agent, $source, $target, $tag, $ids);
+            // Pas de TAG à proposer : il se saisit, ce n'est pas une raison de fermer le choix.
+            $reason = $change['probe'] !== '' && count($ids) > 1 ? '« ' . self::pcName($agent->fields) . ' » : ' . $change['probe'] : $change['probe'];
+            $reason = $reason !== '' || $tag === '' ? $reason : ($change['blockers'][0] ?? '');
+            if ($reason !== '') {
+                break;
+            }
+        }
+        return ['tag' => $tag, 'target' => $target_tag !== '', 'reason' => $reason];
     }
 
     /**
@@ -753,16 +1213,35 @@ class PluginPrintgestionProbemove {
         ), $balance['lost'], $plan['target_name'], $balance['gained']);
     }
 
-    /** Noms des agents (autres que la sonde) qui envoient ce TAG : cinq au plus, pour l'écran. */
-    private static function agentNames(string $tag, int $except_agents_id): string {
+    /**
+     * Sondes au même TAG qui ne sont pas du geste, et que l'utilisateur peut y ajouter : agents_id => nom du PC. Rien si
+     * le geste dépassait alors MAX_PROBES : reste le conseil donné pour les autres agents (déplacer le TAG à la main).
+     */
+    private static function tagMates(string $tag, array $group): array {
+        global $DB;
+
+        $probes = array_values(array_diff(PluginPrintgestionProbe::getProbeAgentIds([]), $group));
+        $mates  = [];
+        if ($probes !== []) {
+            foreach ($DB->request(['FROM' => Agent::getTable(), 'WHERE' => ['tag' => $tag, 'id' => $probes], 'ORDER' => ['name'], 'LIMIT' => self::MAX_PROBES]) as $row) {
+                if (self::canOpen((int) $row['id'])) {
+                    $mates[(int) $row['id']] = self::pcName($row);
+                }
+            }
+        }
+        return count($group) + count($mates) <= self::MAX_PROBES ? $mates : [];
+    }
+
+    /** Noms des agents (autres que ceux-là) qui envoient ce TAG : cinq au plus, pour l'écran. */
+    private static function agentNames(string $tag, array $except): string {
         global $DB;
 
         $names = [];
-        $total = countElementsInTable(Agent::getTable(), ['tag' => $tag, 'NOT' => ['id' => $except_agents_id]]);
+        $total = countElementsInTable(Agent::getTable(), ['tag' => $tag, 'NOT' => ['id' => $except]]);
         foreach ($DB->request([
             'SELECT' => ['name'],
             'FROM'   => Agent::getTable(),
-            'WHERE'  => ['tag' => $tag, 'NOT' => ['id' => $except_agents_id]],
+            'WHERE'  => ['tag' => $tag, 'NOT' => ['id' => $except]],
             'ORDER'  => ['name'],
             'LIMIT'  => 5,
         ]) as $row) {
@@ -1030,15 +1509,43 @@ class PluginPrintgestionProbemove {
     }
 
     /**
-     * Tâche qui vise cette plage sans suivre la sonde (pas dans les tâches déplacées, ou l'un de ses jobs a d'autres
-     * acteurs) : son numéro, 0 s'il n'y en a pas.
+     * Tâches qui suivent le geste : tous leurs jobs ne servent qu'à ses sondes, et elles sont dans l'entité de départ
+     * d'une sonde qui y est actrice, ou déjà dans la cible.
      *
-     * @param array $moving tâches déplacées avec la sonde (tasks_id => …)
+     * @param array $by_task tasks_id => jobs (loadJobs)
+     * @param array $group   sondes du geste (agents_id => entité de départ)
+     * @return array<int, true>
      */
-    private static function rangeConflict(array $jobs, int $range_id, int $agents_id, array $moving): int {
+    private static function followingTasks(array $by_task, array $group, int $target): array {
+        $following = [];
+        foreach ($by_task as $tasks_id => $list) {
+            $entities = [$target];
+            foreach ($list as $job) {
+                if (!self::isOwnActors($job['actors'], array_keys($group))) {
+                    continue 2;
+                }
+                foreach ($job['actors'] as [, $id]) {
+                    $entities[] = $group[$id];
+                }
+            }
+            if (in_array($list[0]['task_entities_id'], $entities, true)) {
+                $following[$tasks_id] = true;
+            }
+        }
+        return $following;
+    }
+
+    /**
+     * Tâche qui vise cette plage sans suivre la sonde ni ses compagnes (pas dans les tâches déplacées, ou l'un de ses
+     * jobs a d'autres acteurs) : son numéro, 0 s'il n'y en a pas.
+     *
+     * @param int[] $group  sondes du geste
+     * @param array $moving tâches déplacées avec elles (tasks_id => …)
+     */
+    private static function rangeConflict(array $jobs, int $range_id, array $group, array $moving): int {
         $own = [];
         foreach ($jobs as $job) {
-            $own[$job['tasks_id']] = ($own[$job['tasks_id']] ?? true) && self::isOwnActors($job['actors'], $agents_id);
+            $own[$job['tasks_id']] = ($own[$job['tasks_id']] ?? true) && self::isOwnActors($job['actors'], $group);
         }
         foreach ($jobs as $job) {
             if (self::hasRef($job['targets'], PluginPrintgestionCollectsetup::RANGE_TYPE, $range_id)
@@ -1064,6 +1571,7 @@ class PluginPrintgestionProbemove {
         $agents_id = $plan['agents_id'];
         $source    = $plan['source'];
         $target    = $plan['target'];
+        $group     = [$agents_id => $source] + $plan['companions'];
 
         // Plages et tâches citées par les raccordements de la sonde dans la source.
         $range_ids = [];
@@ -1103,7 +1611,8 @@ class PluginPrintgestionProbemove {
                 $task_ids[$job['tasks_id']] = true;
             }
         }
-        $shared_tasks = 0;
+        $plan['following'] = self::followingTasks($by_task, $group, $target);
+        $shared_tasks      = 0;
         ksort($task_ids);
         foreach (array_keys($task_ids) as $tasks_id) {
             $list = $by_task[$tasks_id] ?? [];
@@ -1112,7 +1621,7 @@ class PluginPrintgestionProbemove {
             }
             $own = true;
             foreach ($list as $job) {
-                $own = $own && self::isOwnActors($job['actors'], $agents_id);
+                $own = $own && self::isOwnActors($job['actors'], array_keys($group));
             }
             $first  = $list[0];
             $entity = $first['task_entities_id'];
@@ -1121,6 +1630,9 @@ class PluginPrintgestionProbemove {
                 continue;
             }
             if ($entity !== $source && $entity !== $target) {
+                if (isset($plan['following'][$tasks_id])) {
+                    continue; // tâche commune, dans l'entité de départ d'une compagne : elle part avec celle-là
+                }
                 // Ni ses plages : la tâche restée ailleurs les vise toujours.
                 $plan['warnings'][] = ['warning', sprintf(__('Tâche de collecte n° %d de la sonde dans une autre entité : laissée telle quelle.', 'printgestion'), $tasks_id)];
                 continue;
@@ -1146,15 +1658,16 @@ class PluginPrintgestionProbemove {
                 'todo'        => $todo,
             ];
             if (!$todo) {
-                $tasks_step['lines'][] = sprintf(__('Tâche « %s » : déjà dans la cible.', 'printgestion'), $name);
+                $tasks_step['lines'][] = self::line(sprintf(__('%s : déjà dans la cible', 'printgestion'), self::shortObject($name, $plan['target_name'])), $name);
                 continue;
             }
-            $tasks_step['todo'] = true;
-            $line = $entity !== $target || $jobs_off !== []
-                ? sprintf(_n('Tâche « %1$s » (%2$d job, %3$s) → « %4$s »', 'Tâche « %1$s » (%2$d jobs, %3$s) → « %4$s »', count($list), 'printgestion'),
-                    $name, count($list), $first['is_active'] ? __('active', 'printgestion') : __('inactive', 'printgestion'), $plan['target_name'])
-                : sprintf(__('Tâche « %s » : déjà dans la cible', 'printgestion'), $name);
-            $tasks_step['lines'][] = $line . ($new_name !== $name ? sprintf(__(', renommée « %s ».', 'printgestion'), $new_name) : '.');
+            $tasks_step['todo']    = true;
+            $tasks_step['lines'][] = self::line(
+                sprintf(_n('%1$s (%2$d job, %3$s)', '%1$s (%2$d jobs, %3$s)', count($list), 'printgestion'), self::shortObject($name, $plan['source_name']), count($list),
+                    $first['is_active'] ? __('active', 'printgestion') : __('inactive', 'printgestion'))
+                    . ($entity === $target && $jobs_off === [] ? ' : ' . __('déjà dans la cible, à renommer', 'printgestion') : ''),
+                self::renamedNote($name, $new_name)
+            );
         }
         if ($shared_tasks > 0) {
             $plan['warnings'][] = ['warning', sprintf(_n(
@@ -1188,20 +1701,20 @@ class PluginPrintgestionProbemove {
             }
             $entity   = (int) $row['entities_id'];
             $name     = (string) $row['name'];
-            $ips      = trim((string) $row['ip_start']) . ' – ' . trim((string) $row['ip_end']);
+            $ips      = self::ipsText($row);
             if ($entity !== $source && $entity !== $target) {
                 $plan['warnings'][] = ['warning', sprintf(__('Plage n° %d de la sonde dans une autre entité : laissée telle quelle.', 'printgestion'), $range_id)];
                 continue;
             }
             $new_name = self::renameForTarget($name, $plan['source_name'], $plan['target_name']);
             $todo     = $entity !== $target || $new_name !== $name;
-            $plan['ranges'][$range_id] = ['name' => $name, 'new_name' => $new_name, 'entities_id' => $entity, 'todo' => $todo];
+            $plan['ranges'][$range_id] = ['name' => $name, 'new_name' => $new_name, 'ips' => $ips, 'entities_id' => $entity, 'todo' => $todo];
             if (!$todo) {
-                $ranges_step['lines'][] = sprintf(__('Plage « %1$s » (%2$s) : déjà dans la cible.', 'printgestion'), $name, $ips);
+                $ranges_step['lines'][] = self::line(sprintf(__('%s : déjà dans la cible', 'printgestion'), $ips), $name);
                 continue;
             }
             $ranges_step['todo'] = true;
-            $conflict = self::rangeConflict($jobs, $range_id, $agents_id, $plan['tasks']);
+            $conflict = self::rangeConflict($jobs, $range_id, array_keys($group), $plan['following']);
             if ($conflict > 0) {
                 $ranges_step['blockers'][] = sprintf(__('La plage « %1$s » sert aussi à une tâche qui ne suit pas la sonde (n° %2$d : autres agents, ou autre entité) : la déplacer changerait ce que cette tâche relève.', 'printgestion'), $name, $conflict);
             }
@@ -1216,10 +1729,7 @@ class PluginPrintgestionProbemove {
                     $ranges_step['blockers'][] = sprintf(__('La cible a déjà une plage pour les mêmes adresses (« %1$s », n° %2$d) : supprimez l\'une des deux, puis revenez.', 'printgestion'), (string) $dup['name'], (int) $dup['id']);
                 }
             }
-            $ranges_step['lines'][] = ($entity !== $target
-                ? sprintf(__('Plage « %1$s » (%2$s) → « %3$s »', 'printgestion'), $name, $ips, $plan['target_name'])
-                : sprintf(__('Plage « %1$s » (%2$s) : déjà dans la cible', 'printgestion'), $name, $ips))
-                . ($new_name !== $name ? sprintf(__(', renommée « %s ».', 'printgestion'), $new_name) : '.');
+            $ranges_step['lines'][] = self::line($ips . ($entity === $target ? ' : ' . __('déjà dans la cible, à renommer', 'printgestion') : ''), self::renamedNote($name, $new_name));
         }
         if ($plan['ranges'] === []) {
             $ranges_step['lines'][] = __('Aucune plage IP de la sonde.', 'printgestion');
@@ -1398,6 +1908,30 @@ class PluginPrintgestionProbemove {
         unset($step);
     }
 
+    /** Ligne de détail d'une étape : texte court, et le reste en bulle. Les autres lignes sont de simples textes. */
+    private static function line(string $text, string $title): array {
+        return ['text' => $text, 'title' => $title];
+    }
+
+    private static function lineText($line): string {
+        return is_array($line) ? (string) ($line['text'] ?? '') : (string) $line;
+    }
+
+    /** Nom d'une plage ou d'une tâche du plugin, sans ce que la page dit déjà : « Print Gestion » et l'entité. */
+    private static function shortObject(string $name, string $entity): string {
+        $prefix = PluginPrintgestionCollectsetup::NAME_PREFIX;
+        return str_starts_with($name, $prefix) ? str_replace($entity . ' · ', '', substr($name, strlen($prefix))) : $name;
+    }
+
+    /** Adresses d'une plage : « 10.0.0.1 – 10.0.0.5 », ou l'adresse seule quand il n'y en a qu'une. */
+    private static function ipsText(array $range): string {
+        return implode(' – ', array_unique([trim((string) $range['ip_start']), trim((string) $range['ip_end'])]));
+    }
+
+    private static function renamedNote(string $name, string $new_name): string {
+        return sprintf($new_name !== $name ? __('Nouveau nom : %s', 'printgestion') : __('Nom gardé : %s', 'printgestion'), $new_name);
+    }
+
     /** Cinq noms au plus, puis « … ». */
     private static function shortList(array $names): string {
         $names = array_values(array_filter(array_map('strval', $names), 'strlen'));
@@ -1529,10 +2063,15 @@ class PluginPrintgestionProbemove {
             $step['lines'][] = sprintf(_n('Raccordement n° %s pas encore lancé : à lancer ensuite dans l\'assistant.', 'Raccordements n° %s pas encore lancés : à lancer ensuite dans l\'assistant.', count($configured), 'printgestion'), implode(', ', $configured));
         }
         $step['lines'][] = __('Couverture et vue des sondes recalculées.', 'printgestion');
-        if (PluginPrintgestionProbekey::getForAgent($plan['agents_id']) === null) {
+        $key = PluginPrintgestionProbekey::getForAgent($plan['agents_id']);
+        if ($key === null) {
             $step['lines'][] = __('Pas de script de sonde sur ce PC : la sonde prendra ses relevés à son prochain contact avec GLPI.', 'printgestion');
         } elseif (self::findPendingCommand($plan['agents_id']) > 0) {
             $step['lines'][] = __('Un « Inventaire immédiat » est déjà en attente pour cette sonde.', 'printgestion');
+        } elseif (isset($plan['tag']['new']) && $plan['tag']['value'] !== '' && strcasecmp($plan['tag']['value'], $plan['tag']['new']) !== 0
+            && (int) ($key['sonde_version'] ?? 0) >= PluginPrintgestionTagrename::SCRIPT_MIN) {
+            // Comme l'étape elle-même (takesTagNext()).
+            $step['lines'][] = __('Pas d\'« Inventaire immédiat » : la sonde contacte GLPI d\'elle-même en prenant son nouveau TAG.', 'printgestion');
         } else {
             $step['lines'][] = __('Demander un « Inventaire immédiat » à la sonde : le script le passe à son prochain passage (trente minutes au plus).', 'printgestion');
         }
@@ -1572,13 +2111,14 @@ class PluginPrintgestionProbemove {
             )];
         }
 
-        // Fichiers d'installation encore valables : ils portent le TAG qu'ils avaient au téléchargement.
+        // Fichiers d'installation encore valables (liens compris) : ils portent le TAG qu'ils avaient à leur création, et GLPI
+        // les refuse à l'ouverture dès que leur entité ne l'a plus (PluginPrintgestionAgenttoken::isOutdated()).
         if ($plan['tag']['clear_source'] && $source > 0) {
             $count = PluginPrintgestionAgenttoken::countActive($source);
             if ($count > 0) {
                 $plan['warnings'][] = ['warning', sprintf(_n(
-                    '%1$d fichier d\'installation téléchargé pour « %2$s » porte ce TAG : un PC installé avec lui arrivera dans « %3$s ».',
-                    '%1$d fichiers d\'installation téléchargés pour « %2$s » portent ce TAG : un PC installé avec eux arrivera dans « %3$s ».',
+                    '%1$d fichier ou lien d\'installation déjà donné pour « %2$s » sera refusé à l\'ouverture : refaites-en un depuis « %3$s ».',
+                    '%1$d fichiers ou liens d\'installation déjà donnés pour « %2$s » seront refusés à l\'ouverture : refaites-en depuis « %3$s ».',
                     $count,
                     'printgestion'
                 ), $count, $plan['source_name'], $plan['target_name'])];
@@ -1595,12 +2135,13 @@ class PluginPrintgestionProbemove {
                 ), $count, $plan['tag']['old_target'])];
             }
         }
-        if (PluginPrintgestionAgentdeploy::getTagRuleStatus()['active'] === null) {
+        $changes = isset($plan['tag']['new']);
+        if (!$changes && PluginPrintgestionAgentdeploy::getTagRuleStatus()['active'] === null) {
             $plan['warnings'][] = ['warning', __('Règle d\'affectation par TAG absente ou désactivée : le TAG ne rangera pas les prochains inventaires du PC (onglet « Déploiement Agent » de l\'entité).', 'printgestion')];
         }
         // Transfert automatique réglé sur la source : un arrêt entre les étapes 1 (TAG) et 2 (PC) laisserait le
         // prochain inventaire transférer le PC avec ce modèle-là, et ses propres options de suppression.
-        if ($plan['tag']['set_target'] && $plan['computers_id'] > 0 && $plan['computer_entity'] !== $target) {
+        if (($plan['tag']['set_target'] || $plan['tag_with'] !== '' || $changes) && $plan['computers_id'] > 0 && $plan['computer_entity'] !== $target) {
             $transfers_id = (int) Entity::getUsedConfig('transfers_strategy', $source, 'transfers_id', 0);
             if ($transfers_id > 0 && countElementsInTable(Transfer::getTable(), ['id' => $transfers_id]) > 0) {
                 $plan['warnings'][] = ['warning', sprintf(
@@ -1616,7 +2157,8 @@ class PluginPrintgestionProbemove {
         foreach ($DB->request(['SELECT' => ['id'], 'FROM' => Entity::getTable(), 'WHERE' => ['tag' => '']]) as $row) {
             $empty[] = (int) $row['id'];
         }
-        $lone = self::loneEmptyTag($empty, $source, $target, (bool) $plan['tag']['clear_source'], (bool) $plan['tag']['set_target']);
+        $lone = $plan['tag_with'] !== '' ? 0 // dit une fois, avec la sonde qui porte le TAG
+            : self::loneEmptyTag($empty, $source, $target, (bool) $plan['tag']['clear_source'], (bool) $plan['tag']['set_target']);
         if ($lone > 0) {
             $plan['warnings'][] = ['warning', sprintf(
                 __('« %s » serait la seule entité au TAG vide : un équipement inventorié sans TAG pourrait y être rangé. Donnez-lui un TAG (fiche de l\'entité).', 'printgestion'),
@@ -1672,18 +2214,14 @@ class PluginPrintgestionProbemove {
             ), $foreign, $plan['source_name'])];
         }
 
-        // Imprimantes « Dans une autre entité » : à portée de la sonde une fois dans la cible ?
-        $reach = 0;
-        $out   = 0;
-        foreach (self::countWrongEntity(array_keys($plan['raccordements'])) as $entities_id => $count) {
-            if (PluginPrintgestionEntityscope::inventoryReaches($target, (int) $entities_id)) {
-                $reach += $count;
+        // Imprimantes « Dans une autre entité » : à portée de la sonde une fois dans la cible ? (dans le résumé de l'aperçu)
+        $out = 0;
+        foreach (self::wrongEntityPrinters(array_keys($plan['raccordements'])) as $printers_id => $entities_id) {
+            if (PluginPrintgestionEntityscope::inventoryReaches($target, $entities_id)) {
+                $plan['printers'][] = $printers_id;
             } else {
-                $out += $count;
+                $out++;
             }
-        }
-        if ($reach > 0) {
-            $plan['warnings'][] = ['info', sprintf(_n('%d imprimante « Dans une autre entité » sera à portée de la sonde une fois dans la cible.', '%d imprimantes « Dans une autre entité » seront à portée de la sonde une fois dans la cible.', $reach, 'printgestion'), $reach)];
         }
         if ($out > 0) {
             $plan['warnings'][] = ['warning', sprintf(_n('%d imprimante « Dans une autre entité » restera hors de portée (ni dans la cible, ni dans une entité parente).', '%d imprimantes « Dans une autre entité » resteront hors de portée (ni dans la cible, ni dans une entité parente).', $out, 'printgestion'), $out)];
@@ -1768,24 +2306,24 @@ class PluginPrintgestionProbemove {
         return $count;
     }
 
-    /** Imprimantes « Dans une autre entité » de raccordements, par entité de l'imprimante. */
-    private static function countWrongEntity(array $raccordements_ids): array {
+    /** Imprimantes « Dans une autre entité » de raccordements : printers_id => entité de l'imprimante. */
+    private static function wrongEntityPrinters(array $raccordements_ids): array {
         global $DB;
 
-        $counts = [];
+        $printers = [];
         if ($raccordements_ids === []) {
-            return $counts;
+            return $printers;
         }
         foreach ($DB->request([
-            'SELECT' => ['items_entities_id'],
+            'SELECT' => ['items_id', 'items_entities_id'],
             'FROM'   => PluginPrintgestionRaccordement::IPS_TABLE,
             'WHERE'  => ['plugin_printgestion_raccordements_id' => $raccordements_ids, 'result' => 'wrong_entity', 'itemtype' => Printer::class],
         ]) as $row) {
             if ($row['items_entities_id'] !== null) {
-                $counts[(int) $row['items_entities_id']] = ($counts[(int) $row['items_entities_id']] ?? 0) + 1;
+                $printers[(int) $row['items_id']] = (int) $row['items_entities_id'];
             }
         }
-        return $counts;
+        return $printers;
     }
 
     /**
@@ -1803,7 +2341,7 @@ class PluginPrintgestionProbemove {
         ]) as $row) {
             $ids[] = (int) $row['id'];
         }
-        $proposed = self::proposeTarget(self::countWrongEntity($ids), $source);
+        $proposed = self::proposeTarget(array_count_values(self::wrongEntityPrinters($ids)), $source);
         return $proposed > 0 && Session::haveAccessToEntity($proposed)
             && PluginPrintgestionRaccordement::countLostByMove($agents_id, $proposed) === 0 ? $proposed : 0;
     }
@@ -1938,14 +2476,199 @@ class PluginPrintgestionProbemove {
         }
     }
 
+    /**
+     * Un seul état par sonde : repartie plus loin, elle effacerait son départ de la première entité, qui ne dirait plus
+     * que « TAG absent ». Ce départ est gardé à part, le plus récent de chaque entité, pour readStates().
+     */
+    private static function keepDeparture(int $agents_id): void {
+        global $DB;
+
+        $state = self::readState($agents_id);
+        if ($state === null || empty($state['finished'])) {
+            return;
+        }
+        $where = ['context' => self::CONTEXT, 'name' => self::LEFT_PREFIX . (int) $state['source']];
+        $row   = $DB->request(['SELECT' => ['value'], 'FROM' => Config::getTable(), 'WHERE' => $where, 'LIMIT' => 1])->current();
+        if (is_array($row) && (string) (json_decode((string) $row['value'], true)['finished'] ?? '') >= (string) $state['finished']) {
+            return;
+        }
+        $json = (string) json_encode(array_intersect_key($state, array_flip(['agents_id', 'source', 'target', 'tag', 'finished'])), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if (!(is_array($row) ? $DB->update(Config::getTable(), ['value' => $json], $where) : $DB->insert(Config::getTable(), $where + ['value' => $json]))) {
+            throw new RuntimeException('départ précédent de la sonde non gardé');
+        }
+    }
+
+    /** États de tous les déplacements, terminés ou non (un par sonde), et départs gardés par keepDeparture(). */
+    private static function readStates(): array {
+        global $DB;
+
+        $states = [];
+        foreach ($DB->request([
+            'SELECT' => ['value'],
+            'FROM'   => Config::getTable(),
+            'WHERE'  => ['context' => self::CONTEXT, 'name' => ['LIKE', self::STATE_PREFIX . '%']],
+        ]) as $row) {
+            $state = json_decode((string) $row['value'], true);
+            if (is_array($state)) {
+                $states[] = $state;
+            }
+        }
+        return $states;
+    }
+
+    /**
+     * Dernier déplacement terminé parti de cette entité, si la sonde n'y est pas revenue : l'entité a alors perdu son
+     * TAG, et l'onglet « Déploiement Agent » dit où installer au lieu de « TAG vide ». Un déplacement arrêté en route
+     * après avoir pris ce TAG passe avant : il reste à le reprendre. null sinon. À n'appeler que pour une entité sans TAG.
+     *
+     * @return ?array{agents_id: int, exists: bool, target: int, name: string, path: string, open: bool, tag: string, date: string, resume: string}
+     *         date vide : déplacement arrêté en route ; resume : son suivi, où le reprendre ('' : terminé, ou pas le droit) ;
+     *         exists faux : cible supprimée depuis ; name (nom court) et path (complet) vides aussi pour une cible hors
+     *         des droits de l'utilisateur ; open : il peut l'ouvrir maintenant (dans son entité active)
+     */
+    public static function getDeparture(int $entities_id): ?array {
+        global $DB;
+
+        $states = self::readStates();
+        $halted = self::pickHalted($states, $entities_id);
+        $last   = $halted ?? self::pickDeparture($states, $entities_id);
+        if ($last === null) {
+            return null;
+        }
+        // Repartie plus loin depuis : l'entité où elle est maintenant, la seule d'où l'on peut installer.
+        foreach ($halted === null ? $states : [] as $state) {
+            if ((int) ($state['agents_id'] ?? 0) === (int) $last['agents_id'] && (string) ($state['finished'] ?? '') > (string) $last['finished']) {
+                $last = ['target' => $state['target'], 'finished' => $state['finished']] + $last;
+            }
+        }
+        $target = (int) $last['target'];
+        $row    = $DB->request(['SELECT' => ['name', 'completename'], 'FROM' => Entity::getTable(), 'WHERE' => ['id' => $target], 'LIMIT' => 1])->current();
+        $exists = is_array($row);
+        $open   = $exists && Session::haveAccessToEntity($target);
+        $seen   = $open || ($exists && self::inProfile($target));
+        return [
+            'agents_id' => (int) $last['agents_id'],
+            'exists'    => $exists,
+            'target'    => $target,
+            'name'      => $seen ? (string) $row['name'] : '',
+            'path'      => $seen ? (string) $row['completename'] : '',
+            'open'      => $open,
+            'tag'       => (string) (($last['tag']['from'] ?? '') ?: ($last['tag']['value'] ?? '')),
+            'date'      => (string) ($last['finished'] ?? ''),
+            'resume'    => $halted !== null && self::moveAccess((int) $last['agents_id'], 0) !== self::ACCESS_NO ? self::getFollowUpUrl((int) $last['agents_id']) : '',
+        ];
+    }
+
+    /** Ce départ en une phrase, pour l'entité quittée : jamais le nom d'une entité hors des droits de l'utilisateur. */
+    public static function describeDeparture(array $departure): string {
+        $date = Html::convDate(substr((string) $departure['date'], 0, 10));
+        return match (true) {
+            $departure['date'] === '' => $departure['name'] !== ''
+                ? sprintf(__('Le déplacement de la sonde de cette entité vers « %s » n\'est pas terminé.', 'printgestion'), $departure['name'])
+                : __('Le déplacement de la sonde de cette entité n\'est pas terminé.', 'printgestion'),
+            $departure['name'] !== '' => sprintf(__('La sonde de cette entité a été déplacée vers « %1$s » le %2$s.', 'printgestion'), $departure['name'], $date),
+            $departure['exists']      => sprintf(__('La sonde de cette entité a été déplacée le %s vers une entité hors de vos droits.', 'printgestion'), $date),
+            default                   => sprintf(__('La sonde de cette entité a été déplacée le %s vers une entité supprimée depuis.', 'printgestion'), $date),
+        };
+    }
+
+    /**
+     * Le TAG de cette entité est-il parti avec une sonde depuis cet instant (epoch), alors qu'elle en a un autre ($tag)
+     * aujourd'hui ? Un fichier d'installation fait avant, qui ne dit pas lequel il porte (1.0.4), est alors refusé. Une
+     * sonde mal rangée, partie sans le TAG de l'entité, ne change rien à ses fichiers.
+     */
+    public static function hasLeftSince(int $entities_id, int $since, string $tag): bool {
+        foreach (self::readStates() as $state) {
+            if ((int) ($state['source'] ?? -1) === $entities_id && !empty($state['tag']['clear_source']) && strcasecmp((string) $state['tag']['value'], $tag) !== 0
+                && (int) strtotime((string) ($state['finished'] ?? '')) >= $since) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Le dernier déplacement terminé parti de cette entité, parmi des états : rien si une sonde y est revenue après
+     * lui. Sans base : testée par la CI.
+     *
+     * @param array[] $states états de déplacements (readState())
+     */
+    public static function pickDeparture(array $states, int $entities_id): ?array {
+        $last = null;
+        $back = '';
+        foreach ($states as $state) {
+            $date = (string) ($state['finished'] ?? '');
+            if ($date === '') {
+                continue;
+            }
+            if ((int) ($state['source'] ?? -1) === $entities_id && ($last === null || $date > (string) $last['finished'])) {
+                $last = $state;
+            }
+            if ((int) ($state['target'] ?? -1) === $entities_id && $date > $back) {
+                $back = $date;
+            }
+        }
+        return $last !== null && $back <= (string) $last['finished'] ? $last : null;
+    }
+
+    /**
+     * Le déplacement arrêté en route qui a pris le TAG de cette entité (vide aujourd'hui), parmi des états. Sans base :
+     * testée par la CI.
+     *
+     * @param array[] $states états de déplacements (readState())
+     */
+    public static function pickHalted(array $states, int $entities_id): ?array {
+        foreach ($states as $state) {
+            if ((int) ($state['source'] ?? -1) === $entities_id && (string) ($state['finished'] ?? '') === '' && !empty($state['tag']['clear_source'])) {
+                return $state;
+            }
+        }
+        return null;
+    }
+
     private static function deleteState(int $agents_id): void {
         global $DB;
 
         $DB->delete(Config::getTable(), ['context' => self::CONTEXT, 'name' => self::STATE_PREFIX . $agents_id]);
     }
 
-    /** État de départ, tiré du plan affiché : la liste exacte de ce qui sera fait, gardée pour la reprise. */
-    private static function stateFromPlan(array $plan): array {
+    /**
+     * Sondes du même geste que celle-ci, dans l'ordre où elles partent : agents_id => état. Une sonde qui a eu depuis un
+     * autre déplacement, ou dont l'état a été oublié, n'en est plus ; ni un agent purgé depuis (nettoyage natif des agents
+     * anciens) : il n'a plus rien à déplacer, et retiendrait les autres pour toujours.
+     */
+    private static function gesture(array $state): array {
+        global $DB;
+
+        $ids    = array_map('intval', (array) ($state['group'] ?? [$state['agents_id']]));
+        $alive  = [(int) $state['agents_id'] => true];
+        $states = [];
+        foreach (count($ids) > 1 ? $DB->request(['SELECT' => ['id'], 'FROM' => Agent::getTable(), 'WHERE' => ['id' => $ids]]) : [] as $row) {
+            $alive[(int) $row['id']] = true;
+        }
+        foreach ($ids as $id) {
+            if (!isset($alive[$id])) {
+                continue;
+            }
+            $other = $id === (int) $state['agents_id'] ? $state : self::readState($id);
+            if ($other !== null && ($other['group'] ?? null) === ($state['group'] ?? null) && $other['started'] === $state['started']) {
+                $states[$id] = $other;
+            }
+        }
+        return $states;
+    }
+
+    /** Sondes du geste qui n'ont pas fini, dans l'ordre : la première est la seule à reprendre. */
+    private static function unfinished(array $state): array {
+        return array_filter(self::gesture($state), static fn(array $s): bool => empty($s['finished']));
+    }
+
+    /**
+     * État de départ, tiré du plan affiché : la liste exacte de ce qui sera fait, gardée pour la reprise.
+     *
+     * @param int[] $group sondes du geste, dans l'ordre où elles partent
+     */
+    private static function stateFromPlan(array $plan, array $group): array {
         $steps = [];
         for ($n = 1; $n <= self::STEPS; $n++) {
             $steps[$n] = ['status' => 'pending', 'at' => null, 'message' => '', 'lines' => []];
@@ -1954,6 +2677,8 @@ class PluginPrintgestionProbemove {
             'version'       => 1,
             'agents_id'     => $plan['agents_id'],
             'agent_name'    => $plan['agent_name'],
+            'group'         => $group,
+            'companions'    => $plan['companions'],
             'computers_id'  => $plan['computers_id'],
             'computer_name' => $plan['computer_name'],
             'source'        => $plan['source'],
@@ -1963,6 +2688,8 @@ class PluginPrintgestionProbemove {
             'tag'           => $plan['tag'],
             'ranges'        => $plan['ranges'],
             'tasks'         => $plan['tasks'],
+            'following'     => $plan['following'],
+            'printers'      => $plan['printers'],
             'raccordements' => array_keys($plan['raccordements']),
             'keys'          => $plan['keys'],
             'pc_names'      => $plan['pc_names'],
@@ -1982,6 +2709,23 @@ class PluginPrintgestionProbemove {
         return 'probemove_' . $agents_id;
     }
 
+    /** Verrou de chaque sonde du geste, tous ou aucun. */
+    private static function lockAll(array $ids): bool {
+        foreach ($ids as $i => $id) {
+            if (!PluginPrintgestionLogger::lock(self::lockName($id))) {
+                self::releaseAll(array_slice($ids, 0, $i));
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static function releaseAll(array $ids): void {
+        foreach ($ids as $id) {
+            self::releaseMoveLock($id);
+        }
+    }
+
     /** Verrou rendu sans masquer le résultat : connexion à la base perdue, la base l'a déjà libéré. */
     private static function releaseMoveLock(int $agents_id): void {
         try {
@@ -1991,66 +2735,152 @@ class PluginPrintgestionProbemove {
         }
     }
 
+    /** Toutes les sondes du geste, les déjà arrivées comprises : elles ne comptent pas comme « d'autres agents ». */
+    private static function groupIds(array $state): array {
+        return array_merge([(int) $state['agents_id']], array_map('intval', array_keys((array) ($state['companions'] ?? []))));
+    }
+
+    /** Nom du PC (ou de l'agent) d'un plan ou d'un état. */
+    private static function memberName(array $member): string {
+        return (string) ($member['computer_name'] !== '' ? $member['computer_name'] : $member['agent_name']);
+    }
+
+    private static function stateName(array $member): string {
+        return '« ' . self::memberName($member) . ' »';
+    }
+
+    /** activeAccess() des entités où sont rangés ces agents. */
+    private static function agentsAccess(array $ids): string {
+        global $DB;
+
+        $entities = [];
+        foreach ($DB->request(['SELECT' => ['entities_id'], 'FROM' => Agent::getTable(), 'WHERE' => ['id' => $ids]]) as $row) {
+            $entities[] = (int) $row['entities_id'];
+        }
+        return self::activeAccess($entities);
+    }
+
+    /** moveAccess() de chaque sonde : le moins bon des accès. Une sonde déjà dans la cible, parmi d'autres, n'y va pas. */
+    private static function groupAccess(array $ids, int $target): string {
+        $access = [];
+        foreach ($ids as $id) {
+            $agent    = new Agent();
+            $there    = count($ids) > 1 && $agent->getFromDB($id) && self::detectSource($agent) === $target;
+            $access[] = self::moveAccess($id, $there ? 0 : $target);
+        }
+        return match (true) {
+            $access === [] || in_array(self::ACCESS_NO, $access, true) => self::ACCESS_NO,
+            in_array(self::ACCESS_ACTIVE, $access, true)               => self::ACCESS_ACTIVE,
+            default                                                   => self::ACCESS_OK,
+        };
+    }
+
     /**
-     * Lance le déplacement affiché par l'aperçu. Refusé si un déplacement de la sonde est interrompu, si les droits
-     * manquent, ou si la situation a changé depuis l'aperçu (empreinte différente).
+     * Lance le déplacement affiché par l'aperçu, d'une sonde ou de plusieurs. Refusé si le déplacement de l'une d'elles
+     * est interrompu, si les droits manquent, ou si la situation a changé depuis l'aperçu (empreinte différente : elle
+     * couvre aussi le choix du TAG).
      *
+     * @param ?string $new_tag null : garder le TAG ; sinon celui de l'aperçu
      * @return array ['ok' => bool, 'message' => string, 'url' => string]
      */
-    public static function start(int $agents_id, int $target, string $signature): array {
-        $back     = self::getMoveUrl($agents_id, $target);
-        $launched = false;
-        if (!PluginPrintgestionLogger::lock(self::lockName($agents_id))) {
-            return ['ok' => false, 'message' => __('Un déplacement de cette sonde est déjà en cours (autre onglet ou autre utilisateur) : attendez sa fin.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
+    public static function start(int|array $agents_id, int $target, string $signature, ?string $new_tag = null): array {
+        $ids      = self::parseIds($agents_id);
+        $back     = self::getMoveUrl($ids, $target, $new_tag);
+        $launched = 0;
+        if (count($ids) > self::MAX_PROBES) {
+            return ['ok' => false, 'message' => self::tooManyText(), 'url' => $back];
+        }
+        if (!self::lockAll($ids)) {
+            return ['ok' => false, 'message' => __('Un déplacement de cette sonde est déjà en cours (autre onglet ou autre utilisateur) : attendez sa fin.', 'printgestion'), 'url' => count($ids) === 1 ? self::getFollowUpUrl($ids[0]) : $back];
         }
         try {
-            $state = self::readState($agents_id);
-            if ($state !== null && empty($state['finished'])) {
-                return ['ok' => false, 'message' => __('Un déplacement de cette sonde est interrompu : reprenez-le ou oubliez-le avant d\'en lancer un autre.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
+            foreach ($ids as $id) {
+                $state = self::readState($id);
+                if ($state !== null && empty($state['finished'])) {
+                    return ['ok' => false, 'message' => __('Un déplacement de cette sonde est interrompu : reprenez-le ou oubliez-le avant d\'en lancer un autre.', 'printgestion'), 'url' => self::getFollowUpUrl($id)];
+                }
             }
-            $access = self::moveAccess($agents_id, $target);
+            $access = self::groupAccess($ids, $target);
             if ($access === self::ACCESS_ACTIVE) {
                 return ['ok' => false, 'message' => __('Déplacement non lancé : la source ou la cible n\'est pas dans votre entité active. Choisissez une entité active qui contient les deux (ou la structure complète), puis relancez.', 'printgestion'), 'url' => $back];
             }
             if ($access !== self::ACCESS_OK) {
                 return ['ok' => false, 'message' => __('Déplacement refusé : droits insuffisants, ou entité cible hors de vos droits.', 'printgestion'), 'url' => $back];
             }
-            $plan = self::buildPlan($agents_id, $target);
-            if (!hash_equals($plan['signature'], $signature)) {
+            $group = self::buildGroup($ids, $target, $new_tag);
+            if (!hash_equals($group['signature'], $signature)) {
                 return ['ok' => false, 'message' => __('La situation a changé depuis l\'aperçu : relisez-le, puis relancez.', 'printgestion'), 'url' => $back];
             }
-            if (!$plan['can_run']) {
+            if (!$group['can_run']) {
                 return ['ok' => false, 'message' => __('L\'aperçu signale un blocage ou un droit manquant : rien n\'a été fait.', 'printgestion'), 'url' => $back];
             }
-            $state = self::stateFromPlan($plan);
-            self::writeState($state);
-            PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : déplacement lancé de l\'entité %3$d vers l\'entité %4$d par %5$s.',
-                $plan['agent_name'], $agents_id, $plan['source'], $plan['target'], getUserName((int) Session::getLoginUserID())));
-            Log::history($agents_id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement de la sonde lancé de « %1$s » vers « %2$s ».', 'printgestion'), $plan['source_name'], $plan['target_name'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
-            $launched = true;
-            return self::run($state, 1);
-        } catch (Throwable $e) {
-            if ($launched) {
-                // Base perdue ou écriture refusée entre deux étapes : des étapes sont peut-être faites, l'état en base le dit.
-                PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : déplacement interrompu hors d\'une étape.', $agents_id), $e);
-                return ['ok' => false, 'message' => __('Déplacement interrompu par une erreur inattendue (détail dans printgestion.log) : des étapes sont peut-être déjà faites. Le suivi dit lesquelles, et où reprendre.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
+            $states = self::writeStates($group['plans']);
+            foreach ($group['plans'] as $id => $plan) {
+                PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : déplacement lancé de l\'entité %3$d vers l\'entité %4$d par %5$s.',
+                    $plan['agent_name'], $id, $plan['source'], $plan['target'], getUserName((int) Session::getLoginUserID())));
+                Log::history($id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement de la sonde lancé de « %1$s » vers « %2$s ».', 'printgestion'), $plan['source_name'], $plan['target_name'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
             }
-            PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : déplacement non lancé.', $agents_id), $e);
+            $launched = (int) array_key_first($states);
+            return self::runAll($states);
+        } catch (Throwable $e) {
+            if ($launched > 0) {
+                // Base perdue ou écriture refusée entre deux étapes : des étapes sont peut-être faites, l'état en base le dit.
+                PluginPrintgestionLogger::error('probemove', sprintf('Sonde %s : déplacement interrompu hors d\'une étape.', implode(', ', $ids)), $e);
+                return ['ok' => false, 'message' => __('Déplacement interrompu par une erreur inattendue (détail dans printgestion.log) : des étapes sont peut-être déjà faites. Le suivi dit lesquelles, et où reprendre.', 'printgestion'), 'url' => self::getFollowUpUrl($launched)];
+            }
+            PluginPrintgestionLogger::error('probemove', sprintf('Sonde %s : déplacement non lancé.', implode(', ', $ids)), $e);
             return ['ok' => false, 'message' => __('Déplacement non lancé : erreur inattendue (détail dans printgestion.log). Rien n\'a été fait.', 'printgestion'), 'url' => $back];
         } finally {
-            self::releaseMoveLock($agents_id);
+            self::releaseAll($ids);
         }
+    }
+
+    public static function tooManyText(): string {
+        return sprintf(__('%d sondes au plus par déplacement : choisissez-en moins.', 'printgestion'), self::MAX_PROBES);
+    }
+
+    /** États de départ de toutes les sondes, écrits ensemble ou pas du tout. */
+    private static function writeStates(array $plans): array {
+        global $DB;
+
+        $states = array_map(static fn(array $plan): array => self::stateFromPlan($plan, array_keys($plans)), $plans);
+        $DB->beginTransaction();
+        try {
+            foreach ($states as $id => $state) {
+                self::keepDeparture($id);
+                self::writeState($state);
+            }
+            $DB->commit();
+        } catch (Throwable $e) {
+            $DB->rollBack();
+            throw $e;
+        }
+        return $states;
+    }
+
+    /** Joue les déplacements du geste l'un après l'autre, chacun là où il en est ; le premier qui s'arrête arrête tout. */
+    private static function runAll(array $states): array {
+        $result = [];
+        foreach ($states as $state) {
+            $result = self::run($state, (int) $state['next']);
+            if (!$result['ok']) {
+                return count($state['group'] ?? []) > 1 ? ['message' => self::stateName($state) . ' : ' . $result['message']] + $result : $result;
+            }
+        }
+        return count($states) === 1 ? $result : ['message' => sprintf(__('%1$d sondes déplacées vers « %2$s ». Le suivi dit ce qu\'il reste à attendre.', 'printgestion'),
+            count($states), (string) reset($states)['target_name'])] + $result;
     }
 
     /**
      * Reprend un déplacement interrompu à l'étape en erreur (la seule qu'on puisse reprendre : les précédentes sont
-     * faites, les suivantes dépendent d'elle).
+     * faites, les suivantes dépendent d'elle), puis les sondes du même geste qui attendaient derrière.
      *
      * @return array ['ok' => bool, 'message' => string, 'url' => string]
      */
     public static function resume(int $agents_id, int $step): array {
         $follow = self::getFollowUpUrl($agents_id);
-        if (!PluginPrintgestionLogger::lock(self::lockName($agents_id))) {
+        $ids    = self::lockIds($agents_id);
+        if (!self::lockAll($ids)) {
             return ['ok' => false, 'message' => __('Un déplacement de cette sonde est déjà en cours (autre onglet ou autre utilisateur) : attendez sa fin.', 'printgestion'), 'url' => $follow];
         }
         try {
@@ -2058,10 +2888,17 @@ class PluginPrintgestionProbemove {
             if ($state === null || !empty($state['finished'])) {
                 return ['ok' => false, 'message' => __('Rien à reprendre : aucun déplacement interrompu pour cette sonde.', 'printgestion'), 'url' => $follow];
             }
+            $states = self::unfinished($state);
+            if (array_key_first($states) !== $agents_id) {
+                return ['ok' => false, 'message' => sprintf(__('Reprise refusée : %s passe d\'abord.', 'printgestion'), self::stateName(reset($states))), 'url' => $follow];
+            }
             if ($step !== (int) $state['next']) {
                 return ['ok' => false, 'message' => sprintf(__('Reprise refusée : l\'étape à reprendre est la n° %d.', 'printgestion'), (int) $state['next']), 'url' => $follow];
             }
-            $access = self::activeAccess([(int) $state['source'], (int) $state['target']]);
+            if (self::lostEntity($states)) {
+                return ['ok' => false, 'message' => __('Reprise refusée : une entité de ce déplacement a été supprimée. Oubliez-le, puis refaites l\'aperçu.', 'printgestion'), 'url' => $follow];
+            }
+            $access = self::activeAccess(array_merge(array_column($states, 'source'), [(int) $state['target']]));
             if ($access === self::ACCESS_NO || self::getGlobalMissingRights() !== []) {
                 return ['ok' => false, 'message' => __('Reprise refusée : il faut des droits sur les deux entités, et les droits natifs du déplacement.', 'printgestion'), 'url' => $follow];
             }
@@ -2069,23 +2906,40 @@ class PluginPrintgestionProbemove {
                 return ['ok' => false, 'message' => __('Reprise non lancée : la source ou la cible n\'est pas dans votre entité active. Choisissez une entité active qui contient les deux (ou la structure complète), puis reprenez.', 'printgestion'), 'url' => $follow];
             }
             PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : reprise à l\'étape %3$d par %4$s.', (string) $state['agent_name'], $agents_id, $step, getUserName((int) Session::getLoginUserID())));
-            return self::run($state, $step);
+            return self::runAll($states);
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : reprise impossible.', $agents_id), $e);
             return ['ok' => false, 'message' => __('Reprise impossible : erreur inattendue (détail dans printgestion.log).', 'printgestion'), 'url' => $follow];
         } finally {
-            self::releaseMoveLock($agents_id);
+            self::releaseAll($ids);
         }
     }
 
+    /** Une entité de ces déplacements a été supprimée depuis : il n'y a plus rien à reprendre. */
+    private static function lostEntity(array $states): bool {
+        foreach (array_unique(array_merge(array_column($states, 'source'), array_column($states, 'target'))) as $id) {
+            if (!self::entityExists((int) $id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Sondes à verrouiller pour reprendre ou oublier : toutes celles du geste, dans l'ordre de start(). */
+    private static function lockIds(int $agents_id): array {
+        $state = self::readState($agents_id);
+        return self::parseIds($state !== null ? array_merge([$agents_id], (array) ($state['group'] ?? [])) : $agents_id);
+    }
+
     /**
-     * Oublie un déplacement interrompu : les objets restent où ils sont, un nouvel aperçu repartira de la situation
-     * réelle. Un déplacement terminé n'est pas oublié (son suivi reste lisible).
+     * Oublie un déplacement interrompu, avec les sondes du même geste qui n'ont pas fini : les objets restent où ils sont,
+     * un nouvel aperçu repartira de la situation réelle. Un déplacement terminé n'est pas oublié (son suivi reste lisible).
      *
      * @return array ['ok' => bool, 'message' => string, 'url' => string]
      */
     public static function forget(int $agents_id): array {
-        if (!PluginPrintgestionLogger::lock(self::lockName($agents_id))) {
+        $ids = self::lockIds($agents_id);
+        if (!self::lockAll($ids)) {
             return ['ok' => false, 'message' => __('Un déplacement de cette sonde est déjà en cours (autre onglet ou autre utilisateur) : attendez sa fin.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
         }
         try {
@@ -2093,16 +2947,27 @@ class PluginPrintgestionProbemove {
             if ($state === null || !empty($state['finished'])) {
                 return ['ok' => false, 'message' => __('Rien à oublier : aucun déplacement interrompu pour cette sonde.', 'printgestion'), 'url' => self::getMoveUrl($agents_id)];
             }
-            self::deleteState($agents_id);
-            PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : déplacement interrompu à l\'étape %3$d oublié par %4$s.', (string) $state['agent_name'], $agents_id, (int) $state['next'], getUserName((int) Session::getLoginUserID())));
-            Log::history($agents_id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement vers « %1$s » interrompu à l\'étape %2$d, puis oublié.', 'printgestion'), (string) $state['target_name'], (int) $state['next'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
-            if ((int) $state['next'] === self::STEP_RELAUNCH) {
-                // Tout est dans la cible : un nouvel aperçu n'aurait plus rien à déplacer, seule la relance manque.
-                return ['ok' => true, 'message' => __('Déplacement oublié : la sonde est dans la nouvelle entité, il ne manquait que la relance des relevés. Ouvrez son raccordement, puis « Vérifier le raccordement » ou « Vérifier de nouveau ».', 'printgestion'), 'url' => self::getMoveUrl($agents_id)];
+            $states = self::unfinished($state);
+            // Tout le geste s'oublie : jamais pour une sonde que l'utilisateur ne voit pas (la reprise la refuse aussi).
+            if (self::agentsAccess(array_keys($states)) !== self::ACCESS_OK) {
+                return ['ok' => false, 'message' => __('Oubli refusé : une autre sonde de ce déplacement n\'est pas dans votre entité active, ou est hors de vos droits.', 'printgestion'), 'url' => self::getFollowUpUrl($agents_id)];
             }
-            return ['ok' => true, 'message' => __('Déplacement oublié : les objets restent où ils sont. Le nouvel aperçu part de la situation réelle.', 'printgestion'), 'url' => self::getMoveUrl($agents_id)];
+            foreach ($states as $id => $member) {
+                if (isset($member['tag']['new'])) {
+                    PluginPrintgestionTagrename::forget($id, (int) $member['target']);
+                }
+                self::deleteState($id);
+                PluginPrintgestionLogger::info('probemove', sprintf('Sonde %1$s (agent %2$d) : déplacement interrompu à l\'étape %3$d oublié par %4$s.', (string) $member['agent_name'], $id, (int) $member['next'], getUserName((int) Session::getLoginUserID())));
+                Log::history($id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement vers « %1$s » interrompu à l\'étape %2$d, puis oublié.', 'printgestion'), (string) $member['target_name'], (int) $member['next'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+            }
+            $url = self::getMoveUrl(array_keys($states));
+            if (count($states) === 1 && (int) $state['next'] === self::STEP_RELAUNCH) {
+                // Tout est dans la cible : un nouvel aperçu n'aurait plus rien à déplacer, seule la relance manque.
+                return ['ok' => true, 'message' => __('Déplacement oublié : la sonde est dans la nouvelle entité, il ne manquait que la relance des relevés. Ouvrez son raccordement, puis « Vérifier le raccordement » ou « Vérifier de nouveau ».', 'printgestion'), 'url' => $url];
+            }
+            return ['ok' => true, 'message' => __('Déplacement oublié : les objets restent où ils sont. Le nouvel aperçu part de la situation réelle.', 'printgestion'), 'url' => $url];
         } finally {
-            self::releaseMoveLock($agents_id);
+            self::releaseAll($ids);
         }
     }
 
@@ -2135,7 +3000,9 @@ class PluginPrintgestionProbemove {
                 self::writeState($state);
                 Log::history($agents_id, Agent::class, [0, '', sprintf(__('Print Gestion : déplacement vers « %1$s » arrêté à l\'étape %2$d (%3$s) : %4$s', 'printgestion'),
                     (string) $state['target_name'], $step, self::stepLabel($step), (string) $result['message'])], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
-                return ['ok' => false, 'message' => sprintf(__('Déplacement arrêté à l\'étape %1$d (%2$s) : %3$s Rien n\'a été fait après ; reprenez à cette étape une fois la cause levée.', 'printgestion'),
+                return ['ok' => false, 'message' => sprintf(empty($result['forget'])
+                        ? __('Déplacement arrêté à l\'étape %1$d (%2$s) : %3$s Rien n\'a été fait après ; reprenez à cette étape une fois la cause levée.', 'printgestion')
+                        : __('Déplacement arrêté à l\'étape %1$d (%2$s) : %3$s Rien n\'a été fait après.', 'printgestion'),
                     $step, self::stepLabel($step), (string) $result['message']), 'url' => $follow];
             }
         }
@@ -2163,10 +3030,18 @@ class PluginPrintgestionProbemove {
         return ['status' => 'error', 'message' => $message, 'lines' => $lines];
     }
 
+    /** Arrêt que la reprise ne lèverait pas, la situation n'est plus celle de l'aperçu : le message dit déjà quoi faire. */
+    private static function stale(string $message): array {
+        return ['forget' => true] + self::fail($message);
+    }
+
     /** Étape 1 : le TAG quitte la source et arrive sur la cible, dans une transaction ; jamais sur deux entités. */
     private static function stepTag(array &$state): array {
         global $DB;
 
+        if (isset($state['tag']['new'])) {
+            return self::stepTagChange($state);
+        }
         $agents_id = (int) $state['agents_id'];
         $source    = (int) $state['source'];
         $target    = (int) $state['target'];
@@ -2176,14 +3051,16 @@ class PluginPrintgestionProbemove {
             return self::fail(__('Agent introuvable (supprimé entre-temps ?).', 'printgestion'));
         }
         if (strcasecmp(trim((string) ($agent->fields['tag'] ?? '')), $value) !== 0) {
-            return self::fail(__('Le TAG envoyé par l\'agent a changé depuis l\'aperçu : oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
+            return self::stale(__('Le TAG envoyé par l\'agent a changé depuis l\'aperçu : oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
+        }
+        $coming = self::comingTag($agent);
+        if ($coming !== '') {
+            return self::stale(sprintf(__('TAG non déplacé : un nouveau TAG « %s » est en route vers ce PC. Oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'), $coming));
         }
         $owners    = array_map('intval', array_keys(PluginPrintgestionAgentdeploy::getTagOwners($value, -1)));
         $tgt_tag   = self::entityTag($target);
-        $others    = countElementsInTable(Agent::getTable(), ['tag' => $value, 'NOT' => ['id' => $agents_id]]);
-        $on_target = $tgt_tag !== '' && strcasecmp($tgt_tag, $value) !== 0
-            ? countElementsInTable(Agent::getTable(), ['tag' => $tgt_tag, 'NOT' => ['id' => $agents_id]])
-            : 0;
+        [$others]  = self::othersWithTag($value, self::groupIds($state));
+        $on_target = $tgt_tag !== '' && strcasecmp($tgt_tag, $value) !== 0 ? count(self::countingOn($target, $tgt_tag, [$agents_id])) : 0;
         $decision  = self::decideTag($value, $owners, $source, $target, $tgt_tag, $others, $on_target);
         if ($decision['status'] === 'already') {
             return ['status' => 'already', 'message' => sprintf(__('TAG « %1$s » déjà sur « %2$s », et seulement là.', 'printgestion'), $value, (string) $state['target_name']), 'lines' => []];
@@ -2193,29 +3070,127 @@ class PluginPrintgestionProbemove {
                 'agent_no_tag'    => __('l\'agent n\'envoie aucun TAG', 'printgestion'),
                 'tag_elsewhere'   => __('le TAG est aussi porté par une autre entité', 'printgestion'),
                 'tag_shared'      => __('d\'autres agents envoient le même TAG', 'printgestion'),
-                'target_tag_used' => __('le TAG actuel de la cible est envoyé par d\'autres agents', 'printgestion'),
+                'target_tag_used' => __('le TAG actuel de la cible est envoyé ou attendu par d\'autres agents', 'printgestion'),
             ];
             return self::fail(sprintf(__('TAG non déplacé : %s.', 'printgestion'), implode(' ; ', array_map(static fn(string $c): string => $texts[$c] ?? $c, $decision['blockers']))));
         }
-        $entity = new Entity();
+        $awaiting = $decision['clear_source'] ? self::awaiting($source, $value, self::groupIds($state)) : [];
+        if ($awaiting !== []) {
+            return self::fail(__('TAG non déplacé : d\'autres agents l\'attendent encore.', 'printgestion'), [self::awaitingText($awaiting, $value, (string) $state['source_name'])]);
+        }
+        $lines   = [];
+        $refused = self::tagPreflight($state, $decision) ?? self::writeTags($state, $decision, $value, $lines);
+        if ($refused !== null) {
+            return $refused;
+        }
+        if ($decision['clear_source']) {
+            $lines[] = sprintf(__('TAG retiré de « %s ».', 'printgestion'), (string) $state['source_name']);
+        }
+        if ($decision['set_target']) {
+            $lines[] = $decision['replace']
+                ? sprintf(__('TAG posé sur « %1$s » (ancien TAG : « %2$s »).', 'printgestion'), (string) $state['target_name'], $tgt_tag)
+                : sprintf(__('TAG posé sur « %s ».', 'printgestion'), (string) $state['target_name']);
+        }
+        return ['status' => 'done', 'message' => sprintf(__('Le TAG « %1$s » mène maintenant à « %2$s ».', 'printgestion'), $value, (string) $state['target_name']), 'lines' => $lines];
+    }
+
+    /**
+     * Étape 1 quand la sonde prend un autre TAG : son changement est retenu (ce qu'elle envoie encore avec l'ancien ira dans
+     * la cible), le nouveau est posé sur la cible s'il n'y est pas, l'ancien quitte la source si plus aucun PC ne compte
+     * dessus. Dans une transaction ; les autres sondes du geste changeront chacune à leur tour.
+     */
+    private static function stepTagChange(array $state): array {
+        $agents_id = (int) $state['agents_id'];
+        $source    = (int) $state['source'];
+        $target    = (int) $state['target'];
+        $new       = (string) $state['tag']['new'];
+        $agent     = new Agent();
+        if (!$agent->getFromDB($agents_id)) {
+            return self::fail(__('Agent introuvable (supprimé entre-temps ?).', 'printgestion'));
+        }
+        $change = self::tagChange($agent, $source, $target, $new, self::groupIds($state));
+        if (strcasecmp($change['sent'], (string) $state['tag']['value']) !== 0 && strcasecmp($change['sent'], $new) !== 0) {
+            return self::stale(__('Le TAG envoyé par l\'agent a changé depuis l\'aperçu : oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
+        }
+        if (strcasecmp($change['new'], $new) !== 0) {
+            return self::stale(__('Le TAG de la cible a changé depuis l\'aperçu : oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
+        }
+        $blockers = array_merge($change['blockers'], $change['probe'] !== '' ? [$change['probe']] : []);
+        if ($blockers !== []) {
+            return self::fail(__('TAG non changé : rien n\'a été écrit.', 'printgestion'), $blockers);
+        }
+        if (!$change['set_target'] && !$change['clear_source'] && PluginPrintgestionTagrename::isFollowing($agents_id, $target, $change['old'])) {
+            return ['status' => 'already', 'message' => sprintf(__('TAG « %1$s » déjà sur « %2$s », et déjà donné à la sonde.', 'printgestion'), $new, (string) $state['target_name']), 'lines' => []];
+        }
+        $lines   = [];
+        $refused = self::tagPreflight($state, $change) ?? self::writeTags($state, $change, $new, $lines, $change['old']);
+        if ($refused !== null) {
+            return $refused;
+        }
+        if ($change['set_target']) {
+            $lines[] = sprintf(__('TAG posé sur « %s ».', 'printgestion'), (string) $state['target_name']);
+        }
+        if ($change['clear_source']) {
+            $lines[] = sprintf(__('TAG retiré de « %s ».', 'printgestion'), (string) $state['source_name']);
+        } elseif ($change['leaves']) {
+            $lines[] = self::keptTagLine((string) $state['source_name'], $change, array_keys(array_map('intval', (array) ($state['companions'] ?? [])), $source, true));
+        }
+        return ['status' => 'done', 'message' => $change['old'] === [] || $change['sent'] === ''
+            ? sprintf(__('Le TAG « %1$s » mène maintenant à « %2$s ».', 'printgestion'), $new, (string) $state['target_name'])
+            : sprintf(__('Nouveau TAG « %s » : envoyé à la sonde au prochain passage de son script (30 minutes au plus).', 'printgestion'), $new), 'lines' => $lines];
+    }
+
+    /**
+     * Avant de toucher au TAG : le droit de l'écrire, et toutes les sondes du geste qui n'ont pas fini. Le PC doit pouvoir
+     * suivre à l'étape 2, sinon le TAG mènerait déjà à la cible, le PC resté derrière. null si tout va, sinon l'échec à rendre.
+     *
+     * @param array $decision clear_source, set_target
+     */
+    private static function tagPreflight(array $state, array $decision): ?array {
         if (!Session::haveRight('entity', UPDATE)
-            || ($decision['clear_source'] && !$entity->can($source, UPDATE))
-            || ($decision['set_target'] && !(new Entity())->can($target, UPDATE))) {
+            || ($decision['clear_source'] && !(new Entity())->can((int) $state['source'], UPDATE))
+            || ($decision['set_target'] && !(new Entity())->can((int) $state['target'], UPDATE))) {
             return self::fail(__('Droit de modifier les entités (leur TAG) manquant sur la source ou la cible.', 'printgestion'));
         }
-        // Le PC doit pouvoir suivre à l'étape 2 : sinon le TAG mènerait déjà à la cible, le PC resté derrière.
-        $preflight = self::transferPreflight($state, $agent);
-        if ($preflight !== null) {
-            return $preflight;
+        foreach (self::unfinished($state) as $id => $member) {
+            $agent     = new Agent();
+            $preflight = $agent->getFromDB($id)
+                ? self::transferPreflight($member, $agent)
+                : self::fail(__('TAG non déplacé : agent introuvable (supprimé entre-temps ?).', 'printgestion'));
+            if ($preflight === null && isset($member['tag']['new'])) {
+                // Chaque sonde prend son TAG à son tour : autant savoir tout de suite que l'une d'elles ne le pourra pas.
+                $change    = self::tagChange($agent, (int) $member['source'], (int) $member['target'], (string) $member['tag']['new'], self::groupIds($state));
+                $preflight = $change['probe'] !== '' ? self::fail(__('TAG non changé : rien n\'a été écrit.', 'printgestion'), [$change['probe']]) : null;
+            }
+            if ($preflight !== null) {
+                return $id === (int) $state['agents_id'] ? $preflight : ['message' => self::stateName($member) . ' : ' . $preflight['message']] + $preflight;
+            }
         }
+        return null;
+    }
 
-        $lines = [];
+    /**
+     * Écrit le TAG des deux entités, et le changement de la sonde si elle en prend un autre, dans une transaction, puis relit.
+     * null si c'est fait, sinon l'échec à rendre.
+     *
+     * @param array     $decision clear_source, set_target
+     * @param ?string[] $old      null : la sonde garde son TAG ; sinon ceux que $value remplace sur son PC
+     */
+    private static function writeTags(array $state, array $decision, string $value, array &$lines, ?array $old = null): ?array {
+        global $DB;
+
+        $agents_id = (int) $state['agents_id'];
+        $source    = (int) $state['source'];
+        $target    = (int) $state['target'];
         // Règle de Print Gestion qui accepte encore un TAG vide : corrigée avant de toucher au TAG (sans effet sinon).
         if (PluginPrintgestionAgentdeploy::canActivateTagRule() && PluginPrintgestionAgentdeploy::repairTagRule() > 0) {
             $lines[] = __('Règle d\'affectation par TAG de Print Gestion : un TAG vide n\'y correspond plus.', 'printgestion');
         }
         $DB->beginTransaction();
         try {
+            if ($old !== null) {
+                PluginPrintgestionTagrename::follow($agents_id, $target, $value, $old);
+            }
             // « Aucun TAG » (NULL, la valeur par défaut) et pas une chaîne vide : l'entité seule à TAG vide recevrait
             // les équipements inventoriés sans TAG. Entity::update pose NULL avec la chaîne 'NULL' (droits et
             // historique natifs ; un NULL n'y passe pas).
@@ -2240,15 +3215,10 @@ class PluginPrintgestionProbemove {
         if ($decision['clear_source'] && countElementsInTable(Entity::getTable(), ['id' => $source, 'tag' => null]) !== 1) {
             return self::fail(sprintf(__('Relecture : « %s » n\'est pas revenue à « aucun TAG ». Vérifiez son TAG.', 'printgestion'), (string) $state['source_name']), $lines);
         }
-        if ($decision['clear_source']) {
-            $lines[] = sprintf(__('TAG retiré de « %s ».', 'printgestion'), (string) $state['source_name']);
+        if ($old !== null && !PluginPrintgestionTagrename::isFollowing($agents_id, $target, $old)) {
+            return self::fail(__('Relecture : le nouveau TAG de la sonde n\'est pas retenu. Reprenez à cette étape.', 'printgestion'), $lines);
         }
-        if ($decision['set_target']) {
-            $lines[] = $decision['replace']
-                ? sprintf(__('TAG posé sur « %1$s » (ancien TAG : « %2$s »).', 'printgestion'), (string) $state['target_name'], $tgt_tag)
-                : sprintf(__('TAG posé sur « %s ».', 'printgestion'), (string) $state['target_name']);
-        }
-        return ['status' => 'done', 'message' => sprintf(__('Le TAG « %1$s » mène maintenant à « %2$s ».', 'printgestion'), $value, (string) $state['target_name']), 'lines' => $lines];
+        return null;
     }
 
     /**
@@ -2261,7 +3231,7 @@ class PluginPrintgestionProbemove {
         $target    = (int) $state['target'];
         $cid       = (string) ($agent->fields['itemtype'] ?? '') === Computer::class ? (int) $agent->fields['items_id'] : 0;
         if ($cid !== (int) $state['computers_id']) {
-            return self::fail(__('TAG non déplacé : l\'agent n\'est plus lié au même ordinateur depuis l\'aperçu. Oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
+            return self::stale(__('TAG non déplacé : l\'agent n\'est plus lié au même ordinateur depuis l\'aperçu. Oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
         }
         if ($cid > 0) {
             $computer = new Computer();
@@ -2297,7 +3267,7 @@ class PluginPrintgestionProbemove {
         }
         $cid = (string) ($agent->fields['itemtype'] ?? '') === Computer::class ? (int) $agent->fields['items_id'] : 0;
         if ($cid !== (int) $state['computers_id']) {
-            return self::fail(__('L\'agent n\'est plus lié au même ordinateur depuis l\'aperçu : oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
+            return self::stale(__('L\'agent n\'est plus lié au même ordinateur depuis l\'aperçu : oubliez ce déplacement et refaites l\'aperçu.', 'printgestion'));
         }
         $lines   = [];
         $changed = false;
@@ -2388,18 +3358,19 @@ class PluginPrintgestionProbemove {
             if ($entity !== $source && $entity !== $target) {
                 return self::fail(sprintf(__('La plage n° %d a changé d\'entité depuis l\'aperçu : vérifiez-la, puis reprenez.', 'printgestion'), $id), $lines);
             }
+            $ips    = self::ipsText($row);
             if ($entity === $target && $new === $name) {
-                $lines[] = sprintf(__('Plage « %s » : déjà dans la cible.', 'printgestion'), $name);
+                $lines[] = self::line(sprintf(__('%s : déjà dans la cible', 'printgestion'), $ips), $name);
                 continue;
             }
-            $conflict = self::rangeConflict($jobs, $id, $agents_id, $state['tasks'] ?? []);
+            $conflict = self::rangeConflict($jobs, $id, self::groupIds($state), $state['following'] ?? $state['tasks'] ?? []);
             if ($conflict > 0) {
                 return self::fail(sprintf(__('La plage « %1$s » sert maintenant aussi à une tâche qui ne suit pas la sonde (n° %2$d) : rien n\'est déplacé.', 'printgestion'), $name, $conflict), $lines);
             }
             if ($entity !== $target && countElementsInTable(self::RANGES_TABLE, ['entities_id' => $target, 'ip_start' => $row['ip_start'], 'ip_end' => $row['ip_end'], 'NOT' => ['id' => $ids]]) > 0) {
                 return self::fail(sprintf(__('La cible a déjà une plage pour les adresses de « %s » : supprimez l\'une des deux, puis reprenez.', 'printgestion'), $name), $lines);
             }
-            $todo[$id] = ['name' => $name, 'new' => $new, 'from' => $entity];
+            $todo[$id] = ['name' => $name, 'new' => $new, 'from' => $entity, 'ips' => $ips];
         }
         if ($todo === []) {
             return ['status' => 'already', 'message' => __('Plages déjà dans la cible.', 'printgestion'), 'lines' => $lines];
@@ -2429,9 +3400,7 @@ class PluginPrintgestionProbemove {
                 ? sprintf(__('Print Gestion : plage passée de « %1$s » à « %2$s » avec sa sonde, renommée « %3$s » (ancien nom : « %4$s »).', 'printgestion'), self::entityName($range['from']), (string) $state['target_name'], $range['new'], $range['name'])
                 : sprintf(__('Print Gestion : plage passée de « %1$s » à « %2$s » avec sa sonde.', 'printgestion'), self::entityName($range['from']), (string) $state['target_name']);
             Log::history($id, 'PluginGlpiinventoryIPRange', [0, '', $text], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
-            $lines[] = $range['new'] !== $range['name']
-                ? sprintf(__('Plage « %1$s » → « %2$s », renommée « %3$s ».', 'printgestion'), $range['name'], (string) $state['target_name'], $range['new'])
-                : sprintf(__('Plage « %1$s » → « %2$s ».', 'printgestion'), $range['name'], (string) $state['target_name']);
+            $lines[] = self::line($range['ips'], self::renamedNote($range['name'], $range['new']));
         }
         return ['status' => 'done', 'message' => sprintf(_n('%d plage dans la cible.', '%d plages dans la cible.', count($todo), 'printgestion'), count($todo)), 'lines' => $lines];
     }
@@ -2469,7 +3438,7 @@ class PluginPrintgestionProbemove {
             }
             $list = $by_task[$tasks_id] ?? [];
             foreach ($list as $job) {
-                if (!self::isOwnActors($job['actors'], $agents_id)) {
+                if (!self::isOwnActors($job['actors'], self::groupIds($state))) {
                     return self::fail(sprintf(__('La tâche « %s » sert maintenant aussi à d\'autres agents : rien n\'est déplacé.', 'printgestion'), (string) $row['name']), $lines);
                 }
             }
@@ -2481,7 +3450,7 @@ class PluginPrintgestionProbemove {
             $new      = self::renameForTarget($name, (string) $state['source_name'], (string) $state['target_name']);
             $jobs_off = array_filter($list, static fn(array $job): bool => $job['entities_id'] !== $target);
             if ($entity === $target && $jobs_off === [] && $new === $name) {
-                $lines[] = sprintf(__('Tâche « %s » : déjà dans la cible.', 'printgestion'), $name);
+                $lines[] = self::line(sprintf(__('%s : déjà dans la cible', 'printgestion'), self::shortObject($name, (string) $state['target_name'])), $name);
                 continue;
             }
             $todo[$tasks_id] = ['name' => $name, 'new' => $new, 'from' => $entity, 'jobs' => array_column($list, 'id')];
@@ -2529,8 +3498,10 @@ class PluginPrintgestionProbemove {
                 ? sprintf(__('Print Gestion : tâche passée de « %1$s » à « %2$s » avec sa sonde (jobs compris), renommée « %3$s » (ancien nom : « %4$s »).', 'printgestion'), self::entityName($task['from']), (string) $state['target_name'], $task['new'], $task['name'])
                 : sprintf(__('Print Gestion : tâche passée de « %1$s » à « %2$s » avec sa sonde (jobs compris).', 'printgestion'), self::entityName($task['from']), (string) $state['target_name']);
             Log::history($tasks_id, 'PluginGlpiinventoryTask', [0, '', $text], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
-            $lines[] = sprintf(_n('Tâche « %1$s » (%2$d job) → « %3$s »', 'Tâche « %1$s » (%2$d jobs) → « %3$s »', count($task['jobs']), 'printgestion'), $task['name'], count($task['jobs']), (string) $state['target_name'])
-                . ($task['new'] !== $task['name'] ? sprintf(__(', renommée « %s ».', 'printgestion'), $task['new']) : '.');
+            $lines[] = self::line(
+                sprintf(_n('%1$s (%2$d job)', '%1$s (%2$d jobs)', count($task['jobs']), 'printgestion'), self::shortObject($task['name'], (string) $state['source_name']), count($task['jobs'])),
+                self::renamedNote($task['name'], $task['new'])
+            );
         }
         // Les tâches sont dans la cible : ce que leurs plages y relèvent n'a plus besoin de cible directe.
         PluginPrintgestionEntityscope::resetInventoryCache();
@@ -2719,10 +3690,16 @@ class PluginPrintgestionProbemove {
         // La raison d'une sonde sans imprimante à relever change avec ses plages : recalculée, pas servie du cache.
         PluginPrintgestionEntityscope::forgetZeroReason($agents_id);
         // Vues des imprimantes et des sondes reconstruites tout de suite (couverture comprise) ; en cas d'échec, elles
-        // se reconstruisent d'elles-mêmes au prochain affichage, dans le quart d'heure.
+        // se reconstruisent d'elles-mêmes au prochain affichage, dans le quart d'heure. Le calcul porte sur tout le parc :
+        // à plusieurs sondes, une seule fois, avec la dernière ; d'ici là il est demandé (tâche minute, si le geste s'arrête).
         try {
-            PluginPrintgestionCollectview::rebuild();
-            $lines[] = __('Couverture et vue des sondes recalculées.', 'printgestion');
+            if (count(self::unfinished($state)) > 1) {
+                PluginPrintgestionCollectview::requestRebuild();
+                $lines[] = __('Couverture invalidée ; vue des sondes recalculée après la dernière sonde.', 'printgestion');
+            } else {
+                PluginPrintgestionCollectview::rebuild();
+                $lines[] = __('Couverture et vue des sondes recalculées.', 'printgestion');
+            }
         } catch (Throwable $e) {
             PluginPrintgestionLogger::error('probemove', sprintf('Sonde %d : vues non reconstruites après le déplacement.', $agents_id), $e);
             $lines[] = __('Couverture invalidée ; vue des sondes recalculée d\'elle-même dans le quart d\'heure (détail dans printgestion.log).', 'printgestion');
@@ -2734,6 +3711,9 @@ class PluginPrintgestionProbemove {
         } elseif ($pending > 0) {
             $state['command_id'] = $pending;
             $lines[] = __('Un « Inventaire immédiat » était déjà en attente : il servira.', 'printgestion');
+        } elseif (isset($state['tag']['new']) && self::takesTagNext($agents_id)) {
+            // Lancé au même passage, il occuperait l'agent : le nouveau TAG attendrait le passage d'après.
+            $lines[] = __('Pas d\'« Inventaire immédiat » : la sonde contacte GLPI d\'elle-même en prenant son nouveau TAG.', 'printgestion');
         } else {
             $result = PluginPrintgestionProbecommand::request($agents_id, 'agent_now');
             if ($result['ok']) {
@@ -2744,6 +3724,13 @@ class PluginPrintgestionProbemove {
             }
         }
         return ['status' => 'done', 'message' => __('Relevés relancés.', 'printgestion'), 'lines' => $lines];
+    }
+
+    /** Le prochain passage du script pose-t-il un nouveau TAG sur ce PC ? */
+    private static function takesTagNext(int $agents_id): bool {
+        $agent = new Agent();
+        return $agent->getFromDB($agents_id) && self::comingTag($agent) !== ''
+            && (int) (PluginPrintgestionProbekey::getForAgent($agents_id)['sonde_version'] ?? 0) >= PluginPrintgestionTagrename::SCRIPT_MIN;
     }
 
     /** Dernier état de job de GLPI Inventory : repère des relevés préparés par la relance (0 sans la table). */
@@ -2768,7 +3755,7 @@ class PluginPrintgestionProbemove {
         $text = sprintf('Sonde %1$s (agent %2$d) → entité %3$d, étape %4$d (%5$s) : %6$s — %7$s',
             (string) $state['agent_name'], (int) $state['agents_id'], (int) $state['target'], $step, self::stepLabel($step), $result['status'], $result['message']);
         if ($result['status'] === 'error') {
-            PluginPrintgestionLogger::warning('probemove', $text . ($result['lines'] !== [] ? ' [' . implode(' | ', $result['lines']) . ']' : ''));
+            PluginPrintgestionLogger::warning('probemove', $text . ($result['lines'] !== [] ? ' [' . implode(' | ', array_map([self::class, 'lineText'], $result['lines'])) . ']' : ''));
         } else {
             PluginPrintgestionLogger::info('probemove', $text);
         }
@@ -2783,11 +3770,16 @@ class PluginPrintgestionProbemove {
 
     /** Fin du déplacement : historique natif des deux entités, de l'agent et de l'ordinateur, et printgestion.log. */
     private static function noteFinished(array $state): void {
-        $pc     = (string) ($state['computer_name'] !== '' ? $state['computer_name'] : $state['agent_name']);
+        $pc     = self::memberName($state);
         $source = (string) $state['source_name'];
         $target = (string) $state['target_name'];
-        Log::history((int) $state['source'], Entity::class, [0, '', sprintf(__('Print Gestion : sonde « %1$s » déplacée vers « %2$s » (TAG, ordinateur, agent, plages, tâches, raccordement).', 'printgestion'), $pc, $target)], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
-        Log::history((int) $state['target'], Entity::class, [0, '', sprintf(__('Print Gestion : sonde « %1$s » arrivée depuis « %2$s » (TAG, ordinateur, agent, plages, tâches, raccordement).', 'printgestion'), $pc, $source)], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+        $new    = (string) ($state['tag']['new'] ?? '');
+        Log::history((int) $state['source'], Entity::class, [0, '', $new !== ''
+            ? sprintf(__('Print Gestion : sonde « %1$s » déplacée vers « %2$s » (ordinateur, agent, plages, tâches, raccordement), avec un nouveau TAG « %3$s ».', 'printgestion'), $pc, $target, $new)
+            : sprintf(__('Print Gestion : sonde « %1$s » déplacée vers « %2$s » (TAG, ordinateur, agent, plages, tâches, raccordement).', 'printgestion'), $pc, $target)], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
+        Log::history((int) $state['target'], Entity::class, [0, '', $new !== ''
+            ? sprintf(__('Print Gestion : sonde « %1$s » arrivée depuis « %2$s » (ordinateur, agent, plages, tâches, raccordement), avec un nouveau TAG « %3$s ».', 'printgestion'), $pc, $source, $new)
+            : sprintf(__('Print Gestion : sonde « %1$s » arrivée depuis « %2$s » (TAG, ordinateur, agent, plages, tâches, raccordement).', 'printgestion'), $pc, $source)], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
         Log::history((int) $state['agents_id'], Agent::class, [0, '', sprintf(__('Print Gestion : sonde déplacée de « %1$s » vers « %2$s », avec tout ce qui va avec.', 'printgestion'), $source, $target)], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
         if ((int) $state['computers_id'] > 0) {
             Log::history((int) $state['computers_id'], Computer::class, [0, '', sprintf(__('Print Gestion : PC de sonde déplacé de « %1$s » vers « %2$s », avec sa sonde.', 'printgestion'), $source, $target)], '', Log::HISTORY_LOG_SIMPLE_MESSAGE);
@@ -2855,222 +3847,547 @@ class PluginPrintgestionProbemove {
         }
     }
 
+    // ── Action massive « Déplacer vers… » ─────────────────────────────────────
+
+    /**
+     * Crochet use_massive_action, pour les agents (listes natives, tableau de l'onglet d'une entité) et les sondes du
+     * module. Pas par l'API : l'action ne fait qu'ouvrir une page.
+     */
+    public static function getMassiveActions(string $itemtype): array {
+        if (!in_array($itemtype, [Agent::class, PluginPrintgestionSonde::class], true) || isAPI() || !self::canUse()) {
+            return [];
+        }
+        return [self::class . ':move' => "<i class='ti ti-arrows-exchange'></i>" . htmlspecialchars(__('Déplacer vers…', 'printgestion'), ENT_QUOTES, 'UTF-8')];
+    }
+
+    /**
+     * Les sondes parmi des agents choisis dans une liste. Sans la couverture : un agent qui a seulement inventorié une
+     * imprimante est dans la liste des sondes, mais n'a rien de Print Gestion à déplacer (l'action le dit ainsi).
+     *
+     * @return int[]
+     */
+    private static function probesAmong(array $agents_ids): array {
+        return array_values(array_intersect(self::parseIds($agents_ids), PluginPrintgestionProbe::getProbeAgentIds([])));
+    }
+
+    /** Fenêtre de l'action : la cible, et le bouton qui mène à l'aperçu. Sans sonde, ou au-delà de MAX_PROBES : pas de bouton. */
+    public static function showMassiveActionsSubForm(MassiveAction $ma): bool {
+        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $chosen = [];
+        foreach ($ma->getItems() as $ids) {
+            $chosen = array_merge($chosen, array_keys($ids));
+        }
+        $probes = self::probesAmong($chosen);
+        if ($probes === [] || count($probes) > self::MAX_PROBES) {
+            echo PluginPrintgestionUi::statusLine('warning', $probes === []
+                ? __('Rien à déplacer : aucun agent choisi n\'a de raccordement, de tâche ou de script de sonde Print Gestion.', 'printgestion')
+                : self::tooManyText());
+            return true;
+        }
+        $others = count($chosen) - count($probes);
+        echo "<label class='form-label'>" . $esc(sprintf(_n('Déplacer %d sonde vers', 'Déplacer %d sondes vers', count($probes), 'printgestion'), count($probes))) . '</label>'
+            . "<div class='mb-2'>" . Entity::dropdown(['name' => 'target', 'value' => -1, 'display_emptychoice' => true, 'used' => [0], 'display' => false]) . '</div>'
+            . ($others > 0 ? "<p class='text-muted small mb-2'>" . $esc(sprintf(_n('%d agent laissé de côté : ni raccordement, ni tâche, ni script de sonde Print Gestion.', '%d agents laissés de côté : ni raccordement, ni tâche, ni script de sonde Print Gestion.', $others, 'printgestion'), $others)) . '</p>' : '')
+            . Html::submit(__('Voir ce qui sera fait', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary', 'icon' => 'ti ti-eye']);
+        return true;
+    }
+
+    /**
+     * Rien n'est fait ici : la page d'aperçu s'ouvre avec les sondes et la cible. Redirection directe, avant que GLPI
+     * n'annonce « Opération réussie » pour un geste qui n'a pas commencé (front/massiveaction.php le fait pour tout
+     * retour normal, quel que soit le résultat noté).
+     */
+    public static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids): void {
+        Html::redirect(self::getMoveUrl(array_slice(self::probesAmong($ids), 0, self::MAX_PROBES + 1), max(0, (int) ($ma->getInput()['target'] ?? 0))));
+    }
+
     // ── Écrans ────────────────────────────────────────────────────────────────
 
-    /** Page du déplacement : suivi si un déplacement est interrompu (ou demandé), aperçu sinon. */
-    public static function showPage(int $agents_id, int $target, bool $followup): void {
-        $agent = new Agent();
-        if (!$agent->getFromDB($agents_id)) {
+    /**
+     * Page du déplacement d'une sonde ou de plusieurs : suivi si le geste est interrompu (ou demandé), aperçu sinon.
+     *
+     * @param int     $ignored agents choisis dans une liste et laissés de côté (pas des sondes, ou hors des droits)
+     * @param ?string $new_tag null : garder le TAG ; sinon en changer ('' : celui que la page propose)
+     */
+    public static function showPage(int|array $agents_id, int $target, bool $followup, int $ignored = 0, ?string $new_tag = null): void {
+        $agents = [];
+        foreach (self::parseIds($agents_id) as $id) {
+            $agent = new Agent();
+            if ($agent->getFromDB($id)) {
+                $agents[$id] = $agent;
+            }
+        }
+        if ($agents === []) {
             echo PluginPrintgestionUi::emptyState(__('Sonde introuvable.', 'printgestion'));
             return;
         }
-        $state = self::readState($agents_id);
-        if ($state !== null && (empty($state['finished']) || $followup)) {
-            self::showFollowUp($agent, $state);
-            return;
+        $interrupted = [];
+        foreach (array_keys($agents) as $id) {
+            $state = self::readState($id);
+            if ($state === null || (!empty($state['finished']) && !$followup)) {
+                continue;
+            }
+            if (array_diff_key($agents, self::gesture($state)) === []) {
+                self::showFollowUp($state);
+                return;
+            }
+            if (empty($state['finished'])) {
+                $interrupted[$id] = $state;
+            }
         }
-        self::showPreview($agent, $target, $state);
+        self::showPreview($agents, $target, $interrupted, $ignored, $new_tag);
     }
 
     private static function statusStyle(string $status): array {
         return match ($status) {
-            'done'    => ['ti-circle-check', 'text-success', __('Fait', 'printgestion'), 'bg-green text-green-fg'],
-            'already' => ['ti-circle-check', 'text-muted', __('Rien à faire', 'printgestion'), 'bg-secondary text-secondary-fg'],
-            'todo'    => ['ti-circle-arrow-right', 'text-primary', __('À faire', 'printgestion'), 'bg-blue text-blue-fg'],
-            'blocked' => ['ti-ban', 'text-danger', __('Bloqué', 'printgestion'), 'bg-red text-red-fg'],
-            'error'   => ['ti-alert-octagon', 'text-danger', __('Erreur', 'printgestion'), 'bg-red text-red-fg'],
-            default   => ['ti-circle-dashed', 'text-muted', __('À venir', 'printgestion'), 'bg-secondary text-secondary-fg'],
+            'done'    => ['ti-circle-check', 'text-success', __('Fait', 'printgestion')],
+            'already' => ['ti-circle-check', 'text-muted', __('Rien à faire', 'printgestion')],
+            'todo'    => ['ti-circle-arrow-right', 'text-muted', __('À faire', 'printgestion')],
+            'blocked' => ['ti-ban', 'text-danger', __('Bloqué', 'printgestion')],
+            'error'   => ['ti-alert-octagon', 'text-danger', __('Erreur', 'printgestion')],
+            default   => ['ti-circle-dashed', 'text-muted', __('En attente', 'printgestion')],
         };
     }
 
-    /** Une étape : icône, titre, badge, heure, message, lignes, blocages (liseré, pas de rouge partout). */
-    private static function stepHtml(int $n, string $status, array $lines, array $blockers = [], string $message = '', ?string $at = null, string $action = ''): string {
+    /**
+     * Une ligne : icône d'état, titre, résumé, et un chevron qui ouvre le détail. <details> natif (clavier, lecteur
+     * d'écran, sans script) ; sans détail, une ligne simple.
+     */
+    private static function foldHtml(string $status, string $title, string $summary, string $body, bool $open, string $note = ''): string {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        [$icon, $color, $label, $badge] = self::statusStyle($status);
-        $html = "<div class='list-group-item px-0' data-pg-step='{$n}'><div class='d-flex flex-wrap align-items-center gap-2'>"
-            . "<i class='ti {$icon} {$color} fs-2'></i><span class='fw-bold'>" . $esc($n . '. ' . self::stepLabel($n)) . "</span>"
-            . "<span class='badge {$badge}'>" . $esc($label) . "</span>"
-            . ($at !== null && $at !== '' ? "<span class='text-muted small'>" . $esc(Html::convDateTime($at)) . "</span>" : '')
-            . ($message !== '' ? "<span class='small'>" . $esc($message) . "</span>" : '')
-            . ($action !== '' ? "<span class='ms-auto'>{$action}</span>" : '')
-            . "</div>";
-        if ($lines !== []) {
-            $html .= "<ul class='small mb-1 mt-1'>" . implode('', array_map(static fn($line) => '<li>' . $esc($line) . '</li>', $lines)) . "</ul>";
+        [$icon, $color, $label] = self::statusStyle($status);
+        $head = "<i class='ti {$icon} {$color} fs-2' role='img' title='" . $esc($label) . "' aria-label='" . $esc($label) . "'></i>"
+            . "<span class='fw-bold text-nowrap'>" . $esc($title) . "</span>"
+            . "<span class='text-muted text-truncate' title='" . $esc($summary) . "'>" . $esc($summary) . "</span>"
+            . "<span class='ms-auto small text-muted text-nowrap'>" . $esc(in_array($status, ['already', 'blocked', 'error'], true) ? $label : $note) . "</span>";
+        if ($body === '') {
+            return "<div class='list-group-item pg-fold d-flex align-items-center gap-2'>{$head}<i class='ti pg-fold-chevron'></i></div>";
         }
-        foreach ($blockers as $blocker) {
-            $html .= "<div class='border-start border-3 border-danger ps-2 my-1 small'><i class='ti ti-hand-stop text-danger me-1'></i>" . $esc($blocker) . "</div>";
-        }
-        return $html . "</div>";
+        return "<details class='list-group-item pg-fold'" . ($open ? ' open' : '') . "><summary class='d-flex align-items-center gap-2'>{$head}<i class='ti ti-chevron-down pg-fold-chevron'></i></summary>"
+            . "<div class='pg-fold-body'>{$body}</div></details>";
     }
 
-    private static function showPreview(Agent $agent, int $target, ?array $state): void {
-        $esc       = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $agents_id = (int) $agent->getID();
-        $source    = self::detectSource($agent);
-        $pc        = PluginPrintgestionAgentsetting::getHostName($agent->fields);
-        $pc        = $pc !== '' ? $pc : (string) $agent->fields['name'];
+    /** Texte entre un liseré : rouge pour ce qui bloque, orange pour ce qu'il faut savoir avant de lancer. */
+    private static function noteHtml(string $level, string $text): string {
+        [$icon, $color] = $level === 'error' ? ['ti-hand-stop', 'danger'] : ['ti-alert-triangle', 'warning'];
+        return "<div class='border-start border-3 border-{$color} ps-2 my-2 small'><i class='ti {$icon} text-{$color} me-1'></i>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . "</div>";
+    }
 
-        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>"
-            . $esc(sprintf(__('Déplacer la sonde « %s » vers une autre entité', 'printgestion'), $pc)) . "</h3>"
-            . "<div class='ms-auto d-flex gap-2'>"
-            . "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "'><i class='ti ti-arrow-left me-1'></i>" . $esc(__('Page de la sonde', 'printgestion')) . "</a>"
-            . PluginPrintgestionUi::infoButton(__('Ce que fait le déplacement', 'printgestion'), self::explainHtml(), true)
-            . "</div></div><div class='card-body'>";
-        if (!Session::haveAccessToEntity($source)) {
-            echo self::inProfile($source)
-                ? self::activeEntityHtml(array_merge([$source], $target > 0 && self::entityExists($target) && self::activeAccess([$target]) !== self::ACCESS_NO ? [$target] : []))
+    /**
+     * Une étape de l'aperçu ou du suivi : ouverte d'office si elle bloque ou si elle est en erreur, repliée sinon.
+     *
+     * @param array  $names noms complets d'entité => noms courts (shortNames)
+     * @param string $extra HTML ajouté sous les blocages (bouton)
+     */
+    private static function stepHtml(int $n, string $status, string $summary, array $lines, array $blockers, array $names, string $extra = '', ?string $at = null): string {
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $open = in_array($status, ['blocked', 'error'], true);
+        $body = '';
+        if ($status === 'error') {
+            $blockers = array_merge([$summary], array_map([self::class, 'lineText'], $lines));
+            $summary  = '';
+            $lines    = [];
+        }
+        foreach ($blockers as $blocker) {
+            $body .= self::noteHtml('error', strtr($blocker, $names));
+        }
+        $body .= $extra;
+        if ($lines !== []) {
+            $body .= "<ul class='small mb-0" . ($n === self::STEP_RANGES && count($lines) > 6 ? ' pg-fold-columns' : '') . "'>";
+            foreach ($lines as $line) {
+                $title = is_array($line) ? (string) ($line['title'] ?? '') : '';
+                $body .= $title !== '' ? "<li title='" . $esc($title) . "'>" . $esc(self::lineText($line)) . "</li>" : '<li>' . $esc(strtr(self::lineText($line), $names)) . '</li>';
+            }
+            $body .= '</ul>';
+        }
+        return self::foldHtml($status, $n . '. ' . self::stepLabel($n), strtr($summary, $names), $body, $open, $at !== null && $at !== '' ? (string) Html::convDateTime($at) : '');
+    }
+
+    /** Noms complets d'entité => noms courts (la fin du chemin) ; rien quand deux entités finiraient par le même. */
+    private static function shortNames(array $names): array {
+        $short = [];
+        foreach (array_unique($names) as $name) {
+            $at           = strrpos($name, ' > ');
+            $short[$name] = $at === false ? $name : substr($name, $at + 3);
+        }
+        return count(array_unique($short)) === count($short) ? $short : [];
+    }
+
+    /** « départ → cible » en noms courts, le chemin complet en bulle. */
+    private static function routeHtml(array $sources, string $target, array $names): string {
+        $name = static function (string $full) use ($names): string {
+            $title = htmlspecialchars($full, ENT_QUOTES, 'UTF-8');
+            return "<span title='{$title}' data-bs-toggle='tooltip'>" . htmlspecialchars($names[$full] ?? $full, ENT_QUOTES, 'UTF-8') . '</span>';
+        };
+        return "<div class='fs-2 fw-bold'>" . implode(', ', array_map($name, array_values(array_unique($sources)))) . " <i class='ti ti-arrow-right text-muted mx-1'></i> " . $name($target) . '</div>';
+    }
+
+    /** « 1 ordinateur · 18 plages · 2 tâches · 34 imprimantes retrouvées », d'après des plans ou des états. Un objet commun à deux sondes compte une fois. */
+    private static function countsText(array $items): string {
+        $computers = $ranges = $tasks = $printers = [];
+        foreach ($items as $item) {
+            $todo       = static fn(array $list): array => array_filter($list, static fn(array $row): bool => !empty($row['todo']));
+            $computers += (int) $item['computers_id'] > 0 ? [(int) $item['computers_id'] => true] : [];
+            $ranges    += $todo((array) $item['ranges']);
+            $tasks     += $todo((array) $item['tasks']);
+            $printers  += array_flip((array) ($item['printers'] ?? []));
+        }
+        $count = static fn(array $list, string $text): array => $list !== [] ? [sprintf($text, count($list))] : [];
+        return implode(' · ', array_merge(
+            $count($computers, _n('%d ordinateur', '%d ordinateurs', count($computers), 'printgestion')),
+            $count($ranges, _n('%d plage', '%d plages', count($ranges), 'printgestion')),
+            $count($tasks, _n('%d tâche', '%d tâches', count($tasks), 'printgestion')),
+            $count($printers, _n('%d imprimante retrouvée', '%d imprimantes retrouvées', count($printers), 'printgestion'))
+        ));
+    }
+
+    /** Avertissements : l'orange d'abord, toujours visible ; les informations ensuite, repliées au-delà de trois. */
+    private static function warningsHtml(array $warnings, array $names): string {
+        $orange = $infos = '';
+        $count  = 0;
+        foreach ($warnings as [$level, $text]) {
+            if ($level === 'warning') {
+                $orange .= self::noteHtml('warning', strtr($text, $names));
+            } else {
+                $count++;
+                $infos .= "<div class='small text-muted my-1'><i class='ti ti-info-circle me-1'></i>" . htmlspecialchars(strtr($text, $names), ENT_QUOTES, 'UTF-8') . '</div>';
+            }
+        }
+        return $orange . ($count > 3
+            ? "<details class='pg-fold mt-2'><summary class='small text-muted'>" . htmlspecialchars(sprintf(__('%d informations', 'printgestion'), $count), ENT_QUOTES, 'UTF-8') . " <i class='ti ti-chevron-down pg-fold-chevron'></i></summary>{$infos}</details>"
+            : $infos);
+    }
+
+    /** Avertissements de tout le geste, chacun une fois : sans nom quand il vaut pour toutes les sondes, sinon avec leurs noms. */
+    private static function groupWarnings(array $group): array {
+        $by_text = [];
+        foreach ($group['plans'] as $plan) {
+            foreach ($plan['warnings'] as [$level, $text]) {
+                $by_text[$text] = ['level' => $level, 'names' => array_merge($by_text[$text]['names'] ?? [], [self::stateName($plan)])];
+            }
+        }
+        $out = [];
+        foreach ($by_text as $text => $warning) {
+            $some  = count($warning['names']) < count($group['plans']);
+            $out[] = [$warning['level'], ($some ? implode(', ', $warning['names']) . ' : ' : '') . $text];
+        }
+        return $out;
+    }
+
+    /** En-tête de la carte : titre, badge du suivi, aide, retour à la sonde (ou à la liste). */
+    private static function headerHtml(string $title, array $ids, string $extra = ''): string {
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $back = count($ids) === 1
+            ? [PluginPrintgestionAgentsetting::getPageURL((int) $ids[0]), __('Page de la sonde', 'printgestion')]
+            : [PluginPrintgestionAgentsetting::getPageURL(), __('Sondes', 'printgestion')];
+        return "<div class='card-header d-flex flex-wrap align-items-center gap-2'><h3 class='card-title mb-0'>" . $esc($title) . "</h3>{$extra}"
+            . "<div class='ms-auto d-flex gap-2'><a class='btn btn-sm btn-ghost-secondary' href='" . $esc($back[0]) . "'><i class='ti ti-arrow-left me-1'></i>" . $esc($back[1]) . "</a>"
+            . PluginPrintgestionUi::infoButton(__('Ce que fait le déplacement', 'printgestion'), self::explainHtml(), true) . "</div></div>";
+    }
+
+    /** Champs cachés des sondes du geste : agents_id, ou agents_id[] quand elles sont plusieurs. */
+    private static function idsHidden(array $ids): string {
+        return Html::hidden('agents_id', ['value' => count($ids) === 1 ? (int) reset($ids) : array_values($ids)]);
+    }
+
+    /**
+     * @param array<int, Agent> $agents      sondes du geste
+     * @param array             $interrupted celles dont un autre déplacement est interrompu (agents_id => état)
+     */
+    private static function showPreview(array $agents, int $target, array $interrupted, int $ignored, ?string $new_tag): void {
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $ids     = array_keys($agents);
+        $sources = array_map(static fn(Agent $agent): int => self::detectSource($agent), $agents);
+        $state   = count($ids) === 1 ? self::readState($ids[0]) : null;
+        $title   = self::moveTitle(array_map(static fn(Agent $agent): string => self::pcName($agent->fields), $agents));
+
+        echo "<div class='card mb-3'>" . self::headerHtml($title, $ids) . "<div class='card-body'>";
+        if ($ignored > 0) {
+            echo "<p class='text-muted small mb-2'><i class='ti ti-info-circle me-1'></i>" . $esc(sprintf(_n('%d agent choisi laissé de côté : pas une sonde de Print Gestion, ou hors de vos droits.', '%d agents choisis laissés de côté : pas des sondes de Print Gestion, ou hors de vos droits.', $ignored, 'printgestion'), $ignored)) . "</p>";
+        }
+        $access = self::activeAccess($sources);
+        if ($access !== self::ACCESS_OK) {
+            echo $access === self::ACCESS_ACTIVE
+                ? self::activeEntityHtml(array_merge($sources, $target > 0 && self::entityExists($target) && self::activeAccess([$target]) !== self::ACCESS_NO ? [$target] : []))
                 : PluginPrintgestionUi::statusLine('error', __('Une partie de la sonde (TAG, plages, tâches ou raccordement) est dans une entité hors de vos droits : demandez à quelqu\'un qui voit les deux entités.', 'printgestion'));
             echo "</div></div>";
             return;
         }
-        $proposed = $target <= 0 ? self::proposedTargetFor($agents_id, $source) : 0;
-        if ($target <= 0 && $proposed > 0) {
-            $target = $proposed;
+        if (count($ids) > self::MAX_PROBES) {
+            echo PluginPrintgestionUi::statusLine('error', self::tooManyText()) . "</div></div>";
+            return;
         }
-        if ($state !== null && !empty($state['finished'])) {
-            echo "<p class='text-muted small mb-2'><i class='ti ti-history me-1'></i>" . $esc(sprintf(__('Dernier déplacement : vers « %1$s », le %2$s.', 'printgestion'),
+        $proposed = $target <= 0 && count($ids) === 1 ? self::proposedTargetFor($ids[0], $sources[$ids[0]]) : 0;
+        $target   = $proposed > 0 ? $proposed : $target;
+        // Entité hors des droits (adresse de la page modifiée) : son nom n'est pas montré.
+        $chooser  = self::chooserHtml($sources, self::activeAccess([$target]) === self::ACCESS_NO ? 0 : $target);
+        if ($proposed > 0) {
+            $chooser .= "<p class='text-muted small mt-2 mb-0'><i class='ti ti-bulb me-1'></i>" . $esc(__('Cible proposée d\'office : l\'entité où sont toutes les imprimantes « Dans une autre entité » de la sonde.', 'printgestion')) . "</p>";
+        }
+        $last = $state !== null && !empty($state['finished'])
+            ? "<p class='text-muted small mt-2 mb-0'><i class='ti ti-history me-1'></i>" . $esc(sprintf(__('Dernier déplacement : vers « %1$s », le %2$s.', 'printgestion'),
                 self::visibleName((int) $state['target'], (string) $state['target_name']), Html::convDateTime((string) $state['finished'])))
-                . " <a href='" . $esc(self::getFollowUpUrl($agents_id)) . "'>" . $esc(__('Voir le suivi', 'printgestion')) . "</a></p>";
+                . " <a href='" . $esc(self::getFollowUpUrl($ids[0])) . "'>" . $esc(__('Voir le suivi', 'printgestion')) . "</a></p>"
+            : '';
+
+        // Ce qui empêche même l'aperçu : la cible, ou un déplacement resté en plan.
+        $refusal = match (true) {
+            $target <= 0                                => $last,
+            !self::entityExists($target)                => PluginPrintgestionUi::statusLine('error', __('Entité cible introuvable : choisissez-en une autre.', 'printgestion')),
+            !Session::haveAccessToEntity($target)       => self::inProfile($target)
+                ? self::activeEntityHtml(array_merge($sources, [$target]))
+                : PluginPrintgestionUi::statusLine('error', __('Entité cible hors de vos droits : choisissez-en une autre.', 'printgestion')),
+            array_diff($sources, [$target]) === []      => PluginPrintgestionUi::emptyState(count($ids) === 1
+                ? __('La sonde est déjà rangée dans cette entité : rien à déplacer.', 'printgestion')
+                : __('Ces sondes sont déjà rangées dans cette entité : rien à déplacer.', 'printgestion')),
+            $interrupted !== []                         => implode('', array_map(static fn(array $s): string => PluginPrintgestionUi::statusRow('warning',
+                sprintf(__('%s : déplacement interrompu, à reprendre ou à oublier d\'abord.', 'printgestion'), self::stateName($s)),
+                "<a class='btn btn-sm btn-outline-warning' href='" . $esc(self::getFollowUpUrl((int) $s['agents_id'])) . "'>" . $esc(__('Voir le suivi', 'printgestion')) . '</a>'), $interrupted)),
+            default                                     => '',
+        };
+        if ($target <= 0 || $refusal !== '') {
+            echo $chooser . $refusal . "</div></div>";
+            return;
         }
-        // Choix de la cible : formulaire GET, la page se recalcule ; rien n'est fait avant le bouton du bas.
-        echo "<form method='get' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php') . "' class='row g-2 align-items-end'>"
-            . "<input type='hidden' name='agents_id' value='" . $agents_id . "'>"
-            . "<div class='col-md-4'><label class='form-label'>" . $esc(__('Depuis', 'printgestion')) . "</label><div class='form-control-plaintext fw-bold'>" . $esc(self::entityName($source)) . "</div></div>"
-            . "<div class='col-md-5'><label class='form-label'>" . $esc(__('Vers', 'printgestion')) . "</label>"
-            . Entity::dropdown(['name' => 'target', 'value' => $target > 0 ? $target : -1, 'display_emptychoice' => true, 'width' => '100%', 'used' => [$source, 0], 'display' => false])
-            . "</div><div class='col-auto'><button type='submit' class='btn btn-outline-primary'><i class='ti ti-eye me-1'></i>" . $esc(__('Voir ce qui sera fait', 'printgestion')) . "</button></div></form>";
-        if ($proposed > 0 && $proposed === $target) {
-            echo "<p class='text-muted small mt-2 mb-0'><i class='ti ti-bulb me-1'></i>" . $esc(__('Cible proposée d\'office : l\'entité où sont toutes les imprimantes « Dans une autre entité » de la sonde.', 'printgestion')) . "</p>";
+
+        $group = self::buildGroup($ids, $target, $new_tag);
+        $offer = self::changeOffer($ids, $target);
+        $plans = $group['plans'];
+        $first = reset($plans);
+        $names = self::shortNames(array_merge(array_column($plans, 'source_name'), [$first['target_name']]));
+        echo "<div class='d-flex flex-wrap align-items-center gap-3'><div>" . self::routeHtml(array_column($plans, 'source_name'), $first['target_name'], $names)
+            . "<div class='text-muted'>" . $esc(self::countsText($plans)) . "</div></div>" . self::launchHtml($group, $ids, $names[$first['target_name']] ?? $first['target_name']) . "</div>"
+            . "<details class='pg-fold mt-2'><summary class='small text-muted'>" . $esc(__('Changer de cible', 'printgestion')) . " <i class='ti ti-chevron-down pg-fold-chevron'></i></summary><div class='mt-2'>{$chooser}</div></details>" . $last . self::tagChoiceHtml($group, $ids, $offer);
+
+        $rights = array_unique(array_merge(...array_values(array_column($plans, 'rights'))));
+        foreach ($rights as $right) {
+            echo self::noteHtml('error', strtr(sprintf(__('Droit manquant — %s', 'printgestion'), $right), $names));
+        }
+        foreach ($group['blockers'] as $blocker) {
+            echo self::noteHtml('error', $blocker);
+        }
+        // Ce qui bloque en gardant le TAG se lève souvent en en changeant : le proposer là où c'est écrit.
+        $change = $group['offer'] && $offer['reason'] === ''
+            ? "<a class='btn btn-sm btn-outline-primary mt-1 mb-2' href='" . $esc(self::getMoveUrl($ids, $target, '')) . "'><i class='ti ti-tag me-1'></i>"
+                . $esc($offer['target'] ? sprintf(__('Prendre plutôt le TAG « %s » de la cible', 'printgestion'), $offer['tag']) : __('Changer plutôt de TAG', 'printgestion')) . '</a>'
+            : '';
+        if ($change !== '' && !in_array(true, array_column($plans, 'offer'), true)) {
+            echo $change;
+        }
+        if ($group['there'] !== []) {
+            echo "<div class='small my-2'><i class='ti ti-circle-check text-muted me-1'></i>" . $esc(sprintf(_n('Déjà dans la cible, laissée où elle est : %s.', 'Déjà dans la cible, laissées où elles sont : %s.', count($group['there']), 'printgestion'), implode(', ', $group['there']))) . "</div>";
+        }
+        echo self::warningsHtml(self::groupWarnings($group), $names) . "</div><div class='list-group list-group-flush border-top'>";
+        foreach ($plans as $id => $plan) {
+            $rows = '';
+            foreach ($plan['steps'] as $n => $step) {
+                $add   = (int) $n === self::STEP_TAG && $plan['add'] !== []
+                    ? "<a class='btn btn-sm btn-primary mt-1 mb-2' href='" . $esc(self::getMoveUrl(self::parseIds(array_merge($ids, $plan['add'])), $target)) . "'><i class='ti ti-plus me-1'></i>"
+                        . $esc(_n('L\'ajouter', 'Les ajouter', count($plan['add']), 'printgestion')) . '</a> '
+                    : '';
+                $add  .= (int) $n === self::STEP_TAG && $plan['offer'] ? $change : '';
+                $rows .= self::stepHtml((int) $n, $step['status'], $step['summary'], $step['lines'], $step['blockers'], $names, $add);
+            }
+            $blocked = in_array('blocked', array_column($plan['steps'], 'status'), true);
+            echo count($plans) === 1 ? $rows
+                : self::foldHtml($blocked ? 'blocked' : 'todo', self::memberName($plan), self::countsText([$plan]), "<div class='list-group list-group-flush'>{$rows}</div>", $blocked);
         }
         echo "</div></div>";
-
-        if ($target <= 0) {
-            return;
-        }
-        if (!self::entityExists($target)) {
-            echo PluginPrintgestionUi::statusLine('error', __('Entité cible introuvable : choisissez-en une autre.', 'printgestion'));
-            return;
-        }
-        if (!Session::haveAccessToEntity($target)) {
-            echo self::inProfile($target)
-                ? self::activeEntityHtml([$source, $target])
-                : PluginPrintgestionUi::statusLine('error', __('Entité cible hors de vos droits : choisissez-en une autre.', 'printgestion'));
-            return;
-        }
-        if ($target === $source) {
-            echo PluginPrintgestionUi::emptyState(__('La sonde est déjà rangée dans cette entité : rien à déplacer.', 'printgestion'));
-            return;
-        }
-
-        $plan     = self::buildPlan($agents_id, $target);
-        $relation = PluginPrintgestionEntityscope::relationLabel(PluginPrintgestionEntityscope::relation($source, $target));
-        echo "<div class='card mb-3'><div class='card-header d-flex flex-wrap align-items-center gap-2'><h3 class='card-title mb-0'>"
-            . $esc(sprintf(__('Ce qui sera fait : « %1$s » → « %2$s »', 'printgestion'), $plan['source_name'], $plan['target_name'])) . "</h3>"
-            . "<span class='badge bg-secondary text-secondary-fg'>" . $esc($relation) . "</span></div><div class='card-body'>";
-        if ($plan['rights'] !== []) {
-            echo "<div class='mb-2'>";
-            foreach ($plan['rights'] as $right) {
-                echo "<div class='border-start border-3 border-danger ps-2 my-1'><i class='ti ti-lock text-danger me-1'></i>" . $esc(sprintf(__('Droit manquant — %s', 'printgestion'), $right)) . "</div>";
-            }
-            echo "</div>";
-        }
-        echo "<div class='list-group list-group-flush'>";
-        foreach ($plan['steps'] as $n => $step) {
-            echo self::stepHtml((int) $n, $step['status'], $step['lines'], $step['blockers']);
-        }
-        echo "</div>";
-        if ($plan['warnings'] !== []) {
-            echo "<div class='mt-3'>";
-            foreach ($plan['warnings'] as [$level, $text]) {
-                $icon = $level === 'warning' ? 'ti-alert-triangle text-warning' : 'ti-info-circle text-info';
-                echo "<div class='small my-1'><i class='ti {$icon} me-1'></i>" . $esc($text) . "</div>";
-            }
-            echo "</div>";
-        }
-        // Un bouton, une action : lancer exactement ce qui est affiché (empreinte revérifiée au clic).
-        echo "<form method='post' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php') . "' class='d-flex flex-wrap align-items-center gap-2 mt-3'>"
-            . Html::hidden('agents_id', ['value' => $agents_id])
-            . Html::hidden('target', ['value' => $target])
-            . Html::hidden('plan', ['value' => $plan['signature']]);
-        if ($plan['can_run']) {
-            echo "<button type='submit' name='start' value='1' class='btn btn-primary' data-pg-submit-once='1' onclick=\"return confirm("
-                . $esc(json_encode(sprintf(__('Déplacer la sonde « %1$s » vers « %2$s » ? Les étapes s\'enchaînent ; à la première erreur, tout s\'arrête et l\'étape se reprend.', 'printgestion'), $pc, $plan['target_name']), JSON_UNESCAPED_UNICODE)) . ");\">"
-                . "<i class='ti ti-arrows-exchange me-1'></i>" . $esc(sprintf(__('Déplacer vers « %s »', 'printgestion'), $plan['target_name'])) . "</button>"
-                . PluginPrintgestionUi::hint(__('Chaque étape est relue dans la base après coup. À la première erreur, tout s\'arrête ; l\'étape se reprend d\'un bouton, une fois la cause levée.', 'printgestion'));
-        } else {
-            echo "<button type='button' class='btn btn-primary' disabled><i class='ti ti-arrows-exchange me-1'></i>" . $esc(sprintf(__('Déplacer vers « %s »', 'printgestion'), $plan['target_name'])) . "</button>"
-                . "<span class='text-muted small'>" . $esc(__('Levez d\'abord les blocages et les droits manquants ci-dessus, puis rechargez l\'aperçu.', 'printgestion')) . "</span>";
-        }
-        echo Html::closeForm(false) . "</div></div>";
     }
 
-    /** Fenêtre « i » de l'administrateur : ce que fait le déplacement, et les réglages du transfert natif. */
+    /** Choix de la cible : formulaire GET, la page se recalcule ; rien n'est fait avant le bouton de lancement. */
+    private static function chooserHtml(array $sources, int $target): string {
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $from    = array_values(array_unique($sources));
+        // Des sondes de plusieurs entités peuvent se retrouver dans l'une d'elles : celles qui y sont déjà sont écartées.
+        $used    = count($from) === 1 ? [$from[0], 0] : [0];
+        return "<form method='get' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php') . "' class='row g-2 align-items-end'>" . self::idsHidden(array_keys($sources))
+            . "<div class='col-md-4'><label class='form-label'>" . $esc(__('Depuis', 'printgestion')) . "</label><div class='form-control-plaintext fw-bold'>" . $esc(implode(', ', array_map([self::class, 'entityName'], $from))) . "</div></div>"
+            . "<div class='col-md-5'><label class='form-label'>" . $esc(__('Vers', 'printgestion')) . "</label>"
+            . Entity::dropdown(['name' => 'target', 'value' => $target > 0 ? $target : -1, 'display_emptychoice' => true, 'width' => '100%', 'used' => $used, 'display' => false])
+            . "</div><div class='col-auto'><button type='submit' class='btn btn-outline-primary'><i class='ti ti-eye me-1'></i>" . $esc(__('Voir ce qui sera fait', 'printgestion')) . "</button></div></form>";
+    }
+
+    /**
+     * « Garder le TAG » (d'office) ou « Changer de TAG » : formulaire GET, l'aperçu se refait. Rien à choisir quand la sonde
+     * envoie déjà le TAG de la cible.
+     *
+     * @param array $offer changeOffer()
+     */
+    private static function tagChoiceHtml(array $group, array $ids, array $offer): string {
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $tags = array_unique(array_map('mb_strtolower', array_column(array_column($group['plans'], 'tag'), 'value')));
+        $sent = (string) (reset($group['plans'])['tag']['value'] ?? '');
+        $on   = $group['new_tag'] !== null;
+        if (!$on && !$group['offer'] && $offer['target'] && count($tags) === 1 && strcasecmp($sent, $offer['tag']) === 0) {
+            return '';
+        }
+        // Choix ou TAG modifié : l'aperçu se refait, et le bouton de lancement, qui vaut pour l'ancien, se ferme tout de suite.
+        // « autocomplete » : le navigateur ne remet pas l'ancien choix au retour sur la page, à côté d'un aperçu qui dit l'autre.
+        $close  = "var b=document.getElementById('pg-move-launch');if(b){b.disabled=true;}";
+        $choice = static fn(string $value, bool $checked, bool $disabled, string $label, string $hint): string => "<div class='form-check mb-1'>"
+            . "<input class='form-check-input' type='radio' name='tag_choice' id='pg-tag-{$value}' value='{$value}' onchange=\"{$close}this.form.submit();\"" . ($checked ? ' checked' : '') . ($disabled ? ' disabled' : '') . ">"
+            . "<label class='form-check-label d-inline' for='pg-tag-{$value}'>" . $esc($label) . '</label>' . PluginPrintgestionUi::hint($hint) . '</div>';
+        $closed = !$on && $offer['reason'] !== '';
+        $html   = "<form method='get' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php') . "' class='mt-3' autocomplete='off'>" . self::idsHidden($ids) . Html::hidden('target', ['value' => $group['target']])
+            . $choice('keep', !$on, false, match (true) {
+                count($tags) > 1 => __('Garder leurs TAG', 'printgestion'),
+                $sent === ''     => __('Garder le TAG (aucun)', 'printgestion'),
+                default          => sprintf(__('Garder le TAG « %s »', 'printgestion'), $sent),
+            }, __('Le TAG part avec la sonde : l\'entité de départ n\'en a plus.', 'printgestion'))
+            . $choice('change', $on, $closed, $offer['target'] ? sprintf(__('Prendre le TAG de la cible « %s »', 'printgestion'), $offer['tag']) : __('Changer de TAG', 'printgestion'),
+                __('La sonde reçoit le nouveau TAG par son script, au prochain passage (30 minutes au plus). L\'entité de départ garde le sien s\'il sert encore à d\'autres PC ; sinon il est retiré.', 'printgestion'));
+        if ($closed) {
+            $html .= "<div class='text-muted small ms-4'><i class='ti ti-ban me-1'></i>" . $esc($offer['reason']) . '</div>';
+        } elseif ($on && !$offer['target']) {
+            $html .= "<div class='d-flex flex-wrap gap-2 ms-4'><input type='text' class='form-control w-auto' name='new_tag' maxlength='100' pattern='[A-Za-z0-9][A-Za-z0-9._\\-]*' required value='" . $esc($group['new_tag'])
+                . "' aria-label='" . $esc(__('Nouveau TAG', 'printgestion')) . "' oninput=\"{$close}\">"
+                . "<button type='submit' class='btn btn-outline-primary'><i class='ti ti-eye me-1'></i>" . $esc(__('Voir ce qui sera fait', 'printgestion')) . '</button></div>';
+        }
+        return $html . '</form>';
+    }
+
+    /** Un bouton, une action : lancer exactement ce qui est affiché (empreinte revérifiée au clic). */
+    private static function launchHtml(array $group, array $ids, string $target_name): string {
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $count = count($group['plans']);
+        $label = "<i class='ti ti-arrows-exchange me-1'></i>" . $esc($count > 1 ? sprintf(__('Déplacer les %d sondes', 'printgestion'), $count) : __('Déplacer la sonde', 'printgestion'));
+        if (!$group['can_run']) {
+            return "<div class='ms-auto text-end'><button type='button' class='btn btn-primary' disabled>{$label}</button><div class='text-muted small mt-1'>" . $esc(__('Levez d\'abord ce qui bloque.', 'printgestion')) . "</div></div>";
+        }
+        $question = $count > 1
+            ? sprintf(__('Déplacer %1$d sondes vers « %2$s » ? Elles passent l\'une après l\'autre ; à la première erreur, tout s\'arrête et l\'étape se reprend.', 'printgestion'), $count, $target_name)
+            : sprintf(__('Déplacer la sonde vers « %s » ? Les étapes s\'enchaînent ; à la première erreur, tout s\'arrête et l\'étape se reprend.', 'printgestion'), $target_name);
+        $choice = '';
+        if ($group['new_tag'] !== null) {
+            $question .= ' ' . sprintf(__('Nouveau TAG : « %s ».', 'printgestion'), $group['new_tag']);
+            $choice    = Html::hidden('tag_choice', ['value' => 'change']) . Html::hidden('new_tag', ['value' => $group['new_tag']]);
+        }
+        return "<form method='post' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php') . "' class='ms-auto d-flex align-items-center'>"
+            . self::idsHidden($ids) . Html::hidden('target', ['value' => $group['target']]) . Html::hidden('plan', ['value' => $group['signature']]) . $choice
+            . "<button type='submit' id='pg-move-launch' name='start' value='1' class='btn btn-primary' data-pg-submit-once='1' onclick=\"return confirm(" . $esc(json_encode($question, JSON_UNESCAPED_UNICODE)) . ");\">{$label}</button>"
+            . PluginPrintgestionUi::hint(__('Chaque étape est relue dans la base après coup. À la première erreur, tout s\'arrête ; l\'étape se reprend d\'un bouton, une fois la cause levée.', 'printgestion'))
+            . Html::closeForm(false);
+    }
+
+    /** Fenêtre « i » : ce que fait le déplacement, et les réglages du transfert natif. */
     private static function explainHtml(): string {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         return '<p>' . $esc(__('GLPI Inventory ne relève que les imprimantes de l\'entité de la plage IP, ou de ses entités parentes. Une sonde installée depuis une entité, pour des imprimantes rangées dans une autre, ne relève donc rien : il faut déplacer la sonde avec tout ce qui la fait fonctionner.', 'printgestion')) . '</p>'
             . '<p>' . $esc(__('Ordre : le TAG (les prochains inventaires du PC iront dans la cible), l\'ordinateur et l\'agent, les plages IP, les tâches, les données de Print Gestion, puis la relance. Chaque étape reconnaît ce qui est déjà fait, relit la base, et tout s\'arrête à la première erreur.', 'printgestion')) . '</p>'
+            . '<p>' . $esc(__('Changer de TAG : la sonde prend celui de la cible, ou un nouveau. Son script le pose sur le PC au prochain passage (30 minutes au plus). D\'ici là, GLPI reconnaît la sonde à l\'identifiant de son agent et range ce qu\'elle envoie dans la cible ; les autres PC au même TAG ne changent pas. Une fois le nouveau TAG reçu, l\'ancien peut servir à une autre entité.', 'printgestion')) . '</p>'
             . '<p>' . $esc(__('Transfert natif de l\'ordinateur : historique, composants, disques, ports et liens réseau, réservations, informations financières et lieu sont gardés ; les tickets automatiques de la sonde suivent le PC. Contrats, documents, certificats et tickets venus d\'ailleurs, logiciels et appareils branchés à la main bloquent l\'étape : le transfert les supprimerait ou les emporterait. Les liens que l\'inventaire a posés (logiciels, écrans) sont retirés, puis remis par l\'inventaire suivant, sauf les logiciels d\'un PC sonde, que son inventaire allégé ne remonte plus.', 'printgestion')) . '</p>'
             . '<p>' . $esc(__('Non copiés : les rythmes de relevé, qui sont des réglages d\'entité.', 'printgestion')) . '</p>';
     }
 
-    private static function showFollowUp(Agent $agent, array $state): void {
+    /** Suivi d'un geste, à partir de l'état de l'une de ses sondes : ce qui est fait, ce qui reste, et où reprendre. */
+    private static function showFollowUp(array $state): void {
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $page    = PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php';
+        $states  = self::gesture($state);
+        $ids     = array_keys($states);
+        $waiting = array_filter($states, static fn(array $s): bool => empty($s['finished']));
+        $current = $waiting !== [] ? reset($waiting) : null;
+        $next    = (int) ($current['next'] ?? 0);
+        $several = count($states) > 1;
+        $source  = array_map(static fn(array $s): string => self::visibleName((int) $s['source'], (string) $s['source_name']), $states);
+        $target  = self::visibleName((int) $state['target'], (string) $state['target_name']);
+        $names   = self::shortNames(array_merge(array_values($source), [$target]));
+        [$badge_text, $badge_class] = match (true) {
+            $current === null                   => [sprintf(__('Terminé le %s', 'printgestion'), Html::convDateTime(max(array_column($states, 'finished')))), 'bg-green text-green-fg'],
+            (int) ($current['failed'] ?? 0) > 0 => [sprintf(__('Arrêté à l\'étape %d', 'printgestion'), $next), 'bg-red text-red-fg'],
+            default                             => [sprintf(__('Interrompu avant la fin de l\'étape %d', 'printgestion'), $next), 'bg-orange text-orange-fg'],
+        };
+        $title = $several ? sprintf(__('Déplacement de %d sondes', 'printgestion'), count($states)) : sprintf(__('Déplacement de la sonde %s', 'printgestion'), self::stateName($state));
+
+        echo "<div class='card mb-3'>" . self::headerHtml($title, $ids, "<span class='badge {$badge_class}'>" . $esc($badge_text) . "</span>") . "<div class='card-body'>";
+        if ($current !== null && self::activeAccess(array_merge(array_column($waiting, 'source'), [(int) $state['target']])) === self::ACCESS_ACTIVE) {
+            echo self::activeEntityHtml(array_merge(array_column($waiting, 'source'), [(int) $state['target']]));
+        }
+        $users_id = (int) ($state['users_id'] ?? 0);
+        echo "<div class='d-flex flex-wrap align-items-center gap-3'><div>" . self::routeHtml(array_values($source), $target, $names)
+            . "<div class='text-muted'>" . $esc(self::countsText($states)) . "</div>"
+            . "<div class='text-muted small'>" . $esc(sprintf(__('Lancé le %1$s par %2$s.', 'printgestion'), Html::convDateTime((string) $state['started']), $users_id > 0 ? getUserName($users_id) : '—')) . "</div></div>";
+        if ($current !== null) {
+            // Boutons seulement sur une sonde que la page ouvrirait (droits, toujours une sonde) : sinon, « page introuvable ».
+            $agents_id = (int) $current['agents_id'];
+            $usable    = array_values(array_filter(array_keys($waiting), static fn(int $id): bool => self::canOpen($id) || self::blockedByActiveEntity($id)));
+            $lost      = self::lostEntity($waiting);
+            $resumable = !$lost && in_array($agents_id, $usable, true);
+            echo "<div class='ms-auto d-flex flex-wrap align-items-center gap-2'>";
+            if ($resumable) {
+                echo "<form method='post' action='" . $esc($page) . "' class='d-inline'>" . Html::hidden('agents_id', ['value' => $agents_id]) . Html::hidden('step', ['value' => $next])
+                    . "<button type='submit' name='resume' value='1' class='btn btn-primary' data-pg-submit-once='1'><i class='ti ti-player-play me-1'></i>"
+                    . $esc(sprintf(__('Reprendre à l\'étape %d', 'printgestion'), $next)) . "</button>" . Html::closeForm(false);
+            }
+            if ($usable !== [] && self::agentsAccess(array_keys($waiting)) !== self::ACCESS_NO) {
+                echo "<form method='post' action='" . $esc($page) . "' class='d-inline'>" . Html::hidden('agents_id', ['value' => $resumable ? $agents_id : $usable[0]])
+                    . "<button type='submit' name='forget' value='1' class='btn btn-outline-secondary' onclick=\"return confirm("
+                    . $esc(json_encode(__('Oublier ce déplacement ? Rien n\'est défait : les objets restent où ils sont.', 'printgestion'), JSON_UNESCAPED_UNICODE)) . ");\">"
+                    . "<i class='ti ti-eraser me-1'></i>" . $esc(__('Oublier', 'printgestion')) . "</button>" . Html::closeForm(false)
+                    . PluginPrintgestionUi::hint(__('Pour repartir d\'un nouvel aperçu (autre cible, situation changée). Rien n\'est défait : les étapes faites le restent.', 'printgestion'));
+            }
+            echo "</div>";
+        }
+        echo "</div>" . ($current !== null && !$resumable
+            ? self::noteHtml('warning', $lost && $usable !== []
+                ? __('Reprise impossible : une entité de ce déplacement a été supprimée. Oubliez-le, puis refaites l\'aperçu.', 'printgestion')
+                : __('Reprise impossible d\'ici : la sonde arrêtée est hors de vos droits, ou n\'est plus une sonde de Print Gestion.', 'printgestion')) : '')
+            . "</div><div class='list-group list-group-flush border-top'>";
+        foreach ($states as $id => $member) {
+            $rows = '';
+            for ($n = 1; $n <= self::STEPS; $n++) {
+                $step  = $member['steps'][$n] ?? [];
+                $rows .= self::stepHtml($n, (string) ($step['status'] ?? 'pending'), (string) ($step['message'] ?? ''), (array) ($step['lines'] ?? []), [], $names, '', $step['at'] ?? null);
+            }
+            if (!$several) {
+                echo $rows;
+                continue;
+            }
+            // Une sonde d'une entité que l'utilisateur ne voit pas (geste d'un autre) : sa ligne, sans son nom. Une entité
+            // quittée puis supprimée n'est plus dans aucun droit : la cible décide seule.
+            $seen    = self::activeAccess(array_filter([(int) $member['source'], (int) $member['target']], static fn(int $e): bool => $e === (int) $member['target'] || self::entityExists($e))) !== self::ACCESS_NO;
+            $stopped = $current !== null && $id === (int) $current['agents_id'] && ($next > 1 || (int) ($current['failed'] ?? 0) > 0);
+            [$status, $summary] = match (true) {
+                !empty($member['finished']) => ['done', self::countsText([$member])],
+                $stopped                    => ['error', sprintf(__('étape %d', 'printgestion'), $next)],
+                default                     => ['pending', self::countsText([$member])],
+            };
+            echo self::foldHtml($status, $seen ? self::memberName($member) : __('Sonde hors de vos droits', 'printgestion'), $summary,
+                $seen && $status !== 'pending' ? "<div class='list-group list-group-flush'>{$rows}</div>" : '', $stopped, $status === 'pending' ? __('En attente', 'printgestion') : '');
+        }
+        echo "</div></div>";
+        if ($current !== null) {
+            return;
+        }
+
+        $rows = '';
+        foreach ($states as $id => $member) {
+            $agent = new Agent();
+            // Transférée depuis dans une entité que l'utilisateur ne voit pas : ni son nom, ni ses contacts.
+            if ($agent->getFromDB($id) && self::activeAccess([(int) $agent->fields['entities_id']]) !== self::ACCESS_NO) {
+                $rows .= ($several ? "<div class='list-group-item px-0 text-muted small'>" . $esc(self::stateName($member)) . '</div>' : '') . implode('', self::waitingRows($agent, $member));
+            }
+        }
+        $raccordements = array_merge(...array_values(array_map(static fn(array $s): array => (array) ($s['raccordements'] ?? []), $states)));
+        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Ce qu\'il reste à attendre', 'printgestion')) . "</h3>"
+            . ($raccordements !== [] ? PluginPrintgestionUi::hint(__('Après le passage de la sonde, « Vérifier le raccordement » met ses adresses à jour. GLPI le fait seul pendant les 24 heures qui suivent ce déplacement.', 'printgestion')) : '')
+            . "<a class='btn btn-sm btn-outline-secondary ms-auto' href='" . $esc(self::getMoveUrl($ids)) . "'><i class='ti ti-arrows-exchange me-1'></i>" . $esc(__('Préparer un nouveau déplacement', 'printgestion')) . "</a>"
+            . "</div><div class='card-body'><div class='list-group list-group-flush'>{$rows}</div></div></div>";
+    }
+
+    /** Ce qu'une sonde déplacée attend encore : son prochain contact, l'inventaire immédiat, les relevés préparés, ses raccordements. */
+    private static function waitingRows(Agent $agent, array $state): array {
         global $DB;
 
         $esc       = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $agents_id = (int) $agent->getID();
-        $finished  = !empty($state['finished']);
-        $failed    = (int) ($state['failed'] ?? 0);
-        $next      = (int) ($state['next'] ?? 1);
-        $pc        = (string) ($state['computer_name'] !== '' ? $state['computer_name'] : $state['agent_name']);
-        $source    = self::visibleName((int) $state['source'], (string) $state['source_name']);
-        $target    = self::visibleName((int) $state['target'], (string) $state['target_name']);
-        $page      = PLUGIN_PRINTGESTION_WEBDIR . '/front/probemove.php';
-        [$badge_text, $badge_class] = match (true) {
-            $finished    => [sprintf(__('Terminé le %s', 'printgestion'), Html::convDateTime((string) $state['finished'])), 'bg-green text-green-fg'],
-            $failed > 0  => [sprintf(__('Arrêté à l\'étape %d', 'printgestion'), $failed), 'bg-red text-red-fg'],
-            default      => [sprintf(__('Interrompu avant la fin de l\'étape %d', 'printgestion'), $next), 'bg-orange text-orange-fg'],
-        };
-
-        echo "<div class='card mb-3'><div class='card-header d-flex flex-wrap align-items-center gap-2'><h3 class='card-title mb-0'>"
-            . $esc(sprintf(__('Déplacement de la sonde « %s »', 'printgestion'), $pc)) . "</h3>"
-            . "<span class='badge {$badge_class}'>" . $esc($badge_text) . "</span>"
-            . "<div class='ms-auto d-flex gap-2'><a class='btn btn-sm btn-ghost-secondary' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "'><i class='ti ti-arrow-left me-1'></i>" . $esc(__('Page de la sonde', 'printgestion')) . "</a></div>"
-            . "</div><div class='card-body'>";
-        $users_id = (int) ($state['users_id'] ?? 0);
-        echo "<p class='text-muted mb-2'>" . $esc(sprintf(__('De « %1$s » vers « %2$s » — lancé le %3$s par %4$s.', 'printgestion'),
-            $source, $target, Html::convDateTime((string) $state['started']), $users_id > 0 ? getUserName($users_id) : '—')) . "</p>";
-        if (!$finished && self::activeAccess([(int) $state['source'], (int) $state['target']]) === self::ACCESS_ACTIVE) {
-            echo self::activeEntityHtml([(int) $state['source'], (int) $state['target']]);
-        }
-        echo "<div class='list-group list-group-flush'>";
-        for ($n = 1; $n <= self::STEPS; $n++) {
-            $step   = $state['steps'][$n] ?? ['status' => 'pending', 'at' => null, 'message' => '', 'lines' => []];
-            $action = '';
-            if (!$finished && $n === $next) {
-                $action = "<form method='post' action='" . $esc($page) . "' class='d-inline'>"
-                    . Html::hidden('agents_id', ['value' => $agents_id]) . Html::hidden('step', ['value' => $n])
-                    . "<button type='submit' name='resume' value='1' class='btn btn-sm btn-primary' data-pg-submit-once='1'><i class='ti ti-player-play me-1'></i>"
-                    . $esc(__('Reprendre à cette étape', 'printgestion')) . "</button>" . Html::closeForm(false);
-            }
-            echo self::stepHtml($n, (string) $step['status'], (array) ($step['lines'] ?? []), [], (string) ($step['message'] ?? ''), $step['at'] ?? null, $action);
-        }
-        echo "</div>";
-        if (!$finished) {
-            echo "<div class='d-flex flex-wrap align-items-center gap-2 mt-3'>"
-                . "<form method='post' action='" . $esc($page) . "' class='d-inline'>" . Html::hidden('agents_id', ['value' => $agents_id])
-                . "<button type='submit' name='forget' value='1' class='btn btn-outline-secondary' onclick=\"return confirm("
-                . $esc(json_encode(__('Oublier ce déplacement ? Rien n\'est défait : les objets restent où ils sont.', 'printgestion'), JSON_UNESCAPED_UNICODE)) . ");\">"
-                . "<i class='ti ti-eraser me-1'></i>" . $esc(__('Oublier ce déplacement', 'printgestion')) . "</button>" . Html::closeForm(false)
-                . PluginPrintgestionUi::hint(__('Pour repartir d\'un nouvel aperçu (autre cible, situation changée). Rien n\'est défait : les étapes faites le restent.', 'printgestion'))
-                . "</div>";
-        }
-        echo "</div></div>";
-
-        if (!$finished) {
-            return;
-        }
-        // Ce qu'il reste à attendre : le prochain contact de la sonde, l'inventaire immédiat, les relevés préparés.
         $rows = [];
+        // Nouveau TAG de cette sonde : envoyé, puis reçu (avec sa date).
+        $line = isset($state['tag']['new']) ? (PluginPrintgestionTagrename::getProbeLines([$agents_id], false)[$agents_id] ?? null) : null;
+        if ($line !== null) {
+            $rows[] = PluginPrintgestionUi::statusRow($line[0], $line[1], PluginPrintgestionUi::hint($line[2]));
+        }
         $last = trim((string) ($agent->fields['last_contact'] ?? ''));
         if ($last !== '' && $last >= (string) $state['finished']) {
             $rows[] = PluginPrintgestionUi::statusRow('ok', sprintf(__('La sonde a contacté GLPI depuis le déplacement (le %s).', 'printgestion'), Html::convDateTime($last)));
@@ -3087,7 +4404,7 @@ class PluginPrintgestionProbemove {
                 $rows[] = match ((string) $command['status']) {
                     PluginPrintgestionProbecommand::STATUS_PENDING => PluginPrintgestionUi::statusRow('info', __('« Inventaire immédiat » : en attente du prochain passage du script de sonde (trente minutes au plus).', 'printgestion')),
                     PluginPrintgestionProbecommand::STATUS_SENT    => PluginPrintgestionUi::statusRow('info', sprintf(__('« Inventaire immédiat » : remis au PC le %s.', 'printgestion'), Html::convDateTime((string) $command['date_sent']))),
-                    PluginPrintgestionProbecommand::STATUS_DONE    => PluginPrintgestionUi::statusRow('ok', sprintf(__('« Inventaire immédiat » : fait le %s.', 'printgestion'), Html::convDateTime((string) $command['date_done']))),
+                    PluginPrintgestionProbecommand::STATUS_DONE    => self::contactRow($agents_id, $command, $last),
                     default                                        => PluginPrintgestionUi::statusRow('warning', sprintf(__('« Inventaire immédiat » : non abouti (%s). La sonde se manifestera à son prochain contact.', 'printgestion'), (string) ($command['error'] ?? $command['status']))),
                 };
             }
@@ -3134,11 +4451,23 @@ class PluginPrintgestionProbemove {
             }
             $rows[] = PluginPrintgestionUi::statusRow($level, sprintf(__('Raccordement n° %1$d : %2$s', 'printgestion'), $id, PluginPrintgestionRaccordement::formatCounts($counts)), $action);
         }
-        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Ce qu\'il reste à attendre', 'printgestion')) . "</h3>"
-            . (($state['raccordements'] ?? []) !== [] ? PluginPrintgestionUi::hint(__('Après le passage de la sonde, « Vérifier le raccordement » met ses adresses à jour. GLPI le fait seul pendant les 24 heures qui suivent ce déplacement.', 'printgestion')) : '')
-            . "<a class='btn btn-sm btn-outline-secondary ms-auto' href='" . $esc(self::getMoveUrl($agents_id)) . "'><i class='ti ti-arrows-exchange me-1'></i>" . $esc(__('Préparer un nouveau déplacement', 'printgestion')) . "</a>"
-            . "</div><div class='card-body'><div class='list-group list-group-flush'>" . implode('', $rows) . "</div>";
-        echo "</div></div>";
+        return $rows;
+    }
+
+    /**
+     * « Inventaire immédiat » que GLPI Agent a accepté : fait seulement si l'agent a contacté GLPI depuis. Sinon, au bout de
+     * dix minutes, ce qu'il faut faire et la page de la sonde, où sont ses commandes.
+     */
+    private static function contactRow(int $agents_id, array $command, string $last_contact): string {
+        $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $date = Html::convDateTime((string) $command['date_done']);
+        $hint = PluginPrintgestionUi::hint((string) (PluginPrintgestionProbecommand::getContactLabel($command, $last_contact)[2] ?? ''));
+        return match (PluginPrintgestionProbecommand::contactState($command, $last_contact, time())) {
+            'wait'   => PluginPrintgestionUi::statusRow('info', sprintf(__('« Inventaire immédiat » : accepté le %s, contact attendu.', 'printgestion'), $date), $hint),
+            'silent' => PluginPrintgestionUi::statusRow('warning', sprintf(__('« Inventaire immédiat » : accepté le %s, aucun contact reçu depuis : envoyez « Relancer GLPI Agent ».', 'printgestion'), $date),
+                "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "'>" . $esc(__('Ouvrir la sonde', 'printgestion')) . '</a>' . $hint),
+            default  => PluginPrintgestionUi::statusRow('ok', sprintf(__('« Inventaire immédiat » : fait le %s.', 'printgestion'), $date)),
+        };
     }
 
     /**

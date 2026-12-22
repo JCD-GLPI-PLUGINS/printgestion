@@ -4,7 +4,7 @@ rem Toutes les 30 minutes et au demarrage : mise a jour de GLPI Agent la nuit, r
 rem commandes demandees depuis GLPI.
 rem Ce qui empeche le script de tourner (GLPI Agent ou script introuvable, script arrete net, GLPI injoignable depuis
 rem perl) est signale a GLPI par PowerShell, avec les premieres lignes d erreur : la sonde ne se tait jamais sans dire
-rem pourquoi. Une nouvelle version du script qui s arrete net a son premier passage est remplacee par l ancienne.
+rem pourquoi. Une nouvelle version du script qui rate son premier passage (arret net, erreur) est remplacee par l ancienne.
 rem Aucun secret ici. Journal : %ProgramData%\PrintGestion\sonde.log
 setlocal
 set "PG=%ProgramData%\PrintGestion"
@@ -45,15 +45,15 @@ cd /d "%AGDIR%"
 "%PGPERL%" "%PG%\printgestion-sonde.pl" run 2>"%PG%\sonde.err"
 set "PGRC=%ERRORLEVEL%"
 rem 0 : passage normal ; 250 : erreur deja confiee a la file du script ; 251 : GLPI injoignable depuis le script
-rem plusieurs passages de suite ; 10 : l installeur officiel est verifie et pret (sa commande est la). Tout autre
-rem code : perl s est arrete net (il sort alors avec le dernier code d erreur du systeme, 10 compris : d ou la
-rem commande verifiee).
+rem plusieurs passages de suite ; 252 : premier passage d une nouvelle version en erreur, l ancienne revient ;
+rem 10 : l installeur officiel est verifie et pret (sa commande est la). Tout autre code : perl s est arrete net (il
+rem sort alors avec le dernier code d erreur du systeme, 10 compris : d ou la commande verifiee).
 if "%PGRC%"=="0" goto fin
 if "%PGRC%"=="250" goto fin
 if "%PGRC%"=="251" goto unreachable
 if "%PGRC%"=="10" if exist "%PG%\maj\commande.cmd" goto installer
-rem Arret net juste apres la mise en place d une nouvelle version : l ancienne revient et repasse tout de suite ; le
-rem script ne redemande plus cette version tant que celle du serveur ne change pas (marque sonde.retour).
+rem Arret net ou erreur juste apres la mise en place d une nouvelle version : l ancienne revient et repasse tout de suite ;
+rem le script ne redemande plus cette version tant que celle du serveur ne change pas (marque sonde.retour).
 if not defined PGNEW goto crash
 if not exist "%PG%\printgestion-sonde.pl.old" goto crash
 call :signal retour_arriere "code %PGRC%"
