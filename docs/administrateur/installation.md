@@ -49,6 +49,15 @@ remplacent d'eux-mêmes ceux qui n'ont jamais été modifiés. Chacune de ces re
 supprimez ensuite n'est pas recréée chaque jour. Le journal `printgestion.log` dit si quelque chose n'a pas pu être
 posé (droits de la base) ; ce qui a échoué est refait au contrôle suivant.
 
+**Passage en 1.0.5.** « Mettre à jour » ajoute trois tables (clés des fichiers d'installation, liens partagés, TAG
+renommés), quelques colonnes et la notification **Print Gestion - Code du lien d'installation**, active d'origine. À
+savoir :
+- les fichiers d'installation faits en 1.0.4 et encore valables marchent toujours ;
+- toutes les sondes affichent « En attente du prochain passage » dans la colonne **Script de sonde** : elles reçoivent
+  le script 5 d'elles-mêmes, en une heure environ. Rien à lancer sur les PC ;
+- pour [partager un lien](installer-sonde.md#partager-un-lien-avec-le-client), les notifications par mail de GLPI
+  doivent être activées.
+
 La 1.0.3 crée inactifs les réglages qui envoient quelque chose de nouveau : **tickets automatiques** (carte coupée) et
 mail des **sondes en erreur** (réglage à Non, notification inactive). Les réglages de la carte *Fiabilité des alertes
 et des envois* et de la carte *Facturation à la page* sont, eux, allumés d'origine : ils corrigent des comportements

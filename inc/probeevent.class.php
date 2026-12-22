@@ -50,10 +50,10 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
     const ORPHAN_KEY_DAYS = 30;
 
     /** Où l'erreur s'est produite. */
-    const SOURCES = ['installation', 'lanceur', 'script', 'agent', 'maj', 'releve', 'connexion', 'serveur'];
+    const SOURCES = ['installation', 'lanceur', 'script', 'agent', 'maj', 'releve', 'connexion', 'tag', 'serveur'];
 
     /** Ce que le PC peut signaler lui-même ; le reste n'est constaté que par GLPI. */
-    const PC_SOURCES = ['lanceur', 'script', 'agent', 'maj', 'releve', 'connexion'];
+    const PC_SOURCES = ['lanceur', 'script', 'agent', 'maj', 'releve', 'connexion', 'tag'];
 
 
     static function getTypeName($nb = 0) {
@@ -103,7 +103,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             'agents_id'    => max(0, $agents_id),
             'probekeys_id' => 0,
             'entities_id'  => $entities_id,
-            'computer'     => mb_substr(trim($computer), 0, 255),
+            'computer'     => PluginPrintgestionProbekey::normalizeComputer($computer),
         ];
     }
 
@@ -390,18 +390,23 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
                 && (int) strtotime((string) $probe['status_date']) >= $last) {
                 continue;
             }
-            $count = max(1, min(100000, (int) ($event['count'] ?? 1)));
-            $raw   = self::cleanText((string) ($event['message'] ?? ''), 250, true);
-            self::raise($owner, $source, $code, self::composeMessage($source, $code, $raw, $count),
-                self::cleanText((string) ($event['details'] ?? ''), 2000), [
-                    'count'  => $count,
-                    'begin'  => $first,
-                    'last'   => $last,
-                    // GLPI injoignable : on l'apprend une fois la liaison revenue, c'est donc déjà du passé. De même
-                    // pour une mise à jour réussie dont le compte rendu arrive en retard.
-                    'closed' => $source === 'connexion' || strtolower($code) === 'compte_rendu_ok',
-                    'throw'  => true,
-                ]);
+            $count   = max(1, min(100000, (int) ($event['count'] ?? 1)));
+            $raw     = self::cleanText((string) ($event['message'] ?? ''), 250, true);
+            $message = self::composeMessage($source, $code, $raw, $count);
+            $details = self::cleanText((string) ($event['details'] ?? ''), 2000);
+            // La cause dite par le PC, quand le texte de l'écran ne la reprend pas et qu'aucun détail ne l'accompagne.
+            if ($details === '' && !str_contains($message, $raw)) {
+                $details = $raw;
+            }
+            self::raise($owner, $source, $code, $message, $details, [
+                'count'  => $count,
+                'begin'  => $first,
+                'last'   => $last,
+                // GLPI injoignable : on l'apprend une fois la liaison revenue, c'est donc déjà du passé. De même
+                // pour une mise à jour réussie dont le compte rendu arrive en retard.
+                'closed' => $source === 'connexion' || strtolower($code) === 'compte_rendu_ok',
+                'throw'  => true,
+            ]);
             if (strtolower($code) === 'compte_rendu_ok') {
                 self::resolve($owner, 'maj');
             }
@@ -434,6 +439,8 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             'maj/compte_rendu_ok'     => sprintf(__('Mise à jour de l\'agent réussie (%s) ; son compte rendu arrive en retard, GLPI était injoignable à la fin de l\'installation.', 'printgestion'), $raw !== '' ? $raw : '?'),
             'releve/exception'        => __('Le relevé d\'état des imprimantes s\'est interrompu sur le PC : la cause est dans le détail.', 'printgestion'),
             'releve/envoi'            => __('Relevé d\'état fait sur le PC, mais pas reçu par GLPI : nouvel essai au relevé suivant.', 'printgestion'),
+            'tag/ecriture'            => sprintf(__('Nouveau TAG non écrit sur ce PC, l\'ancien y est resté ; nouvel essai à chaque passage. Cause : %s', 'printgestion'), $raw !== '' ? $raw : '?'),
+            'tag/relance'             => sprintf(__('Nouveau TAG écrit sur ce PC, mais GLPI Agent ne s\'est pas relancé : il le prendra à son prochain démarrage. Cause : %s', 'printgestion'), $raw !== '' ? $raw : '?'),
             'connexion/injoignable'   => sprintf(_n('GLPI injoignable depuis ce PC : %d passage manqué.', 'GLPI injoignable depuis ce PC : %d passages manqués.', $count, 'printgestion'), $count)
                 . ($raw !== '' ? ' ' . sprintf(__('Dernière réponse : %s', 'printgestion'), $raw) : ''),
             default                   => null,
@@ -449,8 +456,9 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
      * script du serveur ; et bien sûr, elle donne des nouvelles.
      *
      * @param bool $agent_found l'agent vient d'être retrouvé : les erreurs notées sur la seule clé lui reviennent
+     * @param bool $tag_waiting un nouveau TAG attend encore ce PC : ses erreurs de TAG restent ouvertes
      */
-    public static function onHello(array $probe, array $payload, bool $agent_found = false): void {
+    public static function onHello(array $probe, array $payload, bool $agent_found = false, bool $tag_waiting = false): void {
         global $DB;
 
         try {
@@ -484,6 +492,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
                     || ($key === 'script/exception' && $previous_ok)
                     || ($key === 'script/fichiers' && $files_ok)
                     || ($script_kept && $has_script)
+                    || ($row['source'] === 'tag' && !$tag_waiting)
                     || ($row['source'] === 'agent' && $agent_up)) {
                     $ids[] = (int) $row['id'];
                 }
@@ -568,7 +577,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
                 return;
             }
             $message = $pose === 'sanscron'
-                ? __('Script de sonde posé, mais cron est absent de ce PC : il ne repassera pas tout seul (installer cron ou cronie, puis relancer le fichier d\'installation).', 'printgestion')
+                ? __('Script de sonde posé, mais cron est absent de ce PC : il ne repassera pas tout seul (installer cron ou cronie, puis bouton « Reposer le script de sonde » de sa fiche).', 'printgestion')
                 : sprintf(__('Script de sonde non posé par le fichier d\'installation : %s', 'printgestion'), $cause !== '' ? $cause : __('cause dans le journal du PC', 'printgestion'));
             self::raise($owner, 'installation', $pose === 'sanscron' ? 'cron' : 'pose', $message, $cause);
         } catch (Throwable $e) {
@@ -599,10 +608,11 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             if (!self::ensureSchema()) {
                 return;
             }
-            $where = $agents_id > 0
+            $computer = PluginPrintgestionProbekey::normalizeComputer($computer);
+            $where    = $agents_id > 0
                 ? ['agents_id' => $agents_id]
-                : ['entities_id' => $entities_id, 'computer' => mb_substr(trim($computer), 0, 255)];
-            if ($agents_id <= 0 && trim($computer) === '') {
+                : ['entities_id' => $entities_id, 'computer' => $computer];
+            if ($agents_id <= 0 && $computer === '') {
                 return;
             }
             $agents = [$agents_id => true];
@@ -745,6 +755,7 @@ class PluginPrintgestionProbeevent extends CommonDBTM {
             'maj'          => __('Mise à jour de l\'agent', 'printgestion'),
             'releve'       => __('Relevé d\'état', 'printgestion'),
             'connexion'    => __('Connexion à GLPI', 'printgestion'),
+            'tag'          => __('TAG de GLPI Agent', 'printgestion'),
             'serveur'      => __('Surveillance par GLPI', 'printgestion'),
         ];
     }

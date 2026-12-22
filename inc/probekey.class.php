@@ -20,8 +20,8 @@
  * comme un mot de passe. Elle n'ouvre que ce dont la sonde a besoin : sa consigne, l'installeur officiel de son
  * système, son script, et l'écriture de ses comptes rendus et de ses relevés.
  *
- * L'enregistrement consomme une clé à usage unique du fichier d'installation, ou de la consigne d'une sonde déjà
- * posée (PluginPrintgestionAgenttoken::USAGE_ENROLL) : sept jours, une fois.
+ * L'enregistrement échange la clé temporaire du fichier d'installation, ou de la consigne d'une sonde déjà posée
+ * (PluginPrintgestionAgenttoken::USAGE_ENROLL) : sept jours, un seul PC, un seul enregistrement réussi.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -58,6 +58,18 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     const STATE_MANUAL      = 'manual';
     const STATE_NOINSTALLER = 'noinstaller';
 
+    /** Script du PC comparé à celui du serveur (scriptState()). */
+    const SCRIPT_NONE    = 'none';
+    const SCRIPT_OK      = 'ok';
+    const SCRIPT_PENDING = 'pending';
+    const SCRIPT_LATE    = 'late';
+
+    /**
+     * Temps laissé au PC pour changer de script, depuis le premier passage où le nouveau lui a été proposé (secondes) :
+     * il le télécharge à ce passage, le met en place au suivant, trente minutes plus tard ; un passage manqué est toléré.
+     */
+    const SCRIPT_GRACE = 4500;
+
     static function getTypeName($nb = 0) {
         return _n('Clé de sonde', 'Clés de sondes', $nb, 'printgestion');
     }
@@ -92,6 +104,157 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         return preg_match('/use constant SONDE_VERSION => (\d+);/', self::getScript(), $m) ? (int) $m[1] : 0;
     }
 
+    /**
+     * Ce que la clé retient du script annoncé par le PC, à son enregistrement et à chaque passage, sans base : son
+     * empreinte, et, s'il diffère de celui du serveur (plus ancien, ou retouché sous le même numéro), l'empreinte
+     * proposée (sonde_due_sha) et la date du premier passage où elle l'a été. Un script d'avant la révision 3 ne donne
+     * que son numéro.
+     *
+     * @param array $row ligne de la clé avant ce passage ([] : enregistrement)
+     */
+    public static function scriptFields(array $row, array $payload, int $server_version, string $server_sha, string $now): array {
+        $pc_sha = strtolower((string) ($payload['sonde_sha'] ?? ''));
+        $pc_sha = preg_match('/^[0-9a-f]{64}$/', $pc_sha) === 1 ? $pc_sha : null;
+        if ($server_version <= (int) ($payload['sonde'] ?? 0) && ($pc_sha === null || $pc_sha === $server_sha)) {
+            return ['sonde_sha' => $pc_sha, 'sonde_due_sha' => null, 'sonde_old_since' => null];
+        }
+        // Le délai court depuis la première proposition de CE script : le serveur en change, il repart de zéro.
+        $since = (string) ($row['sonde_due_sha'] ?? '') === $server_sha ? (string) ($row['sonde_old_since'] ?? '') : '';
+        return ['sonde_sha' => $pc_sha, 'sonde_due_sha' => $server_sha, 'sonde_old_since' => $since !== '' ? $since : $now];
+    }
+
+    /**
+     * Le script du PC est-il celui du serveur ? Calculé à la lecture, jamais rangé : dès que le script du serveur
+     * change, toutes les sondes passent « en attente », sans rien écrire ni attendre leur passage. « En retard » :
+     * ce même script a été proposé, et le PC est repassé plus de SCRIPT_GRACE secondes après avec un autre. Une sonde
+     * muette garde donc son état.
+     *
+     * Même règle en SQL pour les listes : scriptStateSql(). Une modification ici se fait aussi là-bas.
+     */
+    public static function scriptState(?array $row, string $server_sha): string {
+        if ($row === null) {
+            return self::SCRIPT_NONE;
+        }
+        if ((string) ($row['sonde_sha'] ?? '') === $server_sha) {
+            return self::SCRIPT_OK;
+        }
+        $since = (int) strtotime((string) ($row['sonde_old_since'] ?? ''));
+        $last  = (int) strtotime((string) ($row['last_contact'] ?? ''));
+        return (string) ($row['sonde_due_sha'] ?? '') === $server_sha && $since > 0 && $last > $since + self::SCRIPT_GRACE
+            ? self::SCRIPT_LATE
+            : self::SCRIPT_PENDING;
+    }
+
+    /**
+     * scriptState() pour le moteur de recherche. $table : nom protégé de la table jointe (« TABLE » est remplacé par
+     * GLPI dans un calcul). UNIX_TIMESTAMP() des deux dates, écrites par PHP : le fuseau de la base n'y change rien.
+     *
+     * Colonnes de la 1.0.5 pas encore posées (mise à jour en cours, base occupée) : rien n'est encore su des scripts,
+     * comme pour une clé jamais repassée. La liste des sondes et celle des agents s'affichent quand même.
+     */
+    public static function scriptStateSql(string $server_sha, string $table = 'TABLE'): string {
+        if (!self::hasScriptColumns()) {
+            return sprintf("CASE WHEN %s.`id` IS NULL THEN '%s' ELSE '%s' END", $table, self::SCRIPT_NONE, self::SCRIPT_PENDING);
+        }
+        return sprintf(
+            "CASE WHEN %1\$s.`id` IS NULL THEN '%3\$s' WHEN %1\$s.`sonde_sha` = '%2\$s' THEN '%4\$s'"
+                . " WHEN %1\$s.`sonde_due_sha` = '%2\$s' AND UNIX_TIMESTAMP(%1\$s.`last_contact`) > UNIX_TIMESTAMP(%1\$s.`sonde_old_since`) + %7\$d THEN '%6\$s'"
+                . " ELSE '%5\$s' END",
+            $table,
+            $server_sha,
+            self::SCRIPT_NONE,
+            self::SCRIPT_OK,
+            self::SCRIPT_PENDING,
+            self::SCRIPT_LATE,
+            self::SCRIPT_GRACE
+        );
+    }
+
+    /** Colonnes sonde_* de la table des clés en place (la dernière posée fait foi). */
+    private static function hasScriptColumns(): bool {
+        global $DB;
+
+        return PluginPrintgestionProbeevent::ensureSchema()
+            || ($DB->tableExists(self::getTable()) && $DB->fieldExists(self::getTable(), 'sonde_old_since', false));
+    }
+
+    /**
+     * Filtre « Script de sonde est / n'est pas » (hook addWhere) : GLPI compare ces deux recherches à la colonne, jamais
+     * au calcul de l'option. Chaîne vide pour toute autre recherche ou valeur : le moteur natif continue.
+     *
+     * Recherche de texte (« Éléments visualisés contient … ») : la colonne n'y compte pas. Le moteur y comparerait le code
+     * interne de l'état (« none », « late »), que personne ne voit : chercher « one » sortait toutes les sondes sans
+     * script. $not dit alors déjà le sens de la recherche : GLPI l'inverse pour « ne contient pas » avant d'appeler le hook.
+     */
+    public static function scriptWhereSql(string $state, string $searchtype, bool $not): string {
+        if (in_array($searchtype, ['contains', 'notcontains'], true)) {
+            return $not ? '1 = 1' : '1 = 0';
+        }
+        if (!isset(self::getScriptLabels()[$state]) || !in_array($searchtype, ['equals', 'notequals'], true)) {
+            return '';
+        }
+        return '(' . self::scriptStateSql(self::getScriptSha(), '`' . self::getTable() . '`') . ') '
+            . (($searchtype === 'equals') !== $not ? '=' : '<>') . " '" . $state . "'";
+    }
+
+    /** État du script : libellé et classe de pastille. */
+    public static function getScriptLabels(): array {
+        return [
+            self::SCRIPT_OK      => [__('À jour', 'printgestion'), 'bg-green text-green-fg'],
+            self::SCRIPT_PENDING => [__('En attente du prochain passage', 'printgestion'), 'bg-blue text-blue-fg'],
+            self::SCRIPT_LATE    => [__('En retard', 'printgestion'), 'bg-orange text-orange-fg'],
+            self::SCRIPT_NONE    => [__('Pas de script', 'printgestion'), 'bg-secondary text-secondary-fg'],
+        ];
+    }
+
+    /**
+     * Pastille « Script de sonde », la même dans les listes, l'onglet de l'entité et la fiche. En bulle : le dernier
+     * passage et, pour un script en retard, pourquoi.
+     *
+     * @param ?array $row last_contact et last_ip de la clé
+     */
+    public static function scriptBadge(string $state, int $agents_id, ?array $row): string {
+        if ($state === self::SCRIPT_NONE && ($pending = self::findPending($agents_id)) !== null) {
+            // Script enregistré par le PC, clé pas encore reliée à cet agent : elle l'est au prochain passage.
+            [$state, $row] = [self::SCRIPT_PENDING, $pending];
+        }
+        [$label, $class] = self::getScriptLabels()[$state] ?? [$state, 'bg-secondary text-secondary-fg'];
+        $detail = $state === self::SCRIPT_NONE ? '' : self::lastPassText((array) $row);
+        if ($state === self::SCRIPT_LATE) {
+            $detail = (self::getScriptReasons()[$agents_id]
+                ?? __('Le PC repasse avec son ancien script, sans dire pourquoi : « Reposer le script de sonde » sur la fiche de la sonde.', 'printgestion')) . ' ' . $detail;
+        }
+        $esc = static fn(string $value): string => htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
+        return "<span class='badge {$class}'" . ($detail !== '' ? " title='" . $esc($detail) . "'" : '') . '>' . $esc($label) . '</span>'
+            . ($state === self::SCRIPT_LATE ? PluginPrintgestionUi::hint($detail) : '');
+    }
+
+    /** Raisons d'un script qui ne se remplace pas, par agent (lues une fois par requête). */
+    private static ?array $script_reasons = null;
+
+    /**
+     * Erreur ouverte du script, ou nouvelle version remise en arrière par le lanceur : agents_id => message, la plus
+     * récente. Une seule lecture pour toute la page, jamais une par ligne.
+     */
+    private static function getScriptReasons(): array {
+        global $DB;
+
+        if (self::$script_reasons === null) {
+            self::$script_reasons = [];
+            if (PluginPrintgestionProbeevent::ensureSchema()) {
+                foreach ($DB->request([
+                    'SELECT' => ['agents_id', 'message'],
+                    'FROM'   => PluginPrintgestionProbeevent::TABLE,
+                    'WHERE'  => ['agents_id' => ['>', 0], 'date_end' => null, 'OR' => [['source' => 'script'], ['source' => 'lanceur', 'code' => 'retour_arriere']]],
+                    'ORDER'  => ['date_last'],
+                ]) as $event) {
+                    self::$script_reasons[(int) $event['agents_id']] = (string) $event['message'];
+                }
+            }
+        }
+        return self::$script_reasons;
+    }
+
     /** Adresse que le script appelle : la page sans session du plugin, sur l'URL de l'application GLPI. */
     public static function getEndpointUrl(): string {
         return rtrim(PluginPrintgestionAgentdeploy::getServerUrl()['url'], '/') . '/plugins/printgestion/front/probe.php';
@@ -107,9 +270,30 @@ class PluginPrintgestionProbekey extends CommonDBTM {
 
     // ── Clés ───────────────────────────────────────────────────────────────────
 
-    /** Nom de PC ramené à sa forme comparable : celle que l'inventaire de l'agent enregistre. */
+    /**
+     * Nom de PC tel qu'il est enregistré, d'où qu'il vienne (récupération, enregistrement, compte rendu) : lisible par la
+     * base même si ses octets sont mal formés, borné, et sans les caractères que l'installation retire de sonde.cfg
+     * (guillemets, barres inverses, retours à la ligne). Le script de sonde d'un Mac encode ses accents deux fois
+     * (« ZoÃ© » pour « Zoé ») : remis à l'endroit, sinon ce serait un autre PC que celui du fichier d'installation.
+     */
     public static function normalizeComputer(string $computer): string {
-        return mb_substr(trim($computer), 0, 255);
+        $name = mb_scrub($computer, 'UTF-8');
+        if (preg_match('/^[\x{00}-\x{FF}]+$/Du', $name) === 1) {
+            $bytes = (string) mb_convert_encoding($name, 'ISO-8859-1', 'UTF-8');
+            // Un nom écrit une seule fois en UTF-8 ne donne pas ici de l'UTF-8 lisible ; sans accent, rien ne change.
+            $name  = mb_check_encoding($bytes, 'UTF-8') ? $bytes : $name;
+        }
+        return mb_substr(trim((string) preg_replace('/[\r\n"\\\\]+/', '', $name)), 0, 255);
+    }
+
+    /**
+     * Est-ce le même PC ? Deux noms égaux sous cette forme : sans casse ni domaine. Un nom avec des espaces est celui d'un Mac
+     * (« MacBook Pro 14.5 de X ») : son point n'annonce pas un domaine. Jamais raccourci, à la différence de
+     * shortName() : deux Mac ne diffèrent souvent que par la fin.
+     */
+    public static function pcKey(string $computer): string {
+        $name = mb_strtolower(self::normalizeComputer($computer));
+        return str_contains($name, ' ') ? $name : explode('.', $name)[0];
     }
 
     /**
@@ -118,7 +302,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
      * (COMPUTERNAME de Windows est tronqué à 15 quand le nom complet est plus long).
      */
     public static function shortName(string $name): string {
-        $name = (string) preg_replace('/-\d{4}(-\d{2}){5}$/', '', trim($name));
+        $name = (string) preg_replace('/-\d{4}(-\d{2}){5}$/', '', self::normalizeComputer($name));
         return mb_substr(mb_strtolower(explode('.', $name)[0]), 0, 15);
     }
 
@@ -169,7 +353,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     }
 
     /**
-     * Enregistre une sonde contre une clé à usage unique déjà consommée : la clé de la sonde est tirée ici et rendue une
+     * Enregistre une sonde contre une clé temporaire déjà vérifiée : la clé de la sonde est tirée ici et rendue une
      * fois. Une sonde déjà enregistrée pour ce PC dans cette entité est remplacée : une réinstallation n'en laisse pas
      * deux.
      *
@@ -213,8 +397,11 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         if ($old_ids !== []) {
             $DB->delete(self::getTable(), ['id' => $old_ids]);
         }
-        $now = self::now();
-        $ok  = $DB->insert(self::getTable(), [
+        $now    = self::now();
+        $script = PluginPrintgestionProbeevent::ensureSchema()
+            ? self::scriptFields([], $payload, self::getScriptVersion(), self::getScriptSha(), $now)
+            : [];
+        $ok     = $DB->insert(self::getTable(), $script + [
             'entities_id'   => $entities_id,
             'agents_id'     => $agents_id,
             'computer'      => $computer,
@@ -235,6 +422,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             // L'installation a abouti : ses erreurs se referment, celles des clés remplacées passent à la nouvelle.
             $new_id = (int) $DB->insertId();
             PluginPrintgestionProbeevent::moveToKey($old_ids, $new_id);
+            PluginPrintgestionProbecommand::moveToKey($old_ids, $new_id, $agents_id);
             PluginPrintgestionProbeevent::onEnroll(['id' => $new_id, 'agents_id' => $agents_id, 'entities_id' => $entities_id, 'computer' => $computer]);
             $info = ['entities_id' => $entities_id, 'agents_id' => $agents_id];
             if ($agents_id > 0) {
@@ -439,9 +627,12 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         // contrôle et le met en place lui-même. Un ancien script ne donne que son numéro.
         $version = self::getScriptVersion();
         $sha     = self::getScriptSha();
-        $pc_sha  = strtolower((string) ($payload['sonde_sha'] ?? ''));
-        if ($version > (int) ($payload['sonde'] ?? 0) || (preg_match('/^[0-9a-f]{64}$/', $pc_sha) === 1 && $pc_sha !== $sha)) {
+        $script  = self::scriptFields($row, $payload, $version, $sha, $now);
+        if ($script['sonde_due_sha'] !== null) {
             $response['sonde'] = ['version' => $version, 'sha256' => $sha, 'size' => strlen(self::getScript())];
+        }
+        if (PluginPrintgestionProbeevent::ensureSchema()) {
+            $fields += $script;
         }
 
         // Ce que GLPI sait de la sonde, pour son journal (script 4) : il n'en écrit une ligne que quand cela change.
@@ -457,11 +648,19 @@ class PluginPrintgestionProbekey extends CommonDBTM {
             $response['commands'] = $commands;
         }
 
+        // TAG de l'entité changé dans GLPI : le script le pose à la place de l'ancien (1.0.5). Un script plus ancien se
+        // met d'abord à jour.
+        $tag = $agent_row !== null && $fields['sonde_version'] >= PluginPrintgestionTagrename::SCRIPT_MIN
+            ? PluginPrintgestionTagrename::getOrder($entities_id, $agent_row['tag'], $agents_id) : null;
+        if ($tag !== null) {
+            $response['tag'] = $tag;
+        }
+
         self::store($id, $fields);
 
         // Erreurs de la sonde : ce qui est réglé se referme ; un installeur absent du serveur en est une.
         $probe = array_merge($row, $fields);
-        PluginPrintgestionProbeevent::onHello($probe, $payload, $agent_found);
+        PluginPrintgestionProbeevent::onHello($probe, $payload, $agent_found, $tag !== null);
         $owner = PluginPrintgestionProbeevent::fromProbekey($probe);
         if ($no_printer) {
             PluginPrintgestionProbeevent::resolve($owner, 'releve');
@@ -507,12 +706,12 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         return is_array($row) ? (int) $row['id'] : 0;
     }
 
-    /** Entité et deviceid d'un agent, ou null s'il n'existe plus. */
+    /** Entité, deviceid et TAG d'un agent, ou null s'il n'existe plus. */
     private static function getAgentRow(int $agents_id): ?array {
         global $DB;
 
-        $row = $DB->request(['SELECT' => ['entities_id', 'deviceid'], 'FROM' => Agent::getTable(), 'WHERE' => ['id' => $agents_id], 'LIMIT' => 1])->current();
-        return is_array($row) ? ['entities_id' => (int) $row['entities_id'], 'deviceid' => (string) ($row['deviceid'] ?? '')] : null;
+        $row = $DB->request(['SELECT' => ['entities_id', 'deviceid', 'tag'], 'FROM' => Agent::getTable(), 'WHERE' => ['id' => $agents_id], 'LIMIT' => 1])->current();
+        return is_array($row) ? ['entities_id' => (int) $row['entities_id'], 'deviceid' => (string) ($row['deviceid'] ?? ''), 'tag' => (string) ($row['tag'] ?? '')] : null;
     }
 
     /** Même PC d'après le deviceid : les deux connus et égaux (sans tenir compte de la casse, comme la base). */
@@ -685,6 +884,7 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         if ($ghosts !== []) {
             $DB->delete(self::getTable(), ['id' => $ghosts]);
             PluginPrintgestionProbeevent::moveToKey($ghosts, $id);
+            PluginPrintgestionProbecommand::moveToKey($ghosts, $id, $agents_id);
         }
     }
 
@@ -701,6 +901,8 @@ class PluginPrintgestionProbekey extends CommonDBTM {
     public static function onAgentChange(CommonDBTM $item): void {
         global $DB;
 
+        // Même événement : le TAG que l'agent envoie maintenant est peut-être celui que sa sonde devait prendre (1.0.5).
+        PluginPrintgestionTagrename::onAgentChange($item);
         try {
             $agents_id = (int) $item->getID();
             if ($agents_id <= 0 || !PluginPrintgestionConfig::isFeatureEnabled('deploiement') || !$DB->tableExists(self::getTable())) {
@@ -1012,10 +1214,14 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         };
     }
 
-    /** Colonne « Dernière vérification » de la liste des sondes (Agentview::OPTION_CHECK). */
+    /** Colonnes « Dernière vérification » et « Script de sonde » des listes d'agents (Agentview::OPTION_CHECK, OPTION_SCRIPT). */
     static function getSpecificValueToDisplay($field, $values, array $options = []) {
         if (!is_array($values)) {
             $values = [$field => $values];
+        }
+        if ($field === 'sonde_sha') {
+            // La valeur est l'état calculé par le moteur (scriptStateSql()), pas l'empreinte.
+            return self::scriptBadge((string) ($values['sonde_sha'] ?? ''), (int) ($options['raw_data']['id'] ?? 0), $values);
         }
         if ($field === 'update_state') {
             $row = null;
@@ -1037,6 +1243,16 @@ class PluginPrintgestionProbekey extends CommonDBTM {
                 . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . "</span>";
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
+    }
+
+    /** Liste de choix du filtre « Script de sonde ». */
+    static function getSpecificValueToSelect($field, $name = '', $values = '', array $options = []) {
+        if ($field === 'sonde_sha') {
+            $options['display'] = false;
+            $options['value']   = is_array($values) ? ($values[$field] ?? '') : $values;
+            return Dropdown::showFromArray($name, array_map(static fn(array $label): string => $label[0], self::getScriptLabels()), $options);
+        }
+        return parent::getSpecificValueToSelect($field, $name, $values, $options);
     }
 
     /**
@@ -1466,9 +1682,10 @@ class PluginPrintgestionProbekey extends CommonDBTM {
         }
         $new_id = (int) $DB->insertId();
         if ($current !== null) {
-            // La clé muette de cet agent s'en va ; ses erreurs passent à la clé adoptée.
+            // La clé muette de cet agent s'en va ; ses erreurs et ses commandes en attente passent à la clé adoptée.
             $DB->delete(self::getTable(), ['id' => (int) $current['id']]);
             PluginPrintgestionProbeevent::moveToKey([(int) $current['id']], $new_id);
+            PluginPrintgestionProbecommand::moveToKey([(int) $current['id']], $new_id, $agents_id);
         }
         PluginPrintgestionProbeevent::attachToAgent($new_id, $agents_id);
         for ($try = 0; $try < self::REFUSED_TRIES; $try++) {

@@ -23,6 +23,11 @@ est rangée dans une autre entité que l'imprimante (souvent une entité voisine
 pas la relever. Votre administrateur déplace la sonde, ou la fait relever quand même
 ([Une sonde et ses entités](../administrateur/sonde-entite.md)).
 
+**J'ai reçu un lien pour installer le suivi de mes imprimantes.**
+Ouvrez-le sur le PC qui reste allumé, demandez le code (il arrive par mail, valable 15 minutes), puis téléchargez et
+lancez le fichier. Le lien vaut 7 jours, pour un seul PC. Expiré ou annulé ? Demandez-en un autre à votre technicien
+([Ce que voit le client](../administrateur/installer-sonde.md#ce-que-voit-le-client)).
+
 **Le menu « Commander » ou « Mettre en demande d'envoi » n'apparaît pas sur une ligne.**
 Le toner est déjà pris en charge : une cartouche est déjà en route ou déjà demandée (colonne **Pris en charge**).
 C'est voulu : le plugin évite d'envoyer deux fois la même cartouche.

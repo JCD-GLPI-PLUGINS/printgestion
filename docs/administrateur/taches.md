@@ -1,7 +1,7 @@
 ---
 title: Tâches automatiques
 parent: Guide administrateur
-nav_order: 7
+nav_order: 8
 ---
 
 # Tâches automatiques
@@ -17,12 +17,12 @@ en mode « GLPI », elles ne passent que lorsque quelqu'un navigue, et sans rég
 
 | Tâche | Fréquence | Ce qu'elle fait |
 |---|---|---|
-| `PrintgestionSnapshotReadings` | 1 fois par jour | Photographie les niveaux et compteurs de chaque imprimante, détecte les cartouches changées (et clôt les expéditions posées), y compris la pose d'un toner sans pourcentage livré que l'imprimante ne dit plus bas. Rattache un envoi en cours à l'emplacement qui a remplacé le sien, ou le clôt (*Emplacement disparu*). Donne aux nouveaux modèles d'imprimante les cartouches de leur famille. Efface le journal des raccordements de plus de 365 jours (1.0.4). |
+| `PrintgestionSnapshotReadings` | 1 fois par jour | Photographie les niveaux et compteurs de chaque imprimante, détecte les cartouches changées (et clôt les expéditions posées), y compris la pose d'un toner sans pourcentage livré que l'imprimante ne dit plus bas. Rattache un envoi en cours à l'emplacement qui a remplacé le sien, ou le clôt (*Emplacement disparu*). Donne aux nouveaux modèles d'imprimante les cartouches de leur famille. Efface le journal des raccordements de plus de 365 jours (1.0.4), et les clés des fichiers d'installation et les liens finis depuis plus de 90 jours (1.0.5). |
 | `PrintgestionCheckAlerts` | Toutes les heures | Calcule les alertes toner, envoie le récapitulatif au rôle Commercial, met à jour l'écran Alertes toner. Retire le masquage des alertes réglées, remplacées ou dont le toner est devenu critique. |
 | `PrintgestionRebuildAlerts` | Toutes les minutes | Tient à jour la couverture des sondes (qui relève quelle imprimante), toutes les 10 minutes ou après un changement. Écrit la ligne de synthèse des relevés d'état de la demi-heure. Fait les recalculs demandés depuis les écrans : alertes toner, pages Sondes et Imprimantes collectées (« Recalculer maintenant », ou page restée plus de 75 minutes sans calcul). |
 | `PrintgestionTrackingUpdate` | Toutes les 12 heures | Suivi des colis (GLS, pages publiques : 150 colis au plus par passage) et rattrapage des bons de livraison signés. |
 | `PrintgestionProposeDemandes` | Toutes les heures | **Désactivée à l'installation.** Propose les demandes d'envoi à partir des alertes. |
-| `PrintgestionCollectSchedule` | Toutes les 15 minutes | Applique la fréquence de relevé choisie par entité. Une tâche d'inventaire qui n'a aucune imprimante à relever est repoussée, 2 heures au plus. |
+| `PrintgestionCollectSchedule` | Toutes les 15 minutes | Applique la fréquence de relevé choisie par entité. Une tâche d'inventaire qui n'a aucune imprimante à relever est repoussée, 2 heures au plus. 1.0.5 : une découverte ou un relevé relancé à la main attend l'appel de la sonde, sans être reporté entre-temps. |
 | `PrintgestionRaccordements` | Toutes les 10 minutes | Fait avancer les raccordements d'imprimantes lancés depuis les entités ; crée le raccordement d'une sonde installée sans adresses (réseau de son PC). Surveille les sondes : erreurs constatées par GLPI, alerte et mail des sondes en erreur, commandes à distance expirées, clé d'une sonde sans agent muette depuis 30 jours retirée, règles « Ne plus remonter » tenues. 1.0.4 : passe à « Terminé » les raccordements où plus rien n'attend la sonde, revérifie chaque heure ceux qui attendent encore des niveaux, et note la version de GLPI Inventory dès qu'un relevé réussit avec elle. |
 | `PrintgestionAutoTickets` | Toutes les 5 minutes | Ouvre, complète et résout les [tickets automatiques](configuration.md#tickets-automatiques). Ne fait rien tant que la carte est coupée. |
 | `PrintgestionBillingReports` | 1 fois par jour | Envoie les compteurs programmés dont la date est arrivée (Coût à la page → Envois programmés) ; une tâche restée arrêtée rattrape chaque période manquée, 12 au plus par passage. |
@@ -38,7 +38,7 @@ en mode « GLPI », elles ne passent que lorsque quelqu'un navigue, et sans rég
 > tâches tiennent en moins d'une seconde. Le détail est dans la [documentation technique](../DOC_TECHNIQUE.md).
 >
 > Depuis la 1.0.4, les purges se font par lots de 5 000 lignes, 20 secondes au plus par passage : ce qui reste part
-> au passage suivant. Aucune tâche nouvelle.
+> au passage suivant. Aucune tâche nouvelle, en 1.0.5 non plus.
 
 **Combien de temps a pris une tâche ?** Configuration → Actions automatiques → la tâche → onglet **Journaux** : chaque
 passage, avec sa durée. Pour le calcul des alertes, la durée du dernier calcul est aussi en bulle sur « Alertes

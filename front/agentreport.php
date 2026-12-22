@@ -5,8 +5,8 @@
  *
  * Deuxième et dernière page du plugin joignable sans être connecté (route déclarée dans plugin_printgestion_boot()),
  * pour la même raison que front/agentpull.php : le PC d'un client n'a aucun compte GLPI. La clé est différente de
- * celle du téléchargement, vaut une seule fois et sept jours, et n'ouvre rien — elle ne permet que d'écrire
- * cette ligne-là.
+ * celle du téléchargement, vaut une seule fois, sept jours et pour un seul PC, et n'ouvre rien — elle ne permet que
+ * d'écrire cette ligne-là. Le compte rendu ferme le fichier : l'installation est faite.
  *
  * Ce qu'on accepte d'elle : un nom de PC et des oui/non. Une seule décision peut en sortir : supprimer la sonde de
  * ce PC, après son retrait (« gl=1 »). Elle n'est prise que si celui qui a généré le fichier en avait le droit — noté
@@ -38,7 +38,9 @@ $token = (string) ($_GET['t'] ?? '');
 if ((string) ($_GET['q'] ?? '') === '1') {
     $lecture = $token === '' ? null : PluginPrintgestionAgenttoken::peek($token, PluginPrintgestionAgenttoken::USAGE_REPORT);
     if ($lecture === null) {
-        PluginPrintgestionLogger::warning('agentreport', sprintf('Compte refusé (clé inconnue ou expirée) depuis %s.', $from));
+        if (PluginPrintgestionAgenttoken::isWellFormed($token)) {
+            PluginPrintgestionLogger::warning('agentreport', sprintf('Compte refusé (clé inconnue ou expirée) depuis %s.', $from));
+        }
         throw new \Glpi\Exception\Http\NotFoundHttpException();
     }
     $demande = (string) ($_GET['pc'] ?? '');
@@ -64,13 +66,16 @@ if ((string) ($_GET['q'] ?? '') === '1') {
         : sprintf('COMPTE OK %1$d %2$d %3$d %4$d', $vu['agents'], $vu['printers'], $vu['computers'], $vu['collecte']), 200, $entete);
 }
 
-$entry = $token === '' ? null : PluginPrintgestionAgenttoken::consume($token, PluginPrintgestionAgenttoken::USAGE_REPORT);
+$computer = (string) ($_GET['pc'] ?? '');
+$entry    = PluginPrintgestionAgenttoken::consume($token, PluginPrintgestionAgenttoken::USAGE_REPORT, $computer);
 if ($entry === null) {
-    PluginPrintgestionLogger::warning('agentreport', sprintf('Compte rendu refusé (clé inconnue, expirée ou déjà utilisée) depuis %s.', $from));
+    // Une clé tronquée ou absente (robot) ne remplit pas le journal.
+    if (PluginPrintgestionAgenttoken::isWellFormed($token)) {
+        PluginPrintgestionLogger::warning('agentreport', sprintf('Compte rendu refusé (clé inconnue, expirée, déjà utilisée ou d\'un autre PC) depuis %s.', $from));
+    }
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }
 
-$computer  = (string) ($_GET['pc'] ?? '');
 $scheduled = (string) ($_GET['maj'] ?? '') === '1';
 // « off=1 » : le fichier de retrait, qui vient de désinstaller l'agent de ce poste.
 $removed   = (string) ($_GET['off'] ?? '') === '1';
@@ -84,6 +89,10 @@ $purge_asked = $removed && in_array($niveau, ['1', '2'], true);
 // et le PC le dit : coupée, elle perdrait des imprimantes, ou finirait sur une adresse tronquée. 4 000 caractères,
 // soit 250 adresses environ : la valeur voyage dans une URL.
 $ips       = trim((string) ($_GET['ips'] ?? ''));
+if ($ips === '' && !$removed) {
+    // Rien de tapé sur le PC : les adresses données avec le lien de téléchargement, si ce fichier en vient.
+    $ips = str_replace("\n", ', ', trim((string) ($entry['ips'] ?? '')));
+}
 $trop_long = strlen($ips) > 4000;
 $refus     = '';
 // Refus de la saisie elle-même : dit au PC même si GLPI ne connaît pas encore la sonde.

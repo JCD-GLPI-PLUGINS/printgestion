@@ -434,7 +434,13 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             $blocking[] = __('Découverte ou inventaire réseau absent de l\'agent : réinstallez-le avec le paquet de l\'onglet Déploiement Agent (ADDLOCAL=feat_AGENT,feat_NETINV), puis attendez son contact.', 'printgestion');
         }
         $agent_tag = trim((string) ($agent['tag'] ?? ''));
-        if (mb_strtolower($agent_tag) !== mb_strtolower($tag)) {
+        if (mb_strtolower($agent_tag) === mb_strtolower($tag)) {
+            // Rien à dire.
+        } elseif (PluginPrintgestionTagrename::getNewTag((int) ($entity->fields['id'] ?? 0), $agent_tag, (int) ($agent['id'] ?? 0)) !== null) {
+            // TAG de l'entité, ou de cette sonde, changé dans GLPI : jusqu'à ce que le PC l'ait pris, l'ancien mène toujours ici.
+            $warnings[] = $agent_tag === '' ? __('Le PC de la sonde n\'envoie aucun TAG : GLPI le reconnaît à l\'identifiant de son agent, et le range ici.', 'printgestion')
+                : sprintf(__('TAG changé : la sonde envoie encore « %1$s » et recevra « %2$s » au prochain passage de son script.', 'printgestion'), $agent_tag, $tag);
+        } else {
             $blocking[] = sprintf(__('TAG de l\'agent « %1$s » différent de celui de l\'entité « %2$s » : les imprimantes arriveraient ailleurs. Réinstallez avec le paquet de cette entité.', 'printgestion'), $agent_tag, $tag);
         }
         if (!is_a((string) ($agent['itemtype'] ?? ''), CommonDBTM::class, true) || (int) ($agent['items_id'] ?? 0) <= 0) {
@@ -561,7 +567,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
      * et en inventer serait pire que de laisser un clic à faire.
      *
      * Appelé depuis une page sans session (le compte rendu du fichier d'installation) : aucune vérification de droit
-     * ici, c'est la clé à usage unique qui a ouvert, et l'entité est celle pour laquelle le fichier a été fabriqué.
+     * ici, c'est la clé de compte rendu qui a ouvert, et l'entité est celle pour laquelle le fichier a été fabriqué.
      *
      * @return array ['ok' => bool, 'id' => int, 'messages' => string[]]
      */
@@ -3048,7 +3054,10 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $agents = PluginPrintgestionAgentdeploy::getEntityAgents($id);
         echo "<h4 class='mt-3 mb-2'>" . $esc(__('Sondes de ce client', 'printgestion')) . "</h4>";
         if (empty($agents)) {
-            echo "<p class='text-muted mb-0'>" . $esc(__('Aucune pour l\'instant : lancer le fichier du bloc 2 sur un PC du client, puis attendre son premier contact.', 'printgestion')) . "</p>";
+            // Sans TAG (jamais posé, ou parti avec sa sonde), le bloc 2 ne donne aucun fichier.
+            echo "<p class='text-muted mb-0'>" . $esc(trim((string) ($entity->fields['tag'] ?? '')) === ''
+                ? __('Aucune pour l\'instant.', 'printgestion')
+                : __('Aucune pour l\'instant : lancer le fichier du bloc 2 sur un PC du client, puis attendre son premier contact.', 'printgestion')) . "</p>";
             return;
         }
         $tag      = trim((string) ($entity->fields['tag'] ?? ''));
@@ -3065,11 +3074,18 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $mark    = static fn(string $color, string $icon, string $text): string => "<span class='text-{$color}'><i class='ti {$icon} me-1'></i>" . $esc($text) . "</span>";
         $results = self::getResultLabels();
         // 1.0.3 : erreurs de sonde ouvertes (installation, script, agent, mise à jour, relevé), lues en une fois.
-        $errors  = PluginPrintgestionProbeevent::getOpenByAgents(array_map(static fn(array $agent): int => (int) $agent['id'], $agents));
+        $ids     = array_map(static fn(array $agent): int => (int) $agent['id'], $agents);
+        $errors  = PluginPrintgestionProbeevent::getOpenByAgents($ids);
+        // 1.0.5 : clé de chaque sonde, pour dire si son script est celui du serveur ; lues en une fois aussi.
+        $keys    = PluginPrintgestionProbekey::getForAgents($ids);
+        $sha     = PluginPrintgestionProbekey::getScriptSha();
+        // 1.0.5 : sondes qui changent de TAG, où en est leur PC ; une seule lecture pour toutes.
+        $tags    = $admin ? PluginPrintgestionTagrename::getProbeLines($ids) : [];
         $columns = ['probe' => __('Sonde', 'printgestion'), 'state' => __('État', 'printgestion')];
         if ($admin) {
             $columns += ['version' => __('Version', 'printgestion')];
         }
+        $columns += ['script' => __('Script de sonde', 'printgestion')];
         $columns += ['raccordement' => __('Raccordement', 'printgestion'), 'printers' => __('Imprimantes collectées', 'printgestion')];
         $entries = [];
         foreach ($agents as $agent) {
@@ -3114,12 +3130,17 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 'itemtype'     => Agent::class,
                 'id'           => $agents_id,
                 'state'        => $state,
+                'script'       => PluginPrintgestionProbekey::scriptBadge(PluginPrintgestionProbekey::scriptState($keys[$agents_id] ?? null, $sha), $agents_id, $keys[$agents_id] ?? null),
                 'raccordement' => $cell,
                 'printers'     => count($coverage[$agents_id] ?? []),
             ];
             if ($admin) {
                 $agent_tag = trim((string) $agent['tag']);
-                if ($agent_tag !== $tag) {
+                if (isset($tags[$agents_id])) {
+                    [$level, $text, $help] = $tags[$agents_id];
+                    [$color, $icon] = ['ok' => ['success', 'ti-circle-check'], 'warning' => ['warning', 'ti-alert-triangle']][$level] ?? ['muted', 'ti-clock'];
+                    $probe .= "<div class='small' data-pg-admin='1'>" . $mark($color, $icon, $text) . PluginPrintgestionUi::hint($help) . "</div>";
+                } elseif (strcasecmp($agent_tag, $tag) !== 0) {
                     $probe .= "<div class='small' data-pg-admin='1'>" . $mark('warning', 'ti-alert-triangle', sprintf(__('TAG « %s » différent de celui du client', 'printgestion'), $agent_tag !== '' ? $agent_tag : '—')) . "</div>";
                 }
                 $entry['version'] = $esc($agent['version_value'] !== '' ? $agent['version_value'] : '—') . match (PluginPrintgestionCollect::getAgentVersionStatus((string) $agent['version_value'], PluginPrintgestionAgentsetting::getSettings($agents_id))) {
@@ -3135,6 +3156,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             'probe'        => 'raw_html',
             'state'        => 'raw_html',
             'version'      => 'raw_html',
+            'script'       => 'raw_html',
             'raccordement' => 'raw_html',
             'printers'     => 'integer',
         ], Agent::class, Session::haveRight(Agent::$rightname, UPDATE));

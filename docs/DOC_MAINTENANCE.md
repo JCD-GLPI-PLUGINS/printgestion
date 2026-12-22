@@ -19,22 +19,29 @@ nav_order: 2
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.3`, le même sur GLPI 11
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.5`, le même sur GLPI 11
   et GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et depuis
   (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 dix tables — `probekeys`, `printerstates`,
   `printerevents`, `cartridgefills`, `probeevents`, `printerexclusions`, `errorfrequencies`, `probecommands`,
-  `autotickets`, `printerratehistories` —, des colonnes et des réglages : tout est posé par « Mettre à jour », et, sur
-  une base déjà en 1.0.3, à la première requête par `Schema::ensureLate()`, §2).
+  `autotickets`, `printerratehistories` —, des colonnes et des réglages ; la 1.0.5 trois tables — `installkeys`,
+  `installlinks`, `tagrenames` —, trois colonnes de `probekeys` et `configs.gabarit_lien_code` : tout est posé par
+  « Mettre à jour », et, sur une base déjà installée, à la première requête par `Schema::ensureLate()`, §2).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
 **« Notifications du plugin »** (Rôles & notifications).
 
-**Base en schéma 1.0.0** (toute version bêta, la 1.0.1, la 1.0.2 ou la 1.0.3) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.4) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
 `ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits hors les deux reprises de la 1.0.3 (§3).
 Aucune donnée n'est perdue.
+
+**Passage en 1.0.5** : les clés d'installation encore valables quittent `glpi_configs` (`agent_pull_tokens`) pour la
+table `installkeys` (`Agenttoken::importLegacy()`, une seule fois, sans rouvrir une clé déjà servie) ; un fichier
+téléchargé en 1.0.4 et encore valable s'installe donc après la mise à jour. Toutes les sondes passent « En attente du
+prochain passage » (colonne *Script de sonde*) puis prennent le script 5 d'elles-mêmes, en deux passages. Leur lanceur,
+lui, ne change qu'avec un fichier d'installation ou **Reposer le script de sonde**.
 
 **Même numéro, fichiers corrigés** : GLPI ne propose pas « Mettre à jour » ; rejouer l'installation en ligne de
 commande (`--force` repasse sur la base existante) :
@@ -511,15 +518,17 @@ Pour chaque client :
    le TAG manque, que la règle d'affectation par TAG est absente ou désactivée, ou que l'URL de l'application GLPI
    est vide ou locale : une imprimante remontée avant resterait dans la mauvaise entité, un agent avec une URL
    fausse ne se répare pas à distance), régler la fréquence des relevés
-   d'imprimantes (quotidienne par défaut, toutes les N heures ou tous les N jours), puis télécharger le paquet du
-   système du PC sonde (Windows, Linux ou macOS).
+   d'imprimantes (quotidienne par défaut, toutes les N heures ou tous les N jours), puis télécharger le fichier du
+   système du PC sonde (Windows, Linux ou macOS), ou **Partager un lien…** avec le client qui installe lui-même
+   (1.0.5 ; voir « Fichiers d'installation et liens » plus bas).
 3. Sur place : suivre `LISEZMOI.txt`, puis vérifier dans l'onglet que l'agent apparaît avec un contact récent et la
    collecte réseau installée. Page « Sondes » : « Marquer ce PC comme sonde ».
    - Les trois boutons (Windows, Linux, macOS) servent **un seul fichier**, rien à extraire ; une fenêtre s'ouvre,
      « Installer » fait le reste. Windows : clic droit → Exécuter en tant qu'administrateur. Linux et macOS : dans un
-     terminal, taper `sudo sh` puis glisser le fichier téléchargé dans la fenêtre. Chaque fichier contient une clé
-     valable **une seule fois et 7 jours** : le régénérer dans GLPI s'il a déjà servi, s'il a plus de 7 jours, ou si le
-     téléchargement a été interrompu.
+     terminal, taper `sudo sh` puis glisser le fichier téléchargé dans la fenêtre. Chaque fichier vaut **7 jours, pour
+     un seul PC** : le premier qui s'en sert le réserve. Après une coupure, relancer **le même fichier** sur le même PC
+     (1.0.5). Expiré, déjà utilisé ou plus à jour, il le dit dès l'ouverture, sans rien installer : en télécharger un
+     nouveau.
    - Recours si l'antivirus du client refuse les scripts : archives complètes (sans clé), dans le panneau replié
      « Comment lancer le fichier téléchargé ». Windows : extraire, clic droit sur `INSTALLER-GLPI-AGENT.bat` (seul fichier à lancer) → Exécuter en tant qu'administrateur,
      assistant, attendre le message final. Les archives n'installent que l'agent : le script de sonde (mise à jour
@@ -606,6 +615,37 @@ Raccordement :
   « Informations d'inventaire » pour les profils qui ont le droit Inventaire, sinon sous le formulaire ; le lien vers
   la fiche de l'agent demande le droit Agent.
 
+### Fichiers d'installation et liens (1.0.5)
+
+Version pour l'administrateur, avec captures : [Installer une sonde : fichier ou lien](administrateur/installer-sonde.md).
+
+- **Fichier unique** : il porte trois clés (récupération de l'installeur, compte rendu, enregistrement du script de
+  sonde), valables 7 jours et pour un seul PC. Avant toute question, il demande à GLPI s'il est encore bon
+  (`front/agentpull.php?…&q=1`). Réponse sur une ligne : `PGCLE OK`, `EXPIREE`, `UTILISEE` (installation finie),
+  `EPUISEE` (dix essais), `AUTRE` (réservé à un autre PC), `ANNULEE`, `REFAIRE` ou `INCONNUE` ; tout autre contenu (page de connexion, erreur, maintenance) compte comme « Ce PC ne joint pas GLPI ».
+  Refus : une fenêtre avec la raison et quoi faire, bouton « Fermer », code de sortie 1, rien d'installé.
+- **Relance** : le PC qui a réservé le fichier peut reprendre l'installeur dix fois, jusqu'au compte rendu, qui ferme
+  le fichier. Une installation commencée à temps se termine : compte rendu et enregistrement acceptés deux heures après
+  la fin.
+- **« Ce fichier n'est plus à jour »** (`REFAIRE`) : l'entité n'a plus ce TAG (renommé, vidé, parti avec une sonde
+  déplacée), ou la version de GLPI Agent servie a changé.
+- **Partager un lien** (même onglet, même droit) : page `front/installlink.php`, sans session. Le client demande un code,
+  le reçoit à l'adresse donnée par le technicien (6 chiffres, 15 minutes, 5 essais, 60 secondes entre deux envois, 10
+  codes par lien), puis télécharge pendant une heure (30 fichiers au plus par lien, une seule installation). Le lien
+  n'est montré que pendant la session de celui qui l'a créé : perdu, l'annuler et en refaire un.
+- **« Partager un lien… » est gris** : notifications par mail coupées dans GLPI, notification « Print Gestion - Code du
+  lien d'installation » absente ou inactive, ou aucun fichier prêt. La bulle le dit.
+- **Le code n'arrive pas** : file des notifications de GLPI (`queuednotification`), courriers indésirables, adresse
+  fausse (annuler le lien, en créer un autre). Le code n'est écrit dans aucun journal, et GLPI n'affiche pas le contenu
+  de ce mail dans sa file.
+- **Annuler un lien** ferme la page et les fichiers déjà téléchargés. Création, premier téléchargement, installation et
+  annulation sont dans l'historique de l'entité.
+- **Authentification des agents exigée par GLPI** : le fichier porte alors aussi cet identifiant. Le lien reste
+  possible : personne ne reçoit le fichier sans le code envoyé par mail.
+- **Journal** : `printgestion.log`, contextes `agentpull` (vérifications refusées, récupérations), `agentreport` et
+  `installlink`. Une adresse sans clé valable (robot, lien coupé) n'y écrit rien.
+- **Purge** : clés et liens finis depuis plus de 90 jours, tâche quotidienne `PrintgestionSnapshotReadings`.
+
 ### Sonde installée depuis la mauvaise entité (1.0.4)
 
 Version pour l'administrateur, avec captures : [Une sonde et ses entités](administrateur/sonde-entite.md) et le
@@ -634,10 +674,10 @@ découverte, elle, ne filtre pas l'entité : elle met à jour les fiches de la s
 imprimantes vues mais jamais relevées.
 
 **Le remède** : **Déplacer la sonde vers CABINETDEMO SIEGE** (bandeau du raccordement, « La faire venir ici », ou
-« Déplacer vers une autre entité… » sur la page de la sonde). Lire l'aperçu, lever les blocages s'il y en a,
-lancer. Après les six étapes : TAG seulement sur CABINETDEMO SIEGE, PC, agent, clé, plages, tâches et raccordement
-dedans, relevés préparés de nouveau. Il reste à attendre le prochain contact
-de la sonde avec GLPI : l'« Inventaire immédiat » le fait venir au prochain passage du script (30 minutes au plus) ;
+« Déplacer vers une autre entité… » sur la page de la sonde). Lire l'aperçu, lever les blocages s'il y en a, puis
+**Déplacer la sonde**. Après les six étapes : TAG seulement sur CABINETDEMO SIEGE, PC, agent, clé, plages, tâches et
+raccordement dedans, relevés préparés de nouveau. Si CABINETDEMO SIEGE a déjà son TAG : **Prendre le TAG de la cible
+« … »** (1.0.5). Il reste à attendre le prochain contact de la sonde avec GLPI : l'« Inventaire immédiat » le fait venir au prochain passage du script (30 minutes au plus) ;
 sans script de sonde, il faut attendre le prochain contact de l'agent. La page de la sonde compte alors ses
 imprimantes. Le raccordement passe à « Trouvée » à sa vérification suivante : GLPI la fait seul pendant les 24 heures
 qui suivent le déplacement, sinon **Vérifier le raccordement** (bouton du suivi).
@@ -665,7 +705,7 @@ le raccordement. Les imprimantes deviennent des cibles directes de la tâche d'i
 relevées dans CABINETDEMO SIEGE, où elles restent. À retirer quand la sonde aura été déplacée : le déplacement
 retire de lui-même les cibles devenues inutiles.
 
-### Déplacer une sonde : étapes, reprise, droits (1.0.4)
+### Déplacer une sonde : étapes, reprise, droits (1.0.4, revu en 1.0.5)
 
 - **Où** : page de la sonde (onglet « Sonde Print Gestion » de l'agent, ou page Sondes), bouton **Déplacer vers une
   autre entité…** ; onglet *Déploiement Agent* d'une entité, carte « Déplacer une sonde » (sondes rangées ici :
@@ -673,10 +713,27 @@ retire de lui-même les cibles devenues inutiles.
   « Dans une autre entité » d'un raccordement, quand toutes les fiches hors de portée sont dans une seule entité.
   Page `front/probemove.php`. La cible est proposée d'office quand toutes les imprimantes « Dans une autre entité »
   de la sonde sont dans une seule entité.
+- **Plusieurs sondes** (1.0.5, 10 au plus) : cases à cocher et action **Déplacer vers…** de la page Sondes, de la liste
+  des agents de GLPI et du tableau des sondes de l'onglet *Déploiement Agent*. L'action ouvre l'aperçu, elle n'exécute
+  rien. Les sondes passent l'une après l'autre ; la première erreur arrête tout. Les sondes qui envoient le même TAG
+  partent ensemble : s'il en manque une, l'aperçu bloque et propose **L'ajouter**, ou **Changer plutôt de TAG**
+  (**Prendre plutôt le TAG « … » de la cible** si elle en a un). Bloquent aussi : deux sondes de TAG
+  différents vers une même entité (avec « Garder le TAG »), deux plages aux mêmes adresses. Une sonde déjà dans la
+  cible est laissée de côté.
+- **Garder le TAG ou en changer** (1.0.5), sous la cible. **Garder** (d'office) : le TAG passe de la source à la cible,
+  rien ne change sur le PC. **Changer de TAG** : la cible n'en a pas, elle prend celui qu'on tape (un nom est proposé),
+  la sonde aussi. **Prendre le TAG de la cible « … »** remplace ce choix quand la cible a déjà le sien. La source garde
+  son TAG s'il sert encore à d'autres PC, sinon il est retiré. Le script le reçoit au passage suivant (30 minutes au
+  plus), comme pour un TAG renommé (voir « Changer le TAG d'une entité »), mais pour cette sonde seule : « Nouveau TAG
+  « … » : envoyé au prochain passage (30 minutes au plus) », puis « … : reçu le … ». Le choix est gris, raison dessous,
+  si le PC n'a pas de script de sonde, si ce script est muet depuis plus de 24 heures, ou si la règle d'affectation par
+  TAG est absente ou désactivée. Plusieurs TAG dans le geste : « Garder leurs TAG ». La sonde envoie déjà le TAG de la
+  cible : pas de choix affiché.
 - **Les six étapes**, dans l'ordre ; chacune reconnaît ce qui est déjà fait (à la main, ou par un inventaire), relit
   la base après coup et arrête tout à la première erreur :
-  1. **TAG** : retiré de la source (remis à « aucun TAG »), posé sur la cible. Refusé si le TAG est porté par une
-     troisième entité, si d'autres agents l'envoient, ou si l'ancien TAG de la cible sert encore à d'autres agents.
+  1. **TAG de l'entité** : retiré de la source (remis à « aucun TAG »), posé sur la cible, une seule fois pour toutes
+     les sondes du geste. Refusé si le TAG est porté par une troisième entité, si un agent qui n'est pas du geste
+     l'envoie, ou si l'ancien TAG de la cible sert encore à d'autres agents.
      Avant d'écrire, les contrôles de l'étape 2 sont refaits : si le transfert du PC serait bloqué, le TAG ne bouge
      pas (« TAG non déplacé : … »).
   2. **Ordinateur et agent** : transfert natif de GLPI, réglé pour ne rien supprimer de ce qui a été
@@ -685,19 +742,21 @@ retire de lui-même les cibles devenues inutiles.
      documents, certificats, logiciels et appareils branchés **saisis à la main** sur le PC, tickets venus d'ailleurs.
      Les liens posés par l'inventaire (système vu comme logiciel, écran) ne bloquent pas : retirés par le transfert,
      remis par l'inventaire suivant, sauf les logiciels d'un PC sonde, que son inventaire allégé ne remonte plus.
-  3. **Plages IP** de GLPI Inventory : entité, et nom quand il commence par « Print Gestion · <entité> ». Refusé si
+  3. **Plages IP**, dans GLPI Inventory : entité, et nom quand il commence par « Print Gestion · <entité> ». Refusé si
      la cible a déjà une plage pour les mêmes adresses, ou si la plage sert à une tâche qui ne suit pas la sonde.
-  4. **Tâches et jobs** de GLPI Inventory : entité et nom, par écriture directe (GLPI Inventory refuse de modifier
+  4. **Tâches de collecte**, avec leurs jobs, dans GLPI Inventory : entité et nom, par écriture directe (GLPI Inventory refuse de modifier
      une tâche active) ; « Restreindre la portée à l'entité de la tâche » n'est pas touché, c'est revérifié. Les
      cibles de « Relever quand même » que les plages relèvent désormais d'elles-mêmes sont retirées.
   5. **Données de Print Gestion** : raccordements, clé de sonde, erreurs, commandes, alertes de sonde, tickets
      automatiques, vue des sondes, comptes rendus d'installation.
-  6. **Relance** : relevé des niveaux préparé de nouveau, raccordements lancés ou terminés revérifiés depuis la cible
+  6. **Relance des relevés** : relevé des niveaux préparé de nouveau, raccordements lancés ou terminés revérifiés depuis la cible
      (un raccordement terminé qui a de nouveau des imprimantes en attente repasse en cours), tâches d'inventaire
      relancées, couverture invalidée, « Inventaire immédiat » mis en file pour le script de la sonde. Pas de réveil de
      l'agent par le réseau : le relevé part à son prochain contact.
-- **Aperçu** : la liste exacte de ce qui sera fait, avec les noms et les nombres, les blocages (bordés de rouge,
-  avec le geste qui les lève), les droits manquants et les avertissements : rythmes de relevé différents (jamais
+- **Aperçu** (refait en 1.0.5) : en haut, le résumé (source, cible, nombre d'ordinateurs, de plages, de tâches et
+  d'imprimantes) et le bouton **Déplacer la sonde** (« Déplacer les N sondes »), gris avec « Levez d'abord ce qui
+  bloque. » dessous tant qu'il reste un blocage ; en dessous, une ligne par étape, son détail sous un chevron. Une étape bloquée
+  est déjà ouverte, avec le geste qui la lève. Puis les droits manquants et les avertissements : rythmes de relevé différents (jamais
   copiés), fichiers d'installation encore valables qui portent le TAG, règle TAG absente ou désactivée, modèle de
   transfert automatique sur la source, entité qui resterait seule avec un TAG vide, lieux ou contrats du raccordement
   invisibles depuis la cible, imprimantes relevées aujourd'hui qui ne le seront plus depuis la cible, imprimantes
@@ -705,8 +764,10 @@ retire de lui-même les cibles devenues inutiles.
   clic : « La situation a changé depuis l'aperçu » et rien ne part.
 - **Arrêt et reprise** : l'état est gardé dans la configuration du plugin (`glpi_configs`, contexte
   `plugin:printgestion`, clé `probe_move_<agent>`). Un verrou par sonde empêche deux déplacements en même temps.
-  Après un arrêt, la page de la sonde montre **Déplacement interrompu : reprendre** ; le suivi propose **Reprendre à
-  cette étape** (une fois la cause levée) et **Oublier ce déplacement** (rien n'est défait).
+  Après un arrêt, la page de la sonde montre **Déplacement interrompu : reprendre** ; le suivi propose, en haut,
+  **Reprendre à l'étape N** (une fois la cause levée) et **Oublier** (rien n'est défait). Avec plusieurs sondes, un état
+  par sonde : reprendre repart de la sonde arrêtée puis continue avec les suivantes ; oublier vaut pour toutes celles qui
+  ne sont pas finies.
 - **Suivi** (« Suivi du dernier déplacement ») : badge « Terminé le … », « Arrêté à l'étape N » ou « Interrompu
   avant la fin de l'étape N » ; chaque étape avec son heure et son détail ; puis « Ce qu'il reste à attendre » :
   « Prochain contact de la sonde avec GLPI : au plus tard le … » (contact de l'agent) ; état de l'« Inventaire
@@ -721,13 +782,42 @@ retire de lui-même les cibles devenues inutiles.
   quelqu'un qui voit les deux entités.
 - **Ce qu'il ne fait pas** : il ne déplace aucune imprimante, aucun contrat, aucun lieu ; il ne copie pas les rythmes
   de relevé ; il ne touche pas aux autres raccordements de la sonde dans d'autres entités, ni aux tâches ou plages
-  partagées avec d'autres agents (il refuse) ; il ne supprime rien de ce qui a été saisi à la main.
+  partagées avec des agents qui ne partent pas dans le même geste (il refuse) ; il ne supprime rien de ce qui a été
+  saisi à la main.
+- **Entité de départ** (1.0.5) : quand le TAG est parti avec la sonde, l'onglet *Déploiement Agent* de l'ancienne entité
+  dit « Pas de TAG : la sonde a été déplacée » (carte 1) et « La sonde de cette entité a été déplacée vers « … »
+  le …. » (carte 2), au lieu de « TAG vide ». Téléchargement et lien y sont bloqués ; **Aller sur …** ouvre la cible ; **Réutiliser cette entité…** lui
+  donne un nouveau TAG, jamais celui qui est parti. Vaut aussi pour un déplacement fait en 1.0.4.
 - **Transfert du PC fait à la main** (action « Ajouter à la liste de transfert » sur la liste des ordinateurs, puis
   Administration → Règles → Transférer) : message orange « Le PC … porte une sonde Print Gestion : son agent, son
   TAG, ses plages, ses tâches et son raccordement ne suivent pas un transfert », avec
   **Terminer le déplacement de la sonde** : l'aperçu reconnaît l'étape 2 comme faite.
 - **Journal** : journal de chaque raccordement déplacé, historique natif (« Print Gestion : … » sur les deux
   entités, l'agent, l'ordinateur, les plages et les tâches), `printgestion.log` (contexte `probemove`).
+
+### Changer le TAG d'une entité (1.0.5)
+
+- **Geste** : modifier le TAG dans la fiche de l'entité (*Informations avancées*). Les sondes de cette entité qui ont le
+  script 5 prennent le nouveau seules ; rien à faire sur les PC.
+- **Déroulé** : au passage suivant (30 minutes au plus), GLPI donne l'ancien et le nouveau TAG au script. Il ne remplace
+  que l'ancien, à l'endroit où il est posé : Windows, registre `HKLM\SOFTWARE\GLPI-Agent`, valeur `tag` (vues 64 et 32
+  bits) ; Linux et macOS, le fichier de `conf.d` ou `agent.cfg` qui porte la ligne `tag`, copie d'avant gardée dans
+  `/var/lib/printgestion/agent-avant-tag.cfg`. Il relit, puis relance GLPI Agent une fois, au repos, et lui demande un
+  contact.
+- **Pendant ce temps**, un inventaire arrivé avec l'ancien TAG est rangé dans la bonne entité (règle d'affectation jugée
+  avec le nouveau TAG). Seulement si aucune entité ne porte l'ancien, et si une règle « entité d'après le TAG » est
+  active.
+- **Où regarder** : onglet *Déploiement Agent* (carte 1 : « Nouveau TAG : reçu par 1 sonde sur 2 » ; tableau « Sondes de
+  ce client », sous le nom de chaque sonde, et page de la sonde : « Nouveau TAG envoyé au prochain passage… », « …
+  attendu au prochain contact de GLPI Agent », « Nouveau TAG reçu le … », « Nouveau TAG pas encore pris par ce PC »), sur
+  le PC `sonde.log` (« TAG de GLPI Agent change comme dans GLPI : … »).
+- **Réutiliser l'ancien TAG** : seulement quand plus aucun PC ne l'envoie. Print Gestion refuse de le donner à une autre
+  entité tant qu'il sert (« TAG « … » encore utilisé par N PC de « … » … ») ; la fiche native de GLPI, elle, enregistre
+  et prévient : remettre alors un autre TAG.
+- **Script pas encore en version 5** : la sonde se met d'abord à jour, un ou deux passages de plus.
+- **PC sans script de sonde** (ou sonde d'avant la 1.0.3) : « relancez le fichier d'installation sur ce PC », avec un
+  fichier neuf ; ceux d'avant le changement sont à refaire.
+- **Ne sont pas des renommages** : un TAG vidé, un TAG posé pour la première fois, un TAG parti avec « Déplacer vers… ».
 
 ### Relever quand même (1.0.4)
 
@@ -767,8 +857,8 @@ retire de lui-même les cibles devenues inutiles.
   `printgestion.log`.
 - **Installeurs de GLPI Agent** : 20 au plus par tranche de 10 minutes pour tout le serveur ; les autres sondes
   redemandent au passage suivant. « Mettre à jour maintenant » passe toujours (compté dans la tranche).
-- **Fichiers d'installation** : la liste des clés en cours est bornée ; sur un parc très chargé, les plus anciennes,
-  encore valables, sont oubliées et l'écran le dit (« Un fichier généré avant le … est à régénérer »).
+- **Fichiers d'installation** : une table depuis la 1.0.5 (`installkeys`), sans nombre maximal ; une clé finie reste 90
+  jours, pour que le PC apprenne pourquoi elle est refusée.
 - **Purges** : par lots de 5 000 lignes, 20 secondes au plus par passage, la suite au passage suivant (relevés toner,
   états d'imprimante, erreurs de sonde, demandes de relevé, journal des raccordements après 365 jours). Un arrêt avant
   la fin est noté au journal. Les commandes à distance de plus de douze mois partent en une seule requête (petite
@@ -784,6 +874,10 @@ retire de lui-même les cibles devenues inutiles.
 - **Tâches d'inventaire sans cible** : `PrintgestionCollectSchedule` repousse une tâche due sans aucune imprimante à
   relever, d'une période de sa fréquence, 2 heures au plus (compteur « sans aucune cible, repoussée »). « Ramener
   ici » et « Relever quand même » la relancent tout de suite.
+- **Relance à la main** (1.0.5 ; « Relancer la découverte », « Relever quand même », déplacement) : la tâche garde une date
+  de début vide jusqu'à ce que la sonde ait rendu, deux jours au moins. Avant, la date reposée toutes les 15 minutes
+  faisait annuler le travail par GLPI Inventory quand la sonde appelait plus tard (« This job can not be executed
+  anymore due to the task's schedule »).
 
 ### Sondes : script de sonde, mise à jour et relevé d'état (1.0.3)
 
@@ -806,7 +900,8 @@ retire de lui-même les cibles devenues inutiles.
   constatée, code de l'installeur, cause tirée de son journal) arrive au passage qui suit. Sous Windows le journal de
   msiexec est `%ProgramData%\PrintGestion\maj\installeur.log` ; l'installeur d'un échec y reste
   pour une reprise à la main, il est effacé au téléchargement suivant.
-- **Où regarder** : page « Sondes » (colonnes **Dernière vérification** et **Erreurs de la sonde**), page de la sonde
+- **Où regarder** : page « Sondes » (colonnes **Script de sonde**, **Dernière vérification** et **Erreurs de la
+  sonde**), page de la sonde
   (cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à distance** ; dans la fiche Agent de
   GLPI, les mêmes en trois onglets), santé de la configuration
   (sondes en erreur, sans nouvelles, encore sur l'ancien mécanisme, pas encore rattachées à un agent), onglet Alertes
@@ -817,9 +912,15 @@ retire de lui-même les cibles devenues inutiles.
 - **Mettre à jour maintenant** : la demande part au passage suivant (30 minutes au plus) ; agent occupé, elle reste
   posée et repart au passage d'après. **Couper / Poser la mise à jour automatique** : vaut tout de suite, rien à
   lancer sur le PC.
+- **Colonne « Script de sonde »** (1.0.5) : le script du PC comparé à celui du serveur, par son empreinte. *À jour* ; *En
+  attente du prochain passage* (le PC le télécharge à un passage et s'en sert au suivant) ; *En retard* (il repasse
+  depuis plus de 75 minutes avec l'ancien : la bulle donne l'erreur, sinon **Reposer le script de sonde**) ; *Pas de
+  script*. Une sonde éteinte garde son état : regarder « Dernier passage du script ». Même colonne dans la liste des
+  agents de GLPI (à ajouter), l'onglet *Déploiement Agent* et la page de la sonde.
 - **« Ancien mécanisme »** : sonde installée avant la 1.0.3. Sur sa fiche, « Poser le script de sonde et mettre à
   jour » (ou « Poser le script de sonde ») fabrique un fichier à lancer une fois sur le PC, en administrateur ; il
-  retire la tâche mensuelle, pose le script et enregistre la sonde. Le fichier porte une clé valable une fois et 7 jours.
+  retire la tâche mensuelle, pose le script et enregistre la sonde. Ce fichier-là vaut 7 jours, pour un seul
+  enregistrement réussi.
   Relancé par erreur : pendant la mise à jour de l'agent (tâche de la sonde en cours et dossier `maj`), « Attendez »,
   rien n'est touché ; une fois fini, « déjà servi sur ce PC » (empreinte de la clé gardée dans `etat.json`,
   `enroll_sha`), fichiers et tâche reposés ; clé périmée, message clair, `sonde.cfg` et `sonde.key` inchangés.
@@ -843,8 +944,9 @@ retire de lui-même les cibles devenues inutiles.
   PC retrouve son nouvel agent au passage suivant.
 - **Sans nouvelles depuis trois jours** : PC éteint, script retiré, ou le PC ne joint plus GLPI ; sur le PC, tâche
   « Print Gestion - sonde » (Planificateur de tâches) et `sonde.log`.
-- **Linux sans cron** : l'installation l'annonce (« cron absent : installez cron (paquet cron ou cronie), puis
-  relancez ce fichier ») ; la sonde est enregistrée mais ne repasse pas tant que cron manque.
+- **Linux sans cron** : l'installation l'annonce (« cron absent : installez cron (paquet cron ou cronie), le script de
+  sonde partira tout seul ») ; la sonde est enregistrée et tout est en place, mais elle ne repasse pas tant que cron
+  manque. Rien à relancer ensuite.
 - **Voir ce que la sonde lit d'une imprimante** (sur le PC, en administrateur) : Windows, `cd "C:\Program Files\GLPI-Agent"`
   puis `perl\bin\glpi-agent.exe C:\ProgramData\PrintGestion\printgestion-sonde.pl test 192.168.1.20 public` ; Linux,
   `sudo perl /var/lib/printgestion/printgestion-sonde.pl test 192.168.1.20 public` ; macOS,
@@ -866,7 +968,8 @@ retire de lui-même les cibles devenues inutiles.
   *Surveillance par GLPI* : sans nouvelles depuis trois jours. Une erreur se referme seule, au passage qui suit la
   réparation (30 minutes au plus). Sur le PC, la file en attente est `erreurs.json` (même dossier que `sonde.log`) ;
   `sonde.err`, les dernières lignes d'erreur de perl. Lanceur : codes 0 (normal), 250 (erreur déjà en file), 251 (GLPI
-  injoignable depuis perl trois passages de suite : le lanceur le dit par PowerShell ou curl), 10 (mise à jour prête) ;
+  injoignable depuis perl trois passages de suite : le lanceur le dit par PowerShell ou curl), 252 (1.0.5 : première
+  passe d'une nouvelle version en erreur, l'ancienne est remise), 10 (mise à jour prête) ;
   tout autre code est signalé par le lanceur lui-même, ou fait remettre l'ancien script juste après une mise à jour.
 - **Erreurs ajoutées par le script 3**, et leur remède :
 
@@ -874,7 +977,9 @@ retire de lui-même les cibles devenues inutiles.
   |---|---|---|
   | Script / `nouvelle_version`, `telechargement`, `empreinte` | Nouvelle version du script refusée : téléchargement refusé ou incomplet, fichier différent de celui de GLPI | Rien : l'ancienne tourne, nouvel essai au passage suivant. Si cela dure : accès du PC à `front/probe.php?a=sonde` (proxy qui coupe, antivirus) |
   | Script / `compilation` | La nouvelle version ne démarre pas avec le perl de ce PC (module absent, perl trop ancien) ; le détail donne la sortie de `perl -c` | L'ancienne reste en place. Corriger le script (ou le PC), puis publier : le PC la redemande dès que l'empreinte change |
-  | Lanceur / `retour_arriere` | La nouvelle version s'est arrêtée net à son premier passage : le lanceur a remis `printgestion-sonde.pl.old` | Lire le détail (premières lignes d'erreur de perl). Cette version n'est plus redemandée par ce PC tant que le script du serveur ne change pas |
+  | TAG / `ecriture` (script 5) | Nouveau TAG non écrit : registre ou fichier en lecture seule, ou TAG du PC différent de celui que GLPI connaît. L'ancien reste en place | Nouvel essai à chaque passage ; la cause est dans le message. Si cela dure : droits du fichier, ou nouveau fichier d'installation sur ce PC |
+  | TAG / `relance` (script 5) | Nouveau TAG écrit, mais GLPI Agent n'a pas redémarré | **Relancer GLPI Agent** ; sinon pris à son prochain démarrage |
+  | Lanceur / `retour_arriere` | La nouvelle version a raté son premier passage (arrêt net, ou erreur depuis la 1.0.5) : le lanceur a remis `printgestion-sonde.pl.old` | Lire le détail (premières lignes d'erreur de perl). Cette version n'est plus redemandée par ce PC tant que le script du serveur ne change pas |
   | Lanceur / `connexion_perl` | Le script ne joint plus GLPI depuis trois passages, alors que PowerShell ou curl y arrivent : proxy ou certificat que GLPI Agent ne connaît pas | Configuration de GLPI Agent (`proxy`, `ca-cert-file`, `no-ssl-check`) ; se referme au premier passage qui joint GLPI |
   | Lanceur / `script_crash` « code 251 » | Script 3 avec un lanceur d'avant : même cause que `connexion_perl`, mal nommée | **Reposer le script de sonde** (lanceur à jour) |
   | Relevé / `tronque` | GLPI a répondu, mais n'a pas reçu tout un morceau du relevé | Nouvel essai au relevé suivant ; si cela dure : `printgestion.log` (« relevé d'état illisible »), taille des requêtes acceptée par le serveur web |
@@ -988,6 +1093,12 @@ retire de lui-même les cibles devenues inutiles.
   une heure après la remise : passage interrompu, ou résultat refusé (plus de 2 Mo).
 - **« Déjà 5 commandes en attente »** : attendre leur résultat. **« Cette imprimante n'est pas suivie par cette
   sonde »** : elle n'est pas dans sa couverture, ou n'a pas d'adresse IPv4 dans GLPI.
+- **Inventaire immédiat « Acceptée, aucun contact reçu »** (1.0.5) : GLPI Agent répond « oui » même occupé, mais ne lit
+  la demande qu'une fois sa tâche finie. Sans contact dix minutes après : **Relancer GLPI Agent**, puis **Inventaire
+  immédiat** ; demandés ensemble, ils sont joués dans cet ordre, au même passage. Le résultat dit si l'agent était occupé,
+  et à quoi.
+- **Rapatrier le journal** : les 300 dernières lignes de `sonde.log`, les dernières erreurs de perl et, depuis la 1.0.5,
+  l'état de GLPI Agent (`/status`) et les 150 dernières lignes de son journal, lignes de mot de passe masquées.
 - **Inventaire immédiat** en échec « GLPI Agent refuse la demande (403) » : `httpd-trust` de l'agent n'autorise pas
   127.0.0.1 (ou l'adresse `httpd-ip` de sa configuration) ; « ne répond pas » : service arrêté, ou interface locale
   coupée (`no-httpd`).
@@ -1065,8 +1176,8 @@ retire de lui-même les cibles devenues inutiles.
 
 ### Limites connues (1.0.4)
 
-- **Déplacer une sonde** : un agent à la fois ; une plage ou une tâche partagée avec d'autres agents bloque (rien
-  n'est fait à moitié). Pas de réveil de l'agent par le réseau à l'étape 6 : le relevé part à son prochain contact.
+- **Déplacer une sonde** : un agent à la fois (dix depuis la 1.0.5) ; une plage ou une tâche partagée avec d'autres
+  agents bloque (rien n'est fait à moitié). Pas de réveil de l'agent par le réseau à l'étape 6 : le relevé part à son prochain contact.
   GLPI revérifie seul les raccordements pendant les 24 heures qui suivent le déplacement, sauf dans deux cas : un
   raccordement lancé il y a plus de 24 heures dont la découverte n'était pas finie (**Vérifier le raccordement**,
   depuis le suivi, après le passage de la sonde) ; un raccordement terminé dont la découverte n'est plus connue de
@@ -1075,6 +1186,15 @@ retire de lui-même les cibles devenues inutiles.
   « sans nouvelles » ; la retirer à la main.
 - **Une seule sonde par raccordement** : « Plusieurs sondes », « Remplacer la sonde » et le mode local ne sont pas
   dans cette version.
+- **Mac** : toujours pas de Mac au banc ; checklist en §8.
+
+### Limites connues (1.0.5)
+
+- **Lanceur** : comme en 1.0.3, il n'arrive qu'avec un fichier d'installation ou **Reposer le script de sonde**. Une
+  sonde au lanceur plus ancien prend le script 5, mais ne revient en arrière que sur un arrêt net, pas sur une erreur
+  rattrapée.
+- **TAG renommé** : sans script de sonde, le PC garde l'ancien TAG ; relancer un nouveau fichier d'installation.
+- **Lien** : une seule adresse mail, un seul PC. Un client dont la messagerie est coupée doit passer par le fichier.
 - **Mac** : toujours pas de Mac au banc ; checklist en §8.
 
 ### Fréquence des relevés d'imprimantes
@@ -1317,6 +1437,9 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 - [ ] Toute nouvelle table de données client porte `entities_id` / `is_recursive`, posés à l'écriture par `PluginPrintgestionEntityscope`.
 - [ ] Règle d'entité des sondes touchée (couverture, carte « Sonde responsable », résultats du raccordement) : passer par `PluginPrintgestionEntityscope` (`inventoryReaches()`, `probeReaches()`, `relation()`), jamais une règle à part ; `test_entityscope.php` et `test_regle.php`.
 - [ ] Déplacement de sonde modifié (`inc/probemove.class.php`) : un déplacement complet au banc (aperçu comparé à la base, six étapes, suivi), une reprise après une erreur provoquée, un retour en arrière refusé, `test_probemove.php` et `test_probemove_run.php`.
+- [ ] Plusieurs sondes, « Garder » et « Changer de TAG » : un aperçu et un déplacement de deux sondes au banc, une erreur provoquée sur la seconde puis sa reprise.
+- [ ] Fichiers d'installation ou lien modifiés (`inc/agenttoken.class.php`, `inc/installlink.class.php`, fichiers des trois systèmes) : `test_installkeys.php`, `test_installlink.php`, `test_fichiers.php` ; puis, pour de vrai, un fichier installé, relancé (« déjà servi »), ouvert après sa fin ou annulé ; la page du client ouverte dans un navigateur sans session ; aucun code ni clé dans `printgestion.log`.
+- [ ] TAG renommé (`inc/tagrename.class.php`, script de sonde) : `test_tagrename.php`, `test_sonde_script.pl` ; un renommage complet sur un PC Windows et un Linux : inventaire arrivé avec l'ancien TAG bien rangé, nouveau TAG reçu, une seule relance de l'agent.
 - [ ] Sonde macOS (pas de Mac au banc), environ 20 minutes : fiche de la sonde → « Poser le script de sonde et mettre à
       jour » (macOS), `sudo sh <fichier>` sur le Mac → « OK », sans « Bootstrap failed: 5 » ;
       `sudo launchctl print system/com.printgestion.sonde` : `program` = `/var/lib/printgestion/printgestion-sonde`
@@ -1337,6 +1460,6 @@ reconduction tacite (un contrat terminé ne couvre plus rien).
 - [ ] Script de sonde, retour en arrière (Windows et Linux, une fois par changement du lanceur) : sur une sonde de
       test, déposer à la main un `printgestion-sonde.pl.new` qui meurt (`die`), lancer le lanceur → `sonde.log` et
       carte « Erreurs de la sonde » : « remise en arrière » ; `printgestion-sonde.pl` est l'ancien, `sonde.retour`
-      consommé au passage suivant.
+      consommé au passage suivant. Même essai avec une version qui rate son premier passage sans s'arrêter net (code 252).
 - [ ] Script de sonde modifié (`resources/sonde/`) : `SONDE_VERSION` augmentée quand le protocole change (une retouche au même numéro part aussi : le PC compare l'empreinte du script), fichier
       en ASCII, essai réel sur un PC Windows (tâche planifiée, compte SYSTEM) et un Linux (cron, root), journal `sonde.log` relu.

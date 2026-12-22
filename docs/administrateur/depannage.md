@@ -1,7 +1,7 @@
 ---
 title: Dépannage
 parent: Guide administrateur
-nav_order: 8
+nav_order: 9
 ---
 
 # Dépannage
@@ -29,6 +29,17 @@ nav_order: 8
 | Le nom, le lieu ou le modèle d'une imprimante ne suit pas ce que remonte la sonde | Saisie gardée par un verrou natif (fiche saisie à la main, puis reprise par la sonde) | Lever le verrou sur la fiche de l'imprimante pour accepter la valeur remontée |
 | Une sonde reste « Ancien mécanisme » | Installée avant la 1.0.3 : le script de sonde n'est pas posé | Fiche de la sonde : **Poser le script de sonde et mettre à jour**, fichier à lancer une fois sur le PC ([Les sondes](sondes.md#les-sondes-installées-avant-la-103)) |
 | « Échec de la mise à jour » sur une sonde | L'installeur de GLPI Agent n'a pas abouti sur le PC | La bulle donne le code et la cause (« Error 1618 » : une autre installation en cours ; « Error 1603 » : erreur fatale, voir le journal) ; journal complet sur le PC : `C:\ProgramData\PrintGestion\maj\installeur.log`. Puis **Mettre à jour maintenant** |
+| Fichier d'installation : « Ce fichier a expiré », « … a déjà servi », « … est réservé au premier PC », « … n'est plus à jour » (1.0.5) | Plus de 7 jours, installation déjà faite, lancé sur un autre PC avant, TAG de l'entité changé | En télécharger un nouveau, ou créer un nouveau lien : [Le fichier ou le lien ne marche plus](installer-sonde.md#le-fichier-ou-le-lien-ne-marche-plus) |
+| Fichier d'installation : « Ce PC ne joint pas GLPI » (1.0.5) | Réseau, proxy ou pare-feu du client, GLPI en maintenance | Vérifier la connexion, puis relancer **le même** fichier : il n'a pas été consommé |
+| Installation coupée en route (téléchargement, PC éteint) | — | Relancer le même fichier sur le même PC, pendant ses 7 jours (1.0.5) |
+| **Partager un lien…** est gris (1.0.5) | Notifications par mail coupées dans GLPI, notification « Print Gestion - Code du lien d'installation » absente ou inactive, ou aucun fichier prêt | La bulle dit laquelle ; *Configuration → Notifications*, ou les blocages de la carte 2 |
+| Le client ne reçoit pas son code (1.0.5) | Courriers indésirables, adresse fausse, file des mails de GLPI en retard | Lui faire regarder ses indésirables, puis **Recevoir un autre code** au bout d'une minute ; adresse fausse : **Annuler** le lien et en créer un autre ; *Administration → File d'attente des notifications* |
+| Lien : « Trop de codes demandés » (1.0.5) | Dix codes déjà envoyés pour ce lien | **Annuler** le lien, en créer un autre |
+| Lien : « À refaire : le TAG de l'entité a changé » (1.0.5) | TAG changé, ou parti avec une sonde déplacée | Créer un autre lien, depuis l'entité où sont les imprimantes |
+| « La sonde de cette entité a été déplacée vers « … » » : téléchargement bloqué (1.0.5) | Le TAG est parti avec la sonde | **Aller sur …**, ou **Réutiliser cette entité…** avec un nouveau TAG : [L'entité que la sonde a quittée](sonde-entite.md#lentité-que-la-sonde-a-quittée) |
+| « TAG « … » encore utilisé par … PC de « … » » (1.0.5) | Cet ancien TAG est encore envoyé par des sondes d'un autre client | Attendre leur passage (30 minutes au plus), ou choisir un autre TAG : [Changer le TAG d'une entité](sonde-entite.md#changer-le-tag-dune-entité) |
+| Colonne *Script de sonde* : « En retard » (1.0.5) | Le PC repasse avec son ancien script : fichier abîmé en route, disque plein, version remise en arrière | La bulle dit la raison ; sinon **Reposer le script de sonde** sur sa fiche |
+| Toutes les sondes « En attente du prochain passage » (1.0.5) | Le plugin vient d'être mis à jour : le script du serveur a changé | Rien : elles passent « À jour » en une heure environ |
 | Fichier de sonde : « ce fichier a été fait pour un autre PC » | Lancé sur le mauvais poste, ou PC renommé et jamais enrôlé | Le lancer sur le PC de sa sonde ; PC renommé : attendre son prochain inventaire, puis refaire le fichier |
 | Fichier de sonde : « Attendez », « Ce fichier a déjà servi » | Lancé deux fois | Rien : la sonde est en place, ou sa mise à jour finit seule |
 | Fichier de sonde : « GLPI Agent n'est pas installé sur ce PC » | Le fichier ne pose que le script | Prendre le fichier d'installation de l'entité (onglet *Déploiement Agent*) |
@@ -37,13 +48,13 @@ nav_order: 8
 | Raccordement : imprimantes « Dans une autre entité » (orange) | Sonde installée depuis une autre entité que celle des imprimantes, ou fiches rangées ailleurs avant le raccordement | **Déplacer la sonde vers « … »**, ou **Relever ces N imprimantes dans leur entité actuelle** : [Une sonde et ses entités](sonde-entite.md) |
 | Carte *Sonde responsable* : « Vue par la sonde « … », pas relevée » | L'imprimante est dans une entité sœur, fille ou sans lien avec les plages de la sonde | **Déplacer la sonde…**, sinon **Relever quand même…** ([Une sonde et ses entités](sonde-entite.md)) |
 | Déplacement de sonde : « La situation a changé depuis l'aperçu » | Quelque chose a bougé entre l'aperçu et le clic (inventaire, autre administrateur) | Relire l'aperçu, puis relancer : rien n'est parti |
-| « Déplacement interrompu : reprendre » sur la page d'une sonde | Une étape a échoué (blocage, droit, écriture refusée) | Ouvrir le suivi, lever la cause dite, **Reprendre à cette étape** ; ou **Oublier ce déplacement** (rien n'est défait) |
+| « Déplacement interrompu : reprendre » sur la page d'une sonde | Une étape a échoué (blocage, droit, écriture refusée) | Ouvrir le suivi, lever la cause dite, **Reprendre à l'étape …** ; ou **Oublier** (rien n'est défait) |
+| Déplacement de sonde : « Levez d'abord ce qui bloque. » | Un blocage : TAG partagé avec une sonde non choisie, plage en double, objet saisi à la main sur le PC, droit manquant | L'étape bloquée est ouverte et dit le geste ; pour un TAG partagé : **L'ajouter**, ou **Changer plutôt de TAG** ([Garder le TAG ou en changer](sonde-entite.md#garder-le-tag-ou-en-changer)) |
 | Relever quand même : imprimante « écartée » | Corbeille, numéro de série vide, générique ou en double, pas d'identifiant SNMP, déjà relevée par une autre sonde, entité qui transfère d'office | La raison est sur la ligne : la lever (numéro de série, identifiant SNMP), ou déplacer la sonde |
 | « Script enregistré à hh:mm, rattachement au prochain passage » (bleu) | Le script a été posé avant le premier inventaire du PC : GLPI ne connaît pas encore son agent | Rien : il se rattache dès que GLPI crée l'agent, au plus tard au passage suivant |
 | Carte « Clé de sonde refusée » sur une sonde | Le PC appelle avec une clé inconnue de ce GLPI (sonde retirée puis revenue, base restaurée) | Vérifier l'adresse du PC, puis **Adopter** ([Les sondes](sondes.md)) |
 | GLPI Inventory « pas encore confirmée par un relevé » (note bleue) | Version plus récente que celle validée avec Print Gestion | Rien : la note part au premier relevé de niveaux réussi avec cette version |
 | Page Sondes ou Imprimantes collectées en retard sur un changement | Elles montrent le dernier calcul, fait par la tâche de chaque minute | **Recalculer maintenant** ; si rien ne vient, vérifier le cron système (tâche `PrintgestionRebuildAlerts`) |
-| « Beaucoup de fichiers d'installation en cours : … clé(s) plus ancienne(s), encore valide(s), ont été oubliée(s) » | Très nombreux fichiers d'installation générés en peu de temps | Régénérer les fichiers faits avant la date donnée |
 | « Sans nouvelles depuis le… » sur une sonde | PC éteint, script de sonde retiré, ou GLPI injoignable depuis ce PC | Voir avec le client ; sur le PC, journal `C:\ProgramData\PrintGestion\sonde.log` (`/var/log/printgestion-sonde.log` sous Linux et macOS) ; au besoin **Reposer le script de sonde** |
 | « Crypt::Rijndael perl module needs to be installed » sur une imprimante suivie par une sonde Linux (erreur de la sonde « Module Perl absent du PC ») | Imprimante en SNMP v3 chiffré (AES) : GLPI Agent n'installe pas ce module | Sur le PC : `sudo apt install libcrypt-rijndael-perl` (ou `perl-Crypt-Rijndael`) |
 | Sonde « Erreur rencontrée » : *GLPI Agent ne répond pas sur ce PC* | Service GLPI Agent arrêté | Le relancer (Windows : Services, « GLPI Agent » ; Linux : `sudo systemctl start glpi-agent`) ; l'erreur se referme au passage suivant |
@@ -53,10 +64,15 @@ nav_order: 8
 | Sonde « Erreur rencontrée » : *Le script de sonde n'arrive plus à joindre GLPI alors que le PC, lui, y arrive* | Réglages réseau de GLPI Agent : proxy, certificat du serveur (le lanceur, lui, passe par Windows ou curl) | Le détail donne la réponse obtenue ; corriger le proxy ou le certificat dans la configuration de GLPI Agent, puis **Inventaire immédiat** pour vérifier |
 | Sonde « Erreur rencontrée » : *GLPI refuse les appels de la sonde* | Module Collecte SNMP / Déploiement Agent coupé, plugin désactivé, page absente | Rallumer le module ou le plugin ; l'erreur arrive au retour, avec la date |
 | Sonde « Erreur rencontrée » : *Nouvelle version du script de sonde refusée* ou *incomplète* | Fichier abîmé en route, coupure, disque plein sur le PC ; ou la nouvelle version ne démarre pas avec le perl de ce PC (détail) | Rien : l'ancienne version continue de tourner, nouvel essai au passage suivant. Si elle ne démarre pas, faire suivre le détail |
-| Sonde « Erreur rencontrée » : *Nouvelle version … remise en arrière* | La nouvelle version s'est arrêtée net à son premier passage : le lanceur a remis l'ancienne | Faire suivre le détail ; cette version n'est plus proposée à ce PC tant que le script du serveur ne change pas |
+| Sonde « Erreur rencontrée » : *Nouveau TAG non écrit sur ce PC* (1.0.5) | Configuration de GLPI Agent en lecture seule, ou autre TAG que celui que GLPI connaît | Rien d'abord : nouvel essai à chaque passage, l'ancien TAG reste. Si cela dure, la cause est dans le message ; au pire, relancer un nouveau fichier d'installation sur ce PC |
+| Sonde « Erreur rencontrée » : *GLPI Agent ne s'est pas relancé* après un nouveau TAG (1.0.5) | Le service n'a pas redémarré | **Relancer GLPI Agent** dans les commandes à distance ; sinon, il prend le TAG à son prochain démarrage |
+| Linux : « cron absent » à la fin de l'installation | Pas de démon cron sur ce poste | Installer cron (paquet cron ou cronie) : le script de sonde partira tout seul |
+| Sonde « Erreur rencontrée » : *Nouvelle version … remise en arrière* | La nouvelle version a raté son premier passage (arrêt net ou erreur) : le lanceur a remis l'ancienne | Faire suivre le détail ; cette version n'est plus proposée à ce PC tant que le script du serveur ne change pas |
 | Sonde « Erreur rencontrée » : *Relevé d'état reçu incomplet* | Un morceau du relevé n'est pas arrivé en entier | Rien : nouvel essai au relevé suivant ; si cela dure, **Rapatrier le journal** |
 | Sonde « Erreur rencontrée » : *arrêté net (code 251)* | Sonde au script récent mais au lanceur d'avant : GLPI injoignable depuis perl plusieurs passages de suite | **Reposer le script de sonde** (lanceur à jour), puis voir la ligne « n'arrive plus à joindre GLPI » |
 | Commande à distance « Jamais reçue par le PC » | Le PC n'a pas appelé GLPI pendant deux jours : éteint, script arrêté | Voir la sonde (« Sans nouvelles ») ; renvoyer la commande quand elle repasse |
+| *Inventaire immédiat* : « Acceptée, aucun contact reçu » (1.0.5) | GLPI Agent a dit oui mais reste sur une tâche | Envoyer **Relancer GLPI Agent**, puis **Inventaire immédiat** ; toujours rien : **Rapatrier le journal** ([Les sondes](sondes.md#commandes-à-distance)) |
+| Une découverte relancée à la main ne donne rien, puis « This job can not be executed anymore due to the task's schedule » dans GLPI Inventory | Avant la 1.0.5, la demande était annulée si la sonde mettait trop longtemps à appeler GLPI | Mettre à jour en 1.0.5, puis **Relancer la découverte** : la demande attend la sonde, deux jours au moins |
 | *Inventaire immédiat* : « GLPI Agent refuse la demande (403) » | Le réglage `httpd-trust` de l'agent n'autorise pas l'adresse locale du PC | Ajouter 127.0.0.1 à `httpd-trust` dans la configuration de GLPI Agent, ou attendre son prochain contact |
 | Pas de mail pour une sonde en erreur | Réglage « Sondes en « Erreur rencontrée » » à Non, notification inactive ou sans destinataire, délai pas encore écoulé | [Être prévenu d'une sonde en erreur](sondes.md#être-prévenu-dune-sonde-en-erreur) |
 | Aucun ticket automatique | Carte coupée (par défaut), sorte décochée, délai pas encore écoulé, plafond par passage atteint | [Tickets automatiques](configuration.md#tickets-automatiques) ; journal de la tâche `PrintgestionAutoTickets` (créés, en attente du passage suivant, erreurs) |
@@ -114,8 +130,9 @@ leur entité : elles sont vues, jamais relevées.
 2. Lisez l'aperçu. Levez les blocages s'il y en a. Si la sonde relève aussi des imprimantes de CABINETDEMO,
    l'aperçu le dit : elles ne le seront plus depuis CABINETDEMO SIEGE. Si ces imprimantes étaient dans GLPI avant la
    sonde, les boutons de l'étape 1 n'apparaissent pas : gardez la sonde où elle est (voir « Relever » plus bas).
-3. Lancez. Les six étapes rangent dans CABINETDEMO SIEGE le TAG, le PC, l'agent, les plages, les tâches et les
-   données de Print Gestion, puis relancent les relevés.
+3. Cliquez **Déplacer la sonde**. Les six étapes rangent dans CABINETDEMO SIEGE le TAG, le PC, l'agent, les plages,
+   les tâches et les données de Print Gestion, puis relancent les relevés. CABINETDEMO SIEGE a déjà son TAG ? Choisissez
+   **Prendre le TAG de la cible « … »** : la sonde prend celui de CABINETDEMO SIEGE.
 4. Attendez la sonde. Le suivi dit ce qu'il reste à attendre : le prochain contact de la sonde avec GLPI, et
    l'« Inventaire immédiat », que le script de sonde passe à son prochain passage (30 minutes au plus). Sans script
    de sonde, il faut attendre le prochain contact de la sonde. Sa page compte alors ses imprimantes. Les adresses du

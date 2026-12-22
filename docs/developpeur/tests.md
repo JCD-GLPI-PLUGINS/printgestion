@@ -43,16 +43,21 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_livraison.php` | 1.0.3, base simulée : pose sur une commande encore en attente, « Marquer posée », masquages, mails d'une commande envoyés une seule fois, livraison annoncée avant le départ |
 | `test_entityscope.php` | 1.0.4 : ce que GLPI Inventory relève depuis une plage (entité de la plage et ses entités mères), position d'une entité par rapport à une autre et ses libellés, arbre d'entités abîmé |
 | `test_regle.php` | 1.0.4, base simulée : couverture des sondes alignée sur GLPI Inventory, raison d'une sonde à zéro, « Relever quand même » (garde-fous, ajout, retrait) ; sonde dans MAIRIEEXEMPLE, imprimantes dans l'entité sœur CABINETDEMO |
-| `test_probemove.php` | 1.0.4 : déplacement d'une sonde — noms des plages et des tâches, décision de l'étape TAG, job propre à la sonde, entité proposée, empreinte de l'aperçu |
-| `test_probemove_run.php` | 1.0.4, base simulée : les six étapes d'un déplacement jouées en entier, coupées à chaque écriture puis reprises ; retour en arrière refusé, oubli, verrou |
+| `test_probemove.php` | 1.0.4 : déplacement d'une sonde — noms des plages et des tâches, décision de l'étape TAG, job propre à la sonde, entité proposée, empreinte de l'aperçu ; 1.0.5 : plusieurs sondes, sonde de même TAG à ajouter, entité de départ |
+| `test_probemove_run.php` | 1.0.4, base simulée : les six étapes d'un déplacement jouées en entier, coupées à chaque écriture puis reprises ; retour en arrière refusé, oubli, verrou ; 1.0.5 : plusieurs sondes l'une après l'autre, arrêt et reprise |
 | `test_sonde.php` | 1.0.4 : rattachement d'une clé à son agent (nom court, deviceid, jamais depuis la racine), texte envoyé au journal du PC, journal rapatrié du plus récent au plus ancien |
 | `test_sonde_cle.php` | 1.0.4, base simulée : clé d'une sonde — fichier lancé sur un autre PC refusé, clé vivante d'un homonyme jamais supprimée, entité de la clé qui suit son agent, « Adopter » (administrateur, même PC, jamais à la place d'un script vivant) |
+| `test_sonde_etat.php` | 1.0.5 : colonne « Script de sonde » — à jour, en attente, en retard, pas de script ; la règle PHP et sa copie SQL donnent le même résultat (extension `sqlite3` nécessaire) |
+| `test_installkeys.php` | 1.0.5, base simulée : clés d'installation — un PC par fichier, dix récupérations, délai de grâce, fichier expiré, utilisé, annulé ou à refaire, reprise des clés de la 1.0.4, deux demandes à la fois |
+| `test_fichiers.php` | 1.0.5 : fichiers d'installation des trois systèmes — contenu et syntaxe, puis la vérification à l'ouverture jouée contre un petit serveur local (chaque réponse « PGCLE … », page de connexion, 404, serveur muet) ; sans `sh` ou sans PowerShell, la partie concernée est sautée |
+| `test_installlink.php` | 1.0.5, base simulée : lien partagé — code bon, faux, expiré, demandé trop vite ; aucun fichier sans code ; ouverture de la page sans effet ; annulation, expiration, installation faite |
+| `test_tagrename.php` | 1.0.5, base simulée : TAG renommé — à qui l'envoyer, plusieurs changements de suite, ancien TAG repris ailleurs, inventaire arrivé avec l'ancien, TAG vidé ou parti avec une sonde |
 | `test_doublons.php` | 1.0.4, base simulée : doublons de numéro de série — « Remonter à nouveau », restauration native et « Restaurer » ; imprimantes que la sonde relève déjà ; fiche active prise avant celle de la corbeille |
 | `test_ecritures.php` | 1.0.4, base simulée : « Ramener ici » et « Restaurer » refusés sans rien toucher, même par un formulaire fabriqué ; purges par paquets bornées aux lignes lues |
 | `test_textes.php` | 1.0.4 : version de GLPI Inventory (bloquante, note, validée), vérification d'un raccordement, « Découverte lancée » terminée, « Ramener ici » et ses refus (doublon de numéro de série compris), bandeau du raccordement, « Déplacer la sonde » jamais proposé si elle y perdait des imprimantes |
-| `test_grosparc.php` | 1.0.4 : couverture servie ou recalculée, contrôle du schéma, journal résumé, tâches sans cible repoussées, quota d'installeurs |
-| `test_parcpages.php` | 1.0.4 : purge par paquets, clés d'installation bornées, pages Sondes et Imprimantes collectées (calcul à refaire, relais de l'écran) |
-| `test_sonde_script.pl` | 1.0.4, en Perl : le script de sonde joué avec une horloge simulée (attente d'étalement, pose pendant l'attente, bilan de la veille, fin du relevé) |
+| `test_grosparc.php` | 1.0.4 : couverture servie ou recalculée, contrôle du schéma, journal résumé, tâches sans cible repoussées, quota d'installeurs ; 1.0.5 : relance à la main gardée jusqu'au retour de la sonde |
+| `test_parcpages.php` | 1.0.4 : purge par paquets, listes rangées dans la configuration bornées en taille, pages Sondes et Imprimantes collectées (calcul à refaire, relais de l'écran) |
+| `test_sonde_script.pl` | 1.0.4, en Perl : le script de sonde joué avec une horloge simulée (attente d'étalement, pose pendant l'attente, bilan de la veille, fin du relevé) ; 1.0.5 : TAG écrit à la place de l'ancien, jamais d'un autre, une seule relance de l'agent, nouvelle version refusée si elle rate son premier passage |
 
 Le reste se vérifie sur le GLPI 12 de test, qui porte un jeu de données fictif (voir le
 [guide administrateur](../administrateur/index.md)) : alertes, demandes, envois, mails (aperçu des gabarits :

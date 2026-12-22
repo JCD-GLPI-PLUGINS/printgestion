@@ -185,6 +185,29 @@ $check('relevé des niveaux : pas de « toute seule » (accord faux au masculin)
     str_contains($C::getPickupSentence($agent, 'la découverte'), 'toute seule'),
 ], ['Rien à faire à distance : le relevé des niveaux partira au plus tard le 2026-12-22 08:00:00 — la sonde appelle GLPI au moins toutes les 24 h.', false]);
 
+// ── Appel direct de la sonde : jamais plus de 8 secondes, même quand rien ne répond ──────────────
+$run = static function (array $urls, array $answers) use ($C): array {
+    $now   = 1000.0;
+    $calls = [];
+    $got   = $C::callWithin($urls, static function (string $url, float $connect, float $total) use (&$now, &$calls, $answers): array {
+        $calls[] = [$url, $connect, $total];
+        [$seconds, $code, $body] = $answers[$url] ?? [$connect, 0, ''];
+        $now += min($seconds, $total);
+        return [$code, $body];
+    }, static function () use (&$now): float { return $now; });
+    return [$got, count($calls), $now - 1000.0, $calls];
+};
+$six = ['http://pc', 'http://10.0.0.1', 'http://[fe80::1]', 'http://pc.exemple', 'https://pc', 'https://10.0.0.1'];
+$check('aucune adresse ne répond : quatre essais de 2 s, puis on arrête (jamais 30 s)', array_slice($run($six, []), 0, 3), [null, 4, 8.0]);
+$check('adresses refusées tout de suite : toutes essayées', array_slice($run($six, array_fill_keys($six, [0.0, 0, ''])), 0, 3), [null, 6, 0.0]);
+$check('la deuxième répond : on s\'arrête là, réponse gardée', array_slice($run($six, ['http://10.0.0.1' => [0.5, 200, 'status: waiting']]), 0, 3), ['status: waiting', 2, 2.5]);
+$check('réponse vide mais bonne : réveillée quand même', $run($six, ['http://pc' => [0.1, 200, '']])[0], '');
+$check('la sonde refuse ce serveur : dit tout de suite', array_slice($run($six, ['http://pc' => [0.1, 403, 'Access denied']]), 0, 2), ['Not allowed', 1]);
+$slow = $run($six, ['http://pc' => [0.5, 500, '']]);
+$check('erreur du PC : adresse suivante, avec le temps qui reste', [$slow[3][1][1], $slow[3][1][2]], [2.0, 7.5]);
+$check('connecté mais muet : coupé à 8 s en tout', array_slice($run($six, ['http://pc' => [60.0, 0, '']]), 0, 3), [null, 1, 8.0]);
+$check('aucune adresse connue : rien n\'est tenté', array_slice($run([], []), 0, 2), [null, 0]);
+
 // ── Vérification : seules les lignes qui changent sont écrites ─────────────────────────────────
 $row = ['result' => 'found', 'itemtype' => 'Printer', 'items_id' => '12', 'items_entities_id' => '3', 'date_check' => '2026-12-21 10:00:00'];
 $same = ['result' => 'found', 'itemtype' => 'Printer', 'items_id' => 12, 'items_entities_id' => 3];
