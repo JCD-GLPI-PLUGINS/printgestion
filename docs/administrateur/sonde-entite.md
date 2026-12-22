@@ -107,7 +107,8 @@ Après le passage de la sonde, **Vérifier le raccordement** met ses adresses à
 ![Le suivi d'un déplacement terminé : six étapes « Fait », puis Ce qu'il reste à attendre](../images/sonde_deplacer_suivi.png)
 
 **Si une étape échoue.** Tout s'arrête là. La page de la sonde affiche **Déplacement interrompu : reprendre**.
-Levez la cause, puis **Reprendre à cette étape**. **Oublier ce déplacement** efface le suivi sans rien défaire. Si
+Levez la cause, puis **Reprendre à cette étape**. **Oublier ce déplacement** efface le suivi sans rien défaire ; s'il
+ne manquait que la dernière étape, ouvrez ensuite le raccordement et cliquez **Vérifier le raccordement**. Si
 la situation a changé depuis l'aperçu, rien ne part : « La situation a changé depuis l'aperçu : relisez-le, puis
 relancez ».
 
@@ -119,7 +120,9 @@ relancez ».
   appareils branchés, tickets venus d'ailleurs) et dit quoi faire ;
 - il ne remet pas les logiciels du PC. Le transfert retire les liens posés par l'inventaire (logiciels, appareils
   branchés) ; l'inventaire suivant remet ce qu'il remonte encore, sauf les logiciels : un PC sonde ne les remonte
-  plus. Les logiciels et les appareils eux-mêmes restent où ils sont.
+  plus. Les logiciels et les appareils eux-mêmes restent où ils sont. Un écran inventorié avec le PC reste donc dans
+  l'ancienne entité : transférez-le à la main, sinon GLPI refait son lien à chaque inventaire. Aucun effet sur les
+  relevés.
 
 **Le PC a été transféré à la main** (transfert natif de GLPI : action « Ajouter à la liste de transfert » dans
 *Parc → Ordinateurs*, puis *Administration → Règles → Transférer*) ? Le message orange « Le PC … porte une sonde Print
@@ -127,8 +130,11 @@ Gestion » donne le lien **Terminer le déplacement de la sonde** : le reste sui
 
 **La sonde relève déjà des imprimantes là où elle est ?** Si elles étaient dans GLPI avant elle et qu'elle devait les
 perdre en venant, ni le bandeau, ni la carte de l'entité, ni la fiche de l'imprimante ne proposent de la déplacer. La
-carte de l'entité dit de la garder là-bas et propose **Relever quand même…**. C'est aussi ce qui évite, après un
-déplacement, de renvoyer la sonde là d'où elle vient.
+carte de l'entité dit de la garder là-bas et propose **Relever quand même…**.
+
+**Revenir en arrière est refusé.** Quand la sonde perdrait autant d'imprimantes qu'elle en gagnerait, ou plus, le
+déplacement est bloqué, même demandé à la main : une sonde bien placée n'est pas renvoyée là d'où elle vient. Si ces
+imprimantes doivent vraiment changer d'entité, transférez-les d'abord (action native de GLPI), puis revenez.
 
 **Droits :** *Collecte SNMP / Déploiement Agent* en modification ; dans GLPI, Entités, Ordinateurs et Agents en
 modification, **Transférer** en lecture (onglet Administration du profil ; l'aperçu l'appelle « Transfert ») ; dans
