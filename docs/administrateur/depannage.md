@@ -64,11 +64,23 @@ nav_order: 8
 | « Ne plus remonter » refusé : *porte le même numéro de série* (ou *adresse MAC*) | Une autre imprimante, chez un autre client peut-être, a le même identifiant : la règle la bloquerait aussi | Retirer l'adresse de l'imprimante de la plage de la sonde ; corriger le numéro de série s'il est faux |
 | Une imprimante supprimée revient | La sonde la retrouve à chaque passage | **Ne plus remonter** ([Les sondes](sondes.md#ne-plus-remonter-une-imprimante)) |
 | Onglet *Erreurs et alertes* vide, « État jamais relevé » | La sonde n'a pas encore relevé cette imprimante (toutes les heures par défaut, par roulement sur un gros site), ou l'imprimante n'est suivie par aucune sonde | Attendre le relevé suivant ; fiche de la sonde, ligne « Relevé d'état des imprimantes » ; **Tester une imprimante** dans ses commandes à distance |
+| Une imprimante suivie ne donne jamais d'erreur, ou « Ne répond pas au dernier relevé » la nuit | Réglage SNMP de l'imprimante : [réglages par marque](#réglages-snmp-des-imprimantes) | **Tester une imprimante** dans les commandes à distance de la sonde, puis régler l'imprimante |
 | Toners couleur plus souvent en alerte depuis la 1.0.3 | Le rendement par défaut n'est plus multiplié par trois pour la couleur | Configuration → *Fiabilité des alertes et des envois*, **Rendement couleur par défaut** |
 | Facturation : ligne « À vérifier » | Relevé écarté, compteur remis à zéro, saut anormal, dernier relevé à confirmer, aucun relevé, relevé manuel ou client douteux, contrat sans tarif ou d'une autre entité | Lire la colonne *À vérifier* ; [Le coût à la page](../utilisateur/cout-page.md#les-lignes-à-vérifier) |
 | Aucune demande proposée | Proposition automatique coupée (réglage par défaut) | [Configuration](configuration.md) → Proposition automatique |
 | Commande « non transmise aux Achats » | Le mail aux Achats n'est pas parti | Onglet Alertes : renvoyer le fichier d'origine, **ne pas recommander** |
 | Expédition GLS qui n'avance pas | Clés API GLS absentes ou expirées | Configuration → Transport → *Tester la connexion* |
+
+## Réglages SNMP des imprimantes
+
+À faire sur l'imprimante (page web d'administration), quand ses erreurs ne remontent pas. Les noms des menus changent un
+peu d'un modèle à l'autre.
+
+| Marque | Réglage |
+|---|---|
+| **Canon** (imageRUNNER ADVANCE, i-SENSYS professionnels) | SNMPv1 activé ; *Reject SNMP Packets While in Sleep Mode* sur **Non**, sinon elle ne répond pas en veille ; *Format Host Resources MIB to RFC2790* sur **Oui**, si ce menu existe, pour que l'état d'erreur soit au format standard. Redémarrer l'imprimante ensuite |
+| **Konica Minolta** (bizhub) | SNMP v1/v2c activé, avec la même communauté de lecture que dans GLPI |
+| **HP, Toshiba** | SNMP v1/v2c en lecture. En SNMP v3, un « nom de contexte » exigé par l'imprimante n'est pas pris en charge : utiliser v2c, ou laisser le contexte vide |
 
 La [documentation de maintenance](../DOC_MAINTENANCE.md) détaille chacun de ces cas, ainsi que le déploiement des
 sondes, la fréquence des relevés et l'import Sage.

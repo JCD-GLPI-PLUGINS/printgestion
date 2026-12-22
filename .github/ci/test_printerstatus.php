@@ -192,6 +192,120 @@ $events = $S::interpret([
 ]);
 $check('bourrage dit deux fois : une seule ligne ; porte ouverte reprise de l\'état', array_column($events, 'signature'), ['A:13:1:8:0', 'B:doorOpen']);
 
+// ── Marque par marque : relevés réels et documents des constructeurs (1.0.4) ──
+// Codes de la norme (RFC 3805, liste de l'IANA) : un changement de papier ou une feuille à glisser est un geste, un bac
+// mal placé ou qui ne monte plus est une panne.
+foreach ([
+    [809, 'blocking', 'Changement de papier demandé'], [810, 'blocking', 'Alimentation manuelle demandée'], [811, 'service', 'Défaut de positionnement du bac'],
+    [812, 'service', "Défaut d'élévation du bac"], [813, 'blocking', 'Format de papier indisponible'], [815, 'blocking', 'Bourrage papier'],
+    [817, 'maintenance', "Rouleau d'entraînement : fin de vie proche"], [907, 'service', 'Panne du bac de sortie'], [1118, 'blocking', 'Unité de fusion absente'],
+    [1306, 'blocking', 'Bourrage papier'], [1323, 'blocking', 'Bac de sortie plein'],
+] as [$code, $category, $label]) {
+    $check("code {$code} : {$label}", $pick($S::classifyAlert(['sev' => 4, 'train' => 3, 'grp' => 8, 'grpi' => 1, 'code' => $code]), ['category', 'label']), ['category' => $category, 'label' => $label]);
+}
+foreach ([1006, 1009, 1019, 1022, 1030] as $code) {
+    $check("code {$code} (état normal du moteur) : rien", $S::classifyAlert(['sev' => 4, 'grp' => 10, 'code' => $code]), null);
+}
+$check('code 1126 : comme 1109, bac de récupération plein', $pick($S::classifyAlert(['sev' => 4, 'grp' => 11, 'grpi' => 5, 'code' => 1126]), ['category', 'family', 'code']), ['category' => 'maintenance', 'family' => 'waste', 'code' => 1109]);
+$check('code 1122 : comme 12, nommé par son consommable', $pick($S::classifyAlert(['sev' => 4, 'grp' => 11, 'grpi' => 5, 'code' => 1122], [5 => ['desc' => 'Black Toner']]), ['category', 'label', 'code']),
+    ['category' => 'supply', 'label' => 'Black Toner : presque vide', 'code' => 12]);
+$both = array_intersect_key($S::getAlertCodes(), array_flip($S::NOISE_CODES) + $S::SAME_CODES);
+$check('aucun code à la fois connu et ignoré', $both, []);
+
+// Une lecture entière : alertes, état d'erreur, état général (2 en marche, 3 en alerte, 5 arrêtée).
+$lecture = static fn(array $alerts, string $errors = '0000', int $device = 0, array $supplies = []): array => array_map(
+    static fn(array $e): string => $e['category'] . ' ' . $e['label'],
+    $S::interpret(['alerts' => $alerts, 'hr' => ['errors' => $errors, 'device' => $device], 'supplies' => $supplies])
+);
+$tray  = ['sev' => 4, 'train' => 3, 'grp' => 8, 'grpi' => 2, 'code' => 808, 'desc' => 'No Paper Tray2', 'age' => 9 * 86400];
+$sleep = ['sev' => 4, 'train' => 3, 'grp' => 5, 'grpi' => -1, 'code' => 504, 'desc' => 'Sleep'];
+// Bac vide.
+$check('un bac vide, imprimante en marche : information', $lecture([$tray], '0000', 3), ['info Bac papier vide']);
+$check('le même, « plus de papier » dans l\'état : blocage, une seule ligne', $lecture([$tray], '4000', 5), ['blocking Plus de papier']);
+$check('… même si l\'état général dit seulement « en alerte »', $lecture([$tray], '4000', 3), ['blocking Plus de papier']);
+$check('… et le délai part de l\'arrêt, pas du jour où le bac s\'est vidé', $S::interpret(['alerts' => [$tray], 'hr' => ['errors' => '4000', 'device' => 5]])[0]['age'], null);
+$check('imprimante arrêtée, rien d\'autre ne l\'explique : blocage', $lecture([$tray], '0000', 5), ['blocking Plus de papier']);
+$check('arrêtée par un bourrage : le bac vide reste une information', $lecture([$tray, ['sev' => 3, 'grp' => 13, 'code' => 8]], '0400', 5), ['info Bac papier vide', 'blocking Bourrage papier']);
+$check('arrêtée faute de toner : le bac vide reste une information', $lecture([$tray], '1000', 5), ['info Bac papier vide', 'supply Toner vide']);
+$check('plus de papier, critique : blocage', $lecture([['sev' => 3] + $tray], '0000', 3), ['blocking Plus de papier']);
+$check('sévérité non dite, état inconnu : blocage, comme avant', $lecture([['sev' => 1] + $tray]), ['blocking Plus de papier']);
+$check('sévérité non dite, imprimante en marche : information', $lecture([['sev' => 1] + $tray], '0000', 2), ['info Bac papier vide']);
+$check('état seul, un bac vide (0004), en marche : information', $lecture([], '0004', 3), ['info Bac papier vide']);
+$check('état seul, un bac vide (0004), arrêtée : blocage', $lecture([], '0004', 5), ['blocking Plus de papier']);
+$check('état seul, plus de papier et bac vide : une seule ligne', $lecture([], '4004', 5), ['blocking Plus de papier']);
+$check('état seul, un bac vide (0004), état général inconnu : blocage, comme avant', $lecture([], '0004'), ['blocking Bac papier vide']);
+$check('bac vide dit en avertissement, état général inconnu : information', $lecture([$tray]), ['info Bac papier vide']);
+$check('état général inconnu mais au repos (hrPrinterStatus 3) : en marche', array_column($S::interpret(['alerts' => [], 'hr' => ['errors' => '0104', 'printer' => 3]]), 'category'), ['info', 'info']);
+$check('arrêtée faute de papier, toner presque vide « critique » : blocage quand même', $lecture([$tray, ['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1104]], '0000', 5), ['blocking Plus de papier', 'supply Toner presque vide']);
+$check('arrêtée, toner vide critique : le bac vide reste une information', $lecture([$tray, ['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1101]], '0000', 5), ['info Bac papier vide', 'supply Toner vide']);
+$check('état général pas lu cette fois, en marche au relevé précédent : information', array_column($S::interpret(['alerts' => [], 'hr' => ['errors' => '0100', 'device' => 1, 'before' => 3]]), 'category'), ['info']);
+$check('état général pas lu, arrêtée au relevé précédent : intervention', array_column($S::interpret(['alerts' => [], 'hr' => ['errors' => '0100', 'before' => 5]]), 'category'), ['service']);
+$check('bac vide « technicien », non critique : information', $lecture([['train' => 5] + $tray], '0000', 3), ['info Bac papier vide']);
+// Konica (relevé réel d'un C258) : « intervention demandée » levée en veille ou pour un bac vide.
+$check('Konica en veille : une information, pas une intervention', $lecture([$sleep], '0100', 3), ['info Intervention demandée']);
+$check('Konica, un bac vide : deux informations', $lecture([$tray, $sleep], '0100', 3), ['info Bac papier vide', 'info Intervention demandée']);
+$check('intervention demandée, imprimante arrêtée : intervention', $lecture([], '0100', 5), ['service Intervention demandée']);
+$check('intervention demandée, état général inconnu : intervention', $lecture([], '0100'), ['service Intervention demandée']);
+$check('panne dite par une alerte, imprimante en marche : intervention', $lecture([['sev' => 4, 'grp' => 10, 'code' => 30]], '0100', 3), ['service Panne']);
+// Ricoh : chaque arrêt lève « hors ligne » et « intervention demandée ».
+$ricoh = static fn(string $text, int $sev = 4, int $train = 5, int $code = 1, int $grp = 5): array => ['sev' => $sev, 'train' => $train, 'grp' => $grp, 'grpi' => 1, 'code' => $code, 'desc' => $text];
+$check('Ricoh, bac de sortie plein : un blocage, rien d\'autre', $lecture([$ricoh('Full: Finisher Shift Tray {40341}', 3, 3, 903, 9)], '0300', 5), ['blocking Bac de sortie plein']);
+$check('Ricoh, agrafes épuisées : un blocage, rien d\'autre', $lecture([$ricoh('Need more Staples {40490}', 3, 4)], '0300', 5), ['blocking Need more Staples {40490}']);
+$check('Ricoh, appel au technicien : une intervention, rien d\'autre', $lecture([$ricoh('Call Service Center: SC542-0 {40800}', 3)], '0300', 5), ['service Call Service Center: SC542-0 {40800}']);
+$check('Ricoh, toner vide : « hors ligne » garde l\'alerte de l\'arrêt', $lecture([$ricoh('Empty: Black Toner {40010}', 3, 4, 1101, 11)], '0300', 5), ['supply Toner vide', 'blocking Hors ligne']);
+$check('Ricoh hors ligne : une seule ligne', $lecture([$ricoh('Offline {10002}', 1, 3)], '0200', 5), ['blocking Offline {10002}']);
+$check('Ricoh, simple avertissement : « intervention demandée » de l\'état gardée si elle est arrêtée', $lecture([$ricoh('Nearly Full: Waste Toner {10032}', 4, 4, 1107, 11)], '0100', 5),
+    ['maintenance Bac de récupération presque plein', 'service Intervention demandée']);
+foreach ([
+    ['Near Replacing: Fusing Unit {30427}', 'maintenance'], ['Replace PCU {30401}', 'maintenance'], ['Replace Cleaning Web {30402}', 'maintenance'],
+    ['Replace Transfer Cleaning Unit {30420}', 'maintenance'], ['Replace K Charger Unit {31002}', 'maintenance'], ['Replace Feed Roller: Tray 2 {30433}', 'maintenance'],
+    ['Texte dans une autre langue {30405}', 'maintenance'], ['Independent-supplier Toner {30136}', 'info'], ['RC Gate Connection Error {30608}', 'info'],
+    ['Proxy User/Password Incorrect {30617}', 'info'], ['Malfunction: Staple Unit {30740}', 'service'], ['Error: HDD Board {50105}', 'service'],
+] as [$text, $category]) {
+    $check("Ricoh, technicien : « {$text} »", $S::classifyAlert($ricoh($text))['category'], $category);
+}
+foreach (["Mode économie d'énergie {10033}", 'Warming Up... {10003}', 'Loading Toner... {10037}', 'Panel Off Mode>>Printing ava. {310033}'] as $text) {
+    $check("Ricoh, état de passage : « {$text} »", $S::classifyAlert($ricoh($text, 1, 3)), null);
+}
+$check('Ricoh, « Replacing toner » : pas une pièce à changer', $S::classifyAlert($ricoh('Replacing toner {10038}', 4, 3))['category'], 'info');
+$check('Ricoh, veille dite « critique » : rien non plus', $S::classifyAlert($ricoh('Energy Saver Mode {10033}', 3, 3)), null);
+$check('Ricoh, pièces en français : reconnues à leur numéro', array_map(static fn(string $x): string => $S::classifyAlert($ricoh($x))['category'], ['Remplacer PCU couleur {30403}', 'Remplacer unité de charge {30410}', 'Remplacer rouleau alim. : mag. 2 {30433}']), ['maintenance', 'maintenance', 'maintenance']);
+$check('Ricoh, « Replacement Soon Required »', $S::classifyAlert($ricoh('Replacement Soon Required: Fuser Oil Unit {39999}'))['category'], 'maintenance');
+$check('Ricoh à badge, entre deux utilisateurs : une information, rien d\'autre', $lecture([$ricoh('Key Card not inserted {40911}', 3, 3)], '0300', 5), ['info Key Card not inserted {40911}']);
+$check('… avec un bac vide : deux informations', $lecture([$ricoh('Key Card not inserted {40911}', 3, 3), $tray], '0300', 5), ['info Key Card not inserted {40911}', 'info Bac papier vide']);
+// Xerox et Kyocera : sévérité 5, un avertissement qui dure.
+$check('Xerox, un bac vide (sévérité 5) : information', $lecture([['sev' => 5, 'train' => 3, 'grp' => 8, 'grpi' => 4, 'code' => 13, 'desc' => 'Tray 4 is out of paper. Printing is degraded']], '0000', 3), ['info Bac papier vide']);
+$check('Xerox, bac de récupération presque plein (sévérité 5) : entretien', $S::classifyAlert(['sev' => 5, 'train' => 3, 'grp' => 11, 'grpi' => 10, 'code' => 14, 'desc' => 'Waste Toner Cartridge R5 is Nearly Full'])['category'], 'maintenance');
+$check('Kyocera, toner presque vide (sévérité 5), sans texte : consommable, une seule ligne', $lecture([['sev' => 5, 'train' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1104, 'desc' => '']], '2000', 3), ['supply Toner presque vide']);
+$check('Kyocera, four froid en veille (sévérité 5) : rien', $lecture([['sev' => 5, 'train' => 1, 'grp' => 10, 'grpi' => 1, 'code' => 1001, 'desc' => '']], '0000', 2), []);
+$check('sévérité 5, bac de sortie plein : seul l\'état d\'erreur le dit', $lecture([['sev' => 5, 'grp' => 9, 'code' => 903]], '0000', 3), []);
+$check('tambour en fin de vie : ne cache pas « entretien préventif en retard »', $lecture([['sev' => 5, 'grp' => 11, 'grpi' => 2, 'code' => 10]], '0002', 3, [['i' => '1.2', 'desc' => 'Black Drum']]),
+    ['maintenance Black Drum : fin de vie proche', 'maintenance Entretien préventif en retard']);
+$check('sévérité 5, bourrage : toujours ignoré, l\'état d\'erreur le dit', $lecture([['sev' => 5, 'grp' => 13, 'code' => 8]], '0400', 5), ['blocking Bourrage papier']);
+// Toshiba : le texte seul.
+foreach ([
+    ['Fuser Error - Please Contact Service Technician.', 'service'], ['Call for Service', 'service'], ['Veuillez contacter le service.', 'service'], ['Contactez le technicien', 'service'],
+    ['Time for periodic maintenance', 'maintenance'], ['Durée de la maintenance périodique', 'maintenance'], ['Dispose of used toner', 'maintenance'], ['Retirez le toner usagé', 'maintenance'],
+    ['Periodic maintenance completed', 'info'], ['Entretien périodique effectué', 'info'], ['Maintenance périodique dans 2000 pages', 'info'],
+    ['Contactez votre service informatique', 'info'], ['Do not call service', 'info'], ['Replace toner. Call service to order', 'info'], ['Supplies Order Call failed', 'info'], ['The service ink container in the duplex module is full.', 'maintenance'],
+    ['Replace Document Feeder Kit', 'maintenance'], ['Paper jam in the document feeder rollers', 'info'], ['Black Toner Near Empty - Please Prepare New Toner Cartridge.', 'info'],
+] as [$text, $category]) {
+    $check("texte seul : « {$text} »", $S::classifyAlert(['sev' => 4, 'train' => 1, 'grp' => 5, 'code' => 1, 'desc' => $text])['category'], $category);
+}
+$check('tampon encreur, « contact Epson Support » : reste un entretien', $S::classifyAlert(['sev' => 4, 'grp' => 5, 'code' => 1, 'desc' => 'Ink pad is nearly full. Contact Epson Support.'])['category'], 'maintenance');
+// HP, Brother, Epson : veille, repos, lignes vides.
+foreach (['Sleep Mode', 'Sleep mode is on.', 'Idle', 'Energiesparen', 'Genuine HP Cartridge Installed', 'Genuine HP supplies installed'] as $text) {
+    $check("état normal : « {$text} »", $S::classifyAlert(['sev' => 4, 'train' => 1, 'grp' => 5, 'code' => 2, 'desc' => $text]), null);
+}
+$check('ligne vide (code 2, sévérité « autre ») : rien', $S::classifyAlert(['sev' => 1, 'train' => 1, 'grp' => 1, 'grpi' => -1, 'code' => 2, 'desc' => '']), null);
+$check('ligne entièrement à zéro : rien', $S::classifyAlert(['sev' => 0, 'train' => 0, 'grp' => 0, 'grpi' => 0, 'code' => 0, 'desc' => '']), null);
+$check('« Genuine HP cartridge not installed » : pas un état normal', $S::classifyAlert(['sev' => 4, 'grp' => 5, 'code' => 2, 'desc' => 'Genuine HP cartridge not installed'])['category'], 'info');
+$check('sans code ni texte, mais critique et « technicien » : gardée', $S::classifyAlert(['sev' => 3, 'train' => 5, 'grp' => 10, 'desc' => ''])['category'], 'service');
+$check('ligne à zéro dite critique : rien non plus', $S::classifyAlert(['sev' => 3, 'grp' => 0, 'code' => 0, 'desc' => '']), null);
+$check('sans texte mais critique, code « autre » : gardée', $S::classifyAlert(['sev' => 3, 'grp' => 5, 'code' => 1, 'desc' => ''])['category'], 'blocking');
+$check('sans texte mais code normalisé : gardée', $S::classifyAlert(['sev' => 1, 'grp' => 13, 'code' => 8, 'desc' => ''])['label'], 'Bourrage papier');
+$check('« Sleep mode error » : pas un état normal', $S::classifyAlert(['sev' => 4, 'grp' => 5, 'code' => 1, 'desc' => 'Sleep mode error'])['category'], 'info');
+
 // ── Consommables que l'agent ne range pas ──
 $check('« Waste Toner Box » déclaré « autre » : Corbeille (wastetoner)', $F::propertyFor(['type' => 1, 'desc' => 'Waste Toner Box']), 'wastetoner');
 $check('« Drum Black » déclaré « autre » : tambour noir', $F::propertyFor(['type' => 1, 'desc' => 'Drum Black']), 'drumblack');
@@ -249,6 +363,87 @@ $DB = new PgBase();
 $DB->insert('', ['signature' => 'A:11:5:13:0', 'category' => 'supply', 'label' => 'Waste Toner : vide', 'description' => null, 'date_begin' => date('Y-m-d H:i:s', time() - 9 * 86400), 'date_alert' => null]);
 $store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, ['ok' => true, 'alerts' => [['sev' => 3, 'grp' => 11, 'grpi' => 5, 'code' => 13]], 'supplies' => [['i' => '1.5', 'class' => 4, 'type' => 4, 'desc' => 'Waste Toner']]], 4, ['id' => 1], ['A:11:5:13:0' => $DB->rows[1]], &$seen2, null]);
 $check('bac plein déjà ouvert avant la mise à jour : entretien, en alerte', $state(), ['Bac de récupération plein|maintenance|ouverte|alerte']);
+
+// Bac vide depuis neuf jours : information. L'imprimante s'arrête : une autre ligne, dont le délai part de l'arrêt.
+$last = null;
+$hr = static function (string $errors, int $device, array $alerts) use ($store, &$last): void {
+    global $DB;
+    $open = $seen = [];
+    foreach ($DB->rows as $row) { if ($row['date_end'] === null) { $open[$row['signature']] = $row; } }
+    $store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, ['ok' => true, 'alerts' => $alerts, 'hr' => ['errors' => $errors, 'device' => $device]], 4, ['id' => 1, 'hr_device' => $last], $open, &$seen, null]);
+    $last = $device;
+};
+$DB = new PgBase();
+$hr('0000', 3, [$tray]);
+$check('bac vide depuis neuf jours, imprimante en marche : pas d\'alerte', $state(), ['Bac papier vide|info|ouverte|-']);
+$DB->rows[1]['date_solved'] = date('Y-m-d H:i:s');
+$hr('4000', 5, [$tray]);
+$check('arrêtée faute de papier : une ligne de blocage, pas encore d\'alerte', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|ouverte|-']);
+$DB->rows[2]['date_begin'] = date('Y-m-d H:i:s', time() - 5 * 3600);
+$hr('4000', 5, [$tray]);
+$check('… depuis cinq heures : alerte, même si l\'information avait été solutionnée', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|ouverte|alerte']);
+$hr('0000', 3, [$tray]);
+$check('en marche depuis un seul relevé : l\'alerte attend', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|ouverte|alerte']);
+$hr('0000', 3, [$tray]);
+$check('papier remis dans un autre bac : l\'arrêt reste dans l\'historique, avec son alerte', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|fermée|alerte', 'Bac papier vide|info|ouverte|-']);
+// Une imprimante qui alterne « arrêtée » et « en marche » : une seule alerte, pas une par relevé.
+$DB = new PgBase(); $last = null;
+foreach ([5, 3, 5, 3, 5, 3] as $device) { $hr('0100', $device, []); }
+$check('alternance arrêtée / en marche : une seule alerte', $state(), ['Intervention demandée|service|ouverte|alerte']);
+// Le premier relevé en marche tient une ligne d'arrêt déjà ouverte ; il n'en crée jamais, et n'en met aucune en alerte.
+$later = static function (int $hours): void {
+    foreach ($GLOBALS['DB']->rows as $id => $row) { $GLOBALS['DB']->rows[$id]['date_begin'] = date('Y-m-d H:i:s', strtotime($row['date_begin']) - $hours * 3600); }
+};
+$jam  = ['sev' => 3, 'train' => 3, 'grp' => 13, 'grpi' => 1, 'code' => 8, 'desc' => 'Paper jam', 'age' => null];
+$door = ['sev' => 3, 'train' => 3, 'grp' => 6, 'grpi' => 1, 'code' => 3, 'desc' => 'Cover open', 'age' => null];
+$DB = new PgBase(); $last = null;
+$hr('0400', 5, [$jam]); $hr('0100', 3, []);
+$check('bourrage dégagé, puis veille avec « intervention demandée » : une information, aucune alerte', $state(), ['Bourrage papier|blocking|fermée|-', 'Intervention demandée|info|ouverte|-']);
+$DB = new PgBase(); $last = null;
+$hr('0000', 3, [$tray]); $DB->rows[1]['date_solved'] = date('Y-m-d H:i:s');
+$hr('0400', 5, [$tray, $jam]); $hr('0000', 3, [$tray]);
+$check('bac vide solutionné, bourrage passager : pas de fausse ligne « Plus de papier »', [$state(), $DB->rows[1]['date_solved'] !== null], [['Bac papier vide|info|ouverte|-', 'Bourrage papier|blocking|fermée|-'], true]);
+$DB = new PgBase(); $last = null;
+$hr('4000', 5, [$tray]); $later(5); $hr('0000', 3, [$tray]);
+$check('elle remarche quand le délai est atteint : pas d\'alerte', $state(), ['Plus de papier|blocking|ouverte|-']);
+$hr('0000', 3, [$tray]);
+$check('… puis l\'arrêt se ferme', $state(), ['Plus de papier|blocking|fermée|-', 'Bac papier vide|info|ouverte|-']);
+$DB = new PgBase(); $last = null;
+$hr('0000', 5, [$tray]); $later(3); $hr('0800', 5, [$tray, $door]); $later(2); $hr('0000', 5, [$tray]);
+$check('arrêtée faute de papier, capot ouvert un moment : le délai continue, une seule alerte', $state(), ['Plus de papier|blocking|ouverte|alerte', 'Capot ouvert|blocking|fermée|-']);
+$DB->rows[1]['date_solved'] = date('Y-m-d H:i:s'); $hr('0800', 5, [$tray, $door]); $hr('0000', 5, [$tray]);
+$check('… et « Solutionné » tient aussi', [$DB->rows[1]['date_end'], count($DB->rows)], [null, 3]);
+$DB = new PgBase(); $last = null;
+$hr('0004', 5, []); $later(5); $hr('0004', 5, []); $hr('4004', 5, []);
+$check('état seul, « bac vide » devient « plus de papier » : la même ligne, en alerte', $state(), ['Plus de papier|blocking|ouverte|alerte']);
+$hr('0004', 3, []);
+$check('… et elle tient au premier relevé en marche', $state(), ['Plus de papier|blocking|ouverte|alerte']);
+$hr('0004', 3, []);
+$check('… avant de laisser la place à l\'information', $state(), ['Plus de papier|blocking|fermée|alerte', 'Bac papier vide|info|ouverte|-']);
+$DB = new PgBase(); $last = null;
+$hr('0004', 1, []); $DB->rows[1]['date_solved'] = date('Y-m-d H:i:s'); $hr('4004', 1, []); $later(5); $hr('4004', 1, []);
+$check('état seul, « bac vide » solutionné puis plus de papier : une ligne neuve, en alerte', $state(), ['Bac papier vide|blocking|fermée|-', 'Plus de papier|blocking|ouverte|alerte']);
+$DB->rows[2]['date_solved'] = date('Y-m-d H:i:s'); $hr('0004', 5, []); $hr('4004', 5, []);
+$check('… « Plus de papier » solutionné, encore arrêtée : pas de ligne neuve', count($DB->rows), 2);
+// Lignes ouvertes par la version d'avant : la mise à jour les corrige au relevé suivant.
+$DB = new PgBase(); $last = 3;
+$DB->insert('', ['signature' => 'B:serviceRequested', 'category' => 'service', 'label' => 'Intervention demandée', 'description' => null, 'date_begin' => date('Y-m-d H:i:s', time() - 86400), 'date_alert' => date('Y-m-d H:i:s')]);
+$hr('0100', 3, [$sleep]);
+$check('fausse intervention d\'avant la mise à jour : fermée, une information la remplace', $state(), ['Intervention demandée|service|fermée|alerte', 'Intervention demandée|info|ouverte|-']);
+$hr('0100', 5, [$sleep]);
+$check('… et une vraie revient tout de suite si l\'imprimante s\'arrête', $state(), ['Intervention demandée|service|fermée|alerte', 'Intervention demandée|info|fermée|-', 'Intervention demandée|service|ouverte|alerte']);
+$DB = new PgBase(); $last = 5;
+$size = ['sev' => 3, 'train' => 3, 'grp' => 8, 'grpi' => 1, 'code' => 813, 'desc' => 'Load A4'];
+$DB->insert('', ['signature' => 'A:8:1:813:0:' . substr(sha1('loada'), 0, 8), 'category' => 'blocking', 'label' => 'Load A4', 'description' => 'Load A4', 'date_begin' => date('Y-m-d H:i:s', time() - 6 * 3600), 'date_alert' => date('Y-m-d H:i:s')]);
+$hr('0000', 5, [$size]);
+$check('code appris depuis : la ligne ouverte garde son début et son alerte', $state(), ['Format de papier indisponible|blocking|ouverte|alerte']);
+$DB = new PgBase(); $last = 3;
+PluginPrintgestionSnmpadapter::$levels = ['drumblack' => ['usable' => true, 'value' => 40, 'type' => 'percent']];
+$pcu = $ricoh('Near Replacing: Black PCU {30426}');
+$DB->insert('', ['signature' => $S::classifyAlert($pcu)['signature'], 'category' => 'service', 'label' => $pcu['desc'], 'description' => $pcu['desc'], 'date_begin' => date('Y-m-d H:i:s', time() - 86400), 'date_alert' => date('Y-m-d H:i:s')]);
+$hr('0000', 3, [$pcu]);
+$check('pièce Ricoh déjà suivie par son niveau : l\'ancienne alerte tombe', $state(), ['Near Replacing: Black PCU {30426}|maintenance|ouverte|-']);
+PluginPrintgestionSnmpadapter::$levels = [];
 
 // ── Durées ──
 $check('3 minutes', $S::formatDuration(180), '3 min');
