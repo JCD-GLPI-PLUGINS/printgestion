@@ -108,7 +108,8 @@ Notifications*), ou aucun fichier n'est prêt pour ce client.
 
    ![La page du client : saisie du code](../images/lien_client_code.png)
 
-3. **Il télécharge.** La page propose le fichier du système de son PC et donne les étapes : garder le fichier si le
+3. **Il télécharge.** La page reconnaît le système de son PC (Windows, Linux ou macOS) et met le bon fichier en premier ;
+   les autres restent en dessous. Elle donne les étapes : garder le fichier si le
    navigateur le retient, l'ouvrir, accepter, **Suivant**, **Installer**. Le téléchargement reste ouvert une heure ;
    ensuite, un nouveau code suffit.
 
