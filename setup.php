@@ -12,7 +12,7 @@
 // À incrémenter à chaque nouvelle étape de schéma (inc/schema.class.php) ou nouvelle
 // tâche automatique : GLPI ne rejoue l'installation (schéma, enregistrement des
 // tâches) que si cette version change. La 1.0.0 s'installe sur une base vierge du plugin.
-define('PLUGIN_PRINTGESTION_VERSION', '1.0.5');
+define('PLUGIN_PRINTGESTION_VERSION', '1.0.6');
 $_SESSION['PLUGIN_PRINTGESTION_VERSION'] = PLUGIN_PRINTGESTION_VERSION;
 
 define('PLUGIN_PRINTGESTION_MIN_GLPI', '11.0.0');
@@ -227,11 +227,11 @@ function plugin_init_printgestion() {
             // Relevé manuel : bouton dans les onglets natifs « Cartouches » et « Compteurs de pages » d'une
             // imprimante, par le hook officiel autour du contenu d'un onglet (droits revérifiés à l'affichage).
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::POST_SHOW_TAB]['printgestion'] = 'plugin_printgestion_post_show_tab';
-            // Graphique des cartouches : bouton en haut de l'onglet natif « Cartouches » d'une imprimante.
+            // Historique des cartouches (graphique) : bouton en haut de l'onglet natif « Cartouches » d'une imprimante.
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_SHOW_TAB]['printgestion'] = 'plugin_printgestion_pre_show_tab';
 
             // Jeton anti-cache (beta) : à incrémenter à chaque modif de public/css|js.
-            $cb = '?b=22';
+            $cb = '?b=23';
             $PLUGIN_HOOKS['add_css']['printgestion']        = ['public/css/printgestion.css' . $cb];
             $PLUGIN_HOOKS['add_javascript']['printgestion'] = ['public/js/printgestion.js' . $cb];
         }
@@ -286,6 +286,12 @@ function plugin_printgestion_addDefaultWhere($itemtype) {
     // l'imprimante : une imprimante transférée ne fait pas passer l'historique commercial au nouveau client.
     if ($itemtype === 'PluginPrintgestionExpedition') {
         return trim((string) getEntitiesRestrictRequest('', 'glpi_plugin_printgestion_expeditions', '', '', true));
+    }
+
+    // Alertes d'imprimantes : jamais une imprimante à la corbeille. Pas d'alias ni de colonne sans préfixe ailleurs que
+    // dans la sous-requête : GLPI 12 ne paginerait plus en SQL. L'entité est restreinte nativement.
+    if ($itemtype === 'PluginPrintgestionPrinterevent') {
+        return '`glpi_plugin_printgestion_printerevents`.`printers_id` IN (SELECT `id` FROM `glpi_printers` WHERE `is_deleted` = 0)';
     }
 
     return '';

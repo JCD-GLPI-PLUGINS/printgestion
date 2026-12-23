@@ -24,27 +24,27 @@ imprimante peut attendre un passage de plus.
 - **L'écran de l'imprimante** (ce qu'elle affiche, quand elle le dit), l'heure du **dernier relevé** et la **sonde**
   qui l'a fait.
 
-## En dessous : l'historique de 12 mois
+## En dessous : l'historique
 
 Une ligne par situation : début, fin (*en cours* tant qu'elle dure), durée, nature, ce que dit l'imprimante, son code
-et son écran. La cloche 🔔 marque une situation qui a donné une alerte. Deux listes filtrent le tableau : **En cours**,
+et son écran. Une information y reste 3 mois, le reste 12 mois. La cloche 🔔 marque une situation qui a donné une alerte. Deux listes filtrent le tableau : **En cours**,
 **Sauf solutionnées**, **Alertes seulement** ou **Solutionnées**, et une **nature**.
 
 **Solutionné** (droit *Alertes toner → Mettre à jour*) : au bout d'une ligne en cours, ou **Tout solutionner** pour toutes.
-La situation n'est plus affichée ni alertée, même si l'imprimante la signale encore (un bac vide qu'on n'utilise pas, par
-exemple). Elle reste dans l'historique, avec la date et l'auteur : filtre **Solutionnées**, flèche pour la remettre en
+La situation n'est plus affichée ni alertée, même si l'imprimante la signale encore. Une information n'a pas ce bouton :
+il n'y a rien à régler, elle se ferme seule. La ligne solutionnée reste dans l'historique, avec la date et l'auteur : filtre **Solutionnées**, flèche pour la remettre en
 cours. Si l'imprimante cesse de la signaler puis la signale à nouveau, elle revient d'elle-même. Un toner à commander se
 traite toujours dans [Alertes toner](alertes-toner.md).
 
 | Nature | Ce que c'est | Alerte dans l'onglet Alertes |
 |---|---|---|
-| **Intervention** | L'imprimante demande un technicien (panne, erreur moteur, « appelez le service », module de finition HP en panne : code 66.80) | Tout de suite |
+| **Intervention** | L'imprimante demande un technicien (panne, erreur moteur, « appelez le service », module de finition HP en panne : code 66.80) | Tout de suite. À cause du papier seulement : une alerte, après 48 heures |
 | **Entretien** | Bac de récupération plein, tambour, développeur, kit de maintenance ou de fusion à changer | Tout de suite, sauf si le niveau de ce consommable est déjà suivi dans [Alertes toner](alertes-toner.md) |
-| **Blocage** | Bourrage, capot ouvert, bac de sortie plein, plus de papier (l'imprimante est arrêtée) | Si cela dure plus de 4 heures (réglage de l'administrateur) |
+| **Blocage** | Bourrage, capot ouvert ; pièce absente, message critique inconnu | Bourrage ou capot : après 24 heures. Le reste : après 4 heures (réglages de l'administrateur) |
 | **Consommable** | Toner, tambour ou développeur bas ou vide, suivi dans Alertes toner | Non : c'est le travail d'[Alertes toner](alertes-toner.md) |
-| **Information** | Un bac vide alors que l'imprimante marche, papier bientôt épuisé, bac de sortie presque plein, « intervention demandée » sans autre précision alors que l'imprimante marche… | Non |
+| **Information** | Papier à recharger, format de papier demandé, bac de sortie plein, *En pause, mais joignable* (« hors ligne » alors qu'elle répond), « intervention demandée » alors que l'imprimante marche… | Jamais |
 
-Un bourrage que quelqu'un dégage dans l'heure reste ainsi dans l'historique, sans déranger personne. Ce qui dure, ou ce
+Un bourrage que quelqu'un dégage dans la journée reste ainsi dans l'historique, sans déranger personne. Ce qui dure, ou ce
 qui demande un technicien, arrive dans l'onglet [Alertes](alertes.md) — et, si l'administrateur l'a voulu, en ticket
 GLPI : un ticket par imprimante et par épisode, résolu de lui-même quand l'imprimante ne signale plus rien et
 qu'aucun technicien n'y a écrit.
@@ -53,8 +53,11 @@ Besoin de savoir tout de suite ce que dit l'imprimante ? Page de sa sonde, parti
 imprimante** (réservé au droit *Collecte SNMP / Déploiement Agent → Mettre à jour* ; résultat au passage suivant de la
 sonde, 30 minutes au plus).
 
-Un bac vide que l'on n'utilise pas ne dérange donc personne. Si l'imprimante s'arrête faute de papier, une ligne **Plus
-de papier** s'ouvre à part, avec sa propre durée.
+Le papier ne dérange donc personne : c'est au client de recharger son bac. Quand l'imprimante demande un technicien
+**à cause du papier**, sa demande n'a pas de ligne à elle. Si elle dure plus de 48 heures, une seule alerte arrive :
+**Intervention demandée depuis plus de 48 h**. Une vraie panne survenue entre-temps alerte, elle, tout de suite.
+
+Les lignes de papier déjà terminées avant la 1.0.6 restent écrites « Blocage ».
 
 > **Ce qui se passe en coulisses**
 > Pour ses alertes, l'imprimante donne l'heure à laquelle elles ont commencé : le début est juste, même si la sonde ne

@@ -19,20 +19,23 @@ nav_order: 2
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.5`, le même sur GLPI 11
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.6`, le même sur GLPI 11
   et GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et depuis
   (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 dix tables — `probekeys`, `printerstates`,
   `printerevents`, `cartridgefills`, `probeevents`, `printerexclusions`, `errorfrequencies`, `probecommands`,
   `autotickets`, `printerratehistories` —, des colonnes et des réglages ; la 1.0.5 trois tables — `installkeys`,
-  `installlinks`, `tagrenames` —, trois colonnes de `probekeys` et `configs.gabarit_lien_code` : tout est posé par
+  `installlinks`, `tagrenames` —, trois colonnes de `probekeys` et `configs.gabarit_lien_code` ; la 1.0.6 douze
+  colonnes : `configs.printer_jam_hours`, `gabarit_lien`, `snooze_replaced_max_days` et `companion_level`,
+  `installlinks.date_mail` et `mail_error`, `printerstates.service_since`, `alert_snoozes.until_replaced`, `level_ref` et
+  `cleared_since`, `alertview.last_install` et `printer_levels` : tout est posé par
   « Mettre à jour », et, sur une base déjà installée, à la première requête par `Schema::ensureLate()`, §2).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
 **« Notifications du plugin »** (Rôles & notifications).
 
-**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.4) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.5) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
 `ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits hors les deux reprises de la 1.0.3 (§3).
 Aucune donnée n'est perdue.
@@ -42,6 +45,13 @@ table `installkeys` (`Agenttoken::importLegacy()`, une seule fois, sans rouvrir 
 téléchargé en 1.0.4 et encore valable s'installe donc après la mise à jour. Toutes les sondes passent « En attente du
 prochain passage » (colonne *Script de sonde*) puis prennent le script 5 d'elles-mêmes, en deux passages. Leur lanceur,
 lui, ne change qu'avec un fichier d'installation ou **Reposer le script de sonde**.
+
+**Passage en 1.0.6** : aucune donnée des clients n'est reprise. Les lignes ouvertes prennent leur nouvelle nature au relevé suivant
+de l'imprimante (papier : information, l'alerte s'éteint seule) ; les lignes déjà finies gardent la leur. Notification
+nouvelle : « Print Gestion - Lien d'installation ». Colonnes par défaut du tableau des alertes posées une fois.
+Alertes toner : les colonnes par défaut sont mises à jour **une fois** (étape `alert_columns`), puis un recalcul remplit
+les nouvelles, qui affichent « — » d'ici là. Une vue personnelle n'est pas touchée : la personne ajoute elle-même
+« Tous les toners » et « Changé le ».
 
 **Même numéro, fichiers corrigés** : GLPI ne propose pas « Mettre à jour » ; rejouer l'installation en ligne de
 commande (`--force` repasse sur la base existante) :
@@ -90,7 +100,7 @@ le vérifie à chaque passe.
   d'un jour, propre à la base et au contenu des listes : une liste modifiée revérifie aussitôt) et à « Mettre à jour »
   sans cache. Chaque reprise de données n'est jouée **qu'une fois par base** : son identifiant s'ajoute au repère
   `late_data_done` (`glpi_configs`, contexte `plugin:printgestion` ; `level_tag`, `default_templates`,
-  `probe_error_notification`, `autotickets_task`, séparés par des virgules), effacé à la désinstallation ; elle n'est
+  `probe_error_notification`, `autotickets_task`, `grouped_probe_templates`, `alert_columns`, séparés par des virgules), effacé à la désinstallation ; elle n'est
   pas rejouée à chaque fin du cache, et une notification que l'administrateur a supprimée n'est pas recréée par ce
   contrôle. Une étape qui échoue est journalisée (`printgestion.log`, contexte `schema` : « Tables ou colonnes de la
   1.0.3 non posées : vérifier les droits de la base », « Reprise de la 1.0.3 non faite (…) ») et reprise au contrôle
@@ -376,6 +386,9 @@ Une ligne « absente du dernier import » n'est pas perdue : elle redevient acti
   niveau non douteux. « Ajouter les « À surveiller » » élargit. Une ligne « référence à saisir à l'étape suivante » se
   commande quand même : la référence se saisit dans la préparation.
 - Plus de 150 cartouches prêtes : la commande se fait en plusieurs fois, les plus urgentes d'abord.
+- **Lignes « Bientôt », décochées** (1.0.6) : autres toners des mêmes imprimantes (`companion_level`, 25 %). 0 les coupe.
+- **« Déjà traitée le … par … »** (1.0.6) : toner en attente de remplacement ; « Réactiver les alertes » débloque la
+  commande.
 
 ### Transférer une alerte (beta5)
 
@@ -643,6 +656,9 @@ Version pour l'administrateur, avec captures : [Installer une sonde : fichier ou
 - **Le code n'arrive pas** : file des notifications de GLPI (`queuednotification`), courriers indésirables, adresse
   fausse (annuler le lien, en créer un autre). Le code n'est écrit dans aucun journal, et GLPI n'affiche pas le contenu
   de ce mail dans sa file.
+- **Le mail du lien** (1.0.6) part à la création, par la notification « Print Gestion - Lien d'installation ». La ligne du
+  lien dit « Mail envoyé le … », ou pourquoi il n'est pas parti, avec **Renvoyer** tant que le lien est encore dans la
+  session de son auteur. Un mail en échec n'annule pas le lien : **Copier le lien** reste. Contenu masqué dans la file.
 - **Annuler un lien** ferme la page et les fichiers déjà téléchargés. Création, premier téléchargement, installation et
   annulation sont dans l'historique de l'entité.
 - **Authentification des agents exigée par GLPI** : le fichier porte alors aussi cet identifiant. Le lien reste
@@ -1028,8 +1044,9 @@ retire de lui-même les cibles devenues inutiles.
   fiche de la sonde dit « pas encore reçu » (la sonde ne suit aucune imprimante, ou le rythme n'est pas encore passé) ;
   une imprimante qui ne répond pas reste « Ne répond pas au dernier relevé ». Une sonde qui suit plus de 300
   imprimantes n'en lit que 300 par passage (un passage toutes les 30 minutes) : au rythme d'une heure, une partie
-  attend ; élargir le rythme de l'entité si le relevé prend du retard. Seuil des blocages : Configuration → Print Gestion → Collecte SNMP,
-  « Imprimante bloquée : alerte après (heures) » (4 par défaut). Historique : 12 mois, purgé par la tâche quotidienne
+  attend ; élargir le rythme de l'entité si le relevé prend du retard. Délais des alertes : Configuration → Print Gestion → Collecte SNMP,
+  « Bourrage ou capot : alerte après (h) » (24 par défaut, 1.0.6) et « Imprimante bloquée : alerte après (h) »
+  (4 par défaut). Historique : 12 mois, 3 mois pour les informations, purgé par la tâche quotidienne
   `PrintgestionSilentProbes`.
 
 ### Sondes : clé, journal et passages étalés (1.0.4)

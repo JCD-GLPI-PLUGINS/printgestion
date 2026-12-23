@@ -267,8 +267,8 @@ script de sonde, GLPI Agent, TAG de GLPI Agent (1.0.5), mise à jour de l'agent,
 
 - **Où la voir** : vignette et colonne *Erreurs de la sonde* de la page Sondes, état « Erreur rencontrée » sur la
   fiche du client (onglet Déploiement Agent), partie **Erreurs** de la page de la sonde (toutes les erreurs
-  en cours, puis l'historique ; où, pourquoi, depuis quand ; le détail technique en bulle), onglet
-  [Alertes](../utilisateur/alertes.md).
+  en cours, puis l'historique ; où, pourquoi, depuis quand ; le détail technique en bulle), partie **Sondes** de l'onglet
+  [Alertes](../utilisateur/alertes.md#sondes).
 - **Une sonde que GLPI n'a pas encore reliée à son agent** (l'agent n'a jamais fait d'inventaire de ce PC, ou son nom
   ne correspond pas) a souvent le plus besoin d'aide : elle apparaît sous le nom du PC dans l'onglet Alertes (carte
   sans menu) et dans la santé de la configuration.

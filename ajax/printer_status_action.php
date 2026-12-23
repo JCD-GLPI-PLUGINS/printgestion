@@ -1,7 +1,7 @@
 <?php
 /**
- * 1.0.3 : « Ne plus alerter » et « Réactiver » des cartes « Erreur d'imprimante » et « Sonde en difficulté » de
- * l'onglet Alertes — réponse JSON. Une alerte est désignée par sa nature (`kind` : printer_error ou probe_update) et
+ * 1.0.3 : « Ne plus alerter » et « Réactiver » de la liste des imprimantes et des cartes de sondes de l'onglet
+ * Alertes — réponse JSON. Une alerte est désignée par sa nature (`kind` : printer_error ou probe_update) et
  * son objet (`id` : l'imprimante ou l'agent).
  *   - mute   : ne plus alerter pendant `days` jours (1 à 3650), ou définitivement (`days` = 0) ;
  *   - unmute : réactiver ;

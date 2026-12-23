@@ -91,7 +91,7 @@ class PluginPrintgestionAutoticket extends CommonDBTM {
         return [
             'printer_service'     => [__('Imprimante : intervention demandée', 'printgestion'), __('Panne ou appel au technicien signalé par l\'imprimante.', 'printgestion')],
             'printer_maintenance' => [__('Imprimante : entretien dû', 'printgestion'), __('Kit, unité de fusion, tambour ou bac de récupération à changer, quand son niveau n\'est pas suivi par les alertes toner.', 'printgestion')],
-            'printer_blocking'    => [__('Imprimante bloquée', 'printgestion'), __('Bourrage, capot ouvert, plus de papier, bac de sortie plein, au-delà du seuil « Imprimante bloquée » ; le délai ici s\'ajoute à ce seuil.', 'printgestion')],
+            'printer_blocking'    => [__('Imprimante bloquée', 'printgestion'), __('Bourrage, capot ouvert, pièce absente, une fois passés en alerte ; le délai ici s\'ajoute. Papier et bac de sortie plein : jamais de ticket.', 'printgestion')],
             'printer_silent'      => [__('Imprimante qui ne remonte plus', 'printgestion'), __('Plus d\'inventaire réseau alors que sa sonde contacte GLPI (même alerte que le mail « imprimantes qui ne remontent plus »).', 'printgestion')],
             'probe_error'         => [__('Sonde en erreur', 'printgestion'), __('« Erreur rencontrée » : installation, script, GLPI Agent, mise à jour, relevé.', 'printgestion')],
             'probe_silent'        => [__('Sonde sans contact', 'printgestion'), __('GLPI Agent de la sonde ne contacte plus GLPI depuis le délai « muette » (même alerte que le mail « sonde sans contact »).', 'printgestion')],

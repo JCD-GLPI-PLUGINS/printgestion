@@ -2,14 +2,16 @@
 /**
  * PluginPrintgestionInstalllink — lien de téléchargement du fichier d'installation, donné à un client.
  *
- * Le technicien crée le lien depuis l'onglet « Déploiement Agent » de l'entité, pour une adresse mail, et l'envoie comme
- * il veut. Le client l'ouvre sans compte GLPI (front/installlink.php), reçoit un code à cette adresse, et ce code
+ * Le technicien crée le lien depuis l'onglet « Déploiement Agent » de l'entité, pour une adresse mail, et GLPI l'y envoie
+ * tout de suite. Le client l'ouvre sans compte GLPI (front/installlink.php), reçoit un code à cette adresse, et ce code
  * débloque le téléchargement : un lien transféré ou ouvert par un robot ne donne jamais le fichier, qui peut porter
  * l'authentification des agents. Sept jours, un seul PC, comme un fichier téléchargé dans GLPI.
  *
- * La clé du lien n'est jamais écrite : ni en base (son empreinte seulement), ni au journal, ni dans le fichier. Les clés
- * du fichier (PluginPrintgestionAgenttoken) en sont dérivées, une par système et par usage : le fichier peut être
- * retéléchargé avec les mêmes, sans qu'une copie de la base permette de les retrouver.
+ * Le plugin n'écrit jamais la clé du lien : ni dans ses tables (son empreinte seulement), ni au journal, ni dans le
+ * fichier. Elle n'est que dans le corps du mail, dans la file d'attente de GLPI : chiffrée par GLPI 12, en clair sous
+ * GLPI 11, d'où son effacement dès que le mail est parti (eraseSentMails()). Les clés du fichier
+ * (PluginPrintgestionAgenttoken) en sont dérivées, une par système et par usage : le fichier peut être retéléchargé avec
+ * les mêmes, sans qu'une copie de la base permette de les retrouver.
  *
  * Tout ce qui se compte (codes envoyés, essais, fichiers) se compte sur la ligne du lien par une écriture conditionnelle
  * (UPDATE … WHERE <valeur lue>), avant de répondre : des demandes simultanées ne donnent pas un essai de plus.
@@ -23,8 +25,9 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
 
     static $rightname = 'plugin_printgestion_deploiement';
 
-    /** Événement de notification du code (PluginPrintgestionNotify::getCircuits()). */
-    const EVENT = 'installlink_code';
+    /** Événements de notification (PluginPrintgestionNotify::getCircuits()) : le code, et le lien lui-même. */
+    const EVENT      = 'installlink_code';
+    const EVENT_LINK = 'installlink_send';
 
     /** Code : quinze minutes, cinq essais ; une minute entre deux envois, dix envois par lien. */
     const CODE_TTL   = 900;
@@ -41,9 +44,6 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     /** Liens montrés dans l'onglet de l'entité : les derniers, sur trente jours. */
     const LIST_MAX  = 10;
     const LIST_DAYS = 30;
-
-    /** Longueur d'une adresse « mailto: » : au-delà, des messageries coupent le texte. */
-    const MAILTO_MAX = 1500;
 
     /** Adresses d'imprimantes, une fois jointes par « , » comme dans le fichier : sous les 4 000 du compte rendu, dans une URL. */
     const IPS_MAX = 3500;
@@ -120,12 +120,26 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
         return mb_substr($name, 0, 1) . '•••••' . (mb_strlen($name) > 2 ? mb_substr($name, -1) : '') . '@' . $domain;
     }
 
+    /**
+     * Raison d'un mail non parti, gardée et montrée. Un serveur mail peut citer l'adresse qu'il refuse : toute suite de
+     * chiffres et de lettres qui pourrait être la clé du lien, même coupée, est retirée.
+     */
+    public static function cleanMailError(string $error): string {
+        $error = (string) preg_replace(['/[a-f0-9]{16,}/i', '/\s+/'], ['…', ' '], mb_scrub($error, 'UTF-8'));
+        return mb_strimwidth(rtrim(trim($error), '.'), 0, 255, '…', 'UTF-8');
+    }
+
+    /** L'entité porte-t-elle encore le TAG du lien ? */
+    private static function hasLinkTag(array $row, Entity $entity): bool {
+        return strcasecmp(trim((string) $entity->fields['tag']), (string) $row['tag']) === 0;
+    }
+
     /** Date lisible par un client, qui n'a pas de format de date réglé dans GLPI. */
     private static function formatDate(int $time): string {
         return vsprintf(__('%1$s à %2$s', 'printgestion'), explode(' ', PluginPrintgestionAgenttoken::localDate($time)));
     }
 
-    // ── Création, annulation (technicien) ─────────────────────────────────────
+    // ── Création, envoi, annulation (technicien) ──────────────────────────────
 
     /** Adresse de la page du client. */
     public static function getURL(string $token): string {
@@ -148,9 +162,10 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     }
 
     /**
-     * Crée un lien et ses neuf clés (trois systèmes, trois usages). Les droits sont vérifiés par l'appelant.
+     * Crée un lien et ses neuf clés (trois systèmes, trois usages), puis l'envoie au client. Les droits sont vérifiés par
+     * l'appelant.
      *
-     * @return array ['ok' => bool, 'message' => string]
+     * @return array ['ok' => bool (lien créé et mail parti), 'message' => string]
      */
     public static function createFor(Entity $entity, string $email, string $ips): array {
         $refuse = static fn(string $message): array => ['ok' => false, 'message' => $message];
@@ -158,7 +173,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
         $list   = preg_split('/[\s,;]+/', $ips, -1, PREG_SPLIT_NO_EMPTY);
         $ips    = implode("\n", $list);
         if (strlen($email) > 255 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            return $refuse(__('Adresse mail du client absente ou incorrecte : c\'est elle qui reçoit le code.', 'printgestion'));
+            return $refuse(__('Adresse mail du client absente ou incorrecte : c\'est elle qui reçoit le lien et le code.', 'printgestion'));
         }
         if (strlen(implode(', ', $list)) > self::IPS_MAX) {
             return $refuse(sprintf(__('Liste d\'adresses trop longue (%d caractères au plus) : regroupez-les en plages.', 'printgestion'), self::IPS_MAX));
@@ -196,6 +211,8 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
             'ips'         => $ips === '' ? null : $ips,
             'expires_at'  => $expires,
             'users_id'    => (int) Session::getLoginUserID(),
+            // Remplacé par le résultat de l'envoi ; reste si un serveur mail muet fait arrêter la requête.
+            'mail_error'  => __('envoi interrompu', 'printgestion'),
             '_no_message' => true,
         ]);
         if ($id <= 0 || !PluginPrintgestionAgenttoken::writeBundle('L' . $id, $entities_id, $expires, $keys, $id)) {
@@ -211,7 +228,78 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
             $tag,
             Html::convDateTime(date('Y-m-d H:i:s', $expires))
         ));
-        return ['ok' => true, 'message' => __('Lien créé : copiez-le ou préparez le mail, sous les boutons de téléchargement.', 'printgestion')];
+        return self::sendLink($id, $entity);
+    }
+
+    /**
+     * Envoie le lien à son client, tout de suite (notification native installlink_send), et note le résultat sur sa
+     * ligne. Un mail qui ne part pas n'annule rien : le lien se copie, ou se renvoie.
+     *
+     * @return array ['ok' => bool, 'message' => string]
+     */
+    private static function sendLink(int $id, Entity $entity): array {
+        global $DB;
+
+        $link = new self();
+        $link->getFromDB($id);
+        $email = (string) $link->fields['email'];
+        $sent  = PluginPrintgestionNotify::raise($link, self::EVENT_LINK, [
+            'entities_id' => (int) $link->fields['entities_id'],
+            'recipients'  => [['email' => $email, 'usertype' => NotificationTarget::EXTERNAL_USER]],
+            'link'        => (string) $_SESSION[self::SESSION_KEY][$id],
+            'client'      => (string) $entity->fields['name'],
+            'expires'     => self::formatDate((int) $link->fields['expires_at']),
+        ]);
+        self::eraseSentMails(['items_id' => $id]);
+        $now   = date('Y-m-d H:i:s');
+        $error = $sent['ok'] ? '' : self::cleanMailError((string) $sent['error']);
+        $DB->update(
+            self::getTable(),
+            ['date_mod' => $now] + ($sent['ok'] ? ['date_mail' => $now, 'mail_error' => null] : ['mail_error' => $error]),
+            ['id' => $id]
+        );
+        if ($sent['ok']) {
+            return ['ok' => true, 'message' => sprintf(__('Lien envoyé à %s.', 'printgestion'), $email)];
+        }
+        PluginPrintgestionLogger::warning('installlink', sprintf('Mail du lien d\'installation %1$d non parti : %2$s.', $id, $error));
+        return ['ok' => false, 'message' => __('Le mail n\'est pas parti. Le lien est prêt : copiez-le ou renvoyez-le.', 'printgestion')];
+    }
+
+    /**
+     * Vide le corps des mails de lien déjà partis : GLPI garde trente jours une ligne envoyée dans sa file d'attente, et
+     * GLPI 11 y écrit le corps en clair. Un mail encore à envoyer n'est pas touché.
+     */
+    private static function eraseSentMails(array $where = []): void {
+        global $DB;
+
+        $DB->update(
+            'glpi_queuednotifications',
+            ['body_text' => null, 'body_html' => null],
+            ['itemtype' => self::class, 'event' => self::EVENT_LINK, 'NOT' => ['sent_time' => null]] + $where
+        );
+    }
+
+    /**
+     * Renvoie le mail d'un lien quand le premier n'est pas parti : lien encore ouvert, et son adresse encore dans la
+     * session de son créateur (elle n'existe nulle part ailleurs).
+     *
+     * @return array comme cancel()
+     */
+    public static function resend(int $id): array {
+        $link = new self();
+        if ($id <= 0 || !$link->getFromDB($id) || !Session::haveAccessToEntity((int) $link->fields['entities_id'])) {
+            return ['ok' => false, 'message' => __('Lien introuvable.', 'printgestion'), 'entities_id' => null];
+        }
+        $entities_id = (int) $link->fields['entities_id'];
+        $entity      = new Entity();
+        $refusal     = match (true) {
+            !$entity->getFromDB($entities_id) || self::getState($link->fields, time(), self::hasLinkTag($link->fields, $entity)) !== self::STATE_OPEN
+                => __('Ce lien ne sert plus : créez-en un autre.', 'printgestion'),
+            empty($link->fields['mail_error'])       => __('Ce mail est déjà parti.', 'printgestion'),
+            empty($_SESSION[self::SESSION_KEY][$id]) => __('GLPI ne garde pas le lien : annulez-le et créez-en un autre.', 'printgestion'),
+            default                                  => '',
+        };
+        return ($refusal !== '' ? ['ok' => false, 'message' => $refusal] : self::sendLink($id, $entity)) + ['entities_id' => $entities_id];
     }
 
     /** Les neuf clés d'un lien, pour Agenttoken::writeBundle(). Aucune version figée : le fichier est fait au téléchargement. */
@@ -317,6 +405,8 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
 
     /** Efface les liens finis depuis longtemps, comme leurs clés (tâche quotidienne du plugin). */
     public static function purge(): int {
+        // Envoi interrompu (serveur mail muet) : GLPI a pu envoyer le mail plus tard, de lui-même.
+        self::eraseSentMails();
         return PluginPrintgestionPurge::deleteInBatches(
             self::getTable(),
             ['expires_at' => ['<', time() - PluginPrintgestionAgenttoken::KEEP_DAYS * DAY_TIMESTAMP]],
@@ -342,11 +432,11 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
             . Html::hidden('entities_id', ['value' => $entities_id])
             . "<label class='form-label' for='pg-lien-mail'>" . $esc(__('Adresse mail du client', 'printgestion')) . '</label>'
             . "<input type='email' class='form-control' id='pg-lien-mail' name='email' maxlength='255' required autocomplete='off'>"
-            . "<div class='form-text mb-3'>" . $esc(__('Elle reçoit le code qui débloque le téléchargement.', 'printgestion')) . '</div>'
+            . "<div class='form-text mb-3'>" . $esc(__('Elle reçoit le lien, puis le code qui débloque le téléchargement.', 'printgestion')) . '</div>'
             . "<label class='form-label' for='pg-lien-ips'>" . $esc(__('Adresses des imprimantes (facultatif)', 'printgestion'))
             . PluginPrintgestionUi::hint(__('Une par ligne, une plage (192.168.1.30-35) ou un réseau (192.168.1.0/24). Proposées d\'avance dans la fenêtre d\'installation.', 'printgestion')) . '</label>'
             . "<textarea class='form-control mb-3' id='pg-lien-ips' name='ips' rows='2' maxlength='" . self::IPS_MAX . "'></textarea>"
-            . "<button type='submit' name='add' value='1' data-pg-submit-once='1' class='btn btn-primary'><i class='ti ti-link-plus me-1'></i>" . $esc(__('Créer le lien', 'printgestion')) . '</button>'
+            . "<button type='submit' name='add' value='1' data-pg-submit-once='1' class='btn btn-primary'><i class='ti ti-send me-1'></i>" . $esc(__('Envoyer le lien', 'printgestion')) . '</button>'
             . Html::closeForm(false);
         return '<span>' . PluginPrintgestionUi::modalButton($label, __('Partager un lien avec le client', 'printgestion'), $form, ['icon' => 'ti ti-link', 'class' => 'btn btn-outline-primary', 'size' => ''])
             . PluginPrintgestionUi::hint(__('Les messageries bloquent souvent ce fichier en pièce jointe : le lien l\'évite.', 'printgestion')) . '</span>';
@@ -374,7 +464,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     private static function getRowHtml(array $row, Entity $entity): string {
         $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $id      = (int) $row['id'];
-        $state   = self::getState($row, time(), strcasecmp(trim((string) $entity->fields['tag']), (string) $row['tag']) === 0);
+        $state   = self::getState($row, time(), self::hasLinkTag($row, $entity));
         $date    = static fn($value): string => Html::convDateTime((string) $value);
         $expires = $date(date('Y-m-d H:i:s', (int) $row['expires_at']));
         [$level, $label] = match (true) {
@@ -385,18 +475,26 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
             !empty($row['date_download'])    => ['info', sprintf(__('Téléchargé le %1$s, valable jusqu\'au %2$s', 'printgestion'), $date($row['date_download']), $expires)],
             default                          => ['info', sprintf(__('En attente, valable jusqu\'au %s', 'printgestion'), $expires)],
         };
-        $url    = $state === self::STATE_OPEN ? (string) ($_SESSION[self::SESSION_KEY][$id] ?? '') : '';
-        $action = '';
-        if ($url !== '') {
-            $action .= "<a class='btn btn-sm btn-outline-primary me-1' href='" . $esc(self::getMailto((string) $row['email'], $url, (string) $entity->fields['name'], (int) $row['expires_at'])) . "'>"
-                . "<i class='ti ti-mail me-1'></i>" . $esc(__('Préparer un mail', 'printgestion')) . '</a>';
+        $url   = $state === self::STATE_OPEN ? (string) ($_SESSION[self::SESSION_KEY][$id] ?? '') : '';
+        $error = (string) ($row['mail_error'] ?? '');
+        if ($error !== '' && in_array($state, [self::STATE_OPEN, self::STATE_REDO], true)) {
+            // Lien fini (annulé, expiré, installé) : la raison d'un mail non parti ne sert plus.
+            $label .= '. ' . __('Mail non parti', 'printgestion');
+            $level  = 'warning';
+        } elseif ($error === '' && !empty($row['date_mail'])) {
+            $label .= '. ' . sprintf(__('Mail envoyé le %s', 'printgestion'), $date($row['date_mail']));
+        }
+        $form   = static fn(string $button): string => "<form method='post' class='d-inline' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/installlink.form.php') . "'>"
+            . Html::hidden('id', ['value' => $id]) . $button . Html::closeForm(false);
+        // Raison du serveur mail, longue et technique : en bulle.
+        $action = $level === 'warning' && $error !== '' ? "<span class='me-2'>" . PluginPrintgestionUi::hint($error) . '</span>' : '';
+        if ($url !== '' && $error !== '') {
+            $action .= $form("<button type='submit' name='resend' value='1' data-pg-submit-once='1' class='btn btn-sm btn-outline-primary me-1'>"
+                . "<i class='ti ti-send me-1'></i>" . $esc(__('Renvoyer', 'printgestion')) . '</button>');
         }
         if ($state === self::STATE_OPEN || $state === self::STATE_REDO) {
-            $action .= "<form method='post' class='d-inline' action='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/installlink.form.php') . "'>"
-                . Html::hidden('id', ['value' => $id])
-                . "<button type='submit' name='cancel' value='1' data-pg-submit-once='1' class='btn btn-sm btn-ghost-secondary' onclick=\"return confirm(" . $esc(json_encode(__('Annuler ce lien ? La page et les fichiers déjà téléchargés ne marcheront plus.', 'printgestion'))) . ");\">"
-                . "<i class='ti ti-x me-1'></i>" . $esc(__('Annuler', 'printgestion')) . '</button>'
-                . Html::closeForm(false);
+            $action .= $form("<button type='submit' name='cancel' value='1' data-pg-submit-once='1' class='btn btn-sm btn-ghost-secondary' onclick=\"return confirm(" . $esc(json_encode(__('Annuler ce lien ? La page et les fichiers déjà téléchargés ne marcheront plus.', 'printgestion'))) . ");\">"
+                . "<i class='ti ti-x me-1'></i>" . $esc(__('Annuler', 'printgestion')) . '</button>');
         }
         $html = PluginPrintgestionUi::statusRow($level, (string) $row['email'] . ' — ' . $label, $action);
         if ($url !== '') {
@@ -407,37 +505,6 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
                 . PluginPrintgestionUi::hint(__('Affiché pendant votre session seulement : GLPI ne garde pas le lien.', 'printgestion')) . '</div>';
         }
         return $html;
-    }
-
-    /**
-     * Mail prêt à envoyer dans la messagerie du technicien. Le lien en tête et une longueur bornée : des messageries
-     * coupent un « mailto: » trop long, et c'est la fin du texte qui se perd.
-     */
-    public static function getMailto(string $email, string $url, string $client, int $expires): string {
-        $build = static function (string $client) use ($email, $url, $expires): string {
-            $lines = [
-                $url,
-                '',
-                __('Bonjour,', 'printgestion'),
-                '',
-                $client === ''
-                    ? __('Ce lien installe le suivi de vos imprimantes.', 'printgestion')
-                    : sprintf(__('Ce lien installe le suivi de vos imprimantes (%s).', 'printgestion'), $client),
-                __('Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.', 'printgestion'),
-                __('Un code vous sera envoyé à cette adresse. Le mot de passe administrateur du PC peut être demandé.', 'printgestion'),
-                sprintf(__('Valable jusqu\'au %s.', 'printgestion'), self::formatDate($expires)),
-            ];
-            return 'mailto:' . str_replace('%40', '@', rawurlencode($email))
-                . '?subject=' . rawurlencode(__('Installation du suivi de vos imprimantes', 'printgestion'))
-                . '&body=' . rawurlencode(implode("\r\n", $lines));
-        };
-        foreach ([mb_strimwidth($client, 0, 60, '…', 'UTF-8'), ''] as $name) {
-            $mailto = $build($name);
-            if (strlen($mailto) <= self::MAILTO_MAX) {
-                return $mailto;
-            }
-        }
-        return 'mailto:' . str_replace('%40', '@', rawurlencode($email)) . '?body=' . rawurlencode($url);
     }
 
     // ── Page du client (front/installlink.php) ────────────────────────────────
@@ -456,7 +523,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
             return $page('unknown', [], 404);
         }
         $entity = new Entity();
-        $ready  = $entity->getFromDB((int) $row['entities_id']) && strcasecmp(trim((string) $entity->fields['tag']), (string) $row['tag']) === 0
+        $ready  = $entity->getFromDB((int) $row['entities_id']) && self::hasLinkTag($row, $entity)
             ? self::getReadyPlatforms($entity)
             : [];
         $data   = [

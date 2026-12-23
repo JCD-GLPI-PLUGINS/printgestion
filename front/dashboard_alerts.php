@@ -160,10 +160,10 @@ PluginPrintgestionUi::statsBar([
      'icon' => 'ti ti-truck-delivery', 'color' => 'azure', 'url' => $locked_url],
     // Repliés derrière « › » : utiles, mais pas au quotidien.
     ['count' => (int) ($counts['snoozed'] ?? 0), 'label' => __('Verrouillés', 'printgestion'), 'more' => true,
-     'tooltip' => __('Toners dont vous avez coupé l\'alerte (« Ne plus alerter pendant… ») : plus d\'alerte jusqu\'à la date choisie. Clic droit → « Réactiver les alertes » pour les retrouver.', 'printgestion'),
+     'tooltip' => __('Toners dont l\'alerte est coupée (« Ne plus alerter… »), jusqu\'au remplacement de la cartouche ou jusqu\'à la date choisie. Clic droit → « Réactiver les alertes » pour les retrouver.', 'printgestion'),
      'icon' => 'ti ti-lock', 'color' => 'secondary', 'url' => $snoozed_url],
     ['count' => (int) ($counts['unresolved'] ?? 0), 'label' => __('Sans référence', 'printgestion'), 'more' => true,
-     'tooltip' => __('Toners en alerte dont la cartouche n\'est pas résolue : non commandables (colonne Référence non résolue)', 'printgestion'),
+     'tooltip' => __('Toners en alerte dont la cartouche n\'est pas trouvée : non commandables. Le motif est dans la bulle de la colonne « Cartouche ».', 'printgestion'),
      'icon' => 'ti ti-help-hexagon', 'color' => 'purple', 'url' => $unresolved_url],
     ['count' => (int) ($counts['suspect'] ?? 0), 'label' => __('Niveaux figés suspects', 'printgestion'), 'more' => true,
      'tooltip' => __('Niveau inchangé alors que l\'imprimante imprime : estimation approximative', 'printgestion'),
@@ -205,9 +205,11 @@ $itemtype = PluginPrintgestionAlertview::class;
 $params   = Search::manageParams($itemtype, $_GET);
 $params['target'] = $page;
 // Colonnes : préférences d'affichage natives (vue globale posée à l'installation, Schema::DISPLAY_PREFERENCES), gardées au tri et au filtre.
-// Colonne « Transférée » ajoutée seulement quand une alerte a été transférée récemment (forcetoview : gardée au rechargement).
-if (countElementsInTable(PluginPrintgestionAlertview::getTable(), ['NOT' => ['transfer_info' => null]]) > 0) {
-    $params['forcetoview'] = [18];
+// « Transférée » et « Dernière note » : ajoutées aux colonnes de l'utilisateur seulement quand elles ont quelque chose à
+// montrer (forcetoview : gardées au rechargement).
+$columns = PluginPrintgestionAlertview::getShownColumns();
+if ($columns !== []) {
+    $params['forcetoview'] = $columns;
 }
 
 echo "<div class='search_page row'>";
@@ -218,13 +220,14 @@ Search::showList($itemtype, $params);
 echo "</div>";
 echo "</div>";
 
-echo "<p class='text-muted small mt-2'><i class='ti ti-info-circle me-1'></i>"
-    . $esc(__('Clic droit sur une ligne, ou cases cochées puis « Actions » : Commander (droit de validation), Ne plus alerter pendant…, Réactiver les alertes, Seuils d\'alerte de l\'imprimante…, Niveau figé suspect…, Annuler l\'envoi en cours…, fiche imprimante, cartouche, expédition en cours. Les alertes se règlent imprimante par imprimante (en % et en jours restants), qui s\'en occupe déjà et la référence non résolue figurent dans les colonnes « Pris en charge » et « Référence non résolue ».', 'printgestion'))
-    . "</p>";
+echo "<p class='text-muted small mt-2'>" . $esc(__('Clic droit sur une ligne pour agir', 'printgestion'))
+    . PluginPrintgestionUi::hint(__('Pour plusieurs lignes : cochez-les, puis « Actions ». Les seuils se règlent imprimante par imprimante, par le même menu.', 'printgestion')) . "</p>";
 echo "</div>"; // container-fluid
 // Menu clic droit par-dessus le tableau natif, et les fenêtres qu'il peut appeler (expédition en cours).
 PluginPrintgestionDashboardactions::renderSharedAssets('alerts');
 PluginPrintgestionContextmenu::render(PluginPrintgestionAlertview::class);
+// Historique des cartouches : une fenêtre pour toute la page (clic droit, clic sur un niveau).
+PluginPrintgestionTonerchart::renderForList();
 
 // Recalcul en arrière-plan : l'écran interroge son état toutes les 15 s et se recharge quand il est fini — sauf
 // fenêtre ouverte (une commande en cours de saisie ne se perd pas : rechargement à sa fermeture).

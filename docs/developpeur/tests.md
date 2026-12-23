@@ -26,21 +26,26 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | Fichier | Ce qu'il couvre |
 |---|---|
 | `test_deliverylocation.php` | Lieu de livraison (code du lieu = intitulé Sage, commentaire = contacts) |
-| `test_tonerchart.php` | Graphique des cartouches |
+| `test_tonerchart.php` | Historique des cartouches, le graphique ; 1.0.6 : niveau actuel ajouté comme dernier point |
+| `test_historique.php` | 1.0.6 : liste des changements de cartouche (une ligne par cartouche, même sans courbe), envois et poses des entités de l'utilisateur seulement, colonne « Changé le » |
 | `test_alerts.php` | Alertes toner : seuils, jours restants fiables avant le pourcentage, niveau figé suspect, actions, capacité importée du consommable avant le rendement par défaut |
+| `test_ecran_toner.php` | 1.0.6 : cellules du tableau (niveau, tous les toners, client court, jours restants vides), exports en texte simple, tri, colonnes par défaut et leur mise à jour |
 | `test_cancel.php` | Annulation d'un envoi |
 | `test_retours.php` | Retours en arrière d'un envoi |
-| `test_alertes.php` | Onglet Alertes de la fiche imprimante |
+| `test_alertes.php` | Onglet Alertes : envois, sourdines |
+| `test_printerevent.php` | 1.0.6 : tableau des alertes d'imprimantes — l'état calculé en PHP et son filtre SQL disent la même chose, actions permises selon la ligne |
 | `test_resolution.php` | Résolution de la cartouche en lot, niveaux partiels |
 | `test_periods.php` | Périodes du coût à la page, mois comptés pour un prix mensuel |
 | `test_billing.php` | Coût à la page et prix du contrat : saisie, prix × mois, imprimante gardée par son forfait, total du client |
 | `test_libelles.php` | Libellés et formats |
 | `test_schedule.php` | beta5 : période et date suivante d'un envoi programmé, adresses saisies, nom du fichier ; clé et délai du relevé demandé au client ; réseau retenu pour le raccordement sans saisie |
-| `test_printerstatus.php` | 1.0.3 : ce que le plugin comprend d'un relevé de la sonde — nature de chaque alerte de l'imprimante (intervention, entretien, blocage, consommable, information), bruit écarté, état d'erreur sans doublon avec une alerte, nom et valeur d'un consommable que l'agent ne range pas |
+| `test_printerstatus.php` | 1.0.3 : ce que le plugin comprend d'un relevé de la sonde — nature de chaque alerte de l'imprimante (intervention, entretien, blocage, consommable, information), bruit écarté, état d'erreur sans doublon avec une alerte, nom et valeur d'un consommable que l'agent ne range pas ; 1.0.6 : papier et pause jamais en alerte, 24 h d'un bourrage, 48 h d'une demande due au papier, panne qui alerte malgré le papier, lignes de la 1.0.5 reprises |
 | `test_compat.php` | Consommables compatibles : familles de modèles (E77822 = E778), emplacement déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs gardés quand la sonde reprend une fiche manuelle |
 | `test_billing_counters.php` | 1.0.3 : pages d'une période tirées des relevés (relevé sans couleur, remise à zéro, fautes de frappe, petite baisse, saut anormal, période coupée, client de chaque jour), tarifs datés et contrat retenu, prix du contrat au prorata des jours |
 | `test_toners.php` | 1.0.3 : estimation des toners (cycle depuis la pose, rendement du modèle pour une imprimante neuve, estimation qui vieillit), toner sans pourcentage, masquages retirés, recalcul demandé servi par un calcul commencé après |
+| `test_remplacement.php` | 1.0.6, base simulée : « Ne plus alerter jusqu'au remplacement » — fin sur une hausse, une pose ou un état redevenu normal, date limite, commande et demande refusées pendant l'attente |
 | `test_livraison.php` | 1.0.3, base simulée : pose sur une commande encore en attente, « Marquer posée », masquages, mails d'une commande envoyés une seule fois, livraison annoncée avant le départ |
+| `test_un_envoi.php` | 1.0.6, base simulée : « À surveiller » au pourcentage sans mail ni demande, autres toners proposés, toner verrouillé entre-temps retiré de la commande |
 | `test_entityscope.php` | 1.0.4 : ce que GLPI Inventory relève depuis une plage (entité de la plage et ses entités mères), position d'une entité par rapport à une autre et ses libellés, arbre d'entités abîmé |
 | `test_regle.php` | 1.0.4, base simulée : couverture des sondes alignée sur GLPI Inventory, raison d'une sonde à zéro, « Relever quand même » (garde-fous, ajout, retrait) ; sonde dans MAIRIEEXEMPLE, imprimantes dans l'entité sœur CABINETDEMO |
 | `test_probemove.php` | 1.0.4 : déplacement d'une sonde — noms des plages et des tâches, décision de l'étape TAG, job propre à la sonde, entité proposée, empreinte de l'aperçu ; 1.0.5 : plusieurs sondes, sonde de même TAG à ajouter, entité de départ |
@@ -50,11 +55,12 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_sonde_etat.php` | 1.0.5 : colonne « Script de sonde » — à jour, en attente, en retard, pas de script ; la règle PHP et sa copie SQL donnent le même résultat (extension `sqlite3` nécessaire) |
 | `test_installkeys.php` | 1.0.5, base simulée : clés d'installation — un PC par fichier, dix récupérations, délai de grâce, fichier expiré, utilisé, annulé ou à refaire, reprise des clés de la 1.0.4, deux demandes à la fois |
 | `test_fichiers.php` | 1.0.5 : fichiers d'installation des trois systèmes — contenu et syntaxe, puis la vérification à l'ouverture jouée contre un petit serveur local (chaque réponse « PGCLE … », page de connexion, 404, serveur muet) ; sans `sh` ou sans PowerShell, la partie concernée est sautée |
-| `test_installlink.php` | 1.0.5, base simulée : lien partagé — code bon, faux, expiré, demandé trop vite ; aucun fichier sans code ; ouverture de la page sans effet ; annulation, expiration, installation faite |
+| `test_installlink.php` | 1.0.5, base simulée : lien partagé — code bon, faux, expiré, demandé trop vite ; aucun fichier sans code ; ouverture de la page sans effet ; annulation, expiration, installation faite ; 1.0.6 : mail du lien envoyé, en échec, renvoyé |
 | `test_tagrename.php` | 1.0.5, base simulée : TAG renommé — à qui l'envoyer, plusieurs changements de suite, ancien TAG repris ailleurs, inventaire arrivé avec l'ancien, TAG vidé ou parti avec une sonde |
 | `test_doublons.php` | 1.0.4, base simulée : doublons de numéro de série — « Remonter à nouveau », restauration native et « Restaurer » ; imprimantes que la sonde relève déjà ; fiche active prise avant celle de la corbeille |
 | `test_ecritures.php` | 1.0.4, base simulée : « Ramener ici » et « Restaurer » refusés sans rien toucher, même par un formulaire fabriqué ; purges par paquets bornées aux lignes lues |
 | `test_textes.php` | 1.0.4 : version de GLPI Inventory (bloquante, note, validée), vérification d'un raccordement, « Découverte lancée » terminée, « Ramener ici » et ses refus (doublon de numéro de série compris), bandeau du raccordement, « Déplacer la sonde » jamais proposé si elle y perdait des imprimantes |
+| `test_notes.php` | 1.0.6 : notes de l'imprimante — droits, fenêtre, une note par imprimante, autre client refusé, colonne « Dernière note », colonnes de l'utilisateur gardées |
 | `test_grosparc.php` | 1.0.4 : couverture servie ou recalculée, contrôle du schéma, journal résumé, tâches sans cible repoussées, quota d'installeurs ; 1.0.5 : relance à la main gardée jusqu'au retour de la sonde |
 | `test_parcpages.php` | 1.0.4 : purge par paquets, listes rangées dans la configuration bornées en taille, pages Sondes et Imprimantes collectées (calcul à refaire, relais de l'écran) |
 | `test_sonde_script.pl` | 1.0.4, en Perl : le script de sonde joué avec une horloge simulée (attente d'étalement, pose pendant l'attente, bilan de la veille, fin du relevé) ; 1.0.5 : TAG écrit à la place de l'ancien, jamais d'un autre, une seule relance de l'agent, nouvelle version refusée si elle rate son premier passage |

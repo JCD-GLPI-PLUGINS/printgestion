@@ -84,6 +84,24 @@ cloche, en clair). Chaque ligne est arrondie au centime ; les totaux additionnen
 
 ![L'écran Facturation : vignette À vérifier, colonnes Dernier relevé et À vérifier, imprimante en deux parties](../images/facturation_a_verifier.png)
 
+### Noter quelque chose sur une imprimante
+
+« Compteur vérifié avec le client », « facture à envoyer au siège » : dans la vue **Par imprimante**, clic droit sur la
+ligne → **Notes de l'imprimante…**, écrivez, puis **Ajouter la note**. Pour plusieurs imprimantes, cochez-les, puis
+**Actions**.
+
+Ce sont les notes de GLPI, celles de l'onglet **Notes** de l'imprimante : les mêmes que dans les
+[Alertes toner](alertes-toner.md#noter-quelque-chose-sur-une-imprimante). Elles ne préviennent personne.
+
+Dès qu'une imprimante de la liste a une note, la colonne **Dernière note** apparaît : la date, l'auteur et le début du
+texte, le reste dans la bulle. Elle reste à l'écran : ni l'export Excel, ni les envois programmés ne la reprennent.
+
+### Voir l'historique des cartouches
+
+Un volume surprend ? Dans la vue **Par imprimante**, clic droit sur la ligne → **Historique des cartouches…** : les niveaux
+dans le temps et les cartouches changées, sans quitter la page. C'est la même fenêtre que dans les
+[Alertes toner](alertes-toner.md#voir-lhistorique-des-cartouches).
+
 ### Les lignes à vérifier
 
 Le plugin ne retire jamais rien d'une facture tout seul, et n'invente aucun compteur : quand un relevé paraît faux, il

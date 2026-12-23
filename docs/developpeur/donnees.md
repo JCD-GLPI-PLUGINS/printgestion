@@ -37,6 +37,18 @@ sonde refusées, 40 au plus, 30 jours), `glpiinventory_seen_version` et `glpiinv
 GLPI Inventory vue, puis confirmée par un relevé), `cron_outage` (dernière panne du cron système). Les cibles de
 « Relever quand même » sont dans les jobs de GLPI Inventory eux-mêmes (`targets`).
 
+La 1.0.6 ajoute douze colonnes. Alertes d'imprimantes et lien : `configs.printer_jam_hours` (délai d'un bourrage ou d'un capot ouvert),
+`configs.gabarit_lien` (modèle du mail du lien), `installlinks.date_mail` et `mail_error` (mail parti, ou pourquoi il ne
+l'est pas), `printerstates.service_since` (depuis quand l'imprimante demande une intervention). Dans `printerevents`, une
+information est gardée 90 jours, le reste 12 mois.
+
+Alertes toner : `alert_snoozes.until_replaced` (veille « jusqu'au remplacement »), `level_ref` (niveau au moment
+du geste) et `cleared_since` (toner sans pourcentage : depuis quand il n'est plus dit presque vide ni vide) ; `alertview.last_install`
+(dernier changement de cartouche) et `printer_levels` (tous les toners de l'imprimante, en JSON) ;
+`configs.snooze_replaced_max_days` et `configs.companion_level`. Les colonnes par défaut des Alertes toner sont mises à
+jour une seule fois par base (étape `alert_columns`), sans toucher aux vues personnelles. Les notes d'une imprimante
+restent dans la table native `glpi_notepads` : le plugin n'en a pas à lui.
+
 La 1.0.5 ajoute les trois tables ci-dessus, les trois colonnes `sonde_*` de `probekeys` et `configs.gabarit_lien_code`.
 Les clés d'installation quittent `glpi_configs` (`agent_pull_tokens`, repris puis supprimé par « Mettre à jour ») :
 plus de nombre maximal, et une clé finie reste 90 jours pour dire au PC pourquoi elle est refusée. Clé nouvelle de

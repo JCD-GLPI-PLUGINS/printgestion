@@ -1,5 +1,70 @@
 # Journal des changements
 
+## 1.0.6 — 2026-12-23
+
+Alertes d'imprimantes : une alerte veut dire que quelqu'un doit agir. Le papier à recharger, le format demandé et le bac de sortie plein deviennent des informations : jamais d'alerte, jamais de ticket. Une imprimante qui se dit « hors ligne » alors qu'elle répond au relevé est notée « En pause, mais joignable », en information.
+
+« Intervention demandée » par une imprimante qui n'a plus de papier : plus d'alerte immédiate. Si la demande dure plus de 48 heures, une seule alerte, « Intervention demandée depuis plus de 48 h ». Une panne (four, moteur, module de finition…) ou une demande sans explication alerte toujours tout de suite, même s'il manque aussi du papier.
+
+Bourrage ou capot ouvert : alerte après 24 heures au lieu de 4. Nouveau réglage « Bourrage ou capot : alerte après (h) », Configuration → Collecte SNMP. « Imprimante bloquée : alerte après (h) », 4 heures, ne sert plus que pour une pièce absente ou un message critique inconnu.
+
+Onglet Alertes, partie **Imprimantes** : les cartes laissent la place à un vrai tableau GLPI (imprimante, client, modèle, nature, situation, début, durée, état), avec ses filtres, son tri, son export, ses recherches enregistrées et ses actions sur plusieurs lignes. Il s'ouvre sur « À traiter » ; « En cours », « Historique » et « Masquées » sont à un clic. Les envois et les sondes gardent leurs cartes, chacun dans sa partie du menu à gauche.
+
+Tableau : clic droit ou bouton **⋯** sur une ligne pour « Solutionné », « Remettre en cours », « Ne plus alerter », « Réactiver », ouvrir l'imprimante, ses erreurs ou sa sonde. « Solutionné » n'est plus proposé sur une information : elle se ferme seule.
+
+« Ne plus alerter » sur une imprimante : le masquage ne tombe plus quand elle est éteinte pour la nuit ou le week-end.
+
+Historique : les informations sont gardées 3 mois, le reste 12 mois. Les lignes de papier déjà terminées restent écrites « Blocage ».
+
+Lien d'installation : **Envoyer le lien** l'envoie lui-même au client, sans passer par votre messagerie. « Préparer un mail » disparaît ; « Copier le lien » et « Annuler » restent. La ligne dit « Mail envoyé le … », ou pourquoi il n'est pas parti, avec **Renvoyer**. Texte et logo se changent dans son modèle, comme les autres mails du plugin.
+
+Graphique des cartouches : il s'affiche dès le premier relevé, avec le niveau actuel comme dernier point. Une imprimante qui ne donne pas de pourcentage le dit clairement.
+
+### Alertes toner : un tableau plus lisible
+
+- **Niveau** en barre de couleur. Un toner sans pourcentage a une barre hachurée, avec « Vide » ou « Presque vide ». Un niveau figé suspect a un petit flocon.
+- **Tous les toners** : une petite jauge par toner de l'imprimante, avec un point orange sur ceux qui baissent.
+- **Changé le** : le dernier changement de cartouche vu.
+- **Jours restants** vides : la bulle dit pourquoi. Ces lignes passent à la fin, le niveau le plus bas d'abord.
+- **Entité** : les deux derniers niveaux du client seulement, le chemin complet dans la bulle et les exports. Pareil dans le tableau des alertes d'imprimantes.
+- « Référence non résolue », « Niveau figé suspect » et « Envoi en cours » ne sont plus des colonnes par défaut : des icônes et « Pris en charge » les remplacent. Elles restent au choix.
+- Corrigé : quand la colonne « Transférée » apparaissait, les colonnes choisies par l'utilisateur disparaissaient.
+- Corrigé : un clic droit fait pendant le chargement des lignes disait « Aucune action » ; le menu se complète maintenant tout seul.
+- Corrigé : une alerte transférée gardait l'ancien message quand l'imprimante changeait de client.
+
+### Un seul envoi pour plusieurs toners
+
+- **Commander…** propose les autres toners de l'imprimante, bientôt finis : cases décochées, même commande.
+- **Commande du jour** : les mêmes, marqués « Bientôt », sous les lignes de chaque imprimante. Les toners d'une imprimante sont côte à côte.
+- Un toner à 25 % ou moins, sans jours restants fiables, passe « À surveiller ». À l'écran seulement : aucun mail, aucune demande automatique.
+- Nouveau réglage « Bientôt à commander sous (%) », onglet Toner, carte « Seuils d'alerte » : 25, 0 pour couper.
+
+### Ne plus alerter jusqu'au remplacement
+
+- Le client a déjà la cartouche : l'alerte se tait, et revient d'elle-même pour la suivante.
+- L'attente s'arrête quand la nouvelle cartouche est vue, ou marquée posée. Sinon, à la date limite, et l'écran le dit.
+- Pendant ce temps, ni commande ni demande d'envoi pour ce toner, même si l'imprimante a deux fiches dans GLPI. « Réactiver les alertes » les permet de nouveau.
+- « Ne plus alerter pendant… » s'arrête maintenant aussi à la pose d'une cartouche sur un toner sans pourcentage.
+- Nouveau réglage « En attente de remplacement, au plus (jours) », onglet Envois, carte « Fiabilité des alertes et des envois » : 90, de 15 à 365.
+
+### Notes de l'imprimante
+
+- **Notes de l'imprimante…** au clic droit et dans **Actions**, depuis les Alertes toner et la Facturation (vue par imprimante). Ce sont les notes de GLPI, avec ses droits : « Lire les notes », « Mise à jour des notes ».
+- Colonne **Dernière note**, seulement quand il y en a une. Une note ne prévient personne.
+
+### Historique des cartouches
+
+- Le bouton « Graphique des cartouches » devient **Historique des cartouches**. Il s'ouvre aussi depuis les Alertes toner (clic droit, ou clic sur le niveau) et depuis la Facturation (clic droit), sans quitter le tableau.
+- Sous la courbe, la liste des changements de cartouche, avec ce qui a été constaté. Elle s'affiche même pour une imprimante sans pourcentage.
+
+### Base et installation
+
+Ajouts en base : colonnes `printer_jam_hours`, `gabarit_lien`, `snooze_replaced_max_days` et `companion_level` de `glpi_plugin_printgestion_configs`, `until_replaced`, `level_ref` et `cleared_since` de `glpi_plugin_printgestion_alert_snoozes`, `last_install` et `printer_levels` de `glpi_plugin_printgestion_alertview`, `date_mail` et `mail_error` de `glpi_plugin_printgestion_installlinks`, `service_since` de `glpi_plugin_printgestion_printerstates`. Une notification nouvelle : « Print Gestion - Lien d'installation ». Aucune tâche nouvelle, aucun droit nouveau, script de sonde inchangé.
+
+Colonnes par défaut des Alertes toner : mises à jour une seule fois. Une vue personnelle n'est pas touchée : y ajouter soi-même « Tous les toners » et « Changé le ».
+
+Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**. Faire ensuite Ctrl + F5 une fois dans le navigateur.
+
 ## 1.0.5 — 2026-12-22
 
 Installer une sonde chez un client : dans l'onglet *Déploiement Agent* de l'entité, le fichier se télécharge comme avant, ou se donne par un lien avec le nouveau bouton **Partager un lien…**. Le lien vaut 7 jours, pour un seul PC, et s'annule à tout moment ; la liste sous les boutons dit s'il est en attente, téléchargé, installé, expiré ou annulé. **Préparer un mail** et **Copier le lien** servent à l'envoyer. Les adresses des imprimantes peuvent être données d'avance : la fenêtre d'installation les propose.

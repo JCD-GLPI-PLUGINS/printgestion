@@ -71,12 +71,35 @@ compteur de pages et le niveau de ses cartouches. Ce relevé arrive dans GLPI co
 
 ## Voir l'évolution des niveaux
 
-Le bouton **Graphique des cartouches**, dans l'onglet Cartouches de l'imprimante, montre les niveaux de chaque toner
-dans le temps. Chaque remontée brusque est une cartouche changée (repère **●**). Un repère **▼** marque le jour où un
-envoi de cartouche a été déclenché pour ce toner.
+Le bouton **Historique des cartouches**, dans l'onglet Cartouches de l'imprimante, montre les niveaux de chaque toner
+dans le temps. La même fenêtre s'ouvre depuis les [Alertes toner](alertes-toner.md#voir-lhistorique-des-cartouches),
+sans quitter le tableau. Chaque remontée brusque est une cartouche changée (repère **●**). Un repère **▼** marque le jour où
+une cartouche a été commandée pour ce toner.
 
-Passez la souris sur une date : vous voyez le niveau de chaque toner ce jour-là, avec **Envoi de cartouche
-déclenché** ou **cartouche changée** à côté du toner concerné. Pratique pour vérifier à quel pourcentage une commande
+Passez la souris sur une date : vous voyez le niveau de chaque toner ce jour-là, avec **Cartouche
+commandée** ou **cartouche changée** à côté du toner concerné. Pratique pour vérifier à quel pourcentage une commande
 est partie.
 
-![Le graphique des niveaux de cartouches](../images/graphique_cartouches.png)
+![L'historique des cartouches d'une imprimante](../images/graphique_cartouches.png)
+
+Un menu choisit la période : les 30 derniers jours, le trimestre, l'année (au départ), ou depuis le début. En pointillé :
+le tambour, le développeur ou le kit.
+
+Dessous, la liste **Changements de cartouche détectés** a une ligne par cartouche changée. La colonne **Constat** dit
+comment le changement a été vu :
+
+| Constat | Ce que ça veut dire |
+|---|---|
+| **4 % → 100 %** | Le niveau est remonté d'un coup : avant, après. |
+| **Pose détectée** | La pose a été vue sans remontée mesurée. Le niveau de ce jour-là suit entre parenthèses, s'il est connu. |
+| **Envoi marqué « Posée »** | Quelqu'un l'a confirmée dans [Expéditions](expeditions.md) (**Marquer posée**), sans remontée mesurée. |
+
+**L'historique commence au premier relevé** : les cartouches changées avant n'y sont pas.
+
+Le graphique s'affiche **dès le premier relevé** : le niveau actuel de l'imprimante y est ajouté comme dernier point.
+La courbe se dessine ensuite jour après jour, à chaque changement de niveau.
+
+![Le graphique au premier relevé](../images/graphique_premier_releve.png)
+
+**Pas de graphique ?** Certaines imprimantes ne donnent pas de pourcentage, seulement « OK » ou « bas » : il n'y a
+alors rien à tracer, et la fenêtre le dit. La liste des changements de cartouche, elle, reste là.

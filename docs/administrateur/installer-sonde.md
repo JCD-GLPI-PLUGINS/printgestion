@@ -57,14 +57,21 @@ Les messageries bloquent souvent ce fichier en pièce jointe. Le lien l'évite.
 2. Donnez l'**adresse mail du client** : elle reçoit le code qui débloque le téléchargement. Les **adresses des
    imprimantes** sont facultatives (une par ligne, une plage ou un réseau) : la fenêtre d'installation les propose
    d'avance.
-3. **Créer le lien**. Il apparaît sous les boutons de téléchargement :
-   - **Préparer un mail** ouvre votre messagerie avec un texte prêt ;
-   - **Copier le lien** le met dans le presse-papiers.
+3. **Envoyer le lien**. Le mail part tout de suite à cette adresse, avec le lien et sa date de fin. Le lien apparaît
+   sous les boutons de téléchargement, avec **Copier le lien** pour le donner autrement.
+
+   ![Le mail que reçoit le client](../images/lien_mail_envoi.png)
 
 ![La carte Télécharger l'installeur : les liens partagés et leur état](../images/entite_partager_lien.png)
 
 > **Le lien ne s'affiche que pendant votre session**
 > GLPI ne le garde pas. Perdu ? **Annuler**, puis en créer un autre.
+
+**Le mail est-il parti ?** La ligne du lien le dit : « Mail envoyé le … ». Sinon elle donne la raison, avec le bouton
+**Renvoyer** ; le lien, lui, reste bon.
+
+**Le texte et le logo du mail** se changent dans GLPI, comme pour les autres mails du plugin :
+[Changer le texte ou le logo d'un mail](configuration.md#changer-le-texte-ou-le-logo-dun-mail).
 
 La liste montre les dix derniers liens, sur 30 jours :
 
@@ -81,7 +88,7 @@ La liste montre les dix derniers liens, sur 30 jours :
 l'annulation sont dans l'onglet **Historique** de l'entité.
 
 **Le bouton est gris ?** La bulle dit pourquoi : les notifications par mail de GLPI sont coupées, la notification
-**Print Gestion - Code du lien d'installation** est absente ou inactive (elles se règlent dans *Configuration →
+**Print Gestion - Code du lien d'installation** est absente ou inactive (elle se règle dans *Configuration →
 Notifications*), ou aucun fichier n'est prêt pour ce client.
 
 **Droit :** le même que pour télécharger, *Collecte SNMP / Déploiement Agent → Lecture*.

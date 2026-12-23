@@ -58,6 +58,16 @@ savoir :
 - pour [partager un lien](installer-sonde.md#partager-un-lien-avec-le-client), les notifications par mail de GLPI
   doivent être activées.
 
+**Passage en 1.0.6.** « Mettre à jour » ajoute douze colonnes et la notification **Print Gestion - Lien
+d'installation**, active d'origine. À savoir :
+- les alertes de papier encore ouvertes deviennent des informations au relevé suivant de l'imprimante, sans rien faire ;
+- les lignes déjà terminées gardent leur ancienne nature ;
+- les colonnes par défaut des Alertes toner sont mises à jour, une seule fois. Une vue choisie par une personne n'est
+  pas touchée : elle ajoute elle-même **Tous les toners** et **Changé le** (bouton **Sélectionner les colonnes à
+  afficher par défaut**, au-dessus du tableau) ;
+- ces deux colonnes affichent « — » jusqu'au premier recalcul, que la mise à jour demande d'elle-même ;
+- faire **Ctrl + F5** une fois dans le navigateur, pour prendre le nouveau tableau et le nouveau graphique.
+
 La 1.0.3 crée inactifs les réglages qui envoient quelque chose de nouveau : **tickets automatiques** (carte coupée) et
 mail des **sondes en erreur** (réglage à Non, notification inactive). Les réglages de la carte *Fiabilité des alertes
 et des envois* et de la carte *Facturation à la page* sont, eux, allumés d'origine : ils corrigent des comportements

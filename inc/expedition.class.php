@@ -694,7 +694,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             $printers_id = (int) $item['printers_id'];
             $property    = (string) $item['property'];
             $key         = $printers_id . '|' . $property;
-            $label       = sprintf('%s — %s', $names[$printers_id] ?? ('#' . $printers_id), $property);
+            $label       = sprintf('%s — %s', $names[$printers_id] ?? ('#' . $printers_id), PluginPrintgestionManualreading::labelFor($property));
             $ref         = PluginPrintgestionSnmpmapping::resolveCartridge($printers_id, $property);
             $labels[$key] = $label;
             if ($ref['cartridgeitems_id'] <= 0 && !isset($cartridges[$key])) {
@@ -839,7 +839,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
                 // La même cartouche deux fois dans une commande serait déjà un double envoi.
                 $result['warnings'][] = sprintf(
                     __('Ligne en double ignorée : toner %1$s de l\'imprimante #%2$d.', 'printgestion'),
-                    $property,
+                    PluginPrintgestionManualreading::labelFor($property),
                     $printers_id
                 );
                 continue;
@@ -879,7 +879,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             $label = sprintf(
                 '%s — %s',
                 $printer_names[$c['printers_id']] ?? ('#' . $c['printers_id']),
-                $c['property']
+                PluginPrintgestionManualreading::labelFor((string) $c['property'])
             );
 
             // Référence de cartouche : résolution stricte, pas de ligne sans référence.
@@ -939,7 +939,7 @@ class PluginPrintgestionExpedition extends CommonDBTM {
 
             $lines[] = [
                 'key'               => $key,
-                'label'             => sprintf('%s — %s', $printer_names[$c['printers_id']] ?? ('#' . $c['printers_id']), $c['property']),
+                'label'             => sprintf('%s — %s', $printer_names[$c['printers_id']] ?? ('#' . $c['printers_id']), PluginPrintgestionManualreading::labelFor((string) $c['property'])),
                 'printers_id'       => $c['printers_id'],
                 'locations_id'      => $row['locations_id'],
                 'cartridgeitems_id' => $cartridgeitems_id,

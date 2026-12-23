@@ -95,7 +95,9 @@ La page de configuration charge le gabarit Twig `templates/config.html.twig`. Le
 | `Entityscope` | Entité des données client : entité à écrire à la création ; données techniques qui suivent l'imprimante ou le contrat ; données commerciales figées ; lignes orphelines (`findOrphans()`) ; tâche de contrôle `PrintgestionEntityScope` ; 1.0.4 : règle d'entité de GLPI Inventory (`inventoryReaches()`, `probeReaches()`, `relation()`), index des jobs, raison d'une sonde à zéro (`zeroReason()`) |
 | `Cartridgehistory` | Détection automatique des changements de cartouche (hausse de niveau ≥ `detection_delta` %) ; toner sans pourcentage : pose constatée quand l'état bas se lève après la livraison (`detectStateInstalls()`, 1.0.3) |
 | `Alert` | Calcul intelligent des alertes toner (vitesse de conso sur fenêtre 30 j) + **digest mail commercial** ; `listPriorityAlerts()` rend trois sortes de lignes : `wrong_printer`, `late_shipment` (partie, pose non constatée après `reminder_days`) et `late_delivery` (partie et **toujours pas livrée** au-delà du délai du transporteur, en jours ouvrés, `Delivery::delayThreshold()` ; pré-filtre SQL sur le plus court des seuils en jours calendaires, décompte exact ensuite en PHP) |
-| `Alertview` | Table **matérialisée** des alertes et écran natif (recherche, colonnes verrou / référence, actions de masse Commander, Ne plus alerter, Réactiver) |
+| `Alertview` | Table **matérialisée** des alertes et écran natif (recherche, colonnes verrou / référence, actions de masse Commander, Ne plus alerter, Réactiver) ; autres toners proposés à la commande (1.0.6) |
+| `Tonercell` | Cellules du tableau « Alertes toner » (crochet `giveItem`) : niveau en barre, tous les toners, client court (1.0.6) |
+| `Printernote` | Notes natives de l'imprimante depuis Alertes toner et la Facturation : fenêtre, action, colonne « Dernière note » (1.0.6) |
 | `Expedition` | Cycle d'expédition des cartouches, **tous les circuits mail** (planif/achats/courtoisie/rappels) |
 | `Demande` / `Demandeline` | Demande d'envoi (en-tête client + site, lignes) : statuts, contrôles avant validation, historique natif |
 | `Guard` | Verrous anti-double-envoi (envoi en cours, demande ouverte, garde après pose, ticket récent) |
@@ -157,8 +159,8 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_toner_readings` | Snapshots horodatés des niveaux toner (purge > 400 j, `Tonerreading::RETENTION_DAYS` : graphique des cartouches sur l'année) |
 | `glpi_plugin_printgestion_cartridge_history` | Changements de cartouche détectés |
 | `glpi_plugin_printgestion_alerts` | Alertes émises (traçabilité + anti-doublon mail 24 h) |
-| `glpi_plugin_printgestion_alert_snoozes` | Mises en sommeil d'alertes (par toner ou par imprimante) |
-| `glpi_plugin_printgestion_alertview` | **Matérialisée** : 1 ligne par couple imprimante/toner pour le Search natif |
+| `glpi_plugin_printgestion_alert_snoozes` | Mises en sommeil d'alertes (par toner ou par imprimante) ; 1.0.6 : `until_replaced`, `level_ref`, `cleared_since` (« jusqu'au remplacement ») |
+| `glpi_plugin_printgestion_alertview` | **Matérialisée** : 1 ligne par couple imprimante/toner pour le Search natif ; 1.0.6 : `last_install`, `printer_levels` |
 | `glpi_plugin_printgestion_expeditions` | Expéditions de cartouches (statuts, transporteur, group_id, users) ; suivi GLS : `tracking_key` (clé interrogée), `tracking_suffix`, `tracking_status` (code GLS, fait foi), `tracking_label` (dernier événement, français, affichage seulement), `tracking_event_datetime` (telle que GLS l'envoie, décalage compris ; heure locale et règle des 30 jours dérivées à la lecture), `tracking_event_place`, `tracking_checked_at`, `tracking_failures`, `tracking_state` (`tracked`, `unknown`, `unrecognized`, `silent`, `final`), `tracking_parcels` (JSON, un colis par entrée) |
 | `glpi_plugin_printgestion_demandes` | Demandes d'envoi : client (entité), site de livraison, statut, mode et contact de livraison, validation, annulation |
 | `glpi_plugin_printgestion_demandelines` | Lignes de demande : imprimante, toner, cartouche, quantité, prix unitaire, contrat, statut, `is_reproposable` (annulée « reproposable tout de suite » : ne bloque pas la proposition 30 jours ; beta2) |
@@ -192,7 +194,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_probeevents` | 1.0.3 : erreurs des sondes — entité, agent, clé, nom du PC, où (`source` : `installation`, `lanceur`, `script`, `agent`, `maj`, `releve`, `connexion`, `tag` (1.0.5), `serveur`), code, message, détail, occurrences, début, dernière, fin (vide = en cours) ; 12 mois |
 | `glpi_plugin_printgestion_printerexclusions` | 1.0.3 : imprimantes que les sondes ne remontent plus — imprimante (unique), entité, nom, numéro de série ou adresse MAC reconnus, règle d'import, auteur, date |
 | `glpi_plugin_printgestion_printerstates` | 1.0.3 : état de chaque imprimante au dernier relevé de sa sonde (unique par imprimante) — réponse ou erreur, `hrPrinterStatus`, `hrDeviceStatus`, `hrPrinterDetectedErrorState`, écran |
-| `glpi_plugin_printgestion_printerevents` | 1.0.3 : situations signalées par une imprimante — signature, source (alerte, état), nature, code, groupe, sévérité, niveau de formation, libellé, écran, début, fin, dernier relevé qui l'a vue, alerte ; une seule ouverte par imprimante et par signature (colonne générée `open_lock`) ; 365 jours |
+| `glpi_plugin_printgestion_printerevents` | 1.0.3 : situations signalées par une imprimante — signature, source (alerte, état), nature, code, groupe, sévérité, niveau de formation, libellé, écran, début, fin, dernier relevé qui l'a vue, alerte ; une seule ouverte par imprimante et par signature (colonne générée `open_lock`) ; 365 jours, 90 pour une information (1.0.6) |
 | `glpi_plugin_printgestion_cartridgefills` | 1.0.3 : lignes de `glpi_printers_cartridgeinfos` ajoutées par le plugin (unique imprimante × propriété) et la description lue sur l'imprimante |
 | `glpi_plugin_printgestion_errorfrequencies` | 1.0.3 : rythme du relevé des erreurs des imprimantes par entité — entité (unique), heures (1, 2, 3, 4, 6, 12, 24), auteur, dates ; sans ligne, héritée de la parente, sinon toutes les heures |
 | `glpi_plugin_printgestion_probecommands` | 1.0.3 : commandes à distance — entité, clé et agent de la sonde, commande, imprimante, état (`pending`, `sent`, `done`, `failed`, `expired`), auteur, résultat (2 Mo au plus), erreur, dates de demande, de remise et de fin ; 30 jours |
@@ -2289,12 +2291,12 @@ moins l'âge de l'alerte. « Solutionné » (`solve()`, `reopen()`, par `ajax/pr
 toner en modification) pose `date_solved` sans toucher `date_end` : la ligne reste celle de la situation tant que
 l'imprimante la signale, mais `notSolved()` l'écarte des pastilles, de `listAlerts()`, des sourdines et des tickets
 automatiques, et elle ne passe plus en alerte ; elle se ferme comme les autres, et un nouveau signalement ouvre une ligne
-neuve. Les alertes toner lues sur l'état de l'imprimante ne sont pas concernées. `shouldAlert()` : intervention tout de suite ; blocage après `printer_block_hours` (4 par
-défaut) ; entretien sauf si `Snmpadapter::getLevels()` suit déjà ce consommable, de la même couleur pour un tambour ou un
+neuve. Les alertes toner lues sur l'état de l'imprimante ne sont pas concernées. `shouldAlert()` : intervention tout de suite ; bourrage et capot après `printer_jam_hours` (24 par défaut, 1.0.6), autre
+blocage après `printer_block_hours` (4 par défaut) ; information jamais ; entretien sauf si `Snmpadapter::getLevels()` suit déjà ce consommable, de la même couleur pour un tambour ou un
 développeur (`isTracked()`) ; tambour ou développeur « vide » sans emplacement : alerte. Une ligne déjà ouverte suit la
 nature et le libellé de la dernière lecture, sauf « Solutionné ». Code absent de `getAlertCodes()` : la signature porte
-aussi le message (`messageKey()`), une imprimante se servant du même code « autre » pour tous ses messages. Purge des situations de plus de
-365 jours par `PrintgestionSilentProbes`.
+aussi le message (`messageKey()`), une imprimante se servant du même code « autre » pour tous ses messages. Purge par
+`PrintgestionSilentProbes` : 90 jours pour une information, 365 pour le reste.
 
 **Alertes par marque** (1.0.4, `Printerstatus`, sans changement du script ni de la base) :
 - Codes : numéros 809 à 813 remis à ceux de la norme ; ajouts de l'IANA (814 à 820, 905 à 907, 1007 à 1029, 1116 à
@@ -2313,11 +2315,7 @@ aussi le message (`messageKey()`), une imprimante se servant du même code « au
 - HP 66.80.xx (`hpFinisherCode()`, 1.0.5) : panne du module de finition, publiée sous le code « autre » avec son seul
   numéro. Nature intervention, famille `service` ; `interpret()` retire « hors ligne » (état ou alerte), qui n'en est que
   la conséquence. La ligne ouverte par une version précédente garde son début et change de nature au relevé suivant.
-- `interpret()`, papier : bac vide = information tant que l'imprimante sert ; blocage « Plus de papier » si son
-  état le dit (`noPaper`), ou si elle est arrêtée (`hrDeviceStatus` 5) sans autre cause. « Intervention demandée » par
-  l'état seul : information si elle est en marche, intervention si elle est arrêtée ou d'état inconnu.
-- Ces deux informations portent la signature « …:info » : l'arrêt est une autre ligne, avec son début et sa durée, et
-  « Solutionné » sur l'information ne le fait pas taire.
+- `interpret()`, papier, « Intervention demandée » et « Hors ligne » : règles de la 1.0.6, plus bas.
 - `heldStop()` : une ligne d'arrêt déjà ouverte continue tant que l'imprimante est arrêtée (`hrDeviceStatus` 5), même
   si une autre cause s'ajoute, et encore un relevé quand elle remarche (`printerstates.hr_device` = 5 au relevé
   précédent). Ce relevé-là ne crée aucune ligne d'arrêt et n'en met aucune en alerte.
@@ -2332,8 +2330,8 @@ d'appel) efface une ligne que l'agent n'a pas envoyée et qui est au plugin, `$i
 suppression. Crochet `pre_item_update` : une ligne que l'agent se met à remonter cesse d'être au plugin. Note sous
 l'onglet Cartouches (`post_show_tab`) ; rapport « Ce que remonte chaque modèle » (`front/collect.php?report=models`).
 
-**Onglet Alertes** : natures `printer_error` (code 5, droit Alertes toner en lecture, sourdine avec Alertes toner en
-modification) et `probe_update` (code 6, droit Déploiement), lues par `Priorityalert::getMachineAlerts()` ; sourdine
+**Onglet Alertes** : depuis la 1.0.6, les erreurs d'imprimantes sont une liste native (`Printerevent`, plus bas) ; leur
+sourdine garde la nature `printer_error` (Alertes toner en modification). Nature `probe_update` (code 6, droit Déploiement), lues par `Priorityalert::getMachineAlerts()` ; sourdine
 dans `prioritymutes` (entité lue sur `glpi_printers` ou `glpi_agents`), actions par
 `ajax/printer_status_action.php`. Les noms d'entité sont lus en une requête (`Printerstatus::getEntityNames()`).
 
@@ -2421,7 +2419,7 @@ base + md5 des trois listes, gardé un jour ; une liste qui change revérifie) u
 `ensureIndexes()` et `lateData()` : `Notify::upgradeLevelTag()` (`level_tag`),
 `plugin_printgestion_upgrade_default_templates()` (`default_templates`), `NotificationTargetAgentalert::install()`
 (`probe_error_notification` : notification `probe_error`, inactive), `CronTask::Register()` de
-`PrintgestionAutoTickets` (`autotickets_task`). Chaque étape est jouée **une fois par base** : son identifiant entre
+`PrintgestionAutoTickets` (`autotickets_task`) ; 1.0.6 : `alert_columns` (colonnes par défaut des Alertes toner). Chaque étape est jouée **une fois par base** : son identifiant entre
 dans `late_data_done` (`Config`, contexte `plugin:printgestion`, `LATE_DATA_KEY`, liste séparée par des virgules,
 effacé par `uninstall()`), écrit seulement quand une étape vient de réussir ; une étape faite n'est pas rejouée à
 chaque fin du cache (une notification supprimée par l'administrateur n'est pas recréée par là). Un échec est
@@ -2964,6 +2962,132 @@ d'installation, règle d'entité), `delete(table, [1])` dans les vues, en-tête 
 `ajax/collect_rebuild.php`, jeton CSRF du bouton « Passer en structure complète » par `Html::closeForm()`. Bornes de
 GLPI Inventory : validée 1.6.12, série suivante 1.7.0 (GLPI 12 : 1.7.0 et 1.8.0).
 
+### 1.0.6 : règles d'alerte, tableau des alertes d'imprimantes, mail du lien, graphique, Alertes toner
+
+**Structure de base** : douze colonnes, dans les `CREATE TABLE` et dans `LATE_COLUMNS` — `configs.printer_jam_hours`,
+`configs.gabarit_lien`, `configs.snooze_replaced_max_days` (90), `configs.companion_level` (25),
+`installlinks.date_mail`, `installlinks.mail_error`, `printerstates.service_since`, `alert_snoozes.until_replaced`,
+`alert_snoozes.level_ref`, `alert_snoozes.cleared_since`, `alertview.last_install`, `alertview.printer_levels`.
+`Schema::VERSION` reste 1.0.0. Aucune tâche, aucun droit, script de sonde inchangé.
+
+**Règles d'alerte** (`Printerstatus`). Une alerte veut dire que quelqu'un doit agir.
+- Toujours `CAT_INFO`, jamais `date_alert` : familles papier, alimentation manuelle, format, bac de sortie plein ; « hors
+  ligne » d'une imprimante qui répond (« En pause, mais joignable »). `gestureOf()` reconnaît les mêmes gestes dans un
+  texte libre sans code normalisé ; un mot de panne l'emporte.
+- `shouldAlert()` : bourrage et capot (`JAM_FAMILIES`) après `printer_jam_hours` (24), autre blocage après
+  `printer_block_hours` (4), intervention et entretien tout de suite.
+- « Intervention demandée » par l'état seul (`B:serviceRequested`), dans `interpret()` : imprimante en marche
+  (`isRunning()`), information ; panne déjà lue, la ligne de panne suffit ; bourrage, capot ou pièce absente, la demande
+  est expliquée et n'a pas de ligne ; papier, pareil pendant `SERVICE_HOLD` (48 h), puis une seule ligne « Intervention
+  demandée depuis plus de 48 h ». Un consommable, un entretien, « hors ligne » ou un message inconnu n'expliquent
+  jamais une demande.
+- `printerstates.service_since` (`serviceSince()`) : début de la demande, gardé tant que l'imprimante la répète ; un trou
+  de plus de `SERVICE_GAP` (50 h) sans relevé réussi la fait repartir. `READ_MARGIN` (15 min) : un relevé un peu en avance
+  sur celui de la veille ne décale pas l'alerte d'un jour.
+- `isErrorsUnread()` : l'état d'erreur s'est perdu dans une lecture par ailleurs bonne. Les lignes qui en viennent (`B:…`)
+  restent ouvertes et la demande garde son début.
+- `keptRequest()` : une ligne d'intervention continue si elle était là avant la cause, ou si elle dure depuis 48 h ; elle ne
+  se ferme pas pour se rouvrir plus tard (pas de second ticket).
+- `B:stopped` « Imprimante à l'arrêt » (blocage) : à l'arrêt sur un consommable ou un entretien critique, sans autre
+  cause écrite. Reprend la ligne « Hors ligne » qu'une 1.0.5 avait mise en alerte.
+- Âge d'une alerte égal au temps de marche : l'imprimante ne donne pas l'heure, le début est celui du relevé.
+- `solve()` ignore les informations. `purge()` : `INFO_RETENTION_DAYS` 90 jours, le reste 365.
+- Masquage (`Prioritymute`) : il ne tombe plus parce que l'imprimante ne répond plus.
+
+**Tableau des alertes d'imprimantes** (`Printerevent`, `inc/printerevent.class.php`). Objet natif sur la table existante
+`printerevents`, affiché par `Search::show()` dans la partie « Imprimantes » de `front/alerts.php`.
+- Lecture seule : création, modification et suppression natives refusées. `canView()` porte tout le contrôle
+  (`ajax/search.php` n'en fait pas d'autre) ; l'entité est restreinte par GLPI.
+- État calculé, jamais écrit : `stateOf()` en PHP et son équivalent SQL pour le filtre (crochet `addWhere`), comparés
+  par `test_printerevent.php`.
+- `addDefaultWhere` écarte les imprimantes à la corbeille par un `IN (SELECT …)` **sans alias** : GLPI 12 retire sa
+  pagination SQL dès qu'une sous-requête porte un alias. GLPI 11 lit toutes les lignes dès qu'un critère est posé : c'est
+  pourquoi les informations ne sont gardées que 90 jours.
+- Pas d'option « ID » : GLPI 12 en ferait la première colonne.
+- Actions au clic droit (`Contextmenu`) et actions massives : même droit (`plugin_printgestion_dashboard` UPDATE) et même
+  contrôle de l'imprimante, ligne par ligne, côté serveur.
+- Pastille de l'onglet : nombre d'imprimantes à traiter, et non de lignes, plus les envois et les sondes.
+
+**Mail du lien** (`Installlink`). `createFor()` puis envoi immédiat de l'événement `installlink_send`, gabarit
+`configs.gabarit_lien`, balises `##printgestion.link##`, `##printgestion.client##`, `##printgestion.expires##`. Un échec est
+rangé dans `mail_error` (jamais la clé du lien) et n'annule pas le lien ; **Renvoyer** seulement tant que l'adresse du lien
+est dans la session. Contenu masqué dans la file native, comme le code. `getMailto()` n'existe plus.
+
+**Graphique des cartouches** (`Tonerchart::withCurrent()`, pure). Le niveau lu à l'affichage est ajouté comme dernier
+point, sans rien écrire : niveaux chiffrés seulement, daté du jour où il a changé, ignoré s'il est plus ancien que le
+dernier relevé.
+
+**Historique des cartouches** (`Tonerchart`, ancien « Graphique des cartouches »). La même fenêtre s'ouvre depuis Alertes
+toner et la Facturation (vue par imprimante) : `renderForList()` la pose une fois dans la page, `pgTonerChart` la remplit
+pour l'imprimante de la ligne et, depuis Alertes toner, met son toner en avant.
+- Menu du clic droit : « Chargement… » tant que les actions des lignes ne sont pas lues, puis il se complète.
+- Liste « Changements de cartouche détectés » : `mergeChanges()` (pure) réunit les hausses de `timeline()` et les poses de
+  `cartridge_history` (détectées, ou envoi marqué « Posée »). Même toner à un jour près : une seule ligne. Elle s'affiche
+  même sans aucune courbe.
+- `installsFor()` et `ordersFor()` : entités de l'utilisateur seulement (imprimante passée d'un client à un autre).
+- `canView()` : module toner allumé et imprimantes en lecture ; avec une imprimante, `Printer::can(READ)`.
+
+**Tableau « Alertes toner »** (`Tonercell`, `Alertview`).
+- Cellules par le crochet `plugin_printgestion_giveItem()`, qui passe la main à `Tonercell::giveItem()` (`Alertview`, et
+  option 80 de `Printerevent` pour le client court). Texte simple hors écran (`onScreen()`) : exports lisibles.
+- Options de recherche nouvelles : **19** « Tous les toners » (`printer_levels`, ni tri ni recherche), **20** « Changé le »
+  (`last_install`), **21** « Dernière note » (lue à l'affichage, une requête par page). `transfer_info` (18) a son propre
+  type d'affichage : le message du transfert est dans la bulle.
+- `printer_levels` : tous les toners de l'imprimante, en JSON, sur chacune de ses lignes. `Tonercell::collect()` le
+  compose pendant le recalcul, sans requête de plus. Vide jusqu'au premier recalcul : « — ».
+- `last_install` : dernier changement détecté ou confirmé, rempli même si `install_resets` est coupé. Un changement vu par
+  la sonde entre dans `cartridge_history` la nuit ; un relevé manuel, tout de suite.
+- Tri des jours restants : crochet `plugin_printgestion_addOrderBy()`, `Alertview::daysOrderSql()` — lignes sans estimation
+  à la fin, puis le niveau le plus bas.
+- Colonnes par défaut (`Schema::DISPLAY_PREFERENCES`) : 2, 4, 19, 5, 20, 3, 6, 11. Les options 13, 15 et 16 n'y sont plus
+  et restent au choix. Étape `alert_columns` de `lateData()`, une fois par base : une vue globale restée celle d'origine
+  devient la nouvelle ; une vue globale réglée à la main reçoit 19 et 20 après le niveau ; une vue personnelle n'est jamais
+  touchée. Un recalcul est demandé ensuite.
+- `getShownColumns()` : « Transférée » (18) et « Dernière note » (21) s'ajoutent d'elles-mêmes quand l'utilisateur a
+  quelque chose à y lire. `forcetoview` remplace les préférences de GLPI : on lui donne donc les colonnes de l'utilisateur,
+  puis celles-là (avant, les siennes disparaissaient).
+
+**« À surveiller » au seul pourcentage** (`Alert::isLowWithoutDays()`, réglage `companion_level`, 0 à 60). Toner (ni
+tambour, ni kit) à ce niveau ou en dessous, jours restants absents ou pas fiables (`RELIABLE_DAYS`), aucun seuil propre à
+l'imprimante qui décide : statut « À surveiller », avec le marqueur `watch_level`. Ce marqueur l'écarte du mail
+« toner bas » et des demandes automatiques.
+
+**Autres toners de la commande** (`Alertview::getCompanions()`, `renderCompanionChoice()`).
+- Proposés : toner critique ou à surveiller, ou niveau ≤ `companion_level` avec au plus `COMPANION_MAX_DAYS` (60) jours
+  restants, ou sans jours restants. Écartés : envoi ou verrou bloquant, veille, niveau douteux, cartouche inconnue, même
+  cartouche qu'un toner déjà choisi, autre entité.
+- Fenêtre « Commander » et « Commande du jour » (lignes « Bientôt ») : cases décochées, clés `imprimante|toner` dans
+  `pg_also[]` (`also[]` en GET sur la page).
+- `orderLines()` refait la liste côté serveur : un toner pris en charge entre-temps est retiré, avec un message, et le
+  reste part. GLPI ne reçoit que les lignes cochées au départ.
+
+**« Ne plus alerter jusqu'au remplacement »** (action `pg_snooze_replaced`, `Alert::snooze($slots, $days, true)`).
+- La date limite est écrite au moment du geste (`snooze_replaced_max_days`, 15 à 365), avec le niveau (`level_ref`, NULL
+  sans pourcentage). Refusée ligne par ligne si un envoi ou une demande est en cours.
+- Fin, jugée à chaque calcul (`listAll()`), avant les verrous :
+  - toner en pourcentage, `isReplaced()` : hausse d'au moins `detection_delta` au-dessus du niveau le plus bas depuis le
+    geste, ou d'au moins `SNOOZE_MIN_RISE` (10) points si le toner n'est plus en alerte ;
+  - toner sans pourcentage, `judgeState()` : ni vide ni presque vide depuis `STATE_FRESH_DAYS` (2) jours
+    (`cleared_since`), par une lecture d'après le geste ; devenu chiffré : `STATE_INSTALL_MIN_LEVEL` (50 %) ou plus ;
+  - pose détectée ou confirmée, `onInstall()` : toujours, même si `install_resets` est coupé.
+- Date limite passée : l'alerte revient ; la bulle du statut dit « Remplacement jamais constaté depuis le … ».
+- Verrou `Guard::REASON_SNOOZED`, jamais contournable : ni commande ni mise en demande avant « Réactiver les alertes ».
+- Veille datée (`pg_snooze`) : elle ne bloque pas la commande. Avec `install_resets`, elle tombe à la pose, toner sans
+  pourcentage compris.
+- `processSnooze()` écrit et recalcule en groupe, puis appelle `itemDone()` une fois par résultat, avec la liste : passé
+  5 secondes, GLPI y recharge la page.
+
+**Notes de l'imprimante** (`Printernote`). Notes natives (`Notepad`, onglet « Notes ») : aucune table du plugin.
+- Droits natifs des imprimantes : `READNOTE` (colonne, lien vers l'onglet), plus `UPDATENOTE` pour la fenêtre et l'action
+  `pg_note`. Imprimantes de la page lues d'un coup (`Security::getPrinterCriteria()`, même règle que `canAccessPrinter()`).
+- `process()` : une note par imprimante, même avec plusieurs lignes cochées ; toutes écrites avant le compte rendu, sinon
+  GLPI rejouerait les lignes au rechargement. 5 000 caractères au plus.
+- Facturation : vue par imprimante seulement, option **15** de `Billingview`, absente de l'export Excel et des envois
+  programmés.
+
+**Tests** (CI, sans GLPI) : `test_ecran_toner.php`, `test_historique.php`, `test_remplacement.php`, `test_un_envoi.php`,
+`test_notes.php` ; `test_tonerchart.php` complété.
+
 ### 1.0.5 : lien d'installation, fichiers vérifiés, plusieurs sondes, TAG des sondes
 
 **Structure de base** : trois tables (`installkeys`, `installlinks`, `tagrenames`), trois colonnes de `probekeys`
@@ -3014,7 +3138,7 @@ sans session pour le client).
 - Mail : événement `installlink_code`, envoi immédiat, gabarit `gabarit_lien_code`, balise `##printgestion.code##`,
   jamais dans le sujet (GLPI l'écrit dans son journal des mails). Contenu masqué dans la file native
   (`canNotificationContentBeDisclosed()` faux). Circuit toujours actif : seule la notification native l'éteint, et le
-  bouton « Partager un lien… » le dit (`getMailBlocker()`).
+  bouton « Partager un lien… » le dit (`getMailBlocker()`). Le mail du lien lui-même : 1.0.6, plus haut.
 - Fichiers : `BUILDERS`, liste fermée (les trois fichiers uniques, jamais un retrait ni une archive). Avec
   l'authentification des agents active, le fichier porte cet identifiant : c'est le code qui le protège.
 - Le compte rendu d'installation passe le lien à « Installé » (`markInstalled()`) et reprend les adresses données avec
@@ -3117,8 +3241,8 @@ corrigé :
 - **Alertes toner, vue par défaut** : `Alertview::getDefaultSearchRequest()` = critiques « à traiter »
   (`getTodoCriteria()` : colonne `lock_reason` vide — recherche native « contient NULL » — ou contournement). Vignettes
   « Critiques à traiter », « À surveiller » (à traiter), « Déjà pris en charge » (verrou bloquant), « Verrouillés »
-  (`is_snoozed`, « Ne plus alerter » ; statut affiché « Verrouillé » au lieu de « Bon », lignes lues une fois par
-  affichage), « Critiques (tous) ». Colonne `lock_reason` renommée « Pris en charge ». Accueil : « Toners critiques à
+  (`is_snoozed`, « Ne plus alerter » ; statut affiché « Verrouillé », ou « En attente de remplacement » (1.0.6), au lieu
+  de « Bon », lignes lues une fois par affichage), « Critiques (tous) ». Colonne `lock_reason` renommée « Pris en charge ». Accueil : « Toners critiques à
   traiter », même règle.
 - **Barres de compteurs** (`Ui::statsBar()`) : un compteur `'more' => true` passe dans le volet que la page place à
   gauche de son tableau (`Ui::statsPanel($id_de_la_barre)`, première colonne de la rangée `search_page`). Plié : icônes
@@ -3129,7 +3253,7 @@ corrigé :
   suspects, Sans relevé repliés. « Toutes » en tête des Demandes d'envoi et des Expéditions (recherche « contient »
   vide sur le statut).
 - **Prise en charge en couleur** : une couleur par motif (envoi en cours bleu, demande en cours violet, garde
-  turquoise, ticket indigo).
+  turquoise, ticket indigo ; 1.0.6 : attente de remplacement en gris).
 - **Commande sans nouvelles** : 4e type d'alerte prioritaire `stale_order` (`Priorityalert::KIND_CODES` = 4,
   masquable : `Prioritymute::KINDS`). `Expedition::listStaleOrders($days, $entities_id)` : expéditions `pending` dont
   `date_alert` (date de la commande) a plus de `reminder_days` jours, cloisonnées par entité, hors commandes pas encore
@@ -3165,7 +3289,7 @@ et les critères imbriqués sans nom.
 
 ### Onglet « Alertes », graphique des cartouches, vignettes, tarif d'imprimante
 
-- **Onglet « Alertes »** (`front/alerts.php`, `inc/priorityalert.class.php`, clé `tn_prio`) : commandes non transmises
+- **Onglet « Alertes »** (1.0.6 : trois parties, « Tableau des alertes d'imprimantes » plus bas) (`front/alerts.php`, `inc/priorityalert.class.php`, clé `tn_prio`) : commandes non transmises
   aux Achats (`Purchaseorder::showNotSentCard()`) puis alertes prioritaires (`Alert::listPriorityAlerts()` : mauvaise
   imprimante, livraison en retard, cartouche toujours pas changée), chacune en carte encadrée de rouge. Pastille rouge
   du nombre sur l'onglet (`'badge'` d'un onglet dans `Menu::categories()`, rendue par `showTabBar()`), calculée une
@@ -3196,7 +3320,7 @@ et les critères imbriqués sans nom.
 - **Interrupteur « toujours pas changée »** (`Config::isInstallReminderEnabled()`, colonne `install_reminder`, 1 par
   défaut) : éteint, `listPriorityAlerts()` ne lit plus les expéditions en retard de pose et
   `Expedition::sendInstallReminders()` n'envoie rien.
-- **Graphique des cartouches** (`inc/tonerchart.class.php`, `ajax/toner_chart.php`, `pgTonerChart` de
+- **Graphique des cartouches** (bouton « Historique des cartouches » depuis la 1.0.6 ; `inc/tonerchart.class.php`, `ajax/toner_chart.php`, `pgTonerChart` de
   `public/js/printgestion.js`) : **le même graphique que celui des compteurs de pages** (`PrinterLog::showMetrics()`).
   Bouton posé par le hook `PRE_SHOW_TAB` puis logé par le script dans l'en-tête du tableau natif « Cartouche -
   Informations inventoriées » (`Printer_CartridgeInfo::getTypeName()`) ; fenêtre `modal-xl` élargie à `min(1360px, 94vw)`.
@@ -3336,7 +3460,8 @@ désactivée, ou s'il reste une ligne de demande `proposed` / `validated`. Faux 
 **Commande du jour** (`front/ordertoday.php`, `Alertview::getReadyRows()`, `showOrderToday()`,
 `showOrderTodayConfirm()`). Lignes prêtes : `status` critique (et « à surveiller » avec `?watch=1`), `has_expedition = 0`,
 `is_snoozed = 0`, `level_suspect = 0`, `lock_reason` nul ou `bypassed`, entités de la session ; triées par jours
-restants puis niveau, 150 au plus (`TODAY_MAX`). Étape 1 en GET (liste cochée), étape 2 en GET (`prepare=1&ids[]=…`) :
+restants puis niveau, 150 au plus (`TODAY_MAX`) ; 1.0.6 : toners d'une imprimante côte à côte, ses autres toners
+bientôt à commander proposés dessous. Étape 1 en GET (liste cochée), étape 2 en GET (`prepare=1&ids[]=…`) :
 la préparation de commande, **la même** que l'action « Commander » — le sous-formulaire est devenu
 `Alertview::renderOrderForm($ids, $submit)` et l'envoi `Alertview::orderLines($ids, $input)` (droits, lieux de
 livraison, références saisies, `Expedition::createPurchaseOrder()`), que `processOrder()` appelle aussi : un seul code
@@ -3347,7 +3472,8 @@ pour les deux chemins. Envoi en POST (`send_order`), retour aux alertes.
 droit Alertes toner en modification. Un seul événement `alert_transfer` pour toutes les lignes cochées (objet vide,
 lignes en option `rows`, rôles en option `roles`) ; envoyé : une ligne par alerte dans `alerttransfers`, et
 `alertview.transfer_info` (« à la planification le 12/11 par … »), relu de la table à chaque recalcul
-(`getTransferInfos()`, 30 jours). Colonne de recherche 18, affichée d'office dès qu'un transfert existe.
+(`getTransferInfos()`, 30 jours). Colonne de recherche 18, affichée d'office dès qu'un transfert existe, en plus des
+colonnes de l'utilisateur (1.0.6).
 
 **Envois programmés des compteurs** (`inc/billingschedule.class.php`, `front/billingschedule.php`,
 `front/billingschedule.form.php`, `inc/billingexport.class.php`). Écran : onglet `co_sched` du module Coût à la page, liste
@@ -3481,7 +3607,7 @@ d'état d'un bloc).
 
 | Endpoint | Action |
 |---|---|
-| `toner_chart.php` | Données du graphique des cartouches (GET, JSON, lecture seule) : `Tonerchart::getData()`, imprimante visible |
+| `toner_chart.php` | Données de l'historique des cartouches (GET, JSON, lecture seule) : `Tonerchart::getData()`, imprimante visible |
 | `rowcontext.php` | Contexte des lignes d'un tableau natif pour le menu clic droit (GET, lecture seule, périmètre de l'utilisateur) — voir ci-dessus |
 | `manual_reading.php` | Relevé manuel d'une imprimante sans sonde (POST, JSON) : `Manualreading::record()`, droit Alertes toner en modification — voir ci-dessus |
 | *(action de masse « Commander »)* | **Seul parcours de commande directe** : `Alertview::processOrder()` → `createPurchaseOrder()` (expéditions + fichier + mail Achats en transaction), droit validation UPDATE |
@@ -3650,6 +3776,7 @@ adresse venue du formulaire) et `Notify::GIVEN_RECIPIENTS` (7317 : les destinata
 | Relevé demandé au client (beta5, active ; ne part que si le réglage est allumé) | `Readingrequest` / `clientreading_request` | contact de l'imprimante | — |
 | Relevé client sans réponse (beta5, digest ; 1.0.3 : relevés reçus avec une anomalie aussi, « Relevés clients à suivre ») | `Readingrequest` / `clientreading_overdue` | rôle Commercial | — |
 | Code du lien d'installation (1.0.5, active) | `Installlink` / `installlink_code` | adresse donnée en créant le lien, et elle seule | — |
+| Lien d'installation (1.0.6, active) | `Installlink` / `installlink_send` | la même adresse, et elle seule | — |
 | Sonde sans contact, imprimantes qui ne remontent plus (créées inactives) | `Agentalert` / `agent_silent`, `printer_silent` | administrateur de GLPI | — |
 | Erreur rencontrée sur une sonde (1.0.3, créée inactive ; réglage Agent cleanup) | `Agentalert` / `probe_error` (une par sonde) | administrateur de GLPI | — |
 

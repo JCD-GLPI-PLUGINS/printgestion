@@ -55,7 +55,9 @@ la garder ou l'annuler.
   mail « Suivi de colis » au commercial, comme **Expédiée depuis notre stock…**. Les dates de livraison et de pose
   sont prises au passage dans le statut : réenregistrer une expédition déjà livrée ou posée ne les déplace pas.
 - **Changer le statut ›** :
-  - **Marquer livrée** et **Marquer posée** si le client vous l'a confirmé ;
+  - **Marquer livrée** et **Marquer posée** si le client vous l'a confirmé. Une pose confirmée ici s'inscrit dans
+    [l'historique des cartouches](releve-manuel.md#voir-lévolution-des-niveaux) de l'imprimante, et réactive l'alerte
+    d'un toner en attente de remplacement ;
   - **Colis revenu : réexpédier…** quand le transporteur a ramené le colis : l'expédition repart, avec un nouveau
     numéro de suivi ;
   - **Remettre en demande d'envoi…** pour refaire passer la cartouche par une demande (par exemple pour changer de
