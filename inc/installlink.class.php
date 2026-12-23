@@ -725,7 +725,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     }
 
     /**
-     * La page que le client voit : habillée par GLPI (templates/client_page.html.twig), sans script ni CSS à nous. Elle ne
+     * La page que le client voit : habillée par GLPI (templates/installlink_page.html.twig), sans script ni CSS à nous. Elle ne
      * montre ni TAG, ni arborescence, ni adresse d'imprimante.
      *
      * @param string $view 'start' (demander un code), 'code' (le saisir), 'download' (fichier débloqué), un état fini du
@@ -736,7 +736,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     public static function renderPage(string $view, array $data = []): string {
         $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $form = static fn(string $do, string $inner): string => "<form method='post' action='installlink.php?t=" . $esc(rawurlencode((string) $data['token'])) . "' autocomplete='off'>"
-            . "<input type='hidden' name='do' value='" . $do . "'>" . $inner . '</form>';
+            . "<div class='row justify-content-center'><div class='col-md-6'><input type='hidden' name='do' value='" . $do . "'>" . $inner . '</div></div></form>';
         $title = __('Installation du suivi de vos imprimantes', 'printgestion');
         $body  = '';
 
@@ -751,7 +751,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
                 $body .= match ($view) {
                     'start'    => '<p>' . $esc(__('Ouvrez cette page sur le PC qui restera allumé, sur le réseau des imprimantes.', 'printgestion')) . '</p>'
                         . $form('code', "<button class='btn btn-primary btn-lg w-100 my-3'>" . $esc(__('Recevoir mon code', 'printgestion')) . '</button>')
-                        . "<p class='text-muted mb-0'>" . $esc(sprintf(__('Le code part à %s.', 'printgestion'), $data['email'])) . '</p>',
+                        . "<p class='text-muted text-center mb-0'>" . $esc(sprintf(__('Le code part à %s.', 'printgestion'), $data['email'])) . '</p>',
                     'code'     => $form('verify', "<label class='form-label fs-3' for='code'>" . $esc(sprintf(__('Code reçu à %s', 'printgestion'), $data['email'])) . '</label>'
                             . "<input class='form-control form-control-lg text-center font-monospace fs-1' id='code' name='code' type='text' inputmode='numeric' autocomplete='one-time-code' maxlength='7' required autofocus>"
                             . "<p class='text-muted mt-2'>" . $esc(__('Il est valable 15 minutes.', 'printgestion')) . '</p>'
@@ -777,7 +777,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
         // Un guillemet ou un « ? » ne passe pas seul à la ligne suivante.
         $body = str_replace(['« ', ' »', ' ?'], ["«\u{A0}", "\u{A0}»", "\u{A0}?"], $body);
         try {
-            return \Glpi\Application\View\TemplateRenderer::getInstance()->render('@printgestion/client_page.html.twig', ['title' => $title, 'body' => $body]);
+            return \Glpi\Application\View\TemplateRenderer::getInstance()->render('@printgestion/installlink_page.html.twig', ['title' => $title, 'body' => $body]);
         } catch (Throwable $e) {
             // Habillage indisponible : le client garde la page, sans mise en forme.
             PluginPrintgestionLogger::error('installlink', 'Page d\'un lien d\'installation affichée sans mise en forme.', $e);
@@ -789,6 +789,7 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     private static function renderDownload(array $data, Closure $form): string {
         $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $labels = PluginPrintgestionAgentdeploy::getPlatforms();
+        // Le bouton au milieu, les étapes sur toute la largeur.
         $block  = static fn(string $platform): string => $form('file', "<input type='hidden' name='unlock' value='" . $esc($data['unlock']) . "'><input type='hidden' name='os' value='" . $platform . "'>"
                 . "<button class='btn btn-primary btn-lg w-100 my-3'>" . $esc(sprintf(__('Télécharger pour %s', 'printgestion'), $labels[$platform])) . '</button>')
             . "<ol class='mb-0 ps-4'><li class='mb-2'>" . implode("</li><li class='mb-2'>", array_map($esc, self::getSteps($platform))) . '</li></ol>';

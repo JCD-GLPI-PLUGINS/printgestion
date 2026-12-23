@@ -1,5 +1,6 @@
 {# Page ouverte par un client sans compte GLPI : feuilles de style, police et palette de GLPI, sans aucun script. Le bandeau
-   prend les couleurs du menu de GLPI ; le CSS personnalisé de l'entité racine s'applique, comme sur la page de connexion. #}
+   prend les couleurs du menu de GLPI ; le CSS personnalisé de l'entité racine s'applique, comme sur la page de connexion.
+   En production, GLPI garde ce fichier compilé sous son nom et ne relit pas un fichier remplacé : le changer = le renommer. #}
 {% set theme = current_theme() %}
 <!doctype html>
 <html lang="fr" data-glpi-theme="{{ theme.getKey() }}" data-glpi-theme-dark="{{ theme.isDarkTheme() ? '1' : '0' }}">
@@ -14,7 +15,7 @@
    {{ custom_css() }}
 </head>
 <body class="welcome-anonymous">
-   <main class="page-anonymous container-tight py-4">
+   <main class="page-anonymous container-narrow py-4">
       <div class="card card-md">
          <div class="card-header" style="background: var(--glpi-mainmenu-bg); color: var(--glpi-mainmenu-fg);">
             <h1 class="card-title fs-2 m-0">{{ title }}</h1>

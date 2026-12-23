@@ -3013,8 +3013,9 @@ carte « Rôles & notifications » (`Config::renderTemplateChoices()`). Rien en 
 notification : il ne reste que celui choisi. Le champ caché `template_shown_<événement>` évite qu'une page restée ouverte
 défasse un choix fait ailleurs. `configs.gabarit_lien` et `gabarit_lien_code` ne servent qu'à la création.
 
-**Présentation** (`templates/client_page.html.twig`). La page du client charge les feuilles de style de GLPI et n'emploie que ses
-classes : aucun CSS du plugin, aucun script. Les deux mails : `plugin_printgestion_client_mail_html()` (`hook.php`), même
+**Présentation** (`templates/installlink_page.html.twig`). La page du client charge les feuilles de style de GLPI et n'emploie que ses
+classes : aucun CSS du plugin, aucun script. **Le modifier = le renommer** : en production, GLPI garde un gabarit compilé sous
+son nom et ne relit pas le fichier remplacé. Les deux mails : `plugin_printgestion_client_mail_html()` (`hook.php`), même
 cadre que les mails de signature. `link_mail_style` (`LATE_DATA_STEPS`) le donne aux modèles dont le texte n'a jamais changé.
 
 **Graphique des cartouches** (`Tonerchart::withCurrent()`, pure). Le niveau lu à l'affichage est ajouté comme dernier
