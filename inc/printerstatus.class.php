@@ -381,6 +381,14 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
     }
 
     /**
+     * Code 66.80.xx de HP (« 66.80.27 Erreur ») : panne du module de finition. HP le publie sous le code « autre », sans
+     * niveau de formation : seul son numéro le dit. '' si le texte n'en porte pas (une adresse IP n'en est pas un).
+     */
+    private static function hpFinisherCode(string $text): string {
+        return preg_match('/(?<![\w.])66\.80\.[0-9A-F]{1,2}(?!\w|\.\d)/i', $text, $m) === 1 ? strtoupper($m[0]) : '';
+    }
+
+    /**
      * Une alerte de la table de l'imprimante, ramenée à ce que Print Gestion en fait. null : bruit (événement de
      * passage, veille, ligne vide), rien à historiser.
      *
@@ -396,6 +404,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         $gindex   = (int) ($alert['grpi'] ?? 0);
         $description = trim((string) ($alert['desc'] ?? ''));
         $ricoh = self::ricohMessage($description);
+        $finisher = '';
         if (in_array($code, self::NOISE_CODES, true) || ($severity === 5 && !self::isLastingWarning($code, $group))
             || self::isIdleMessage($code, $severity, $training, $group, $description, $ricoh)) {
             return null;
@@ -456,7 +465,11 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             // normalisés. L'imprimante demande un technicien (5) : l'intervention passe d'abord, sauf chez Ricoh, qui
             // met ce niveau à toutes ses pièces.
             $piece = in_array($nature, ['waste', 'drum', 'developer', 'fuserkit', 'transferkit', 'maintenancekit', 'cleaning', 'feederkit'], true);
-            if (($training !== 5 && (($piece && self::saysReplace($description)) || self::asksPeriodicMaintenance($description)))
+            $finisher = self::hpFinisherCode($description);
+            if ($finisher !== '') {
+                [$category, $family] = [self::CAT_SERVICE, 'service'];
+                $label = sprintf(__('Panne du module de finition (%s)', 'printgestion'), $finisher);
+            } elseif (($training !== 5 && (($piece && self::saysReplace($description)) || self::asksPeriodicMaintenance($description)))
                 || in_array($ricoh, self::RICOH_MAINTENANCE, true)
                 || ($ricoh > 0 && !in_array($nature, ['toner', 'finisher'], true) && preg_match('/^(?:near replacing|replace(?:ment)?)\b/i', $description) === 1)) {
                 $category = self::CAT_MAINTENANCE;
@@ -495,6 +508,7 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
             'severity'    => $severity,
             'training'    => $training,
             'ricoh'       => $ricoh,
+            'finisher'    => $finisher,
             'location'    => (int) ($alert['loc'] ?? 0),
             'label'       => mb_substr($label, 0, 255),
             'description' => $description !== '' ? mb_substr($description, 0, 255) : null,
@@ -549,7 +563,8 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
      *    qu'une imprimante qui alterne garde une seule alerte. État non lu : celui du relevé précédent
      *    ($reading['hr']['before']) s'il disait « en marche » ;
      *  - Ricoh lève « intervention demandée » et « hors ligne » à chaque arrêt, quelle qu'en soit la cause : l'alerte
-     *    critique la dit déjà. « Hors ligne » reste pour un consommable ou un entretien, dont l'arrêt n'alerterait pas.
+     *    critique la dit déjà. « Hors ligne » reste pour un consommable ou un entretien, dont l'arrêt n'alerterait pas ;
+     *  - HP, module de finition en panne (66.80.xx) : « hors ligne » n'en est que la conséquence, une seule ligne.
      */
     public static function interpret(array $reading): array {
         $supplies = [];
@@ -583,6 +598,10 @@ class PluginPrintgestionPrinterstatus extends CommonGLPI {
         }
         if ($running && isset($bits['B:inputTrayEmpty'])) {
             $bits['B:inputTrayEmpty']['category'] = self::CAT_INFO;
+        }
+        if (array_filter(array_column($events, 'finisher')) !== []) {
+            unset($bits['B:offline']);
+            $events = array_filter($events, static fn(array $e): bool => $e['family'] !== 'offline');
         }
         $badge = false;
         foreach ($events as $event) {

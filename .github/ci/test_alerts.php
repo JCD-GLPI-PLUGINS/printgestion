@@ -3,6 +3,8 @@
  * Tests du classement des alertes toner et du « niveau figé suspect » (PluginPrintgestionAlert), sans base ni GLPI.
  *
  *   - classement : Critique sous X % OU sous X jours restants, À surveiller sous X jours ;
+ *   - jours restants fiables : ils décident, le pourcentage général n'est plus qu'un filet à 5 % ; celui saisi sur
+ *     l'imprimante est toujours respecté ;
  *   - niveau figé : suspect seulement si l'imprimante a imprimé l'équivalent d'au moins FROZEN_PERCENT_STEPS points de
  *     SA cartouche (rendement mesuré) sans que le niveau bouge — 1000 pages sans bouger : suspect ; 3 pages : non ;
  *     compteur de départ inconnu : non.
@@ -32,6 +34,48 @@ $check('50 %, 20 jours restants sous 30 : À surveiller', $A::classify(['level' 
 $check('critique en jours réglable : 5 jours avec seuil 3 → À surveiller', $A::classify(['level' => 50, 'days_remaining' => 5], 15, 30, 3), $A::STATUS_WATCH);
 $check('client qui imprime peu : 3 %, 6 mois restants, seuil 2 % → Bon', $A::classify(['level' => 3, 'days_remaining' => 180], 2, 30, 7), $A::STATUS_OK);
 $check('gros volume : 10 %, 3 jours restants → Critique', $A::classify(['level' => 10, 'days_remaining' => 3], 5, 30, 7), $A::STATUS_CRITICAL);
+
+echo "── Jours restants fiables : ils décident ──\n";
+$status = static function (array $computed, ?int $own = null, int $general = 15) use ($A): string {
+    $computed += ['rate_days' => 28.0, 'yield_source' => 'measured', 'level_suspect' => false, 'readings_age' => null];
+    return $A::classify($computed, $A::levelThreshold($computed, $general, $own), 30, 7);
+};
+$check('15 %, 30 jours fiables : À surveiller, plus Critique', $status(['level' => 15, 'days_remaining' => 30]), $A::STATUS_WATCH);
+$check('15 %, 60 jours fiables : Bon', $status(['level' => 15, 'days_remaining' => 60]), $A::STATUS_OK);
+$check('22 %, 7 jours : Critique', $status(['level' => 22, 'days_remaining' => 7]), $A::STATUS_CRITICAL);
+$check('5 %, 20 jours fiables : Critique, le filet', $status(['level' => 5, 'days_remaining' => 20]), $A::STATUS_CRITICAL);
+$check('6 %, 20 jours fiables : À surveiller', $status(['level' => 6, 'days_remaining' => 20]), $A::STATUS_WATCH);
+$check('réglage général à 3 % : le filet ne le remonte pas', $status(['level' => 5, 'days_remaining' => 40], null, 3), $A::STATUS_OK);
+$check('cartouches précédentes de l\'imprimante : fiable aussi', $status(['level' => 15, 'days_remaining' => 30, 'yield_source' => 'historical']), $A::STATUS_WATCH);
+foreach ([
+    '13 jours de relevés'             => ['rate_days' => 13.0],
+    'moyenne du modèle'               => ['yield_source' => 'model'],
+    'capacité de la cartouche'        => ['yield_source' => 'capacity'],
+    'rendement par défaut'            => ['yield_source' => 'default'],
+    'niveau figé suspect'             => ['level_suspect' => true],
+    'relevés arrêtés'                 => ['readings_age' => 20],
+    'jours restants inconnus'         => ['days_remaining' => null],
+] as $why => $change) {
+    $check("15 %, {$why} : Critique comme avant", $status($change + ['level' => 15, 'days_remaining' => 30]), $A::STATUS_CRITICAL);
+}
+$check('20 % saisi sur l\'imprimante : respecté, même fiable', $status(['level' => 18, 'days_remaining' => 60], 20), $A::STATUS_CRITICAL);
+$check('2 % saisi sur l\'imprimante : respecté aussi', $status(['level' => 4, 'days_remaining' => 60], 2), $A::STATUS_OK);
+// De bout en bout, sur de vrais relevés : 100 pages par point, 28 jours, puis 10 jours seulement.
+$history = static function (int $days, int $from, int $to) use ($A): array {
+    $rows = [];
+    foreach ([0.0, 0.5, 1.0] as $part) {
+        $level  = (int) round($from - ($from - $to) * $part);
+        $rows[] = ['reading_date' => date('Y-m-d H:i:s', (int) (time() - 3600 - $days * 86400 * (1 - $part))), 'level_percent' => $level,
+            'total_pages' => 10000 + ($from - $level) * 100, 'bw_pages' => 10000 + ($from - $level) * 100, 'color_pages' => 0, 'is_suspect' => 0];
+    }
+    return $A::computeRemainingPagesBased($to, $rows, 'black', 5000);
+};
+$check('28 jours de relevés, consommation mesurée : fiable', $A::isReliable($history(28, 29, 15)), true);
+$check('… 15 %, un demi-point par jour : À surveiller', $status($history(28, 29, 15)), $A::STATUS_WATCH);
+$check('10 jours de relevés : pas encore fiable', $A::isReliable($history(10, 20, 15)), false);
+$check('… 15 % : Critique', $status($history(10, 20, 15)), $A::STATUS_CRITICAL);
+$check('baisse de 2 points seulement : rendement non mesuré, pas fiable', $A::isReliable($history(28, 17, 15)), false);
+$check('aucun relevé : pas fiable', $A::isReliable($A::computeRemainingPagesBased(15, [], 'black', 5000)), false);
 
 echo "── Niveau figé suspect ──\n";
 // Rendement mesuré : 100 % → 50 % pour 5000 pages = 100 pages par point ; seuil = 3 points = 300 pages.

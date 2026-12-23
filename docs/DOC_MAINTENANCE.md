@@ -298,7 +298,11 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
 - Durée d'un calcul : bulle sur « Alertes calculées le … », journal `printgestion.log` (« Recalcul complet des alertes :
   … s — … toner(s) »), onglet Journaux des actions automatiques `PrintgestionCheckAlerts` / `PrintgestionRebuildAlerts`.
 - Seuils : config globale + seuils par imprimante (`printer_thresholds`), réglés dans l'onglet « Seuils d'alerte »
-  de la fiche imprimante (droit Alertes toner : lecture pour voir, modification pour enregistrer). L'onglet
+  de la fiche imprimante (droit Alertes toner : lecture pour voir, modification pour enregistrer).
+- Un toner sous 15 % n'est plus « Critique » depuis la 1.0.5 : ses jours restants sont fiables (deux semaines de relevés,
+  consommation mesurée sur l'imprimante) et dépassent le seuil en jours ; le pourcentage général ne joue plus que sous 5 %.
+  Pour alerter plus tôt sur une imprimante : saisir un pourcentage ou plus de jours dans son onglet « Seuils d'alerte ».
+- L'onglet
   « Coût à la page » de la fiche imprimante exige le droit Coût à la page : le droit sur les imprimantes ne suffit pas.
 
 ### Aucune demande d'envoi proposée

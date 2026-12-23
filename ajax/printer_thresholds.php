@@ -47,7 +47,7 @@ if (!PluginPrintgestionConfig::isFeatureEnabled('toner')
 PluginPrintgestionPrinterThresholdsTab::saveFor($printers_id, array_intersect_key($src, PluginPrintgestionPrinterThresholdsTab::FIELDS));
 // Message flash GLPI natif : affiché au prochain chargement complet de page
 Session::addMessageAfterRedirect(
-    __('Seuils personnalisés enregistrés', 'printgestion'),
+    __('Seuils de cette imprimante enregistrés', 'printgestion'),
     true,
     INFO
 );

@@ -38,7 +38,7 @@ traite toujours dans [Alertes toner](alertes-toner.md).
 
 | Nature | Ce que c'est | Alerte dans l'onglet Alertes |
 |---|---|---|
-| **Intervention** | L'imprimante demande un technicien (panne, erreur moteur, « appelez le service ») | Tout de suite |
+| **Intervention** | L'imprimante demande un technicien (panne, erreur moteur, « appelez le service », module de finition HP en panne : code 66.80) | Tout de suite |
 | **Entretien** | Bac de récupération plein, tambour, développeur, kit de maintenance ou de fusion à changer | Tout de suite, sauf si le niveau de ce consommable est déjà suivi dans [Alertes toner](alertes-toner.md) |
 | **Blocage** | Bourrage, capot ouvert, bac de sortie plein, plus de papier (l'imprimante est arrêtée) | Si cela dure plus de 4 heures (réglage de l'administrateur) |
 | **Consommable** | Toner, tambour ou développeur bas ou vide, suivi dans Alertes toner | Non : c'est le travail d'[Alertes toner](alertes-toner.md) |
@@ -49,7 +49,7 @@ qui demande un technicien, arrive dans l'onglet [Alertes](alertes.md) — et, si
 GLPI : un ticket par imprimante et par épisode, résolu de lui-même quand l'imprimante ne signale plus rien et
 qu'aucun technicien n'y a écrit.
 
-Besoin de savoir tout de suite ce que dit l'imprimante ? Page de sa sonde, carte *Commandes à distance* : **Tester une
+Besoin de savoir tout de suite ce que dit l'imprimante ? Page de sa sonde, partie **Commandes** : **Tester une
 imprimante** (réservé au droit *Collecte SNMP / Déploiement Agent → Mettre à jour* ; résultat au passage suivant de la
 sonde, 30 minutes au plus).
 

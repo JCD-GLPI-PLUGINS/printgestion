@@ -67,15 +67,36 @@ N'allumez que ce que vous utilisez : un module éteint n'a ni menu, ni onglet, n
 | Réglage | Effet | Défaut |
 |---|---|---|
 | À surveiller sous (jours restants) | Un toner passe « à surveiller » | 30 jours |
-| Critique sous (%) | Un toner passe « critique » sous ce niveau | 15 % |
+| Critique sous (%) | Un toner passe « critique » sous ce niveau, tant que ses jours restants ne sont pas fiables (voir plus bas) | 15 % |
 | Critique sous (jours restants) | … ou s'il lui reste moins de ces jours | 7 jours |
 | Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel). Une commande toujours « En attente » après ce délai est signalée « Commande sans nouvelles » (onglet Alertes, toujours actif) | 7 jours |
 | Alerte « toujours pas changée » | Active ou coupe ce signalement | Activée |
 | Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » ; l'estimation des jours restants repart de cette hausse | 20 % |
 | Rendement par défaut (pages/cartouche) | Utilisé tant que le rendement réel n'est pas mesuré, tel quel pour un toner couleur (sauf *Rendement couleur par défaut*, plus bas) | 5 000 |
 
-Ce sont des valeurs **globales**. Chaque imprimante peut avoir les siennes : onglet **Seuils d'alerte** de sa fiche,
-ou action *Seuils d'alerte de l'imprimante…* dans Alertes toner.
+### Pourcentage ou jours restants ?
+
+15 % de toner durent un mois chez un client, et un jour chez un autre. Les **jours restants** décident donc dès qu'ils
+sont fiables : au moins deux semaines de relevés, et une consommation mesurée sur cette imprimante (la cartouche en
+place ou ses précédentes). Le pourcentage n'est plus alors qu'un filet de sécurité, à 5 %.
+
+| Toner | Jours restants | Statut |
+|---|---|---|
+| 15 % | 30 jours, fiables | À surveiller |
+| 22 % | 7 jours | Critique |
+| 5 % | 20 jours, fiables | Critique (filet de sécurité) |
+| 15 % | Pas encore fiables (imprimante récente) | Critique |
+
+### Une imprimante à part
+
+Ce sont des réglages **généraux**. Chaque imprimante peut avoir les siens : onglet **Seuils d'alerte** de sa fiche, ou
+action *Seuils d'alerte de l'imprimante…* dans Alertes toner. Un champ vide garde le réglage général. Un pourcentage
+saisi ici est **toujours respecté**, même quand les jours restants sont fiables.
+
+![L'onglet Seuils d'alerte d'une imprimante](../images/imprimante_seuils.png)
+
+- **Critique sous (jours)** : à augmenter si la livraison chez ce client prend plus de temps.
+- **Pages par cartouche** : sert à estimer les jours restants tant que la vraie consommation n'est pas mesurée.
 
 ## Anti-double-envoi
 

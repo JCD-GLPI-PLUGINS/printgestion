@@ -378,11 +378,11 @@ class PluginPrintgestionConfig extends CommonDBTM {
         ]);
 
         self::configField('number', 'threshold_level', (int)($config->fields['threshold_level'] ?? 15), __('Critique sous (%)', 'printgestion'), [
-            'min' => 0, 'max' => 100, 'helper' => __("Pourcentage de toner en-dessous duquel une cartouche passe en statut « Critique » (alerte immédiate, envoi mail aux commerciaux pour information client). Indépendant du nombre de jours restants.", 'printgestion'),
+            'min' => 0, 'max' => 100, 'helper' => sprintf(__("Pourcentage de toner en-dessous duquel une cartouche passe en statut « Critique ». Quand les jours restants sont fiables (au moins %d jours de relevés, consommation mesurée sur l'imprimante), ce sont eux qui décident : le pourcentage n'est plus qu'un filet de sécurité à %d %%. Un pourcentage saisi sur l'imprimante elle-même est toujours respecté.", 'printgestion'), PluginPrintgestionAlert::RELIABLE_DAYS, PluginPrintgestionAlert::SAFETY_LEVEL),
         ]);
 
         self::configField('number', 'threshold_days_critical', (int)($config->fields['threshold_days_critical'] ?? PluginPrintgestionAlert::DEFAULT_DAYS_CRITICAL), __('Critique sous (jours restants)', 'printgestion'), [
-            'min' => 0, 'helper' => __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « Critique », quel que soit son pourcentage : les deux façons d'alerter (en % et en jours) jouent ensemble. Réglable aussi imprimante par imprimante (onglet « Seuils d'alerte » de la fiche, ou action « Seuils d'alerte… » du tableau des alertes).", 'printgestion'),
+            'min' => 0, 'helper' => __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « Critique », quel que soit son pourcentage. Réglable aussi imprimante par imprimante (onglet « Seuils d'alerte » de la fiche, ou action « Seuils d'alerte… » du tableau des alertes).", 'printgestion'),
         ]);
 
         self::configField('number', 'reminder_days', max(1, (int)($config->fields['reminder_days'] ?? 7)), __('Délai rappel (jours)', 'printgestion'), [
@@ -402,7 +402,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         ]);
 
         self::configField('number', 'default_pages_per_cartridge', (int)($config->fields['default_pages_per_cartridge'] ?? 5000), __('Rendement par défaut (pages/cartouche)', 'printgestion'), [
-            'min' => 100, 'helper' => __("Yield par défaut en pages imprimables par cartouche. Utilisé pour estimer les jours restants quand l'historique de consommation du toner est insuffisant pour mesurer le yield réel. Un yield réel est calculé automatiquement dès qu'une baisse ≥ 3 points est observée.", 'printgestion'),
+            'min' => 100, 'helper' => __("Pages imprimables avec une cartouche. Sert à estimer les jours restants tant que la vraie consommation du toner n'est pas mesurée ; elle l'est dès qu'une baisse d'au moins 3 points est observée.", 'printgestion'),
         ]);
 
 

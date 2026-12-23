@@ -287,7 +287,7 @@ Alert : pages restantes = niveau fiable × rendement (mesuré sur le cycle, sino
         − pages imprimées depuis ; jours restants = pages restantes / cadence (pages/jour lissées sur 28 j)
         (relevé « niveau figé » : niveau inchangé malgré l'impression → conservé, marqué is_suspect)
         │
-        ├─> statuts : ok / watch / critical (seuils config + seuils par imprimante)
+        ├─> statuts : ok / watch / critical (seuils config + seuils par imprimante ; jours fiables : % général ramené à 5)
         ├─> sendPendingAlerts() : mail commercial DIGEST (1 mail/run, voir §6)
         └─> Alertview::rebuild() : matérialisation pour le dashboard Search natif
 ```
@@ -2310,6 +2310,9 @@ aussi le message (`messageKey()`), une imprimante se servant du même code « au
 - Toshiba : technicien demandé ou entretien périodique lus dans le texte (`asksTechnician()`,
   `asksPeriodicMaintenance()`). Les textes « toner vide » sans code normalisé ne sont pas interprétés : la forme
   exacte de ces alertes n'est documentée nulle part ; à revoir sur de vrais relevés.
+- HP 66.80.xx (`hpFinisherCode()`, 1.0.5) : panne du module de finition, publiée sous le code « autre » avec son seul
+  numéro. Nature intervention, famille `service` ; `interpret()` retire « hors ligne » (état ou alerte), qui n'en est que
+  la conséquence. La ligne ouverte par une version précédente garde son début et change de nature au relevé suivant.
 - `interpret()`, papier : bac vide = information tant que l'imprimante sert ; blocage « Plus de papier » si son
   état le dit (`noPaper`), ou si elle est arrêtée (`hrDeviceStatus` 5) sans autre cause. « Intervention demandée » par
   l'état seul : information si elle est en marche, intervention si elle est arrêtée ou d'état inconnu.
@@ -3288,6 +3291,11 @@ et les critères imbriqués sans nom.
 - **Seuils** (`Alert::classify()`) : les deux façons d'alerter jouent ensemble. Critique si niveau <= « Critique
   sous (%) » OU jours restants estimés <= « Critique sous (jours restants) » (`threshold_days_critical`, 7 par défaut,
   remplace les 7 jours figés dans le code) ; À surveiller si jours restants <= « À surveiller sous (jours restants) ».
+- **Jours fiables d'abord** (1.0.5, `Alert::isReliable()`, `levelThreshold()`) : estimation fiable = jours restants
+  connus, au moins `RELIABLE_DAYS` (14) jours de relevés derrière la cadence (`rate_days`), rendement `measured` ou
+  `historical` (cette imprimante, pas la moyenne du modèle, ni la capacité, ni le défaut), niveau ni figé suspect ni
+  arrêté. Le pourcentage général devient alors `min(réglage, SAFETY_LEVEL)` (5 %). `threshold_level` saisi sur
+  l'imprimante : appliqué tel quel, fiable ou non.
   Valeurs globales dans la configuration ; valeurs propres à une imprimante dans `printer_thresholds` (onglet « Seuils
   d'alerte », action de masse « Seuils d'alerte de l'imprimante… »), enregistrées par une seule fonction
   (`PrinterThresholdsTab::saveFor()`, bornes dans `FIELDS`, vide = valeur globale, ligne retirée quand tout est global).
@@ -3300,7 +3308,7 @@ et les critères imbriqués sans nom.
   toner, appliqué par `Alert::listAll()` avant le classement (et `is_estimate` recalculé) ; effacé par
   `Cartridgehistory::detectChanges()` au changement de cartouche du toner.
 - **Actions du tableau** (`Alertview`, clic droit via `Contextmenu`) : « Seuils d'alerte de l'imprimante… » (par lot, un
-  champ vide ne change rien, case « Revenir aux valeurs globales »), « Niveau figé suspect… », « Annuler l'envoi en
+  champ vide ne change rien, case « Revenir au réglage général »), « Niveau figé suspect… », « Annuler l'envoi en
   cours… » (`Expedition::cancel()` : motif obligatoire ajouté aux notes, statut annulé, verrou libéré, alerte
   « mauvaise imprimante » close, demande synchronisée ; droit Expéditions en modification), et le lien vers l'onglet
   « Seuils d'alerte » de la fiche imprimante.
