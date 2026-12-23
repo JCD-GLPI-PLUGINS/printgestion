@@ -650,18 +650,18 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             case 'pg_thresholds':
                 // Par imprimante, pour toutes ses cartouches ; un champ vide ne change rien.
                 $global = PluginPrintgestionConfig::getInstance()->fields;
-                echo "<div class='text-start'><p class='text-muted small'>" . $esc(__('Seuils propres aux imprimantes des lignes cochées (toutes leurs cartouches). Un champ laissé vide ne change rien ; « Revenir aux valeurs globales » efface les seuils propres.', 'printgestion')) . "</p><div class='row g-2'>";
+                echo "<div class='text-start'><p class='text-muted small'>" . $esc(__('Seuils propres aux imprimantes des lignes cochées (toutes leurs cartouches). Un champ laissé vide ne change rien ; « Revenir au réglage général » efface les seuils propres.', 'printgestion')) . "</p><div class='row g-2'>";
                 foreach ([
                     'threshold_level'         => [__('Critique sous (%)', 'printgestion'), (int) ($global['threshold_level'] ?? 15)],
                     'threshold_days_critical' => [__('Critique sous (jours restants)', 'printgestion'), (int) ($global['threshold_days_critical'] ?? PluginPrintgestionAlert::DEFAULT_DAYS_CRITICAL)],
                     'threshold_days'          => [__('À surveiller sous (jours restants)', 'printgestion'), (int) ($global['threshold_days'] ?? 30)],
-                    'pages_per_cartridge'     => [__('Rendement (pages par cartouche)', 'printgestion'), (int) ($global['default_pages_per_cartridge'] ?? 5000)],
+                    'pages_per_cartridge'     => [__('Pages par cartouche', 'printgestion'), (int) ($global['default_pages_per_cartridge'] ?? 5000)],
                 ] as $name => [$label, $default]) {
                     echo "<div class='col-sm-6'><label class='form-label mb-1'>" . $esc($label) . "</label>"
-                        . "<input type='number' min='0' class='form-control' name='pg_th[" . $name . "]' placeholder='" . $esc(sprintf(__('global : %d', 'printgestion'), $default)) . "'></div>";
+                        . "<input type='number' min='0' class='form-control' name='pg_th[" . $name . "]' placeholder='" . $esc(sprintf(__('général : %d', 'printgestion'), $default)) . "'></div>";
                 }
                 echo "</div><div class='form-check mt-2'><input type='checkbox' class='form-check-input' name='pg_th_reset' value='1' id='pg-th-reset'>"
-                    . "<label class='form-check-label' for='pg-th-reset'>" . $esc(__('Revenir aux valeurs globales', 'printgestion')) . "</label></div></div>";
+                    . "<label class='form-check-label' for='pg-th-reset'>" . $esc(__('Revenir au réglage général', 'printgestion')) . "</label></div></div>";
                 echo "<div class='mt-2'>" . Html::submit(__('Enregistrer', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']) . "</div>";
                 return true;
         }

@@ -34,6 +34,12 @@ Découverte ou relevé relancé à la main : il n'est plus annulé avant l'appel
 
 **Relancer la découverte** et **Demander le statut** sur un PC injoignable : GLPI n'attend plus que huit secondes. Avant, la page pouvait durer plus de trente secondes, ou finir en erreur alors que la découverte était préparée.
 
+Alertes toner : quand les jours restants sont fiables (au moins deux semaines de relevés, consommation mesurée sur l'imprimante), ce sont eux qui décident. Le pourcentage du réglage général (15 %) n'est plus alors qu'un filet de sécurité à 5 %. Un toner à 15 % qui tient encore un mois passe « À surveiller » au lieu de « Critique ». Sans estimation fiable, rien ne change. Un pourcentage saisi sur l'imprimante est toujours respecté.
+
+Onglet **Seuils d'alerte** d'une imprimante : textes plus clairs, réglage général rappelé avec son unité, une bulle d'aide par champ.
+
+Imprimantes HP : le code 66.80.xx s'affiche « Panne du module de finition », en intervention, alertée tout de suite. « Hors ligne », sa conséquence, ne fait plus une seconde ligne.
+
 Script de sonde version 5, donné aux sondes à leur passage suivant. Si le premier passage d'une nouvelle version échoue, le PC remet l'ancienne.
 
 Ajouts en base : tables `glpi_plugin_printgestion_installkeys`, `glpi_plugin_printgestion_installlinks` et `glpi_plugin_printgestion_tagrenames` ; colonnes `sonde_sha`, `sonde_due_sha` et `sonde_old_since` de `glpi_plugin_printgestion_probekeys`, `gabarit_lien_code` de `glpi_plugin_printgestion_configs`. Une notification nouvelle : « Print Gestion - Code du lien d'installation ». Aucune tâche automatique ni aucun droit nouveau. Les clés et les liens finis sont effacés après 90 jours.
