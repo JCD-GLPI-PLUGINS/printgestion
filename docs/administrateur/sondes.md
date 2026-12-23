@@ -6,19 +6,18 @@ nav_order: 6
 
 # Les sondes : mise à jour et relevé d'état
 
-**Où :** Print Gestion → Collecte SNMP / Déploiement Agent → **Sondes** ; la fiche d'une sonde (clic sur son nom),
-cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à distance**. Pour en installer une :
-[Installer une sonde](installer-sonde.md). Le déploiement en détail (TAG, paquets, raccordement des imprimantes) est
+**Où :** Print Gestion → Collecte SNMP / Déploiement Agent → **Sondes** ; un clic sur le nom d'une sonde ouvre sa
+page, avec son [menu à gauche](#la-page-dune-sonde). Pour en installer une : [Installer une sonde](installer-sonde.md). Le déploiement en détail (TAG, paquets, raccordement des imprimantes) est
 dans la [documentation de maintenance](../DOC_MAINTENANCE.md#déployer-glpi-agent-chez-un-client-windows-linux-macos).
 
 La même sonde se retrouve dans la fiche **Agent** de GLPI (Administration → Inventaire → Agents, avec le droit Agent),
-en trois onglets sous les onglets natifs : **Sonde Print Gestion** (version, mise à jour, imprimantes collectées),
-**Erreurs de la sonde** et **Commandes à distance**. Le nombre sur l'onglet compte les erreurs encore ouvertes et les
+en quatre onglets sous les onglets natifs : **Sonde Print Gestion** (version, mise à jour, déplacement), **Erreurs de
+la sonde**, **Commandes à distance** et **Imprimantes collectées** (1.0.5). Le nombre sur l'onglet compte les erreurs encore ouvertes et les
 commandes pas encore rendues (si GLPI affiche les nombres sur les onglets). Depuis la 1.0.4, ces onglets ne
 s'affichent que sur un agent qui est une sonde : il a une clé de sonde, il collecte au moins une imprimante, ou un
 raccordement ou une tâche de collecte de Print Gestion s'en sert.
 
-![La fiche Agent de GLPI : onglets Sonde Print Gestion, Erreurs de la sonde et Commandes à distance](../images/agent_onglets_sonde.png)
+![La fiche Agent de GLPI : les quatre onglets de Print Gestion, ouverte sur Erreurs de la sonde](../images/agent_onglets_sonde.png)
 
 Une sonde, c'est GLPI Agent installé chez le client sur un PC qui reste allumé. Depuis la 1.0.3, le fichier
 d'installation y pose aussi un petit **script de sonde** : c'est lui qui met l'agent à jour, qui relève l'état des
@@ -32,7 +31,7 @@ sur place.
 | Toutes les 30 minutes (et au démarrage du PC sous Windows et Linux) | Il se signale à GLPI et lui demande s'il y a quelque chose à faire : relevé, commande, nouvelle version du script. |
 | Chaque nuit à 3 h (ou au premier passage suivant, si le PC était éteint) | Il demande la version du parc. Si l'agent est en retard et que la mise à jour automatique est posée, il télécharge l'installeur **depuis le serveur GLPI**, contrôle sa taille et son empreinte, l'installe quand l'agent ne travaille pas, puis rend compte. |
 | Toutes les heures (réglable par client) | Il lit l'état des imprimantes que la sonde suit : erreurs, alertes, écran, consommables. Voir [Les erreurs d'une imprimante](../utilisateur/erreurs-imprimante.md). |
-| Quand vous le demandez | Il joue la commande choisie sur la page de la sonde (voir [Commandes à distance](#commandes-à-distance)). |
+| Quand vous le demandez | Il joue la commande choisie sur la page de la sonde, partie **Commandes** (voir [Commandes à distance](#commandes-à-distance)). |
 | Quand le TAG de son entité change (1.0.5) | Il écrit le nouveau TAG dans GLPI Agent et le relance, au repos. Voir [Changer le TAG d'une entité](sonde-entite.md#changer-le-tag-dune-entité). |
 
 **Passages étalés** (1.0.4) : à son heure, chaque sonde attend de 0 à 10 minutes avant son passage, un décalage
@@ -45,7 +44,7 @@ Sur le PC : tâche planifiée **Print Gestion - sonde** (Windows, compte SYSTEM)
 pas de passage au démarrage du Mac). Journal du script : `C:\ProgramData\PrintGestion\sonde.log` sous Windows,
 `/var/log/printgestion-sonde.log` sous Linux et macOS.
 
-- **L'installeur** est celui que la page *Installeur GLPI Agent* a vérifié : le PC ne va jamais le chercher sur
+- **L'installeur** est celui que la page *Installeur GLPI Agent*, partie **Installeur**, a vérifié : le PC ne va jamais le chercher sur
   Internet, et contrôle sa taille et son empreinte SHA-256 avant de l'installer. La configuration de l'agent
   (serveur, TAG) est gardée.
 - **Chaque sonde a sa clé**, remise une fois pour toutes quand le script s'enregistre ; GLPI refuse un script sans
@@ -72,8 +71,8 @@ pas de passage au démarrage du Mac). Journal du script : `C:\ProgramData\PrintG
   du fichier d'installation, ou dans une de ses sous-entités pour un PC apparu dans GLPI après la pose de la sonde
   (une heure de marge) ; jamais depuis la racine. La clé suit ensuite l'entité de son agent.
 - **Clé de sonde refusée** (1.0.4) : un PC qui appelle avec une clé que ce GLPI ne connaît pas (sonde retirée puis
-  revenue, base restaurée) est signalé dans la carte *Santé de la configuration* et sur la fiche de sa sonde, carte
-  **Clé de sonde refusée**. **Adopter** fait de cette clé celle de la sonde : son prochain passage est accepté, rien
+  revenue, base restaurée) est signalé dans la carte *Santé de la configuration* et sur la page de sa sonde, partie
+  **Version**, carte **Clé de sonde refusée**. **Adopter** fait de cette clé celle de la sonde : son prochain passage est accepté, rien
   à lancer sur le PC. Vérifiez l'adresse affichée : c'est celle du PC qui appelle. Il faut le droit de configuration
   du plugin et *Collecte SNMP / Déploiement Agent* en modification.
 
@@ -85,9 +84,9 @@ pas de passage au démarrage du Mac). Journal du script : `C:\ProgramData\PrintG
 
 ## La page Sondes
 
-![La page Sondes : colonnes Script de sonde, Dernière vérification et Erreurs de la sonde](../images/sondes_liste_maj.png)
+![La page Sondes : le menu à gauche, l'horloge en haut à droite, la liste et ses colonnes](../images/sondes_liste_maj.png)
 
-La vignette et la colonne **Erreurs de la sonde** disent si une sonde a rencontré une erreur (voir plus bas). Les
+Le menu à gauche a deux parties : **Liste** et [Recalcul](#létat-affiché-et-son-recalcul). La vignette et la colonne **Erreurs de la sonde** disent si une sonde a rencontré une erreur (voir plus bas). Les
 cases à gauche servent à [déplacer plusieurs sondes](sonde-entite.md#plusieurs-sondes-dun-coup) (1.0.5).
 
 ### La colonne Script de sonde
@@ -98,12 +97,12 @@ La colonne **Script de sonde** (1.0.5) compare le script du PC à celui du serve
 |---|---|---|
 | **À jour** (vert) | Le PC a le script du serveur. | Rien. |
 | **En attente du prochain passage** (bleu) | Le script du serveur a changé. Le PC le télécharge à un passage et s'en sert au suivant : une heure environ. | Rien. |
-| **En retard** (orange) | Le PC repasse depuis plus d'une heure et quart avec son ancien script. La bulle dit pourquoi. | Suivre la raison ; sinon **Reposer le script de sonde** sur sa fiche. |
+| **En retard** (orange) | Le PC repasse depuis plus d'une heure et quart avec son ancien script. La bulle dit pourquoi. | Suivre la raison ; sinon **Reposer le script de sonde** sur sa page. |
 | **Pas de script** (gris) | Le PC n'a que GLPI Agent. | Poser le script (voir [plus bas](#les-sondes-installées-avant-la-103)). |
 
 - La bulle donne aussi le dernier passage du PC : un PC éteint reste « En attente ».
 - La colonne se trie et se filtre (« est », « n'est pas »). Elle est aussi dans le tableau des sondes de l'onglet
-  *Déploiement Agent* du client, sur la fiche de la sonde, et, à ajouter vous-même, dans la liste native *Administration
+  *Déploiement Agent* du client, sur la page de la sonde, et, à ajouter vous-même, dans la liste native *Administration
   → Inventaire → Agents*.
 - Juste après une mise à jour du plugin, toutes les sondes sont « En attente » : c'est normal.
 
@@ -124,13 +123,38 @@ Elle dit où en est la mise à jour de GLPI Agent lui-même :
 | **Pas encore vérifiée** | Le script vient d'être posé : la première vérification se fait la nuit (ou tout de suite si l'agent est déjà à jour). |
 | **Ancien mécanisme** | La sonde a été installée avant la 1.0.3 : elle n'a pas le script (voir plus bas). |
 
-Sur un gros parc, les pages **Sondes** et **Imprimantes collectées** montrent le dernier calcul, fait en arrière-plan
-par la tâche de chaque minute, et se mettent à jour seules quand il change. **Recalculer maintenant** le demande tout
-de suite. Une page restée plus de 75 minutes sans calcul en demande un d'elle-même.
+### L'état affiché et son recalcul
 
-## La fiche d'une sonde
+Les pages **Sondes** et **Imprimantes collectées** montrent le dernier calcul. Il se refait seul, en arrière-plan, et
+la page se met à jour d'elle-même.
 
-![La fiche d'une sonde : la carte Version et mise à jour, avec la ligne Script de sonde](../images/sonde_fiche_maj.png)
+- **En haut à droite du tableau**, une petite horloge : la bulle donne la date du calcul. Pendant un calcul, un rond
+  tourne à la place, avec « Recalcul en cours… ».
+- **Pour ne pas attendre** : partie **Recalcul** du menu, bouton **Recalculer maintenant** (1.0.5 : il n'est plus
+  au-dessus du tableau). Il vaut pour les deux pages. Il faut *Collecte SNMP / Déploiement Agent* en modification.
+- Un triangle orange dans le menu : le calcul n'est pas passé. La partie **Recalcul** dit pourquoi.
+
+![La partie Recalcul : la date du dernier calcul et le bouton Recalculer maintenant](../images/collecte_recalcul.png)
+
+## La page d'une sonde
+
+Depuis la 1.0.5, la page se lit partie par partie, avec un menu à gauche. L'en-tête reste en haut : nom, entité,
+dernier contact, PC.
+
+| Partie | Ce qu'on y trouve |
+|---|---|
+| **Version** | La version de GLPI Agent, sa mise à jour, le script de sonde. |
+| **Erreurs** | [Les erreurs de la sonde](#les-erreurs-dune-sonde) et leur historique. Le nombre en rouge compte celles en cours. |
+| **Commandes** | [Les commandes à distance](#commandes-à-distance). Le nombre compte celles qui attendent. |
+| **Imprimantes** | Les imprimantes que la sonde relève ou, à zéro, pourquoi. |
+| **Raccordements** | Les raccordements faits avec cette sonde. Absent s'il n'y en a pas. |
+| **Déplacement** | [Déplacer la sonde vers une autre entité](sonde-entite.md#déplacer-la-sonde-le-bon-remède), et le suivi du dernier déplacement. Absent sans les droits. |
+
+Sur un écran étroit, le menu passe au-dessus.
+
+![La page d'une sonde, partie Version : l'agent et son script de sonde sont à jour](../images/sonde_fiche_maj.png)
+
+**Dans la partie Version :**
 
 - **Mettre à jour maintenant** : la sonde s'en charge à son prochain passage (30 minutes au plus), sans attendre la
   nuit. Le résultat s'affiche ici quelques minutes plus tard.
@@ -143,11 +167,10 @@ de suite. Une page restée plus de 75 minutes sans calcul en demande un d'elle-m
 - **Dernier passage du script** (1.0.4) : date et adresse du PC. Un PC éteint la nuit se distingue ainsi d'une tâche
   arrêtée, bien avant les trois jours de « Sans nouvelles ».
 - La dernière ligne dit quand la sonde a relevé l'état des imprimantes, et combien ont répondu.
-- **Déplacer vers une autre entité…** (1.0.4) : pour une sonde installée depuis la mauvaise entité. Après un
-  déplacement, **Suivi du dernier déplacement** rouvre son suivi. Voir [Une sonde et ses entités](sonde-entite.md).
-- **Imprimantes collectées par cette sonde (0)** : la carte dit pourquoi (1.0.4). Aucune plage IP, aucune tâche
-  d'inventaire réseau active, imprimantes dans une autre entité, sans identifiant SNMP, ou jamais trouvées. Le nom
-  d'une entité hors de vos droits est masqué.
+
+**Dans la partie Imprimantes**, « Imprimantes collectées par cette sonde (0) » dit pourquoi (1.0.4) :
+aucune plage IP, aucune tâche d'inventaire réseau active, imprimantes dans une autre entité, sans identifiant SNMP, ou
+jamais trouvées. Le nom d'une entité hors de vos droits est masqué.
 
 ## Le relevé des erreurs des imprimantes
 
@@ -172,9 +195,9 @@ vingt minutes.
 
 ## Commandes à distance
 
-Sur la page de la sonde, la carte **Commandes à distance** fait travailler le PC sans rien demander au client.
+Sur la page de la sonde, la partie **Commandes** fait travailler le PC sans rien demander au client.
 
-![La carte Commandes à distance d'une sonde : une commande faite, un inventaire accepté sans contact reçu, une commande en attente](../images/sonde_commandes.png)
+![La partie Commandes d'une sonde : une commande faite, un inventaire accepté sans contact reçu, une commande en attente](../images/sonde_commandes.png)
 
 1. Choisissez la commande. Pour **Tester une imprimante** et **Capturer une imprimante**, choisissez aussi
    l'imprimante (la liste ne montre que celles que suit la sonde).
@@ -205,14 +228,14 @@ demandés ensemble, ils sont joués dans cet ordre, au même passage. Toujours r
 quoi l'agent est resté.
 
 - Cinq commandes au plus en attente pour une même sonde. Les commandes sont gardées douze mois, leur résultat
-  30 jours ; les plus anciennes sont repliées sous la carte (1.0.4).
+  30 jours ; les plus anciennes sont repliées en dessous (1.0.4).
 - Chaque demande et chaque issue s'écrivent aussi dans l'onglet **Historique** de l'agent (1.0.4).
 - **Rapatrier le journal** montre les lignes du plus récent au plus ancien, avec celles de l'ancien journal (`.old`)
   juste après une rotation.
 - **Inventaire immédiat** en échec « GLPI Agent refuse la demande (403) » : le réglage `httpd-trust` de l'agent doit
   autoriser l'adresse locale du PC (127.0.0.1).
-- La carte n'apparaît qu'une fois le script de sonde posé sur le PC.
-- **Il vous faut :** *Collecte SNMP / Déploiement Agent → Lecture* pour voir la carte et les résultats, *Mettre à jour*
+- Sans script de sonde sur le PC, aucune commande n'est possible : la partie le dit.
+- **Il vous faut :** *Collecte SNMP / Déploiement Agent → Lecture* pour voir les commandes et les résultats, *Mettre à jour*
   pour envoyer une commande.
 
 ## Le journal de la sonde
@@ -240,10 +263,10 @@ Tout ce qui empêche une sonde de faire son travail est une **erreur rencontrée
 script de sonde, GLPI Agent, TAG de GLPI Agent (1.0.5), mise à jour de l'agent, relevé d'état, connexion à GLPI. Rien
 à voir avec les erreurs des imprimantes, qui ont leur propre onglet.
 
-![La carte Erreurs de la sonde, avec son historique](../images/sonde_erreurs.png)
+![La partie Erreurs de la page d'une sonde, avec son historique](../images/sonde_erreurs.png)
 
 - **Où la voir** : vignette et colonne *Erreurs de la sonde* de la page Sondes, état « Erreur rencontrée » sur la
-  fiche du client (onglet Déploiement Agent), carte **Erreurs de la sonde** de la page de la sonde (toutes les erreurs
+  fiche du client (onglet Déploiement Agent), partie **Erreurs** de la page de la sonde (toutes les erreurs
   en cours, puis l'historique ; où, pourquoi, depuis quand ; le détail technique en bulle), onglet
   [Alertes](../utilisateur/alertes.md).
 - **Une sonde que GLPI n'a pas encore reliée à son agent** (l'agent n'a jamais fait d'inventaire de ce PC, ou son nom
@@ -254,7 +277,7 @@ script de sonde, GLPI Agent, TAG de GLPI Agent (1.0.5), mise à jour de l'agent,
   désinstallé, script abîmé), ou s'il ne joint plus GLPI trois passages de suite alors que le PC y arrive, le lanceur
   le signale tout seul. Ce que le PC ne peut pas dire (PC éteint, tâche supprimée), GLPI le constate.
 - **Elle se referme seule** quand la cause disparaît : agent relancé, script reposé, relevé reçu, mise à jour réussie,
-  passage terminé. L'historique (douze mois) reste replié sous la carte.
+  passage terminé. L'historique (douze mois) reste replié en dessous.
 
 Les erreurs courantes et leur remède sont dans le [dépannage](depannage.md).
 
@@ -273,14 +296,30 @@ Par défaut, une sonde en erreur ne fait qu'une carte dans l'onglet Alertes. Pou
 Le contrôle passe toutes les dix minutes. Un mail par sonde, une fois par épisode : il donne chaque erreur en cours
 (où, pourquoi, depuis quand) et le lien de la sonde.
 
+## La page Imprimantes collectées
+
+Toutes les imprimantes relevées, avec l'état de leur collecte. Les vignettes du haut filtrent la liste d'un clic.
+
+![La page Imprimantes collectées : le menu, les vignettes et la liste](../images/imprimantes_collectees.png)
+
+Le menu à gauche (1.0.5) :
+
+| Partie | Ce qu'on y trouve |
+|---|---|
+| **Liste** | Les imprimantes et leur état : jamais inventoriée, muette, sans niveau lisible, collecte normale. |
+| **Par modèle** | [Ce que remonte chaque modèle](#ce-que-remonte-chaque-modèle). |
+| **Exclues** | [Les imprimantes à ne plus remonter](#ne-plus-remonter-une-imprimante), avec leur nombre. |
+| **Santé** | Les prérequis de la collecte et les contrôles de réglage. Pour l'administrateur du plugin. |
+| **Recalcul** | [La date de l'état affiché et le recalcul](#létat-affiché-et-son-recalcul). |
+
 ## Ce que remonte chaque modèle
 
 Toutes les imprimantes ne disent pas tout : certaines ne donnent pas le niveau de leur tambour, d'autres déclarent
 leur bac de récupération sous un type « autre » que l'agent ne range pas (la sonde l'ajoute alors à l'onglet
-Cartouches). *Imprimantes collectées* → **Ce que remonte chaque modèle** fait le point, modèle par modèle : toner,
+Cartouches). *Imprimantes collectées* → **Par modèle** fait le point, modèle par modèle : toner,
 tambour, bac de récupération, kits ; « dont N ajouté(s) » compte ce que la sonde a complété.
 
-![Ce que remonte chaque modèle](../images/rapport_modeles.png)
+![La partie Par modèle : ce que remonte chaque modèle](../images/rapport_modeles.png)
 
 ## Ne plus remonter une imprimante
 
@@ -289,9 +328,9 @@ Supprimer une imprimante ne suffit pas : la sonde la retrouve au passage suivant
 raccordement) l'écarte pour de bon : une règle d'import de GLPI la refuse, quelle que soit la sonde, et elle passe à
 la corbeille — son historique reste.
 
-![Ne plus remonter une imprimante, et la liste des imprimantes exclues](../images/ne_plus_remonter.png)
+![Ne plus remonter une imprimante et, dessous, la liste des imprimantes exclues (partie Exclues)](../images/ne_plus_remonter.png)
 
-- **Imprimantes collectées → Imprimantes exclues** : la liste, et **Remonter à nouveau** pour revenir en arrière
+- **Imprimantes collectées → Exclues** : la liste, et **Remonter à nouveau** pour revenir en arrière
   (restaurer l'imprimante depuis la corbeille de GLPI fait de même, même plugin désactivé à ce moment-là).
 - Une autre fiche, hors corbeille, porte le même numéro de série ? **Remonter à nouveau** retire la règle (elle bloquait
   aussi l'autre fiche) et laisse celle-ci à la corbeille : la sortir ferait un doublon. Pour la même raison, GLPI refuse
@@ -309,7 +348,7 @@ la corbeille — son historique reste.
 ## Les sondes installées avant la 1.0.3
 
 Elles gardent leur ancienne tâche de mise à jour mensuelle tant qu'on ne leur a pas posé le script : leur ligne dit
-« Ancien mécanisme » et la carte *Santé de la configuration* les compte. Sur leur fiche, deux boutons :
+« Ancien mécanisme » et la carte *Santé de la configuration* les compte. Sur leur page, partie **Version**, deux boutons :
 
 - **Poser le script de sonde et mettre à jour** : un fichier à lancer une fois sur le PC (double-clic sous Windows,
   `sudo sh` sous Linux et macOS) ; il pose le script, retire l'ancienne tâche, enregistre la sonde et met l'agent à jour

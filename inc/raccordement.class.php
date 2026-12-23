@@ -1395,7 +1395,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 getUserName((int) Session::getLoginUserID())
             ));
             $flash('info', __('Journal du raccordement vidé.', 'printgestion'));
-            return $back;
+            return self::getPageURL((int) $racc->getID()) . '&vue=journal';
         }
 
         if (isset($post['verify'])) {
@@ -1528,6 +1528,11 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             return;
         }
 
+        // Journal et abandon : deux autres parties du menu, jamais sous les étapes.
+        $can_abandon = $racc->canAbandon($can_edit);
+        $vue         = (string) ($_GET['vue'] ?? '');
+        $vue         = $vue === 'journal' || ($vue === 'abandon' && $can_abandon) ? $vue : '';
+
         // Étape demandée par la page, bornée par ce que l'état des données permet d'ouvrir. Hors bornes (lien
         // vieilli, adresse tapée à la main), on retombe sur celle où il reste quelque chose à faire.
         $reachable  = $racc->getReachableStep();
@@ -1535,10 +1540,20 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         $step       = ($asked >= 1 && $asked <= $reachable) ? $asked : $racc->getCurrentStep();
         self::$view = $step;
 
-        echo "<hr class='my-3'>";
-        self::showStepBar($racc, $step, $reachable);
         $racc->showRecap();
         echo "</div></div>";
+
+        PluginPrintgestionUi::sideStart(self::getSideItems($racc, $reachable, $can_abandon), $vue !== '' ? $vue : 'step' . $step);
+        if ($vue === 'journal') {
+            $racc->showLogs($can_edit, false);
+            PluginPrintgestionUi::sideEnd();
+            return;
+        }
+        if ($vue === 'abandon') {
+            $racc->showAbandonForm($can_edit);
+            PluginPrintgestionUi::sideEnd();
+            return;
+        }
 
         if ($step === 1) {
             self::showStep1($entity, $racc, $can_edit);
@@ -1558,17 +1573,12 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             }
         }
 
-        // « Suivant » : l'étape d'après quand elle est ouvrable. Sans ce bouton, il faudrait deviner que la barre
-        // du haut est cliquable.
+        // « Suivant » : l'étape d'après quand elle est ouvrable, sans chercher dans le menu.
         if ($step < $reachable) {
-            echo "<div class='text-end mb-3'><a class='btn btn-primary' href='" . $esc(self::getPageURL((int) $racc->getID(), null, $step + 1)) . "'>"
+            echo "<div class='text-end p-3'><a class='btn btn-primary' href='" . $esc(self::getPageURL((int) $racc->getID(), null, $step + 1)) . "'>"
                 . $esc(self::getStepLabels()[$step + 1]) . "<i class='ti ti-arrow-right ms-1'></i></a></div>";
         }
-
-        // Le journal avant l'abandon : on lit ce qui s'est passé bien plus souvent qu'on n'abandonne, et le
-        // bouton rouge n'a rien à faire entre les deux.
-        $racc->showLogs($can_edit);
-        $racc->showAbandonForm($can_edit);
+        PluginPrintgestionUi::sideEnd();
     }
 
     /** Les cinq étapes, dans l'ordre : un seul endroit où elles sont nommées. */
@@ -1583,21 +1593,34 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
     }
 
     /**
-     * La barre 1 -> 5, qui est aussi la navigation : les étapes ouvrables sont des liens, les autres des libellés
-     * éteints. C'est ce qui permet de revenir corriger un oubli sans tout réafficher.
+     * Menu de l'assistant : les cinq étapes (celles qu'on ne peut pas encore ouvrir sont éteintes, les étapes terminées
+     * cochées), le journal, l'abandon. Libellés courts, le libellé complet est dans la bulle.
      */
-    private static function showStepBar(self $racc, int $step, int $reachable): void {
-        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        echo "<ul class='steps steps-counter steps-blue mb-2'>";
+    private static function getSideItems(self $racc, int $reachable, bool $can_abandon): array {
+        $id      = (int) $racc->getID();
+        $current = $racc->getCurrentStep();
+        $short   = [
+            1 => __('Sonde', 'printgestion'),
+            2 => __('Adresses', 'printgestion'),
+            3 => __('Lieu, contrat', 'printgestion'),
+            4 => __('Découverte', 'printgestion'),
+            5 => __('Application', 'printgestion'),
+        ];
+        $items = [];
         foreach (self::getStepLabels() as $number => $label) {
-            $classes = 'step-item' . ($number === $step ? ' active' : '');
-            if ($number <= $reachable) {
-                echo "<li class='{$classes}'><a href='" . $esc(self::getPageURL((int) $racc->getID(), null, $number)) . "'>" . $esc($label) . "</a></li>";
-            } else {
-                echo "<li class='{$classes}'><span class='text-muted'>" . $esc($label) . "</span></li>";
-            }
+            $items['step' . $number] = [
+                'label' => $short[$number],
+                'title' => $label,
+                'icon'  => 'ti ti-circle-number-' . $number,
+                'url'   => $number <= $reachable ? self::getPageURL($id, null, $number) : '',
+                'level' => $number < $current ? 'ok' : '',
+            ];
         }
-        echo "</ul>";
+        $items['journal'] = ['label' => __('Journal', 'printgestion'), 'icon' => 'ti ti-history', 'url' => self::getPageURL($id) . '&vue=journal', 'title' => __('Journal du raccordement', 'printgestion')];
+        if ($can_abandon) {
+            $items['abandon'] = ['label' => __('Abandonner', 'printgestion'), 'icon' => 'ti ti-player-stop', 'url' => self::getPageURL($id) . '&vue=abandon', 'title' => __('Abandonner le raccordement', 'printgestion')];
+        }
+        return $items;
     }
 
     /**
@@ -1624,7 +1647,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         if (empty($parts)) {
             return;
         }
-        echo "<div class='text-muted small d-flex flex-wrap justify-content-center gap-3'><span>" . implode("</span><span>", $parts) . "</span></div>";
+        echo "<div class='text-muted small d-flex flex-wrap gap-3 mt-1'><span>" . implode("</span><span>", $parts) . "</span></div>";
     }
 
     /**
@@ -1651,18 +1674,25 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         }
     }
 
-    /** « Abandonner le raccordement » : raccordement en cours, droit en modification. */
+    /** Raccordement en cours, droit en modification : on peut encore l'abandonner. */
+    private function canAbandon(bool $can_edit): bool {
+        return $can_edit && in_array($this->fields['status'], [self::STATUS_OPEN, self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true);
+    }
+
+    /** « Abandonner le raccordement ». */
     private function showAbandonForm(bool $can_edit): void {
-        if (!$can_edit || !in_array($this->fields['status'], [self::STATUS_OPEN, self::STATUS_CONFIGURED, self::STATUS_TRIGGERED], true)) {
+        if (!$this->canAbandon($can_edit)) {
             return;
         }
         $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $confirm = __('Abandonner ce raccordement ? Rien n\'est supprimé : le journal est gardé et la configuration de collecte déjà créée reste en place.', 'printgestion');
-        echo "<form method='post' action='" . $esc(self::getPageURL()) . "' class='mb-3 text-end'>"
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Abandonner le raccordement', 'printgestion')) . "</h3></div><div class='card-body'>"
+            . "<p>" . $esc(__('Rien n\'est supprimé : le journal est gardé, et la configuration de collecte déjà créée reste en place.', 'printgestion')) . "</p>"
+            . "<form method='post' action='" . $esc(self::getPageURL()) . "'>"
             . self::stepField() . Html::hidden('id', ['value' => (int) $this->getID()])
             . "<button type='submit' name='abandon' value='1' class='btn btn-outline-danger' onclick=\"return confirm(" . $esc(json_encode($confirm)) . ");\">"
             . "<i class='ti ti-player-stop me-1'></i>" . $esc(__('Abandonner le raccordement', 'printgestion')) . "</button>"
-            . Html::closeForm(false);
+            . Html::closeForm(false) . "</div></div>";
     }
 
     private static function showStep1(Entity $entity, ?self $racc, bool $can_edit): void {
@@ -2918,8 +2948,8 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         return mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
     }
 
-    /** Journal horodaté du raccordement. */
-    private function showLogs(bool $can_edit = false): void {
+    /** Journal horodaté du raccordement ; $folded : derrière un chevron (assistant arrêté par un prérequis, sans menu). */
+    private function showLogs(bool $can_edit = false, bool $folded = true): void {
         global $DB;
 
         $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -2930,7 +2960,6 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
             'error'   => ['ti-alert-octagon', 'text-red'],
         ];
         $users = [];
-        // Construit d'abord, montre ensuite : le journal ne s'ouvre que lorsqu'on cherche ce qui s'est passé.
         ob_start();
         $entries = [];
         foreach ($DB->request([
@@ -2962,7 +2991,10 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                 . "<i class='ti ti-eraser me-1'></i>" . $esc(__('Vider le journal', 'printgestion')) . "</button>"
                 . Html::closeForm(false) . "</form>";
         }
-        echo PluginPrintgestionUi::foldedNote(__('Journal du raccordement', 'printgestion'), (string) ob_get_clean());
+        $html = (string) ob_get_clean();
+        echo $folded
+            ? PluginPrintgestionUi::foldedNote(__('Journal du raccordement', 'printgestion'), $html)
+            : "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Journal du raccordement', 'printgestion')) . "</h3></div><div class='card-body'>" . $html . "</div></div>";
     }
 
     /** Onglet Déploiement Agent de l'entité, bloc 3 : raccordements de l'entité et accès à l'assistant. */
@@ -3100,7 +3132,7 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
                         . PluginPrintgestionUi::hint(__('À réinstaller avec l\'installeur de l\'entité (bloc 2).', 'printgestion')));
             if (!empty($errors[$agents_id])) {
                 // Où et pourquoi dans la bulle ; le détail et l'historique sont sur la page de la sonde.
-                $state .= "<div class='small'><a class='text-danger' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id)) . "#pg-probe-errors'><i class='ti ti-alert-octagon me-1'></i>"
+                $state .= "<div class='small'><a class='text-danger' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL($agents_id, 'erreurs')) . "'><i class='ti ti-alert-octagon me-1'></i>"
                     . $esc(__('Erreur rencontrée', 'printgestion')) . "</a>"
                     . PluginPrintgestionUi::hint(PluginPrintgestionProbekey::problemText(['events' => $errors[$agents_id]])) . "</div>";
             }
@@ -3162,6 +3194,45 @@ class PluginPrintgestionRaccordement extends CommonDBTM {
         ], Agent::class, Session::haveRight(Agent::$rightname, UPDATE));
         // Clic droit sur ces lignes : la sonde, son raccordement en cours, son historique.
         PluginPrintgestionContextmenu::render(Agent::class);
+    }
+
+    /** Raccordements d'une sonde (mêmes entités que la liste) : combien, pour le menu de sa page. */
+    public static function countForProbe(int $agents_id): int {
+        return countElementsInTable(self::getTable(), ['agents_id' => $agents_id] + getEntitiesRestrictCriteria(self::getTable()));
+    }
+
+    /** Page d'une sonde, partie « Raccordements » : les siens, du plus récent au plus ancien, et l'accès à chacun. */
+    public static function showForProbe(int $agents_id): void {
+        global $DB;
+
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $statuses = self::getStatusLabels();
+        $entries  = [];
+        foreach ($DB->request([
+            'SELECT' => ['id', 'entities_id', 'status', 'date_creation', 'date_verified'],
+            'FROM'   => self::getTable(),
+            'WHERE'  => ['agents_id' => $agents_id] + getEntitiesRestrictCriteria(self::getTable()),
+            'ORDER'  => ['id DESC'],
+            'LIMIT'  => 50,
+        ]) as $row) {
+            [$label, $class] = $statuses[$row['status']] ?? [$row['status'], 'bg-secondary text-secondary-fg'];
+            $entries[]       = [
+                'number'   => "<a href='" . $esc(self::getPageURL((int) $row['id'])) . "'>" . $esc(sprintf(__('Raccordement n° %d', 'printgestion'), (int) $row['id'])) . "</a>",
+                'entity'   => Dropdown::getDropdownName(Entity::getTable(), (int) $row['entities_id']),
+                'status'   => "<span class='badge {$class}'>" . $esc($label) . "</span>",
+                'created'  => Html::convDateTime((string) $row['date_creation']),
+                'verified' => $row['date_verified'] !== null ? Html::convDateTime((string) $row['date_verified']) : '—',
+            ];
+        }
+        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Raccordements', 'printgestion')) . "</h3>"
+            . "<a class='btn btn-sm btn-ghost-secondary ms-auto' href='" . $esc(self::getListURL(null, $agents_id)) . "'><i class='ti ti-list me-1'></i>" . $esc(__('Voir dans la liste', 'printgestion')) . "</a></div>";
+        echo PluginPrintgestionUi::datatable([
+            'number'   => __('Raccordement', 'printgestion'),
+            'entity'   => Entity::getTypeName(1),
+            'status'   => __('Statut', 'printgestion'),
+            'created'  => __('Créé le', 'printgestion'),
+            'verified' => __('Vérifié le', 'printgestion'),
+        ], $entries, ['number' => 'raw_html', 'status' => 'raw_html']) . "</div>";
     }
 
     /** Page « Raccordements » du module : la liste native de GLPI (recherche, tri, filtres, export, actions massives). */

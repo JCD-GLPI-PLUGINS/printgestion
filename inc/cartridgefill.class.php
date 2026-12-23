@@ -250,8 +250,7 @@ class PluginPrintgestionCartridgefill {
         echo "<div class='card mb-3'><div class='card-header d-flex flex-wrap align-items-center gap-2'><h3 class='card-title mb-0'>"
             . $esc(__('Ce que remonte chaque modèle', 'printgestion')) . "</h3>"
             . PluginPrintgestionUi::hint(__('Pour chaque modèle d\'imprimante : sur combien d\'imprimantes l\'onglet natif « Cartouches » montre un niveau chiffré, un état sans chiffre (WARNING, OK) ou rien, par famille de consommable. « dont ajoutés » : lignes venues du relevé de la sonde, que l\'agent ne range pas. Un modèle sans bac ni kit est souvent un modèle qui ne les publie pas en SNMP.', 'printgestion'))
-            . "<a class='btn btn-sm btn-ghost-secondary ms-auto' href='" . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/collect.php') . "'><i class='ti ti-arrow-left me-1'></i>"
-            . $esc(__('Imprimantes collectées', 'printgestion')) . "</a></div><div class='card-body p-0'>";
+            . "</div><div class='card-body p-0'>";
         if (empty($rows)) {
             echo "<p class='text-muted m-3'>" . $esc(__('Aucune imprimante.', 'printgestion')) . "</p></div></div>";
             return;

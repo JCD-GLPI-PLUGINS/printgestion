@@ -49,7 +49,7 @@ if (isset($_POST['save_probe_state'])) {
         false,
         empty($errors) ? INFO : ERROR
     );
-    Html::redirect($page);
+    Html::redirect(PluginPrintgestionAgentdeploy::getPageURL('pc'));
 }
 
 // Compatibilité de GLPI Agent avec les installeurs : un bouton par action, droit de configuration du plugin.
@@ -105,7 +105,7 @@ if (isset($_POST['fetch_github']) || isset($_POST['verify_deposit']) || isset($_
         }
         if (!$gate['allowed']) {
             Session::addMessageAfterRedirect(htmlspecialchars($gate['message'], ENT_QUOTES, 'UTF-8'), false, $gate['level']);
-            Html::redirect($page);
+            Html::redirect(PluginPrintgestionAgentdeploy::getPageURL('reglages'));
         }
         $errors = PluginPrintgestionAgentdeploy::saveSettings($_POST);
         if (empty($errors) && $gate['message'] !== '') {
@@ -133,8 +133,9 @@ if (isset($_POST['fetch_github']) || isset($_POST['verify_deposit']) || isset($_
         );
         // Ces deux boutons sont dans le détail « Installeurs servis » : il reste déplié au retour, pour enchaîner.
         $_SESSION[PluginPrintgestionAgentdeploy::SESSION_INSTALLERS_OPEN] = true;
+        Html::redirect($page);
     }
-    Html::redirect($page);
+    Html::redirect(PluginPrintgestionAgentdeploy::getPageURL('reglages'));
 }
 
 Html::header(
@@ -147,7 +148,7 @@ Html::header(
 
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('dp_agent');
-PluginPrintgestionAgentdeploy::showPage();
+PluginPrintgestionAgentdeploy::showPage((string) ($_GET['onglet'] ?? ''));
 echo "</div>";
 
 Html::footer();

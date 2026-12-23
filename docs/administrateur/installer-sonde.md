@@ -144,6 +144,42 @@ vérification à l'ouverture.
 ## Ensuite
 
 1. Dans l'onglet **Déploiement Agent**, vérifiez que la sonde apparaît (carte **3. Raccorder les imprimantes**).
-2. Raccordez les imprimantes : [documentation de
-   maintenance](../DOC_MAINTENANCE.md#déployer-glpi-agent-chez-un-client-windows-linux-macos).
+2. [Raccordez les imprimantes](#raccorder-les-imprimantes).
 3. Suivez la sonde : [Les sondes](sondes.md).
+
+## Raccorder les imprimantes
+
+Le raccordement relie les imprimantes du client à la sonde. S'il n'a pas été créé par l'installation, cliquez
+**Nouveau raccordement** dans la carte 3 de l'onglet *Déploiement Agent*.
+
+![Un raccordement : les cinq étapes, le journal et l'abandon dans le menu à gauche](../images/raccordement_menu.png)
+
+Le menu à gauche donne les étapes (1.0.5). Une coche verte : l'étape est faite. Une étape grise s'ouvrira plus tard.
+
+| Partie | Ce qu'on y fait |
+|---|---|
+| **1. Sonde** | Choisir la sonde du client. |
+| **2. Adresses** | Donner les adresses des imprimantes, ou un réseau. |
+| **3. Lieu, contrat** | Donner le lieu et le contrat des imprimantes. |
+| **4. Découverte** | Lancer la recherche, voir ce que chaque adresse a répondu, **Terminer le raccordement**. |
+| **5. Application** | Poser le lieu, le commentaire et le contrat sur les imprimantes trouvées. |
+| **Journal** | Tout ce qui s'est passé, avec l'heure. |
+| **Abandonner** | Arrêter ce raccordement. |
+
+Le détail de chaque étape est dans la [documentation de
+maintenance](../DOC_MAINTENANCE.md#déployer-glpi-agent-chez-un-client-windows-linux-macos).
+
+## Préparer les installeurs (administrateur)
+
+**Où :** Print Gestion → Collecte SNMP / Déploiement Agent → **Installeur GLPI Agent**. Les fichiers donnés aux clients
+sont fabriqués avec les installeurs de cette page.
+
+![La page Installeur GLPI Agent et son menu : Installeur, Réglages, PC sondes](../images/installeur.png)
+
+| Partie | Ce qu'on y trouve |
+|---|---|
+| **Installeur** | Les fichiers officiels de GLPI Agent, récupérés et vérifiés par le serveur, et les prérequis. |
+| **Réglages** | La version donnée aux sondes et leur mise à jour automatique. |
+| **PC sondes** | Le type et le statut donnés aux PC des sondes dans le parc. |
+
+Un technicien ne voit que la première partie.

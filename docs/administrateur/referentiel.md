@@ -89,6 +89,9 @@ rapport d'écarts s'affichent avant validation. Aucune connexion directe à Sage
 La même page accepte un troisième fichier, qui ne vient pas de Sage : les consommables compatibles d'un fournisseur
 (ci-dessous).
 
+Le menu à gauche (1.0.5) : **Importer** pour déposer un fichier, **Colonnes** pour les colonnes attendues dans chaque
+fichier, **Historique** pour les derniers imports.
+
 ## Importer les consommables compatibles d'un fournisseur
 
 Le fichier d'un fournisseur liste, ligne par ligne, quel consommable va dans quelle machine : fabricant, **modèle**,
@@ -98,7 +101,7 @@ et les déclare compatibles avec les bons modèles de GLPI.
 **Print Gestion → Référentiel Sage → Import du référentiel**, référentiel **« Consommables compatibles (fichier
 fournisseur) »**, choisir le fichier, puis **Analyser**. Rien n'est encore enregistré.
 
-![Déposer le fichier du fournisseur](../images/admin_import_depot.png)
+![La partie Importer : déposer le fichier du fournisseur](../images/admin_import_depot.png)
 
 ### Comment les modèles sont reconnus
 

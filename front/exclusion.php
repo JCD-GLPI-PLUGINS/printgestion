@@ -56,11 +56,11 @@ Html::header(
 );
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('dp_collect');
-echo "<p class='mb-2'><a class='btn btn-sm btn-ghost-secondary' href='" . htmlspecialchars(PluginPrintgestionPrintercollect::getSearchURL(), ENT_QUOTES, 'UTF-8') . "'><i class='ti ti-arrow-left me-1'></i>"
-    . htmlspecialchars(__('Imprimantes collectées', 'printgestion'), ENT_QUOTES, 'UTF-8') . "</a></p>";
-if ($printer !== null) {
-    PluginPrintgestionPrinterexclusion::showConfirm($printer);
-}
-PluginPrintgestionPrinterexclusion::showList();
+PluginPrintgestionCollectview::showInPrintersMenu('exclues', static function () use ($printer): void {
+    if ($printer !== null) {
+        PluginPrintgestionPrinterexclusion::showConfirm($printer);
+    }
+    PluginPrintgestionPrinterexclusion::showList();
+});
 echo "</div>";
 Html::footer();

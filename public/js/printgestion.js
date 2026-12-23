@@ -18,6 +18,38 @@
         }
     });
 
+    // Configuration : onglets du grand formulaire. Les autres parties sont cachées, jamais retirées : tout part avec
+    // « Enregistrer ». L'onglet ouvert est retenu le temps de la session du navigateur, donc au retour d'un
+    // enregistrement. Appelée par le formulaire lui-même : il arrive dans la page après elle (onglet chargé à part).
+    var CONFIG_TAB = 'printgestion.config.tab';
+    window.pgConfigTabs = function (wanted) {
+        var nav = document.getElementById('pg-config-tabs');
+        if (!nav) {
+            return;
+        }
+        if (!wanted) {
+            try { wanted = window.sessionStorage.getItem(CONFIG_TAB); } catch (e) { wanted = null; }
+        }
+        var button = nav.querySelector('[data-pg-config-tab="' + (wanted || 'general') + '"]') || nav.querySelector('[data-pg-config-tab]');
+        if (!button) {
+            return;
+        }
+        var key = button.getAttribute('data-pg-config-tab');
+        nav.querySelectorAll('[data-pg-config-tab]').forEach(function (other) {
+            other.classList.toggle('active', other === button);
+        });
+        document.querySelectorAll('.pg-config-pane').forEach(function (pane) {
+            pane.hidden = pane.getAttribute('data-pg-pane') !== key;
+        });
+        try { window.sessionStorage.setItem(CONFIG_TAB, key); } catch (e) { /* navigation privée : premier onglet au retour */ }
+    };
+    document.addEventListener('click', function (event) {
+        var button = event.target instanceof Element ? event.target.closest('[data-pg-config-tab]') : null;
+        if (button) {
+            window.pgConfigTabs(button.getAttribute('data-pg-config-tab'));
+        }
+    });
+
     // Les actions ponctuelles de la carte de santé ne doivent pas soumettre tout le grand formulaire de
     // configuration. Construit un POST minimal hors de ce formulaire avec le jeton standalone de GLPI.
     document.addEventListener('click', function (event) {

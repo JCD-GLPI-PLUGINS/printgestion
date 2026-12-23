@@ -28,7 +28,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
     $result = PluginPrintgestionProbecommand::request($agents_id, (string) ($_POST['command'] ?? ''), (int) ($_POST['printers_id'] ?? 0));
     Session::addMessageAfterRedirect(htmlspecialchars($result['message'], ENT_QUOTES, 'UTF-8'), false, $result['ok'] ? INFO : ERROR);
-    Html::redirect(PluginPrintgestionAgentsetting::getPageURL($agents_id) . '#pg-probe-commands');
+    Html::redirect(PluginPrintgestionAgentsetting::getPageURL($agents_id, 'commandes'));
 }
 
 $row = PluginPrintgestionProbecommand::getForUser((int) ($_GET['download'] ?? 0));
