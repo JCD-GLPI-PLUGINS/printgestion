@@ -222,6 +222,10 @@ if ($view !== 'client') {
     $forced[] = 14;
 }
 $forced[] = 13;
+// « Dernière note » : seulement quand une imprimante de la liste en a une.
+if ($view !== 'client' && PluginPrintgestionPrinternote::lastNotes($itemtype) !== []) {
+    $forced[] = 15;
+}
 
 echo "<div class='search_page row'>";
 echo "<div class='col search-container' data-glpi-search-container>";
@@ -267,5 +271,6 @@ HTML;
 // imprimante » par-dessus le tableau natif (vue par imprimante ; rien sur une ligne de client).
 PluginPrintgestionDashboardactions::renderSharedAssets('billing');
 PluginPrintgestionContextmenu::render(PluginPrintgestionBillingview::class);
+PluginPrintgestionTonerchart::renderForList();
 
 Html::footer();

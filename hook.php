@@ -482,6 +482,22 @@ function plugin_printgestion_template_definitions(): array {
                 . '<p style="margin:0;color:#4b5563;">Si vous n\'avez rien demandé, ignorez ce message.</p>'
             ),
         ],
+        // 1.0.6 : lien de téléchargement envoyé au client. Jamais dans le sujet, comme le code.
+        'gabarit_lien' => [
+            'name'    => 'Print Gestion - Lien d\'installation',
+            'subject' => 'Installation du suivi de vos imprimantes',
+            'html'    => plugin_printgestion_email_html('#2563eb', 'Installation du suivi de vos imprimantes',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 14px;">Ce lien installe le suivi de vos imprimantes (##printgestion.client##). '
+                . 'Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.</p>'
+                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#2563eb;color:#ffffff;'
+                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Ouvrir la page d\'installation</a></p>'
+                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
+                . '<p style="margin:0 0 14px;">Un code vous sera ensuite envoyé à cette adresse mail. Le mot de passe administrateur du PC peut être demandé.</p>'
+                . '<p style="margin:0 0 14px;">Valable jusqu\'au ##printgestion.expires##, pour un seul PC.</p>'
+                . '<p style="margin:0;color:#4b5563;">Vous n\'attendiez pas ce lien ? N\'installez rien.</p>'
+            ),
+        ],
     ];
 }
 
@@ -677,12 +693,33 @@ function plugin_printgestion_MassiveActions($itemtype) {
 }
 
 /**
- * Hook addWhere : filtre « Script de sonde » des listes d'agents (native et du module), dont l'état est calculé. Chaîne
- * vide pour toute autre colonne : le moteur natif continue.
+ * Hook addWhere : filtre « Script de sonde » des listes d'agents (native et du module) et « État » de la liste des alertes
+ * d'imprimantes, dont la valeur est calculée. Chaîne vide pour toute autre colonne : le moteur natif continue.
  */
 function plugin_printgestion_addWhere($link, $nott, $itemtype, $ID, $val, $searchtype) {
+    if ($itemtype === 'PluginPrintgestionPrinterevent' && (int) $ID === PluginPrintgestionPrinterevent::OPTION_STATE) {
+        return PluginPrintgestionPrinterevent::stateWhereSql((string) $val, (string) $searchtype, (bool) $nott);
+    }
     return (int) $ID === PluginPrintgestionAgentview::OPTION_SCRIPT && in_array($itemtype, ['Agent', 'PluginPrintgestionSonde'], true)
         ? PluginPrintgestionProbekey::scriptWhereSql((string) $val, (string) $searchtype, (bool) $nott)
+        : '';
+}
+
+/**
+ * Hook giveItem : cellules d'« Alertes toner » (barre du niveau, client court, icônes avec bulle). Chaîne vide : GLPI
+ * affiche la valeur comme d'habitude.
+ */
+function plugin_printgestion_giveItem($itemtype, $ID, $data, $num) {
+    // Alertes imprimantes : le client court seulement (option 80).
+    return $itemtype === 'PluginPrintgestionAlertview' || ($itemtype === 'PluginPrintgestionPrinterevent' && (int) $ID === 80)
+        ? PluginPrintgestionTonercell::giveItem((int) $ID, (array) $data, (string) $num)
+        : '';
+}
+
+/** Hook addOrderBy : « Jours restants » d'« Alertes toner », lignes sans estimation en dernier. Chaîne vide : tri natif. */
+function plugin_printgestion_addOrderBy($itemtype, $ID, $order, $key = '') {
+    return $itemtype === 'PluginPrintgestionAlertview' && (int) $ID === 5
+        ? PluginPrintgestionAlertview::daysOrderSql((string) $order)
         : '';
 }
 
@@ -691,7 +728,7 @@ function plugin_printgestion_addWhere($link, $nott, $itemtype, $ID, $val, $searc
  * (PrinterLog) d'une imprimante, le bouton « Saisir un relevé manuel » et l'historique des relevés.
  */
 /**
- * Hook PRE_SHOW_TAB : bouton « Graphique des cartouches » en haut de l'onglet natif « Cartouches » d'une imprimante
+ * Hook PRE_SHOW_TAB : bouton « Historique des cartouches » en haut de l'onglet natif « Cartouches » d'une imprimante
  * (droits et module revérifiés par PluginPrintgestionTonerchart).
  */
 function plugin_printgestion_pre_show_tab($params): void {

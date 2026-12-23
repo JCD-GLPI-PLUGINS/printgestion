@@ -14,6 +14,8 @@
  *     Une ligne de demande d'envoi proposée ou validée, pas encore exportée, bloque de
  *     la même façon (motif « demande ») : une demande validée mais pas encore partie
  *     bloque autant qu'une expédition.
+ *     Une alerte en veille « jusqu'au remplacement » bloque aussi, sur cette imprimante seulement (motif « snoozed ») :
+ *     la cartouche est déjà traitée, souvent hors de GLPI. Se lève par « Réactiver les alertes », ou à la pose.
  *  2. GARDE — une pose a été détectée ou confirmée sur cette machine et cet
  *     emplacement il y a moins de guard_days jours. La garde part de la POSE, où
  *     qu'elle ait eu lieu : une machine qui reçoit la cartouche destinée à une autre
@@ -35,6 +37,7 @@ class PluginPrintgestionGuard {
     const REASON_GUARD       = 'guard';
     const REASON_TICKET      = 'ticket';
     const REASON_DEMANDE     = 'demande';
+    const REASON_SNOOZED     = 'snoozed';
 
     /**
      * Évalue les verrous d'une liste d'emplacements, en requêtes groupées.
@@ -137,6 +140,9 @@ class PluginPrintgestionGuard {
                 $open_lines[$k] = $line;
             }
         }
+
+        // Alertes coupées « jusqu'au remplacement » : cartouche déjà traitée (toutes les fiches de la machine).
+        $awaiting = PluginPrintgestionAlert::getReplacementSnoozes($all_ids);
 
         // ── Verrou 2 : dernière pose détectée ou confirmée dans la fenêtre de garde ──
         $last_install = [];
@@ -278,6 +284,24 @@ class PluginPrintgestionGuard {
                         : __('proposée, en attente de validation', 'printgestion')
                 );
                 $out[$key] = self::lock(self::REASON_DEMANDE, false, $message, null, null, null, $did);
+                continue;
+            }
+
+            // 1 ter. Alerte coupée « jusqu'au remplacement » : jamais contournable, se lève par « Réactiver les alertes ».
+            $snooze = null;
+            $twin   = 0;
+            foreach ($ids as $id) {
+                if ($snooze === null && isset($awaiting[$id . '|' . $prop])) {
+                    $snooze = $awaiting[$id . '|' . $prop];
+                    $twin   = (int) $id === (int) $pid ? 0 : (int) $id;
+                }
+            }
+            if ($snooze !== null) {
+                $out[$key] = self::lock(self::REASON_SNOOZED, false, sprintf(
+                    __('Déjà traitée le %1$s par %2$s : pas de nouvelle commande avant le remplacement. Pour commander : Réactiver les alertes.', 'printgestion'),
+                    Html::convDate(substr($snooze['since'], 0, 10)),
+                    $snooze['author']
+                ) . ($twin > 0 ? ' ' . sprintf(__('(sur l\'autre fiche de cette imprimante, n° %d)', 'printgestion'), $twin) : ''), $snooze['until'], null, null);
                 continue;
             }
 

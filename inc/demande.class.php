@@ -1723,8 +1723,8 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         $candidates   = [];
         $skip_suspect = PluginPrintgestionConfig::getTonerSetting('suspect_no_auto') === 1;
         foreach (PluginPrintgestionAlert::listAll(null, false) as $row) {
-            if ($row['status'] === PluginPrintgestionAlert::STATUS_OK) {
-                continue; // niveau correct, ou alerte snoozée
+            if ($row['status'] === PluginPrintgestionAlert::STATUS_OK || !empty($row['watch_level'])) {
+                continue; // niveau correct, alerte snoozée, ou « à surveiller » au seul pourcentage
             }
             if (!empty($row['lock']) && $row['lock']['blocking']) {
                 continue; // envoi ou demande en cours, garde après pose, ticket récent

@@ -1,7 +1,7 @@
 <?php
 /**
- * Menu clic droit léger par-dessus les tableaux natifs de GLPI (alertes toner, demandes d'envoi, expéditions,
- * facturation) — sans toucher au cœur de GLPI.
+ * Menu clic droit léger par-dessus les tableaux natifs de GLPI (alertes toner, alertes d'imprimantes, demandes d'envoi,
+ * expéditions, facturation) — sans toucher au cœur de GLPI.
  *
  * Trois sortes d'entrées :
  *   - « native » : coche la ligne et ouvre la fenêtre « Actions » de GLPI avec l'action déjà choisie. C'est la même
@@ -13,12 +13,13 @@
  *
  * La ligne se reconnaît par sa case native (`item[Type][id]`), ou par le marqueur posé dans la colonne de statut
  * quand l'utilisateur n'a aucune action de masse (lecture seule). Le contexte des lignes affichées (adresses,
- * expédition en cours, cartouche résolue, ce qui est possible) est lu en une requête par affichage du tableau
- * (`ajax/rowcontext.php`), dans le périmètre de l'utilisateur seulement : une ligne d'un autre client n'existe pas.
+ * expédition en cours, cartouche résolue, ce qui est possible) est lu à l'affichage du tableau, par paquets de
+ * MAX_ROWS (`ajax/rowcontext.php`), dans le périmètre de l'utilisateur seulement : une ligne d'un autre client n'existe
+ * pas.
  */
 class PluginPrintgestionContextmenu {
 
-    /** Lignes lues par appel AJAX : au plus une page du tableau natif. */
+    /** Lignes lues par appel AJAX ; une page plus longue est lue en plusieurs appels. */
     const MAX_ROWS = 200;
 
     const MARKER_CLASS = 'pg-ctx-row-marker';
@@ -35,6 +36,7 @@ class PluginPrintgestionContextmenu {
             'Agent'                          => 'deploiement',
             'PluginPrintgestionSonde'        => 'deploiement',
             'PluginPrintgestionPrintercollect' => 'deploiement',
+            'PluginPrintgestionPrinterevent' => 'deploiement',
         ];
     }
 
@@ -56,10 +58,11 @@ class PluginPrintgestionContextmenu {
             case 'PluginPrintgestionExpedition':
                 return Session::haveRight('plugin_printgestion_expedition', READ);
             case 'PluginPrintgestionPriorityalert':
-                // 1.0.3 : l'onglet porte aussi les erreurs d'imprimante (Alertes toner) et les sondes (Déploiement).
+                // Cartes des parties « Envois » et « Sondes » (Déploiement) de l'onglet.
                 return Session::haveRight('plugin_printgestion_expedition', READ)
-                    || Session::haveRight('plugin_printgestion_dashboard', READ)
                     || Session::haveRight('plugin_printgestion_deploiement', READ);
+            case 'PluginPrintgestionPrinterevent':
+                return PluginPrintgestionPrinterevent::canView();
             case 'PluginPrintgestionBillingview':
                 return Session::haveRight('plugin_printgestion_billing', READ);
             case 'PluginPrintgestionRaccordement':
@@ -116,6 +119,7 @@ class PluginPrintgestionContextmenu {
             'status'   => [__('Changer le statut', 'printgestion'), 'ti ti-arrows-exchange'],
             'open'     => [__('Ouvrir', 'printgestion'), 'ti ti-external-link'],
             'mute'     => [__('Ne plus alerter', 'printgestion'), 'ti ti-bell-off'],
+            'mute-printer' => [__('Ne plus alerter pour cette imprimante', 'printgestion'), 'ti ti-bell-off'],
         ];
     }
 
@@ -134,6 +138,19 @@ class PluginPrintgestionContextmenu {
         $add   = static function (array $item, string $group = '') use (&$items): void {
             $items[] = $item + ['group' => $group];
         };
+        // « Ne plus alerter » : mêmes durées pour les cartes et pour les imprimantes.
+        $mute  = static function (string $group) use ($add): void {
+            foreach ([3, 7, 15, 30] as $days) {
+                $add(['key' => 'mute-' . $days, 'icon' => 'ti ti-clock-pause', 'label' => sprintf(__('Pendant %d jours', 'printgestion'), $days),
+                      'kind' => 'plugin', 'event' => 'pa-mute-' . $days, 'require' => 'can_mute'], $group);
+            }
+            $add(['key' => 'mute-custom', 'icon' => 'ti ti-calendar', 'label' => __('Autre durée…', 'printgestion'),
+                  'kind' => 'plugin', 'event' => 'pa-mute-custom', 'require' => 'can_mute'], $group);
+            // Jamais sur une commande en souffrance (sans nouvelles, en retard, posée avant l'envoi) : le toner pourrait se
+            // vider sans carte ni mail. Le serveur le refuse aussi.
+            $add(['key' => 'mute-forever', 'icon' => 'ti ti-bell-off', 'label' => __('Définitivement', 'printgestion'),
+                  'kind' => 'plugin', 'event' => 'pa-mute-forever', 'require' => 'can_mute_forever'], $group);
+        };
         switch ($itemtype) {
             case 'PluginPrintgestionAlertview':
                 if (Session::haveRight('plugin_printgestion_validation', UPDATE)) {
@@ -149,6 +166,11 @@ class PluginPrintgestionContextmenu {
                     $add(['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande d\'envoi en cours', 'printgestion'),
                           'kind' => 'link', 'field' => 'demande_url', 'require' => 'has_demande']);
                 }
+                // Notes natives de l'imprimante : fenêtre pour qui peut écrire, onglet de la fiche pour qui peut lire.
+                $notes = PluginPrintgestionPrinternote::getMenuItem($itemtype);
+                if ($notes !== null) {
+                    $add($notes);
+                }
                 if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
                     // Transférer l'alerte par mail : à la planification, au technicien, ou aux deux (groupes réglés dans
                     // Configuration → Print Gestion → Rôles & notifications).
@@ -158,6 +180,8 @@ class PluginPrintgestionContextmenu {
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_transfer_tech', 'require' => ''], 'transfer');
                     $add(['key' => 'transfer-both', 'icon' => 'ti ti-users', 'label' => __('Aux deux…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_transfer_both', 'require' => ''], 'transfer');
+                    $add(['key' => 'snooze-replaced', 'icon' => 'ti ti-bell-check', 'label' => __('Ne plus alerter jusqu\'au remplacement', 'printgestion'),
+                          'kind' => 'native', 'action' => $itemtype . $sep . 'pg_snooze_replaced', 'require' => 'can_snooze_replaced'], 'alert');
                     $add(['key' => 'snooze', 'icon' => 'ti ti-bell-off', 'label' => __('Ne plus alerter pendant…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_snooze', 'require' => 'can_snooze'], 'alert');
                     $add(['key' => 'unsnooze', 'icon' => 'ti ti-bell', 'label' => __('Réactiver les alertes', 'printgestion'),
@@ -186,6 +210,10 @@ class PluginPrintgestionContextmenu {
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
                     $add(['key' => 'cancel-shipment', 'icon' => 'ti ti-truck-off', 'label' => __('Annuler l\'envoi en cours…', 'printgestion'),
                           'kind' => 'native', 'action' => $itemtype . $sep . 'pg_cancel_shipment', 'require' => 'has_expedition'], 'shipment');
+                }
+                if (PluginPrintgestionTonerchart::canView()) {
+                    $add(['key' => 'toner-chart', 'icon' => 'ti ti-chart-line', 'label' => __('Historique des cartouches…', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'toner-chart', 'require' => 'printers_id']);
                 }
                 if (Printer::canView()) {
                     $add(['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('Ouvrir la fiche imprimante', 'printgestion'),
@@ -269,20 +297,10 @@ class PluginPrintgestionContextmenu {
                 break;
 
             case 'PluginPrintgestionPriorityalert':
-                // 1.0.3 : les cartes d'imprimante en erreur et de sonde en difficulté passent par ce même menu (un seul
-                // menu par écran) ; chaque entrée ne s'affiche que sur les cartes qui la permettent (require).
-                if (Session::haveRight('plugin_printgestion_expedition', UPDATE) || Session::haveRight('plugin_printgestion_dashboard', UPDATE)
-                    || Session::haveRight('plugin_printgestion_deploiement', UPDATE)) {
-                    foreach ([3, 7, 15, 30] as $days) {
-                        $add(['key' => 'mute-' . $days, 'icon' => 'ti ti-clock-pause', 'label' => sprintf(__('Pendant %d jours', 'printgestion'), $days),
-                              'kind' => 'plugin', 'event' => 'pa-mute-' . $days, 'require' => 'can_mute'], 'mute');
-                    }
-                    $add(['key' => 'mute-custom', 'icon' => 'ti ti-calendar', 'label' => __('Autre durée…', 'printgestion'),
-                          'kind' => 'plugin', 'event' => 'pa-mute-custom', 'require' => 'can_mute'], 'mute');
-                    // Jamais sur une commande en souffrance (sans nouvelles, en retard, posée avant l'envoi) : le toner
-                    // pourrait se vider sans carte ni mail. Le serveur le refuse aussi.
-                    $add(['key' => 'mute-forever', 'icon' => 'ti ti-bell-off', 'label' => __('Définitivement', 'printgestion'),
-                          'kind' => 'plugin', 'event' => 'pa-mute-forever', 'require' => 'can_mute_forever'], 'mute');
+                // 1.0.3 : les cartes de sonde en difficulté passent par ce même menu ; chaque entrée ne s'affiche que sur
+                // les cartes qui la permettent (require).
+                if (Session::haveRight('plugin_printgestion_expedition', UPDATE) || Session::haveRight('plugin_printgestion_deploiement', UPDATE)) {
+                    $mute('mute');
                 }
                 if (Session::haveRight('plugin_printgestion_expedition', UPDATE)) {
                     $add(['key' => 'reassign', 'icon' => 'ti ti-arrows-exchange', 'label' => __('Réattribuer à l\'imprimante détectée…', 'printgestion'),
@@ -314,13 +332,34 @@ class PluginPrintgestionContextmenu {
                 if (Printer::canView()) {
                     $add(['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('La fiche imprimante', 'printgestion'),
                           'kind' => 'link', 'field' => 'printer_url', 'require' => 'has_printer'], 'open');
-                    $add(['key' => 'open-events', 'icon' => 'ti ti-alert-octagon', 'label' => __('Ses erreurs et alertes', 'printgestion'),
-                          'kind' => 'link', 'field' => 'events_url', 'require' => 'is_printer_error'], 'open');
                 }
                 $add(['key' => 'open-probe', 'icon' => 'ti ti-robot', 'label' => __('La sonde', 'printgestion'),
                       'kind' => 'link', 'field' => 'probe_url', 'require' => 'is_probe'], 'open');
                 $add(['key' => 'track', 'icon' => 'ti ti-map-pin', 'label' => __('Le suivi du colis (site du transporteur)', 'printgestion'),
                       'kind' => 'link', 'field' => 'tracking_url', 'require' => 'has_tracking_url', 'blank' => true], 'open');
+                break;
+
+            case 'PluginPrintgestionPrinterevent':
+                // Liste des alertes d'imprimantes (1.0.6) : une entrée n'apparaît que si elle a un effet sur la ligne.
+                if (Session::haveRight('plugin_printgestion_dashboard', UPDATE)) {
+                    $add(['key' => 'solve', 'icon' => 'ti ti-check', 'label' => __('Solutionné', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-solve', 'require' => 'can_solve']);
+                    $add(['key' => 'reopen', 'icon' => 'ti ti-arrow-back-up', 'label' => __('Remettre en cours', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-reopen', 'require' => 'can_reopen']);
+                    $add(['key' => 'unmute', 'icon' => 'ti ti-bell', 'label' => __('Réactiver', 'printgestion'),
+                          'kind' => 'plugin', 'event' => 'pa-unmute', 'require' => 'can_unmute']);
+                    $mute('mute-printer');
+                }
+                if (Printer::canView()) {
+                    $add(['key' => 'open-printer', 'icon' => 'ti ti-printer', 'label' => __('La fiche imprimante', 'printgestion'),
+                          'kind' => 'link', 'field' => 'printer_url', 'require' => 'has_printer'], 'open');
+                    $add(['key' => 'open-events', 'icon' => 'ti ti-alert-octagon', 'label' => __('Ses erreurs et alertes', 'printgestion'),
+                          'kind' => 'link', 'field' => 'events_url', 'require' => 'has_printer'], 'open');
+                }
+                if (Session::haveRight('plugin_printgestion_deploiement', READ)) {
+                    $add(['key' => 'open-probe', 'icon' => 'ti ti-robot', 'label' => __('La sonde', 'printgestion'),
+                          'kind' => 'link', 'field' => 'probe_url', 'require' => 'has_probe'], 'open');
+                }
                 break;
 
             case 'PluginPrintgestionBillingview':
@@ -329,6 +368,14 @@ class PluginPrintgestionContextmenu {
                                 'kind' => 'link', 'field' => 'printer_url', 'require' => 'has_printer'];
                     $items[] = ['key' => 'open-costs', 'icon' => 'ti ti-coin-euro', 'label' => __('Coût page de l\'imprimante', 'printgestion'),
                                 'kind' => 'link', 'field' => 'costs_url', 'require' => 'has_printer'];
+                }
+                $notes = PluginPrintgestionPrinternote::getMenuItem($itemtype);
+                if ($notes !== null) {
+                    $items[] = $notes;
+                }
+                if (PluginPrintgestionTonerchart::canView()) {
+                    $items[] = ['key' => 'toner-chart', 'icon' => 'ti ti-chart-line', 'label' => __('Historique des cartouches…', 'printgestion'),
+                                'kind' => 'plugin', 'event' => 'toner-chart', 'require' => 'has_printer'];
                 }
                 // Même action que « Actions → Exporter en Excel » : le fichier des lignes sélectionnées.
                 if (Session::haveRight('plugin_printgestion_billing', CREATE)) {
@@ -426,7 +473,7 @@ class PluginPrintgestionContextmenu {
             }
             $html .= "</div></div>\n";
         }
-        $html .= "<div class='px-3 py-2 text-muted small' data-pc-empty style='display:none'>" . $esc(__('Aucune action pour cette ligne', 'printgestion')) . "</div>\n";
+        $html .= "<div class='px-3 py-2 text-muted small' data-pc-empty data-pc-loading='" . $esc(__('Chargement…', 'printgestion')) . "' style='display:none'>" . $esc(__('Aucune action pour cette ligne', 'printgestion')) . "</div>\n";
 
         echo "<div id='pc-ctx-menu' class='shadow border rounded bg-white' style='position:absolute;display:none;z-index:9999;min-width:260px;padding:4px 0'>\n"
             . $html . "</div>\n"
@@ -442,6 +489,7 @@ class PluginPrintgestionContextmenu {
         $config = [
             'itemtype' => $itemtype,
             'ajax'     => PLUGIN_PRINTGESTION_WEBDIR . '/ajax/rowcontext.php',
+            'max'      => self::MAX_ROWS,
             'items'    => array_map(static fn(array $item): array => [
                 'key'     => $item['key'],
                 'kind'    => $item['kind'],
@@ -461,10 +509,18 @@ class PluginPrintgestionContextmenu {
         return <<<'JS'
 <script>
 (function () {
+  // Gardé d'un chargement à l'autre : un onglet AJAX rejoue ce script, le menu de l'affichage précédent s'en va.
+  var shared = window.PG_CTX = window.PG_CTX || {};
+  if (shared.menu) { shared.menu.remove(); shared.menu = null; }
   var cfg  = window.PG_CTX_CONFIG;
   var menu = document.getElementById('pc-ctx-menu');
   if (!cfg || !menu) { return; }
+  // Sous <body> : placé dans la page entière. Dans le volet du menu de gauche (position: relative), le décalage du
+  // volet s'ajoutait à celui du pointeur et le menu s'ouvrait loin de la ligne.
+  document.body.appendChild(menu);
+  shared.menu = menu;
   var ctx      = {};
+  var asked    = {};
   var current  = null;
   var pending  = false;
 
@@ -484,7 +540,8 @@ class PluginPrintgestionContextmenu {
     return 0;
   }
 
-  // Lignes affichées : marquées, puis leur contexte lu en une requête (seules les inconnues sont demandées).
+  // Lignes affichées : marquées, puis leur contexte lu (seules les inconnues sont demandées), par paquets de cfg.max :
+  // au-delà, le serveur ne répond pas pour les lignes de trop et leur menu restait vide.
   function load() {
     var ids = [];
     // Lignes des tableaux, et cartes portant data-itemtype / data-id (onglet « Alertes »).
@@ -494,11 +551,14 @@ class PluginPrintgestionContextmenu {
       if (id > 0) {
         rows[i].classList.add('pg-ctx-row');
         rows[i].setAttribute('data-pg-ctx-id', String(id));
-        if (!Object.prototype.hasOwnProperty.call(ctx, id) && ids.indexOf(id) < 0) { ids.push(id); }
+        if (!Object.prototype.hasOwnProperty.call(asked, id) && ids.indexOf(id) < 0) { ids.push(id); }
       }
     }
     if (!ids.length || pending) { return; }
     pending = true;
+    ids = ids.slice(0, cfg.max);
+    ids.forEach(function (id) { asked[id] = true; });
+    var read = false;
     fetch(cfg.ajax + '?itemtype=' + encodeURIComponent(cfg.itemtype) + '&ids=' + ids.join(','), {
       credentials: 'same-origin',
       headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -506,11 +566,19 @@ class PluginPrintgestionContextmenu {
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (data && data.ok && data.rows) {
+          read = true;
           for (var k in data.rows) { if (Object.prototype.hasOwnProperty.call(data.rows, k)) { ctx[k] = data.rows[k]; } }
         }
       })
       .catch(function () { /* sans contexte, seules les entrées sans condition restent */ })
-      .then(function () { pending = false; });
+      .then(function () {
+        pending = false;
+        // Paquet suivant, ou lignes arrivées pendant la lecture. Lecture ratée : redemandée au prochain affichage du
+        // tableau, jamais en boucle.
+        if (read) { load(); } else { ids.forEach(function (id) { delete asked[id]; }); }
+        // Menu ouvert avant la réponse : complété sur place.
+        if (current && menu.style.display === 'block') { onContext(current.at); }
+      });
   }
 
   // Sous-menus (comme Windows) : ouvert au survol de son entrée « › », à gauche s'il dépasserait le bord droit,
@@ -543,7 +611,7 @@ class PluginPrintgestionContextmenu {
     var id = parseInt(tr.getAttribute('data-pg-ctx-id'), 10);
     if (!id) { return; }
     e.preventDefault();
-    current = { tr: tr, id: id };
+    current = { tr: tr, id: id, at: { target: tr, clientX: e.clientX, clientY: e.clientY, preventDefault: function () {} } };
     var c = Object.prototype.hasOwnProperty.call(ctx, id) ? ctx[id] : null;
     var shown = 0;
     var links = menu.querySelectorAll('a[data-pc-action]');
@@ -563,7 +631,13 @@ class PluginPrintgestionContextmenu {
       subs[s].style.display = any ? '' : 'none';
     }
     var empty = menu.querySelector('[data-pc-empty]');
-    if (empty) { empty.style.display = shown ? 'none' : 'block'; }
+    if (empty) {
+      // Ligne pas encore lue : « Chargement… », et non « Aucune action ».
+      var waiting = c === null && pending;
+      if (!empty.hasAttribute('data-pc-none')) { empty.setAttribute('data-pc-none', empty.textContent); }
+      empty.textContent = empty.getAttribute(waiting ? 'data-pc-loading' : 'data-pc-none');
+      empty.style.display = waiting || !shown ? 'block' : 'none';
+    }
     // Affiché d'abord pour connaître sa taille, puis placé dans la fenêtre : à gauche du pointeur s'il dépasserait
     // le bord droit, au-dessus s'il dépasserait le bas, et jamais au-delà du bord gauche ou du haut.
     menu.style.visibility = 'hidden';
@@ -580,7 +654,6 @@ class PluginPrintgestionContextmenu {
 
   // Un seul jeu d'écouteurs sur le document, même quand un onglet AJAX recharge ce script : ils appellent la
   // dernière instance (menu et configuration du contenu affiché).
-  var shared = window.PG_CTX = window.PG_CTX || {};
   shared.onContext = onContext;
   shared.hide      = hide;
   if (!shared.bound) {
@@ -712,8 +785,59 @@ JS;
                 return self::agentContext($ids);
             case 'PluginPrintgestionPrintercollect':
                 return self::printercollectContext($ids);
+            case 'PluginPrintgestionPrinterevent':
+                return self::printereventContext($ids);
         }
         return [];
+    }
+
+    /** Alertes d'imprimantes : la fiche, la sonde, et ce qui a un effet sur chaque ligne (Printerevent::getAllowedActions()). */
+    private static function printereventContext(array $ids): array {
+        global $DB;
+
+        $rows  = PluginPrintgestionPrinterevent::readRows($ids);
+        $muted = array_flip(PluginPrintgestionPrinterevent::getMutedPrinters());
+        $write = Session::haveRight('plugin_printgestion_dashboard', UPDATE);
+        // Profil limité à « ses » imprimantes : seule la fiche dit s'il y a accès. Sinon l'entité suffit, sans lecture.
+        $all    = Session::haveRight(Printer::$rightname, READ);
+        $access = [];
+        $agents = array_values(array_unique(array_filter(array_map(static fn(array $row): int => (int) $row['agents_id'], $rows))));
+        $probes = [];
+        if ($agents !== [] && Session::haveRight('plugin_printgestion_deploiement', READ)) {
+            foreach ($DB->request([
+                'SELECT' => ['id'],
+                'FROM'   => 'glpi_agents',
+                'WHERE'  => array_merge(['id' => $agents], getEntitiesRestrictCriteria('glpi_agents', '', '', true)),
+            ]) as $agent) {
+                $probes[(int) $agent['id']] = true;
+            }
+        }
+        $out = [];
+        foreach ($rows as $id => $row) {
+            $printers_id = (int) $row['printers_id'];
+            $agents_id   = (int) $row['agents_id'];
+            $access[$printers_id] ??= $all
+                ? Session::haveAccessToEntity((int) $row['printer_entity'], (bool) $row['printer_recursive'])
+                : PluginPrintgestionSecurity::canAccessPrinter($printers_id);
+            $printer = $access[$printers_id];
+            $can     = PluginPrintgestionPrinterevent::getAllowedActions($row, isset($muted[$printers_id]));
+            // Nature et objet attendus par ajax/printer_status_action.php, comme pour les cartes : l'imprimante.
+            $out[$id] = [
+                'kind'             => 'printer_error',
+                'expedition_id'    => $printers_id,
+                'printer_url'      => $printer ? Printer::getFormURLWithID($printers_id) : '',
+                'events_url'       => $printer ? PluginPrintgestionPrinterevent::getPrinterEventsURL($printers_id) : '',
+                'probe_url'        => isset($probes[$agents_id]) ? PluginPrintgestionAgentsetting::getPageURL($agents_id) : '',
+                'has_printer'      => $printer,
+                'has_probe'        => isset($probes[$agents_id]),
+                'can_solve'        => $write && $printer && $can['solve'],
+                'can_reopen'       => $write && $printer && $can['reopen'],
+                'can_unmute'       => $write && $printer && $can['unmute'],
+                'can_mute'         => $write && $printer && $can['mute'],
+                'can_mute_forever' => $write && $printer && $can['mute'],
+            ];
+        }
+        return $out;
     }
 
     /** Imprimantes de la vue « Imprimantes collectées » : la fiche, et la sonde qui les relève. */
@@ -847,6 +971,7 @@ JS;
                 $table . '.status AS status',
                 $table . '.cartridge_label AS cartridge',
                 $table . '.is_snoozed AS is_snoozed',
+                $table . '.lock_reason AS lock_reason',
                 $table . '.ref_error AS ref_error',
                 'glpi_printers.name AS printer_name',
                 'glpi_entities.completename AS entity_name',
@@ -888,6 +1013,9 @@ JS;
             $printers_id = (int) $row['printers_id'];
             $property    = (string) $row['property'];
             $exp         = $open[$printers_id . '|' . $property] ?? null;
+            // Ni envoi ni demande en cours, ni attente de remplacement : tout cela est refusé aussi par le serveur.
+            $is_free     = $exp === null && !isset($open_lines[$printers_id . '|' . $property])
+                && (string) $row['lock_reason'] !== PluginPrintgestionGuard::REASON_SNOOZED;
             // La cartouche n'est cherchée que si la référence est résolue (sinon l'alerte le dit déjà) et si
             // l'utilisateur peut ouvrir une cartouche.
             $cartridge_id = 0;
@@ -916,10 +1044,11 @@ JS;
                 // Commander : toner en alerte, sans envoi ni demande d'envoi en cours (le serveur le refuserait).
                 'can_order'      => (string) $row['status'] !== PluginPrintgestionAlert::STATUS_OK && $exp === null && !isset($open_lines[$printers_id . '|' . $property]),
                 // Mise en demande : aussi pour un toner pas encore critique ; jamais avec un envoi en cours.
-                'can_to_demande' => $exp === null && !isset($open_lines[$printers_id . '|' . $property]),
+                'can_to_demande' => $is_free,
                 // Demande d'envoi où ce toner est déjà (ligne proposée ou validée).
                 'demande_url'    => isset($open_lines[$printers_id . '|' . $property]) ? PluginPrintgestionDemande::getFormURLWithID($open_lines[$printers_id . '|' . $property]) : '',
                 'has_demande'    => isset($open_lines[$printers_id . '|' . $property]),
+                'can_snooze_replaced' => $is_free,
                 'can_snooze'     => empty($row['is_snoozed']),
                 'can_unsnooze'   => !empty($row['is_snoozed']),
                 'has_expedition' => $exp !== null,
@@ -927,6 +1056,8 @@ JS;
                 // Fichier de la commande en cours pour ce toner (expédition ouverte).
                 'gesconso_url'   => $exp !== null ? ($gesconso[(string) $exp['group_id']] ?? '') : '',
                 'has_gesconso'   => $exp !== null && isset($gesconso[(string) $exp['group_id']]),
+                // Notes de l'imprimante (vide sans le droit de les lire).
+                'notes_url'      => PluginPrintgestionPrinternote::getTabURL($printers_id),
             ];
         }
         return $out;
@@ -1042,21 +1173,21 @@ JS;
     private static function priorityContext(array $ids): array {
         global $DB;
 
-        $cards   = [];
-        $machine = [];
+        $cards  = [];
+        $probes = [];
         foreach ($ids as $id) {
             [$kind, $expeditions_id] = PluginPrintgestionPriorityalert::decodeCardId((int) $id);
             if ($kind === '' || $expeditions_id <= 0) {
                 continue;
             }
-            // 1.0.3 : l'identifiant d'une carte d'imprimante ou de sonde est l'imprimante ou l'agent.
-            if (isset(PluginPrintgestionPriorityalert::MACHINE_KINDS[$kind])) {
-                $machine[(int) $id] = [$kind, $expeditions_id];
+            // 1.0.3 : l'identifiant d'une carte de sonde est l'agent.
+            if ($kind === PluginPrintgestionPriorityalert::PROBE_KIND) {
+                $probes[(int) $id] = $expeditions_id;
             } else {
                 $cards[(int) $id] = [$kind, $expeditions_id];
             }
         }
-        // Pas d'expédition parmi les cartes demandées (seulement des imprimantes ou des sondes) : rien à lire.
+        // Pas d'expédition parmi les cartes demandées (seulement des sondes) : rien à lire.
         $expeditions = empty($cards) ? [] : self::expeditionContext(array_values(array_unique(array_column($cards, 1))));
         $wrong       = [];
         if (!empty($expeditions)) {
@@ -1083,25 +1214,13 @@ JS;
             ];
         }
         $agent = new Agent();
-        foreach ($machine as $id => [$kind, $object_id]) {
-            if ($kind === 'printer_error' && Session::haveRight('plugin_printgestion_dashboard', READ)
-                && PluginPrintgestionSecurity::canAccessPrinter($object_id)) {
+        foreach ($probes as $id => $agents_id) {
+            if (Session::haveRight('plugin_printgestion_deploiement', READ)
+                && $agent->getFromDB($agents_id) && Session::haveAccessToEntity((int) $agent->fields['entities_id'])) {
                 $out[$id] = [
-                    'kind'             => $kind,
-                    'expedition_id'    => $object_id,
-                    'printer_url'      => Printer::getFormURLWithID($object_id),
-                    'events_url'       => Printer::getFormURLWithID($object_id) . '&forcetab=' . urlencode('PluginPrintgestionPrinterstatus$1'),
-                    'has_printer'      => true,
-                    'is_printer_error' => true,
-                    'can_mute'         => Session::haveRight('plugin_printgestion_dashboard', UPDATE),
-                    'can_mute_forever' => Session::haveRight('plugin_printgestion_dashboard', UPDATE),
-                ];
-            } elseif ($kind === 'probe_update' && Session::haveRight('plugin_printgestion_deploiement', READ)
-                && $agent->getFromDB($object_id) && Session::haveAccessToEntity((int) $agent->fields['entities_id'])) {
-                $out[$id] = [
-                    'kind'          => $kind,
-                    'expedition_id' => $object_id,
-                    'probe_url'     => PluginPrintgestionAgentsetting::getPageURL($object_id),
+                    'kind'          => PluginPrintgestionPriorityalert::PROBE_KIND,
+                    'expedition_id' => $agents_id,
+                    'probe_url'     => PluginPrintgestionAgentsetting::getPageURL($agents_id),
                     'is_probe'      => true,
                     'can_mute'      => Session::haveRight('plugin_printgestion_deploiement', UPDATE),
                     'can_mute_forever' => Session::haveRight('plugin_printgestion_deploiement', UPDATE),
@@ -1115,22 +1234,36 @@ JS;
         global $DB;
 
         // La vue de facturation est calculée par utilisateur : ses lignes à lui, rien d'autre.
-        $out = [];
-        foreach ($DB->request([
+        $rows = iterator_to_array($DB->request([
             'SELECT' => ['id', 'printers_id'],
             'FROM'   => PluginPrintgestionBillingview::getTable(),
             'WHERE'  => ['id' => $ids, 'users_id' => (int) Session::getLoginUserID()],
-        ]) as $row) {
-            $printers_id = (int) $row['printers_id'];
-            if ($printers_id > 0 && !PluginPrintgestionSecurity::canAccessPrinter($printers_id)) {
-                $printers_id = 0;
+        ]), false);
+        // Une ligne peut concerner une imprimante partie chez un autre client : accès lu d'un coup pour toute la page.
+        $printer_ids = array_values(array_unique(array_filter(array_map('intval', array_column($rows, 'printers_id')))));
+        $accessible  = [];
+        if ($printer_ids !== []) {
+            foreach ($DB->request([
+                'SELECT' => ['id', 'name'],
+                'FROM'   => 'glpi_printers',
+                'WHERE'  => array_merge(['id' => $printer_ids], PluginPrintgestionSecurity::getPrinterCriteria()),
+            ]) as $row) {
+                $accessible[(int) $row['id']] = (string) $row['name'];
             }
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            $printers_id = isset($accessible[(int) $row['printers_id']]) ? (int) $row['printers_id'] : 0;
             $out[(int) $row['id']] = [
                 'printers_id' => $printers_id,
+                // Titre de la fenêtre « Historique des cartouches » ; aucun toner en particulier.
+                'printer_name' => $accessible[$printers_id] ?? '',
+                'property'    => '',
                 'printer_url' => $printers_id > 0 ? Printer::getFormURLWithID($printers_id) : '',
                 // Onglet « Coût page » de la fiche imprimante (tarif propre à l'imprimante).
                 'costs_url'   => $printers_id > 0 ? Printer::getFormURLWithID($printers_id) . '&forcetab=' . urlencode('PluginPrintgestionPrinterCostsTab$1') : '',
                 'has_printer' => $printers_id > 0,
+                'notes_url'   => PluginPrintgestionPrinternote::getTabURL($printers_id),
             ];
         }
         return $out;

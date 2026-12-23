@@ -172,17 +172,7 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
             return 0;
         }
         $printer_ids = array_values(array_unique(array_map(static fn(array $e): int => (int) $e['printers_id'], $orders)));
-        // Dernière lecture réelle de chaque imprimante : inventaire, et relevé d'état de la sonde.
-        $read = [];
-        foreach ($DB->request(['SELECT' => ['id', 'last_inventory_update'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $printer_ids]]) as $p) {
-            $read[(int) $p['id']] = (string) ($p['last_inventory_update'] ?? '');
-        }
-        $states_table = 'glpi_plugin_printgestion_printerstates';
-        if ($DB->tableExists($states_table)) {
-            foreach ($DB->request(['SELECT' => ['printers_id', 'date_answer'], 'FROM' => $states_table, 'WHERE' => ['printers_id' => $printer_ids]]) as $s) {
-                $read[(int) $s['printers_id']] = max($read[(int) $s['printers_id']] ?? '', (string) ($s['date_answer'] ?? ''));
-            }
-        }
+        $read   = self::getLastReads($printer_ids);
         $levels = PluginPrintgestionSnmpadapter::getLevels($printer_ids);
         $states = PluginPrintgestionAlert::currentSlotStates($printer_ids);
 
@@ -225,6 +215,23 @@ class PluginPrintgestionCartridgehistory extends CommonDBTM {
             PluginPrintgestionAlert::invalidateCache();
         }
         return $detected;
+    }
+
+    /** Dernière lecture réelle de chaque imprimante, inventaire ou relevé d'état de la sonde : printers_id => date. */
+    public static function getLastReads(array $printer_ids): array {
+        global $DB;
+
+        $read = [];
+        foreach ($DB->request(['SELECT' => ['id', 'last_inventory_update'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $printer_ids]]) as $p) {
+            $read[(int) $p['id']] = (string) ($p['last_inventory_update'] ?? '');
+        }
+        $states_table = 'glpi_plugin_printgestion_printerstates';
+        if ($DB->tableExists($states_table)) {
+            foreach ($DB->request(['SELECT' => ['printers_id', 'date_answer'], 'FROM' => $states_table, 'WHERE' => ['printers_id' => $printer_ids]]) as $s) {
+                $read[(int) $s['printers_id']] = max($read[(int) $s['printers_id']] ?? '', (string) ($s['date_answer'] ?? ''));
+            }
+        }
+        return $read;
     }
 
     /**

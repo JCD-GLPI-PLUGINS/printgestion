@@ -1,11 +1,12 @@
 <?php
 /**
- * PluginPrintgestionNotificationTargetInstalllink — notification native du code demandé sur la page d'un lien de
- * téléchargement de l'installeur (PluginPrintgestionInstalllink).
+ * PluginPrintgestionNotificationTargetInstalllink — notifications natives d'un lien de téléchargement de l'installeur
+ * (PluginPrintgestionInstalllink) : le lien lui-même (installlink_send), puis le code demandé sur sa page
+ * (installlink_code).
  *
- * Un seul événement, installlink_code, à une seule adresse : celle que le technicien a donnée en créant le lien, passée
- * par l'appelant. Envoi immédiat, résultat lu par PluginPrintgestionNotify::raise() : un code qui n'est pas parti est
- * annulé, et la page le dit.
+ * Les deux vont à une seule adresse : celle que le technicien a donnée en créant le lien, passée par l'appelant. Envoi
+ * immédiat, résultat lu par PluginPrintgestionNotify::raise() : un code qui n'est pas parti est annulé et la page le dit ;
+ * un lien qui n'est pas parti reste bon, le technicien le renvoie ou le copie.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -16,12 +17,13 @@ class PluginPrintgestionNotificationTargetInstalllink extends NotificationTarget
 
     public function getEvents() {
         return [
-            PluginPrintgestionInstalllink::EVENT => __('Code demandé par le client sur la page de téléchargement de l\'installeur', 'printgestion'),
+            PluginPrintgestionInstalllink::EVENT_LINK => __('Lien de téléchargement de l\'installeur, envoyé au client', 'printgestion'),
+            PluginPrintgestionInstalllink::EVENT      => __('Code demandé par le client sur la page de téléchargement de l\'installeur', 'printgestion'),
         ];
     }
 
     public function getEventsToSendImmediately(): array {
-        return [PluginPrintgestionInstalllink::EVENT];
+        return [PluginPrintgestionInstalllink::EVENT_LINK, PluginPrintgestionInstalllink::EVENT];
     }
 
     /** Sujet tel que le gabarit l'écrit, sans préfixe [GLPI] : comme les autres mails du plugin aux clients. */
@@ -30,8 +32,9 @@ class PluginPrintgestionNotificationTargetInstalllink extends NotificationTarget
     }
 
     /**
-     * Le corps porte le code : GLPI le chiffre dans sa file d'attente et ne le montre à personne, comme pour ses propres
-     * mails de réinitialisation de mot de passe.
+     * Le corps porte le lien ou le code : GLPI ne le montre à personne, comme pour ses propres mails de réinitialisation de
+     * mot de passe. GLPI 12 le chiffre aussi dans sa file d'attente ; GLPI 11 non : le lien y est effacé après l'envoi
+     * (PluginPrintgestionInstalllink::eraseSentMails()), le code ne vaut que quinze minutes.
      */
     public function canNotificationContentBeDisclosed(string $event): bool {
         return false;
@@ -47,7 +50,9 @@ class PluginPrintgestionNotificationTargetInstalllink extends NotificationTarget
 
     public function addDataForTemplate($event, $options = []) {
         $tags = PluginPrintgestionNotify::getDefaultTags();
-        $tags['##printgestion.code##'] = (string) ($options['code'] ?? '');
+        foreach (['code', 'link', 'client', 'expires'] as $tag) {
+            $tags['##printgestion.' . $tag . '##'] = (string) ($options[$tag] ?? '');
+        }
         $this->data = array_merge($this->data, $tags);
     }
 

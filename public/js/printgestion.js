@@ -586,8 +586,9 @@ function printgestionHumanDuration(days) {
 }
 
 // Sous-formulaire « Commander » des alertes toner : aperçu Gesconso recalculé pendant la saisie d'une référence de
-// cartouche, et confirmation à l'envoi quand des cartouches restent impossibles à écrire dans le fichier (elles sont
-// alors retirées de la commande, les autres partent). Appelé par le script du sous-formulaire (Alertview).
+// cartouche, le choix d'un lieu ou d'un autre toner de l'imprimante, et confirmation à l'envoi quand des cartouches
+// restent impossibles à écrire dans le fichier (elles sont alors retirées de la commande, les autres partent). Appelé
+// par le script du sous-formulaire (Alertview).
 window.pgOrderPreview = function (config) {
     'use strict';
     var box    = document.getElementById(config.box);
@@ -602,6 +603,11 @@ window.pgOrderPreview = function (config) {
     var seq       = 0;
     var confirmed = false;
 
+    // Champs qui changent ce qui sera commandé.
+    function counts(name) {
+        return name.indexOf('pg_newcart[') === 0 || name.indexOf('pg_location[') === 0 || name === 'pg_also[]';
+    }
+
     function refresh() {
         timer = null;
         var body = new URLSearchParams();
@@ -609,7 +615,7 @@ window.pgOrderPreview = function (config) {
             body.append('ids[]', id);
         });
         new FormData(form).forEach(function (value, name) {
-            if (name.indexOf('pg_newcart[') === 0 || name.indexOf('pg_location[') === 0) {
+            if (counts(name)) {
                 body.append(name, value);
             }
         });
@@ -644,7 +650,7 @@ window.pgOrderPreview = function (config) {
 
     function schedule(event) {
         var name = event.target && event.target.name ? event.target.name : '';
-        if (name.indexOf('pg_newcart[') !== 0 && name.indexOf('pg_location[') !== 0) {
+        if (!counts(name)) {
             return;
         }
         confirmed = false;
@@ -726,7 +732,9 @@ window.pgOrderPreview = function (config) {
  * compteurs de pages : mêmes menus (période, distribution) et même widget de tableau de bord, rendu par le serveur
  * (Glpi\Dashboard\Widget::multipleAreas()) dans le cadre natif `div.dashboard.printer_barchart`.
  *
- * Le bouton est logé dans l'en-tête du tableau natif « Cartouche - Informations inventoriées », à droite. Le widget
+ * Onglet « Cartouches » : le bouton est logé dans l'en-tête du tableau natif « Cartouche - Informations inventoriées », à
+ * droite. Alertes toner : pas de bouton, une seule fenêtre pour la page, ouverte pour l'imprimante de la ligne par le menu
+ * clic droit (signal « toner-chart ») ou par un clic sur un élément data-pg-toner-chart. Le widget
  * natif ne connaît que sa palette : une fois le graphique créé par son propre script, on y pose les couleurs des toners
  * (noir clair sur fond sombre), l'échelle 0-100 %, les changements de cartouche (point daté) et un fond plein pour
  * « Enregistrer l'image » (une image transparente perd ses courbes noires sur un fond sombre).
@@ -736,12 +744,15 @@ window.pgTonerChart = function (config) {
     var modal  = document.getElementById(config.modal);
     var opener = document.getElementById(config.modal + '-open');
     var slot   = document.getElementById(config.modal + '-slot');
-    if (!modal || !opener) {
+    if (!modal) {
         return;
     }
 
     // Bouton dans l'en-tête du tableau natif « Cartouche - Informations inventoriées », s'il est là.
     (function placeButton() {
+        if (!opener) {
+            return;
+        }
         var scope  = (slot && slot.parentElement) || document;
         var wanted = String(config.header || '').trim().toLowerCase();
         var header = null;
@@ -775,7 +786,33 @@ window.pgTonerChart = function (config) {
     var status = modal.querySelector('[data-pg-chart-status]');
     var list   = modal.querySelector('[data-pg-chart-changes]');
     var state  = { period: config.period, format: config.format };
+    var target = { printer: config.printer, name: config.name, property: '' };
     var seq    = 0;
+
+    // Graphique affiché dans la fenêtre, s'il est créé.
+    function shownChart() {
+        var node = box.querySelector('.chart');
+        return node && window.echarts ? window.echarts.getInstanceByDom(node) : null;
+    }
+
+    // Fenêtre du navigateur agrandie ou réduite : le graphique suit la largeur.
+    window.addEventListener('resize', function () {
+        var chart = shownChart();
+        if (chart) {
+            chart.resize();
+        }
+    });
+
+    // Vide la fenêtre et libère le graphique affiché (ECharts le garderait en mémoire).
+    function clear() {
+        var chart = shownChart();
+        if (chart) {
+            chart.dispose();
+        }
+        box.textContent = '';
+        list.textContent = '';
+        status.textContent = '';
+    }
 
     function loadEcharts() {
         if (window.echarts) {
@@ -860,6 +897,7 @@ window.pgTonerChart = function (config) {
     function customize(chart, card, data) {
         var bg    = background(card);
         var notes = data.series.map(notesByIndex);
+        var drawn = chart.getOption().series;
         chart.setOption({
             // Légende à la couleur de texte du thème : le widget natif l'écrit en noir, illisible sur fond sombre.
             legend: { textStyle: { color: window.getComputedStyle(card).color } },
@@ -892,12 +930,16 @@ window.pgTonerChart = function (config) {
                     return out;
                 }
             },
-            toolbox: { feature: { saveAsImage: { backgroundColor: bg.color, name: config.filename + '-' + state.period } } },
+            toolbox: { feature: { saveAsImage: { backgroundColor: bg.color, name: 'cartouches-' + target.name.replace(/[^A-Za-z0-9_-]+/g, '-') + '-' + state.period } } },
             series: data.series.map(function (serie, index) {
                 var color = tonerColor(serie.color, bg.dark);
-                return {
+                // Un seul point : pas de ligne, donc un symbole plein toujours montré (le widget natif le cache à 0 %).
+                var alone = drawn[index].data.filter(function (value) { return value !== null; }).length === 1;
+                return Object.assign({
                     color: color,
                     smoothMonotone: 'x',
+                    // Pointillé : tambour, développeur, kit. Trait épais : le toner de la ligne cliquée.
+                    lineStyle: { type: serie.dashed ? 'dashed' : 'solid', width: serie.property === target.property ? 4 : 2 },
                     // Repères sans étiquette (la date est dans le survol) : ● cartouche changée, ▼ envoi déclenché.
                     markPoint: {
                         symbol: 'circle',
@@ -921,7 +963,7 @@ window.pgTonerChart = function (config) {
                             };
                         }))
                     }
-                };
+                }, alone ? { symbol: 'circle', symbolSize: 10 } : {});
             })
         });
     }
@@ -932,9 +974,10 @@ window.pgTonerChart = function (config) {
         var header = element('div', 'card-header');
         header.appendChild(element('h4', 'card-title mb-0', config.messages.changes));
         card.appendChild(header);
+        list.appendChild(card);
+        var since = data.since ? config.messages.since.replace('%s', data.since) : '';
         if (data.changes.length === 0) {
-            card.appendChild(element('div', 'card-body text-secondary', config.messages.none));
-            list.appendChild(card);
+            card.appendChild(element('div', 'card-body text-secondary', (config.messages.none + ' ' + since).trim()));
             return;
         }
         var table = element('table', 'table card-table table-vcenter mb-0');
@@ -945,6 +988,7 @@ window.pgTonerChart = function (config) {
         var body = table.createTBody();
         data.changes.forEach(function (change) {
             var line  = body.insertRow();
+            line.className = change.property === target.property ? 'table-active' : '';
             line.appendChild(element('td', '', change.date));
             var toner = element('td', '');
             var dot   = element('span', 'rounded-circle d-inline-block me-2');
@@ -952,23 +996,23 @@ window.pgTonerChart = function (config) {
             toner.appendChild(dot);
             toner.appendChild(document.createTextNode(change.name + (change.cartridge ? ' — ' + change.cartridge : '')));
             line.appendChild(toner);
-            line.appendChild(element('td', '', change.from + ' % → ' + change.to + ' %'));
+            line.appendChild(element('td', '', change.text));
         });
         card.appendChild(table);
-        list.appendChild(card);
+        if (since) {
+            card.appendChild(element('div', 'card-footer text-secondary', since));
+        }
     }
 
     function message(text, isError) {
-        box.textContent = '';
-        list.textContent = '';
-        status.textContent = '';
+        clear();
         box.appendChild(element('div', 'alert ' + (isError ? 'alert-danger' : 'alert-info') + ' mt-2 mb-0', text));
     }
 
     function refresh() {
         var mine = ++seq;
         status.textContent = config.messages.loading;
-        var url  = config.url + '?printers_id=' + encodeURIComponent(config.printer)
+        var url  = config.url + '?printers_id=' + encodeURIComponent(target.printer)
             + '&period=' + encodeURIComponent(state.period) + '&format=' + encodeURIComponent(state.format);
         var data = fetch(url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
             .then(function (reponse) {
@@ -984,9 +1028,11 @@ window.pgTonerChart = function (config) {
                     throw new Error('relevés');
                 }
                 if (!donnees.html) {
-                    message(config.messages.empty, false);
+                    message(donnees.no_percent ? config.messages.nolevel : config.messages.empty, false);
+                    renderChanges(donnees, background(null).dark);
                     return null;
                 }
+                clear();
                 // Widget natif et son script (jQuery exécute le script du widget, comme dans l'onglet des compteurs).
                 window.jQuery(box).html(donnees.html);
                 return waitChart(donnees.chart_id).then(function (found) {
@@ -994,10 +1040,11 @@ window.pgTonerChart = function (config) {
                         return;
                     }
                     customize(found.chart, found.card, donnees);
-                    status.textContent = config.messages.summary
+                    status.textContent = donnees.single ? config.messages.single.replace('%s', donnees.single) : config.messages.summary
                         .replace('%1$d', String(donnees.count))
                         .replace('%2$s', donnees.from)
-                        .replace('%3$s', donnees.to) + ' ' + config.messages.legend;
+                        .replace('%3$s', donnees.to) + ' ' + config.messages.legend
+                        + (donnees.series.some(function (serie) { return serie.dashed; }) ? ' ' + config.messages.dashed : '');
                     renderChanges(donnees, background(found.card).dark);
                 });
             })
@@ -1023,4 +1070,35 @@ window.pgTonerChart = function (config) {
     });
     // Tracé à l'ouverture : la zone doit être visible pour que le graphique prenne sa taille.
     modal.addEventListener('shown.bs.modal', refresh);
+    // Fermée : tout est libéré, et une réponse encore en route est ignorée.
+    modal.addEventListener('hidden.bs.modal', function () {
+        seq++;
+        clear();
+    });
+    if (opener) {
+        return;
+    }
+
+    // Alertes toner : le tableau se recharge en AJAX (tri, page), un seul écouteur sur le document.
+    function openFor(printer, name, property) {
+        if (!printer) {
+            return;
+        }
+        target = { printer: printer, name: String(name || ''), property: String(property || '') };
+        modal.querySelector('[data-pg-chart-title]').textContent = config.messages.title.replace('%s', function () { return target.name; });
+        window.bootstrap.Modal.getOrCreateInstance(modal).show();
+    }
+    document.addEventListener('click', function (event) {
+        var node = event.target.closest('[data-pg-toner-chart]');
+        if (node) {
+            openFor(node.getAttribute('data-printers-id'), node.getAttribute('data-printer-name'), node.getAttribute('data-property'));
+        }
+    });
+    document.addEventListener('pg:contextmenu', function (event) {
+        var detail = event.detail || {};
+        var row    = detail.context || {};
+        if (detail.action === 'toner-chart') {
+            openFor(row.printers_id, row.printer_name, row.property);
+        }
+    });
 };

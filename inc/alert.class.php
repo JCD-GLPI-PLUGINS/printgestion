@@ -414,6 +414,16 @@ class PluginPrintgestionAlert extends CommonDBTM {
         return self::STATUS_OK;
     }
 
+    /**
+     * Bientôt à commander au seul pourcentage (réglage companion_level) : jours restants absents ou pas fiables, comme
+     * les premières semaines d'une sonde. « À surveiller » à l'écran seulement : ni mail, ni demande automatique.
+     */
+    public static function isLowWithoutDays(array $computed, int $companion_level): bool {
+        return $companion_level > 0
+            && (int) ($computed['level'] ?? 0) <= $companion_level
+            && !self::isReliable($computed);
+    }
+
     /** État d'un toner que l'imprimante ne chiffre pas : presque vide (à surveiller) ou vide (critique). */
     const STATE_LOW   = 'low';
     const STATE_EMPTY = 'empty';
@@ -468,6 +478,11 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $nature === 'toner'                                 => 'toner',
             default                                             => 'other',
         };
+    }
+
+    /** Emplacement de toner (toner, encre, cartouche) : ni tambour, ni développeur, ni bac, ni kit. */
+    public static function isToner(string $property): bool {
+        return self::supplyKind($property, true) === 'toner';
     }
 
     /**
@@ -707,9 +722,12 @@ class PluginPrintgestionAlert extends CommonDBTM {
         $color_yield    = PluginPrintgestionConfig::getTonerSetting('default_color_pages_per_cartridge');
         $model_min      = PluginPrintgestionConfig::getTonerSetting('model_yield_min_cycles');
         $stale_days     = PluginPrintgestionConfig::getTonerSetting('readings_stale_days');
+        $companion_level = PluginPrintgestionConfig::getTonerSetting('companion_level');
 
-        // Récupère les couples snoozés pour filtrage
-        $snoozed = self::getSnoozedPairs();
+        // Mises en veille à juger, et celles que ce calcul lève ou suit (écrites en groupe à la fin).
+        $now     = date('Y-m-d H:i:s');
+        $snoozed = self::loadSnoozes($printer_ids, $now);
+        $replaced = $cleared = $returned = [];
         // « Niveau figé suspect » forcés à la main : « printers_id|propriété » => bool.
         $suspect_overrides = PluginPrintgestionToneroverride::getAll($printer_ids);
 
@@ -838,6 +856,28 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 }
             }
 
+            // Toner sans pourcentage en veille : jugé ici, car redevenu « OK » il n'a plus de ligne plus bas. Sa veille
+            // restait en base et faisait taire l'alerte de la cartouche suivante.
+            $by_state = !$state_alerts ? [] : array_filter($snoozed, static fn(array $s): bool => $s['judged'] && $s['level_ref'] === null
+                && isset($states[$s['printers_id']]) && empty($levels[$s['printers_id']][$s['toner_property']]['usable']));
+            if ($by_state !== []) {
+                $last_reads = PluginPrintgestionCartridgehistory::getLastReads(array_values(array_unique(array_column($by_state, 'printers_id'))));
+                foreach ($by_state as $k => $snooze) {
+                    [$pid, $property] = [$snooze['printers_id'], $snooze['toner_property']];
+                    [$is_replaced, $since] = self::judgeState($snooze, $last_reads[$pid] ?? '', $states[$pid][$property] ?? null, $levels[$pid][$property] ?? null, $now);
+                    if ($is_replaced) {
+                        $replaced[] = $snooze['id'];
+                        unset($snoozed[$k]);
+                    } elseif ($since !== $snooze['cleared_since']) {
+                        if ($since === null) {
+                            $returned[] = $snooze['id'];
+                        } else {
+                            $cleared[] = $snooze['id'];
+                        }
+                    }
+                }
+            }
+
             // Relevés du paquet sur la fenêtre de calcul, groupés par toner (ASC par date).
             $all_readings_by_toner = [];
             if ($tr_select !== null) {
@@ -869,8 +909,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $model_yields = $model_min > 0
                 ? self::loadModelYields(array_map(static fn(array $p) => (int)($p['printermodels_id'] ?? 0), $chunk), $model_min)
                 : [];
-            // Dernière pose détectée ou confirmée : le cycle repart d'elle (puce figée, aucune hausse de niveau).
-            $installs = $install_resets ? self::loadInstalls($chunk_ids) : [];
+            // Dernière pose détectée ou confirmée : toujours montrée (« Changé le »). Le cycle repart d'elle si le réglage
+            // le veut (puce figée, aucune hausse de niveau).
+            $installs = self::loadInstalls($chunk_ids);
 
             // Références des cartouches du paquet, résolues en quelques requêtes (libellés ci-dessous sans requête).
             PluginPrintgestionSnmpmapping::preloadResolutions(array_map(
@@ -894,7 +935,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 // à 'ok' plus bas → la cartouche reste visible dans le dashboard
                 // mais n'apparaît plus comme critique / à surveiller (pas d'alerte
                 // mail, pas de pulse, pas de badge orange).
-                $is_snoozed = isset($snoozed[$k]);
+                $snooze     = $snoozed[$k] ?? null;
+                $is_snoozed = $snooze !== null && $snooze['active'];
 
                 // Seuils : ceux de l'imprimante s'ils sont saisis, sinon le réglage général.
                 $pt = $printer_thresholds[$printers_id] ?? null;
@@ -932,6 +974,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                     $toner_stale_days = $stale_days > 0 ? max($stale_days, PluginPrintgestionCollect::MANUAL_SILENT_DAYS) : 0;
                 }
 
+                $watch_level = false;
                 if ($level_state !== null) {
                     // Pas de pourcentage : l'état de l'imprimante décide, sans niveau ni jours inventés.
                     $computed = [
@@ -956,7 +999,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                         $capacity,
                         [
                             'delta'               => $cycle_delta,
-                            'installed_at'        => $installs[$k] ?? null,
+                            'installed_at'        => $install_resets ? ($installs[$k] ?? null) : null,
                             'historical'          => $historical_yields[$k] ?? [],
                             'model'               => $model_yields[(int)($r['printermodels_id'] ?? 0)][$property] ?? [],
                             // Le rendement réglé sur l'imprimante vaut pour toutes ses couleurs.
@@ -978,6 +1021,17 @@ class PluginPrintgestionAlert extends CommonDBTM {
                             || ($computed['readings_age'] ?? null) !== null;
                     }
                     $status = self::classify($computed, self::levelThreshold($computed, $threshold_level_def, $own_level), $eff_threshold_days, $eff_days_critical);
+                    // Cartouche changée depuis la mise en veille : l'alerte vaut de nouveau, pour la suivante.
+                    if ($snooze !== null && $snooze['judged'] && self::isReplaced($snooze, (int) $parsed['value'], $readings, $status !== self::STATUS_OK, $cycle_delta)) {
+                        $replaced[] = $snooze['id'];
+                        $is_snoozed = false;
+                    }
+                    // « À surveiller » au pourcentage, à l'écran seulement. Un seuil propre à l'imprimante passe avant.
+                    $own_decides = $own_level !== null || (!empty($pt['threshold_days']) && $computed['days_remaining'] !== null);
+                    if ($status === self::STATUS_OK && !$own_decides && self::isToner($property) && self::isLowWithoutDays($computed, $companion_level)) {
+                        $status      = self::STATUS_WATCH;
+                        $watch_level = true;
+                    }
                 }
 
                 // Snooze actif : la cartouche n'est plus considérée comme en alerte.
@@ -1011,13 +1065,27 @@ class PluginPrintgestionAlert extends CommonDBTM {
                     'level_suspect'  => (bool)($computed['level_suspect'] ?? false),
                     'estimate_source' => self::estimateSourceOf($computed),
                     'readings_age'   => $computed['readings_age'] ?? null,
+                    'last_install'   => $installs[$k] ?? null,
                     'status'         => $status,
+                    // « À surveiller » au seul pourcentage : ni mail, ni demande automatique.
+                    'watch_level'    => $watch_level && !$is_snoozed,
                     'cartridge_type' => $cartridge_label,
                     'toner_color'    => $toner_color,
                     'expedition'     => $expedition,
                     'snoozed'        => $is_snoozed,
-                    'snooze_until'   => $is_snoozed ? $snoozed[$k] : null,
+                    'snooze_until'   => $is_snoozed ? $snooze['snooze_until'] : null,
                 ];
+            }
+        }
+
+        // Avant les verrous : une veille levée ne bloque plus la commande. Une veille reprise pendant le calcul reste.
+        if ($replaced !== []) {
+            $DB->delete(self::SNOOZES, ['id' => $replaced, 'date_creation' => ['<=', $now]]);
+            PluginPrintgestionLogger::info('alertes', sprintf('%d mise(s) en veille levée(s) : cartouche remplacée.', count($replaced)));
+        }
+        foreach ([[$cleared, $now], [$returned, null]] as [$ids, $since]) {
+            if ($ids !== []) {
+                $DB->update(self::SNOOZES, ['cleared_since' => $since], ['id' => $ids]);
             }
         }
 
@@ -1120,7 +1188,8 @@ class PluginPrintgestionAlert extends CommonDBTM {
         $skip_doubtful = PluginPrintgestionConfig::getTonerSetting('suspect_no_auto') === 1;
 
         foreach ($rows as $row) {
-            if ($row['status'] === self::STATUS_OK) {
+            // Bon, ou « À surveiller » au seul pourcentage (affiché, pas annoncé).
+            if ($row['status'] === self::STATUS_OK || !empty($row['watch_level'])) {
                 continue;
             }
             // Ignorer tout emplacement verrouillé : envoi en cours quel que soit son
@@ -1590,90 +1659,232 @@ class PluginPrintgestionAlert extends CommonDBTM {
 
     /**
      * Pose détectée ou confirmée d'un toner : la cartouche est neuve, ce qui valait pour l'ancienne tombe — sa mise en
-     * veille « Ne plus alerter » (réglage install_resets : une veille d'un an survivait au changement) et le « niveau
-     * figé suspect » forcé à la main.
+     * veille « jusqu'au remplacement », sa mise en veille datée (réglage install_resets : une veille d'un an survivait au
+     * changement) et le « niveau figé suspect » forcé à la main.
      */
     public static function onInstall(int $printers_id, string $property): void {
         if ($printers_id <= 0 || $property === '') {
             return;
         }
-        if (PluginPrintgestionConfig::getTonerSetting('install_resets') === 1) {
-            self::clearSnooze($printers_id, $property);
-        }
+        self::clearSnooze($printers_id, $property, PluginPrintgestionConfig::getTonerSetting('install_resets') !== 1);
         PluginPrintgestionToneroverride::clearForToner($printers_id, $property);
     }
 
-    /**
-     * Crée ou met à jour un snooze pour (imprimante, propriété) jusqu'à une date.
-     * Les lignes snoozées sont filtrées de listAll() et du dashboard.
-     */
-    public static function snooze(int $printers_id, string $property, int $days): bool {
+    // ── Mises en veille : « Ne plus alerter pendant… » et « Ne plus alerter jusqu'au remplacement » ──
+
+    const SNOOZES = 'glpi_plugin_printgestion_alert_snoozes';
+
+    /** Hausse qui suffit à voir une cartouche entamée ou rechargée, si le toner n'est plus en alerte (points). */
+    const SNOOZE_MIN_RISE = 10;
+
+    /** Colonnes de « jusqu'au remplacement » présentes ? Base pas encore complétée : veilles datées seulement. */
+    private static function hasReplacedColumns(): bool {
         global $DB;
-
-        if ($printers_id <= 0 || $property === '' || $days <= 0) {
-            return false;
-        }
-
-        $until = date('Y-m-d H:i:s', strtotime("+{$days} days"));
-
-        // Si un snooze actif existe déjà → on prolonge (on remplace la date)
-        $existing = $DB->request([
-            'SELECT' => ['id'],
-            'FROM'   => 'glpi_plugin_printgestion_alert_snoozes',
-            'WHERE'  => [
-                'printers_id'    => $printers_id,
-                'toner_property' => $property,
-            ],
-            'LIMIT'  => 1,
-        ])->current();
-
-        if (is_array($existing)) {
-            return (bool)$DB->update('glpi_plugin_printgestion_alert_snoozes', [
-                'snooze_until' => $until,
-                'users_id'     => (int)(Session::getLoginUserID() ?: 0),
-            ], ['id' => (int)$existing['id']]);
-        }
-
-        return (bool)$DB->insert('glpi_plugin_printgestion_alert_snoozes', PluginPrintgestionEntityscope::forPrinter($printers_id) + [
-            'printers_id'    => $printers_id,
-            'toner_property' => $property,
-            'snooze_until'   => $until,
-            'users_id'       => (int)(Session::getLoginUserID() ?: 0),
-            'date_creation'  => date('Y-m-d H:i:s'),
-        ]);
+        return $DB->fieldExists(self::SNOOZES, 'until_replaced');
     }
 
     /**
-     * Retourne les couples (printer, property) actuellement snoozés.
-     * Clé = "{printers_id}|{property}".
+     * Met en veille l'alerte de plusieurs toners, écrite en groupe. Une veille déjà en place est remplacée : elle repart
+     * de maintenant.
+     *
+     * @param array $slots          [['printers_id' => int, 'property' => string], ...]
+     * @param int   $days           durée, ou délai au plus tard pour « jusqu'au remplacement »
+     * @param bool  $until_replaced la veille s'arrête d'elle-même quand la nouvelle cartouche est vue
      */
-    public static function getSnoozedPairs(): array {
+    public static function snooze(array $slots, int $days, bool $until_replaced = false): bool {
         global $DB;
 
-        $out = [];
-        $now = date('Y-m-d H:i:s');
-
-        foreach ($DB->request([
-            'SELECT' => ['printers_id', 'toner_property', 'snooze_until'],
-            'FROM'   => 'glpi_plugin_printgestion_alert_snoozes',
-            'WHERE'  => ['snooze_until' => ['>', $now]],
-        ]) as $r) {
-            $key = $r['printers_id'] . '|' . $r['toner_property'];
-            $out[$key] = (string)$r['snooze_until'];
+        $extended = self::hasReplacedColumns();
+        if (empty($slots) || $days <= 0 || ($until_replaced && !$extended)) {
+            return false;
         }
+        $printer_ids = array_values(array_unique(array_map('intval', array_column($slots, 'printers_id'))));
+        $scopes      = [];
+        foreach ($DB->request(['SELECT' => ['id', 'entities_id', 'is_recursive'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $printer_ids]]) as $printer) {
+            $scopes[(int) $printer['id']] = ['entities_id' => (int) $printer['entities_id'], 'is_recursive' => (int) $printer['is_recursive']];
+        }
+        // Niveau de départ relu dans l'inventaire : c'est lui que la nouvelle cartouche devra dépasser.
+        $levels = PluginPrintgestionSnmpadapter::getLevels($printer_ids);
+        $rows   = [];
+        foreach ($slots as $slot) {
+            $printers_id = (int) $slot['printers_id'];
+            $property    = (string) $slot['property'];
+            if (!isset($scopes[$printers_id]) || $property === '') {
+                return false;
+            }
+            $parsed = $levels[$printers_id][$property] ?? null;
+            $rows[] = $scopes[$printers_id] + [
+                'printers_id'    => $printers_id,
+                'toner_property' => $property,
+                'snooze_until'   => date('Y-m-d H:i:s', strtotime("+{$days} days")),
+                'users_id'       => (int) (Session::getLoginUserID() ?: 0),
+                'date_creation'  => date('Y-m-d H:i:s'),
+            ] + ($extended ? [
+                'until_replaced' => $until_replaced ? 1 : 0,
+                'level_ref'      => !empty($parsed['usable']) ? (int) $parsed['value'] : null,
+                'cleared_since'  => null,
+            ] : []);
+        }
+        $DB->beginTransaction();
+        try {
+            self::clearSnoozes($slots);
+            PluginPrintgestionSchema::insertBulk(self::SNOOZES, $rows);
+            $DB->commit();
+        } catch (Throwable $e) {
+            $DB->rollBack();
+            PluginPrintgestionLogger::error('alertes', 'Mise en veille des alertes annulée : rien n\'est changé.', $e);
+            return false;
+        }
+        return true;
+    }
 
+    /**
+     * Veilles à juger, « printers_id|propriété » => veille : celles en cours (active), et celles « jusqu'au remplacement »
+     * arrivées à leur date limite sans remplacement constaté — l'alerte est revenue, l'écran dit pourquoi. judged : la
+     * veille tombe quand la nouvelle cartouche est vue (une veille datée, seulement avec le réglage install_resets).
+     */
+    private static function loadSnoozes(?array $printer_ids, string $now): array {
+        global $DB;
+
+        $extended = self::hasReplacedColumns();
+        $resets   = PluginPrintgestionConfig::getTonerSetting('install_resets') === 1;
+        $running  = ['snooze_until' => ['>', $now]];
+        $where    = $extended ? ['OR' => [$running, ['until_replaced' => 1]]] : $running;
+        if ($printer_ids !== null) {
+            $where['printers_id'] = array_values(array_unique(array_map('intval', $printer_ids))) ?: [0];
+        }
+        $out = [];
+        foreach ($DB->request(['FROM' => self::SNOOZES, 'WHERE' => $where]) as $r) {
+            $until_replaced = (int) ($r['until_replaced'] ?? 0) === 1;
+            $out[$r['printers_id'] . '|' . $r['toner_property']] = [
+                'id'             => (int) $r['id'],
+                'printers_id'    => (int) $r['printers_id'],
+                'toner_property' => (string) $r['toner_property'],
+                'snooze_until'   => (string) $r['snooze_until'],
+                'date_creation'  => (string) $r['date_creation'],
+                'until_replaced' => $until_replaced,
+                'level_ref'      => isset($r['level_ref']) ? (int) $r['level_ref'] : null,
+                'cleared_since'  => $r['cleared_since'] ?? null,
+                'active'         => (string) $r['snooze_until'] > $now,
+                'judged'         => $extended && ($until_replaced || $resets),
+            ];
+        }
         return $out;
     }
 
     /**
-     * Supprime un snooze expiré ou manuel.
+     * Toner en pourcentage : la cartouche a-t-elle été changée depuis la mise en veille ? Toujours une hausse mesurée
+     * depuis le plus bas niveau vu : au moins $delta points, ou SNOOZE_MIN_RISE si le toner n'est plus en alerte. « Plus
+     * en alerte » seul ne prouve rien (les jours restants varient), et un toner tombé à 0 % attend encore sa cartouche.
+     * Une veille datée ne tombe ici que pour un toner alors sans pourcentage ; les autres, à la pose détectée.
+     *
+     * @param array $snooze   veille de loadSnoozes()
+     * @param int   $level    niveau lu maintenant
+     * @param array $readings relevés du toner ['reading_date', 'level_percent']
+     * @param bool  $in_alert le toner serait-il en alerte sans sa veille ?
      */
-    public static function clearSnooze(int $printers_id, string $property): bool {
+    public static function isReplaced(array $snooze, int $level, array $readings, bool $in_alert, int $delta): bool {
+        $since  = (string) $snooze['date_creation'];
+        $before = array_filter($readings, static fn(array $r): bool => (string) $r['reading_date'] <= $since);
+        if ($snooze['level_ref'] === null) {
+            // Il se chiffre maintenant. Veille datée d'avant la 1.0.6 : des relevés plus anciens qu'elle disent qu'il
+            // était déjà en pourcentage.
+            return $level >= PluginPrintgestionCartridgehistory::STATE_INSTALL_MIN_LEVEL && ($snooze['until_replaced'] || $before === []);
+        }
+        if (!$snooze['until_replaced']) {
+            return false;
+        }
+        $lowest = min([$snooze['level_ref'], ...array_map(static fn(array $r): int => (int) $r['level_percent'], array_values(array_diff_key($readings, $before)))]);
+        return $level - $lowest >= $delta || ($level - $lowest >= self::SNOOZE_MIN_RISE && !$in_alert);
+    }
+
+    /**
+     * Toner sans pourcentage : la cartouche a-t-elle été changée ? Oui quand l'imprimante ne le dit plus vide ni presque
+     * vide depuis STATE_FRESH_DAYS jours, par une lecture récente et postérieure à la mise en veille (secouer une
+     * cartouche efface un « presque vide » un moment). Imprimante muette ou niveau inconnu : rien de prouvé, le décompte
+     * est gardé tel quel.
+     *
+     * @return array{0: bool, 1: ?string} [changée, plus dite vide depuis]
+     */
+    public static function judgeState(array $snooze, string $last_read, ?string $state, ?array $parsed, string $now): array {
+        if ($state !== null) {
+            return [false, null];
+        }
+        $limit = date('Y-m-d H:i:s', strtotime($now) - PluginPrintgestionCartridgehistory::STATE_FRESH_DAYS * DAY_TIMESTAMP);
+        if (!PluginPrintgestionCartridgehistory::isStateCleared($last_read, (string) $snooze['date_creation'], $limit, $state, $parsed)) {
+            return [false, $snooze['cleared_since']];
+        }
+        $since = $snooze['cleared_since'] ?? $now;
+        return [$since <= $limit, $since];
+    }
+
+    /**
+     * Veilles « jusqu'au remplacement » en cours de ces imprimantes : « printers_id|propriété » => ['since', 'until',
+     * 'author']. La cartouche est déjà traitée : PluginPrintgestionGuard refuse d'en commander une autre.
+     *
+     * @param int[] $printer_ids
+     */
+    public static function getReplacementSnoozes(array $printer_ids): array {
         global $DB;
-        return (bool)$DB->delete('glpi_plugin_printgestion_alert_snoozes', [
+
+        $out = [];
+        if (empty($printer_ids) || !self::hasReplacedColumns()) {
+            return $out;
+        }
+        foreach ($DB->request([
+            'SELECT'    => ['s.printers_id', 's.toner_property', 's.snooze_until', 's.date_creation', 's.users_id', 'u.name AS login', 'u.realname', 'u.firstname'],
+            'FROM'      => self::SNOOZES . ' AS s',
+            'LEFT JOIN' => ['glpi_users AS u' => ['ON' => ['s' => 'users_id', 'u' => 'id']]],
+            'WHERE'     => ['s.printers_id' => $printer_ids, 's.until_replaced' => 1, 's.snooze_until' => ['>', date('Y-m-d H:i:s')]],
+        ]) as $r) {
+            $out[$r['printers_id'] . '|' . $r['toner_property']] = [
+                'since'  => (string) $r['date_creation'],
+                'until'  => (string) $r['snooze_until'],
+                'author' => self::snoozeAuthor($r),
+            ];
+        }
+        return $out;
+    }
+
+    /** Auteur d'une veille, lu avec elle (users_id, login, realname, firstname) : aucune requête de plus. */
+    public static function snoozeAuthor(array $row): string {
+        return empty($row['login'])
+            ? __('GLPI', 'printgestion')
+            : formatUserName((int) $row['users_id'], $row['login'], $row['realname'], $row['firstname']);
+    }
+
+    /** Lève les veilles de plusieurs toners (« Réactiver les alertes »). Mêmes $slots que snooze(). */
+    public static function clearSnoozes(array $slots): bool {
+        global $DB;
+
+        $wanted = [];
+        foreach ($slots as $slot) {
+            $wanted[(int) $slot['printers_id'] . '|' . (string) $slot['property']] = (int) $slot['printers_id'];
+        }
+        $ids = [];
+        foreach ($wanted === [] ? [] : $DB->request([
+            'SELECT' => ['id', 'printers_id', 'toner_property'],
+            'FROM'   => self::SNOOZES,
+            'WHERE'  => ['printers_id' => array_values(array_unique($wanted))],
+        ]) as $r) {
+            if (isset($wanted[$r['printers_id'] . '|' . $r['toner_property']])) {
+                $ids[] = (int) $r['id'];
+            }
+        }
+        return $ids === [] || (bool) $DB->delete(self::SNOOZES, ['id' => $ids]);
+    }
+
+    /** Lève la veille d'un toner ; $replaced_only : seulement si elle court jusqu'au remplacement. */
+    public static function clearSnooze(int $printers_id, string $property, bool $replaced_only = false): bool {
+        global $DB;
+
+        if ($replaced_only && !self::hasReplacedColumns()) {
+            return true;
+        }
+        return (bool) $DB->delete(self::SNOOZES, [
             'printers_id'    => $printers_id,
             'toner_property' => $property,
-        ]);
+        ] + ($replaced_only ? ['until_replaced' => 1] : []));
     }
 
     /**

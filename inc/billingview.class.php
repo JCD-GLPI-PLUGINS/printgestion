@@ -84,10 +84,17 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             $actions[__CLASS__ . MassiveAction::CLASS_ACTION_SEPARATOR . 'pg_export_excel']
                 = "<i class='ti ti-file-spreadsheet me-1'></i>" . __('Exporter en Excel', 'printgestion');
         }
+        // Vue par client : une ligne n'a pas d'imprimante, donc pas de note.
+        if (PluginPrintgestionPrinternote::canWrite() && ($_SESSION['plugin_printgestion_billing_view'] ?? 'printer') !== 'client') {
+            $actions[__CLASS__ . MassiveAction::CLASS_ACTION_SEPARATOR . PluginPrintgestionPrinternote::ACTION] = PluginPrintgestionPrinternote::getActionLabel();
+        }
         return $actions;
     }
 
     static function showMassiveActionsSubForm(MassiveAction $ma) {
+        if ($ma->getAction() === PluginPrintgestionPrinternote::ACTION) {
+            return PluginPrintgestionPrinternote::showForm($ma, self::class);
+        }
         if ($ma->getAction() !== 'pg_export_excel') {
             return parent::showMassiveActionsSubForm($ma);
         }
@@ -112,6 +119,10 @@ class PluginPrintgestionBillingview extends CommonDBTM {
     static function processMassiveActionsForOneItemtype(MassiveAction $ma, CommonDBTM $item, array $ids) {
         global $DB;
 
+        if ($ma->getAction() === PluginPrintgestionPrinternote::ACTION) {
+            PluginPrintgestionPrinternote::process($ma, self::class, $ids);
+            return;
+        }
         if ($ma->getAction() !== 'pg_export_excel') {
             parent::processMassiveActionsForOneItemtype($ma, $item, $ids);
             return;
@@ -502,6 +513,9 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
                 }
                 return self::renderFlags($codes, $text);
+
+            case 'printers_id':
+                return PluginPrintgestionPrinternote::renderCell(self::class, (int) ($values[$field] ?? 0));
         }
         return parent::getSpecificValueToDisplay($field, $values, $options);
     }
@@ -633,6 +647,19 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'datatype'      => 'date',
             'massiveaction' => false,
         ];
+        // Dernière note de l'imprimante (Notes natives de GLPI) : lue à part, en une requête pour tout le tableau.
+        if (PluginPrintgestionPrinternote::canRead()) {
+            $tab[] = [
+                'id'            => '15',
+                'table'         => self::getTable(),
+                'field'         => 'printers_id',
+                'name'          => __('Dernière note', 'printgestion'),
+                'datatype'      => 'specific',
+                'nosearch'      => true,
+                'nosort'        => true,
+                'massiveaction' => false,
+            ];
+        }
 
         return $tab;
     }

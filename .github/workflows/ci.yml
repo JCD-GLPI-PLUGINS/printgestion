@@ -67,9 +67,17 @@ jobs:
       # prolongé à son dernier niveau (sinon des toners disparaissent du survol et les courbes s'arrêtent).
       - name: Graphique des cartouches (tests sans base)
         run: php .github/ci/test_tonerchart.php inc/tonerchart.class.php
+      # Historique des cartouches : hausses, poses et envois « Posée » réunis sans doublon, dans les entités de
+      # l'utilisateur ; colonne « Changé le » toujours remplie, donnée au calcul des jours si le réglage le veut.
+      - name: Historique des cartouches (tests sans base)
+        run: php .github/ci/test_historique.php inc
       # Classement des alertes (% ou jours restants) et niveau figé suspect jugé sur le rendement de la cartouche.
       - name: Alertes toner (tests sans base)
         run: php .github/ci/test_alerts.php inc
+      # 1.0.6 : barre du niveau, « Tous les toners », client court, exports en texte simple, colonnes par défaut et leur
+      # reprise, tri des jours restants.
+      - name: Tableau des alertes toner (tests sans base)
+        run: php .github/ci/test_ecran_toner.php inc
       # Annulation d'une expédition depuis le tableau Expéditions (motif, droits, périmètre client) et commande non
       # transmise entièrement annulée : jamais renvoyée aux Achats.
       - name: Annulation d'expédition (tests sans base)
@@ -81,6 +89,11 @@ jobs:
       # Onglet Alertes : masquer une alerte (durée, définitivement, réactiver), marquer livrée ou posée, suivi du colis.
       - name: Onglet Alertes (tests sans base)
         run: php .github/ci/test_alertes.php inc
+      # 1.0.6 : liste native des alertes d'imprimantes : état d'une ligne en PHP = état en SQL (tous les cas), filtre et tri de
+      # la colonne « État », boutons-filtres et pastille, actions massives et clic droit revérifiés ligne par ligne, plus de
+      # 200 lignes à l'écran, parties de l'onglet selon les droits.
+      - name: Liste des alertes d'imprimantes (tests sans base)
+        run: php .github/ci/test_printerevent.php inc
       # Optimisations pour un gros parc : résolution des cartouches en lot = résolution unitaire, cas par cas ; niveaux
       # lus pour quelques imprimantes = niveaux du parc entier.
       - name: Résolution en lot, niveaux partiels (tests sans base)
@@ -119,10 +132,18 @@ jobs:
       # masquages, demande de recalcul servie, constats douteux des transporteurs, emplacement renommé.
       - name: Toner → livraison, règles (tests sans base)
         run: php .github/ci/test_toners.php inc
+      # « Ne plus alerter jusqu'au remplacement » : fin sûre avec et sans pourcentage, date limite, commande et mise en
+      # demande bloquées, action groupée.
+      - name: Alertes toner, attente de remplacement (tests sans base)
+        run: php .github/ci/test_remplacement.php inc
       # Toner → livraison sur la base simulée : pose avant l'envoi, masquages levés, mails qui suivent une commande
       # envoyés une seule fois, livraison avant le départ, emplacement renommé, rythme du suivi public.
       - name: Toner → livraison, écritures (tests sans base)
         run: php .github/ci/test_livraison.php inc
+      # 1.0.6 : un seul envoi par imprimante : autres toners proposés (critères, client, même cartouche), liste repassée côté
+      # serveur, toner verrouillé retiré sans refuser le reste, « À surveiller » au pourcentage sans mail ni demande, aperçu.
+      - name: Un seul envoi par imprimante (tests sans base)
+        run: php .github/ci/test_un_envoi.php inc
       # Déplacer une sonde vers une autre entité : noms des plages et des tâches, décision du TAG, TAG vide, jobs propres à la
       # sonde, entité proposée, empreinte de l'aperçu, réglages du transfert natif (rien de supprimé).
       - name: Déplacer une sonde, règles (tests sans base)
@@ -185,6 +206,10 @@ jobs:
       # quand rien ne peut remonter.
       - name: Textes et raccordement (tests sans base)
         run: php .github/ci/test_textes.php inc
+      # 1.0.6 : notes de l'imprimante depuis Alertes toner et la Facturation : droits, une note par imprimante, autre client
+      # refusé, dernière note lue en une requête, colonnes de l'utilisateur gardées quand une colonne s'ajoute.
+      - name: Notes de l'imprimante (tests sans base)
+        run: php .github/ci/test_notes.php inc
       # Gros parc (2 500 imprimantes, 300 sondes) : couverture servie sans calcul pendant les vagues, contrôle du schéma
       # sous verrou, lignes du journal limitées et vagues, journal de GLPI Inventory sans LIKE, tâches sans cible
       # repoussées (deux heures au plus), quota des installeurs (rattrapage de jour d'une sonde en retard de
