@@ -28,16 +28,17 @@ c'est qu'il ne vous a pas été ouvert : demandez-le à votre administrateur.
 
 | Vous pouvez… | Écran | Il vous faut le droit… |
 |---|---|---|
-| Voir les toners qui baissent | [Alertes toner](alertes-toner.md) | Alertes toner → Voir |
-| Saisir un relevé à la main, faire taire une alerte | [Relevé manuel](releve-manuel.md), Alertes toner | Alertes toner → Agir |
-| Voir les demandes d'envoi | [Demandes d'envoi](demandes.md) | Alertes toner → Voir, ou Demandes d'envoi → Voir |
-| Modifier, valider, annuler une demande ; commander | [Demandes d'envoi](demandes.md) | Demandes d'envoi → Modifier, valider, annuler |
-| Suivre les colis | [Expéditions](expeditions.md) | Expéditions → Voir |
-| Changer le statut d'un colis (livré, posé, annulé…) | [Expéditions](expeditions.md) | Expéditions → Éditer |
-| Voir ce qui demande une action | [Alertes](alertes.md) | Expéditions → Voir, ou Demandes d'envoi → Voir ; Alertes toner → Voir pour les imprimantes, Collecte SNMP / Déploiement Agent → Voir pour les sondes |
-| Voir les erreurs d'une imprimante (bourrage, panne, entretien) | [Les erreurs d'une imprimante](erreurs-imprimante.md) | Alertes toner → Voir |
-| Voir le coût à la page, l'exporter en Excel | [Coût à la page](cout-page.md) | Coût à la page → Voir, Exporter |
-| Voir les contrats, régler les tarifs | [Contrats](contrats.md) | Contrats → Voir, Éditer les tarifs |
+| Voir les toners qui baissent | [Alertes toner](alertes-toner.md) | Alertes toner → Lecture |
+| Saisir un relevé à la main, faire taire une alerte | [Relevé manuel](releve-manuel.md), Alertes toner | Alertes toner → Mettre à jour |
+| Voir les demandes d'envoi | [Demandes d'envoi](demandes.md) | Alertes toner → Lecture, ou Demandes d'envoi → Lecture |
+| Lire ou ajouter une note sur une imprimante | [Alertes toner](alertes-toner.md#noter-quelque-chose-sur-une-imprimante), [Coût à la page](cout-page.md#noter-quelque-chose-sur-une-imprimante) | Celui de l'écran, et les droits de GLPI sur les notes des imprimantes |
+| Modifier, valider, annuler une demande ; commander | [Demandes d'envoi](demandes.md) | Demandes d'envoi → Mettre à jour |
+| Suivre les colis | [Expéditions](expeditions.md) | Expéditions → Lecture |
+| Changer le statut d'un colis (livré, posé, annulé…) | [Expéditions](expeditions.md) | Expéditions → Mettre à jour |
+| Voir ce qui demande une action | [Alertes](alertes.md) | Expéditions → Lecture, ou Demandes d'envoi → Lecture ; Alertes toner → Lecture pour les imprimantes, Collecte SNMP / Déploiement Agent → Lecture pour les sondes |
+| Voir les erreurs d'une imprimante (bourrage, panne, entretien) | [Les erreurs d'une imprimante](erreurs-imprimante.md) | Alertes toner → Lecture |
+| Voir le coût à la page, l'exporter en Excel | [Coût à la page](cout-page.md) | Coût à la page → Lecture ; Créer pour l'export |
+| Voir les contrats, régler les tarifs | [Contrats](contrats.md) | Contrats → Lecture ; Mettre à jour pour les tarifs |
 | Mettre une imprimante sous contrat | [Contrats](contrats.md#mettre-une-imprimante-sous-contrat) | Mise en service |
 
 ## Les pages de ce guide

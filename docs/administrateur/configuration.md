@@ -69,6 +69,7 @@ N'allumez que ce que vous utilisez : un module éteint n'a ni menu, ni onglet, n
 | À surveiller sous (jours restants) | Un toner passe « à surveiller » | 30 jours |
 | Critique sous (%) | Un toner passe « critique » sous ce niveau, tant que ses jours restants ne sont pas fiables (voir plus bas) | 15 % |
 | Critique sous (jours restants) | … ou s'il lui reste moins de ces jours | 7 jours |
+| Bientôt à commander sous (%) | Deux effets. À ce niveau ou en dessous, un toner sans jours restants fiables passe « à surveiller », à l'écran seulement. Et il est proposé, case décochée, quand on commande un autre toner de la même imprimante, s'il lui reste 60 jours au plus ou si ses jours restants ne sont pas connus ; un toner déjà en alerte est proposé quel que soit son niveau. De 0 à 60 ; 0 = les deux sont coupés | 25 % |
 | Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel). Une commande toujours « En attente » après ce délai est signalée « Commande sans nouvelles » (onglet Alertes, toujours actif) | 7 jours |
 | Alerte « toujours pas changée » | Active ou coupe ce signalement | Activée |
 | Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » ; l'estimation des jours restants repart de cette hausse | 20 % |
@@ -86,6 +87,7 @@ place ou ses précédentes). Le pourcentage n'est plus alors qu'un filet de séc
 | 22 % | 7 jours | Critique |
 | 5 % | 20 jours, fiables | Critique (filet de sécurité) |
 | 15 % | Pas encore fiables (imprimante récente) | Critique |
+| 20 % | Pas encore fiables (imprimante récente) | À surveiller, à l'écran seulement : ni mail, ni demande d'envoi automatique |
 
 ### Une imprimante à part
 
@@ -126,7 +128,7 @@ l'ancien comportement. Chaque champ a sa bulle **i**.
 | Réglage | Effet | Défaut |
 |---|---|---|
 | **Toner sans pourcentage** | Un toner que l'imprimante ne chiffre pas (« WARNING », ou ses alertes « presque vide », « vide ») passe « à surveiller » ou « critique » et se commande comme les autres. Une alerte de l'imprimante ne compte pour un toner que si son code ou son libellé parle du toner : agrafes, kits ou bacs vides ne deviennent jamais un toner noir à commander. Coupé : il est ignoré. | Activé |
-| **Une pose remet le toner à zéro** | Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de niveau, et lève son « Ne plus alerter ». Confirmée le jour même d'une pose détectée, c'est la même cartouche : le cycle part de la plus ancienne des deux. | Activé |
+| **Une pose remet le toner à zéro** | Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de niveau, et lève son « Ne plus alerter pendant… » (« Ne plus alerter jusqu'au remplacement » est levé dans tous les cas). Confirmée le jour même d'une pose détectée, c'est la même cartouche : le cycle part de la plus ancienne des deux. | Activé |
 | **Estimation douteuse : ni mail ni proposition** | Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, reste dans les alertes avec son marqueur, mais ne part ni dans le mail « toner bas » ni dans les demandes proposées : quelqu'un vérifie d'abord. | Activé |
 | **Pose d'un toner sans pourcentage** | Toner que l'imprimante ne chiffre pas, cartouche livrée : quand l'imprimante ne le dit plus presque vide ni vide (inventaire ou relevé de la sonde fait après la livraison), la pose est constatée comme une hausse de niveau. Jamais avant la livraison. Sans effet si *Toner sans pourcentage* est coupé. | Activé |
 | **Rendement couleur par défaut** | Pages par cartouche cyan, magenta ou jaune, quand rien d'autre n'est connu. | 0 (= le rendement par défaut) |
@@ -140,6 +142,7 @@ l'ancien comportement. Chaque champ a sa bulle **i**.
 | **Pose avant l'envoi** | Cartouche posée alors que la commande est encore « En attente » : la commande est gardée, une alerte « Cartouche posée avant l'envoi » laisse la garder ou l'annuler. Coupé : la commande est close comme posée. | Activé |
 | **Masquage borné des commandes** | « Ne plus alerter › Définitivement » refusé sur « Commande sans nouvelles », « Livraison en retard » et « Cartouche posée avant l'envoi » ; un masquage est levé si le toner devient critique (s'il ne l'était pas déjà au masquage). | Activé |
 | **Masquage levé quand c'est réglé** | Une alerte masquée dont le problème est réglé perd son masquage : un nouveau problème sur la même expédition, imprimante ou sonde s'affiche. | Activé |
+| **En attente de remplacement, au plus (jours)** | Durée maximale de « Ne plus alerter jusqu'au remplacement » (Alertes toner). Pendant l'attente, ce toner ne peut pas être commandé. Passé ce délai sans cartouche neuve constatée, l'alerte revient et le dit. De 15 à 365. La date limite est fixée au moment du geste : changer ce réglage ne touche pas les attentes déjà posées. | 90 |
 | **« Renvoyer aux Achats » complet** | Après un renvoi réussi, les mails cochés à la commande (planification, courtoisie) partent, une seule fois. | Activé |
 | **Courtoisie par la file de GLPI** | Les mails de courtoisie partent par la file des notifications (tâche `queuednotification`) et non pendant la page : une grosse commande ne s'arrête pas à mi-chemin. | Activé |
 | **Livraison avant départ (jours)** | Un transporteur qui annonce une livraison plus de N jours avant le départ enregistré (ancien numéro recopié) : rien n'est constaté, l'expédition est signalée. | 1 |
@@ -198,9 +201,28 @@ recevoir la même commande deux fois : désactivez-la.
 > Le plugin n'envoie jamais de rafale : une commande de plusieurs cartouches fait **un** mail (liste plafonnée,
 > détail dans l'Excel joint), et un contact qui reçoit plusieurs cartouches reçoit **un** mail de courtoisie.
 
-Le **code d'un lien d'installation** (1.0.5, notification **Print Gestion - Code du lien d'installation**) n'a ni rôle
-ni destinataire à choisir : il part à l'adresse donnée en créant le lien. Notification coupée : plus de lien à partager,
-le bouton est gris et le dit. Voir [Installer une sonde](installer-sonde.md#partager-un-lien-avec-le-client).
+Deux mails partent au client à qui vous donnez un **lien d'installation**, à l'adresse saisie en créant le lien. Ils n'ont
+ni rôle ni destinataire à choisir :
+
+| Notification GLPI | Ce qu'elle envoie |
+|---|---|
+| **Print Gestion - Lien d'installation** (1.0.6) | Le lien, dès que vous cliquez **Envoyer le lien** |
+| **Print Gestion - Code du lien d'installation** (1.0.5) | Le code à 6 chiffres, quand le client le demande |
+
+Notification du code coupée : plus de lien à partager, le bouton est gris et le dit. Voir
+[Installer une sonde](installer-sonde.md#partager-un-lien-avec-le-client).
+
+### Changer le texte ou le logo d'un mail
+
+1. Dans **Notifications du plugin**, cliquez le mail à changer : sa notification GLPI s'ouvre.
+2. Onglet **Modèles** : ouvrez le modèle, puis sa traduction.
+3. Changez le texte dans l'éditeur ; un logo s'ajoute avec le bouton image, ou par son adresse web.
+4. Gardez les **balises** entre `##` : GLPI les remplace. Pour le mail du lien, `##printgestion.link##` (le lien),
+   `##printgestion.client##` (le client) et `##printgestion.expires##` (la date de fin).
+
+Une mise à jour du plugin ne réécrit jamais un modèle existant.
+
+![Le modèle du mail du lien](../images/lien_mail_modele.png)
 
 Les **compteurs programmés** (Coût à la page → Envois programmés) n'ont pas de rôle non plus : chaque envoi a ses
 propres destinataires. Une adresse qui n'est pas celle d'un utilisateur GLPI ne reçoit le fichier joint que si
@@ -253,10 +275,15 @@ place.
 **Imprimante muette après (jours)** : au-delà, une imprimante sans nouvelle relève est comptée « sans relevé ». Une
 imprimante suivie à la main (relevés saisis) a son propre délai : 35 jours, pour qu'un relevé par mois suffise.
 
-**Imprimante bloquée : alerte après (heures)** : un bourrage, un capot ouvert, plus de papier ou un bac de sortie plein
-n'arrivent dans l'onglet Alertes que s'ils durent plus longtemps — 4 heures par défaut, 720 au plus. En deçà, la
-situation reste dans l'historique de l'imprimante (onglet *Erreurs et alertes*). Une intervention demandée par
-l'imprimante, ou un entretien dû, alertent tout de suite.
+**Bourrage ou capot : alerte après (h)** (1.0.6) : 24 heures par défaut, 720 au plus. Le client s'en occupe
+d'habitude dans la journée ; dégagé avant, il n'y a pas d'alerte.
+
+**Imprimante bloquée : alerte après (h)** : pour une pièce absente ou un message critique que Print Gestion ne
+connaît pas. 4 heures par défaut, 720 au plus.
+
+En deçà de ces délais, la situation reste dans l'historique de l'imprimante (onglet *Erreurs et alertes*). Une panne ou
+un entretien dû alerte tout de suite. Le papier, le bac de sortie plein et la pause n'alertent jamais
+([le détail](../utilisateur/alertes.md#alerte-ou-information-)).
 
 Les réglages des sondes elles-mêmes (version servie, mise à jour automatique des nouvelles sondes) sont sur la page
 **Installeur GLPI Agent** du module, partie **Réglages** ; le suivi de chacune, sur la page [Les sondes](sondes.md). Le rythme du relevé
@@ -358,9 +385,9 @@ techniciens l'a avant que le client n'appelle, avec les délais (SLA, OLA) de sa
 
 | Sorte | Ce que c'est | Ticket | Créé |
 |---|---|---|---|
-| **Imprimante : intervention demandée** | Panne ou appel au technicien signalé par l'imprimante | Oui | tout de suite |
+| **Imprimante : intervention demandée** | Panne ou appel au technicien signalé par l'imprimante ; à cause du papier seulement, après 48 heures | Oui | tout de suite |
 | **Imprimante : entretien dû** | Kit, unité de fusion, tambour ou bac de récupération à changer, quand son niveau n'est pas suivi par les alertes toner | Non | après 24 heures |
-| **Imprimante bloquée** | Bourrage, capot ouvert, plus de papier, bac de sortie plein, au-delà du seuil « Imprimante bloquée » ; le délai s'y ajoute | Oui | tout de suite |
+| **Imprimante bloquée** | Bourrage ou capot ouvert, pièce absente, au-delà de leur délai d'alerte ; ce délai-ci s'y ajoute. Jamais pour le papier | Oui | tout de suite |
 | **Imprimante qui ne remonte plus** | Plus d'inventaire réseau alors que sa sonde contacte GLPI | Non | tout de suite |
 | **Sonde en erreur** | « Erreur rencontrée » : installation, script, GLPI Agent, mise à jour, relevé | Oui | après 2 heures |
 | **Sonde sans contact** | GLPI Agent de la sonde ne contacte plus GLPI depuis le délai « muette » | Oui | tout de suite |

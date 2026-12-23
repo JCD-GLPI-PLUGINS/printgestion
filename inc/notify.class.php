@@ -64,6 +64,7 @@ class PluginPrintgestionNotify {
             'gabarit_releve_client'  => PluginPrintgestionReadingrequest::class,
             'gabarit_releve_relance' => PluginPrintgestionReadingrequest::class,
             'gabarit_lien_code'      => PluginPrintgestionInstalllink::class,
+            'gabarit_lien'           => PluginPrintgestionInstalllink::class,
         ];
     }
 
@@ -177,6 +178,16 @@ class PluginPrintgestionNotify {
                 'name'     => 'Print Gestion - Code du lien d\'installation',
                 'label'    => __('Code à 6 chiffres envoyé au client qui ouvre un lien de téléchargement de l\'installeur', 'printgestion'),
                 'gabarits' => ['gabarit_lien_code'],
+                'targets'  => [self::GIVEN_RECIPIENTS],
+                'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
+                'always'   => true,
+            ],
+            // 1.0.6 : le lien part de GLPI. Coupée, le lien est créé quand même, à copier.
+            'installlink_send' => [
+                'itemtype' => PluginPrintgestionInstalllink::class,
+                'name'     => 'Print Gestion - Lien d\'installation',
+                'label'    => __('Lien de téléchargement de l\'installeur envoyé au client (bouton « Partager un lien… »)', 'printgestion'),
+                'gabarits' => ['gabarit_lien'],
                 'targets'  => [self::GIVEN_RECIPIENTS],
                 'attach'   => NotificationSetting::ATTACH_NO_DOCUMENT,
                 'always'   => true,
@@ -345,7 +356,8 @@ class PluginPrintgestionNotify {
             'printgestion.comment'         => __('Message de la personne qui transfère', 'printgestion'),
             'printgestion.author'          => __('Auteur de l\'action', 'printgestion'),
             'printgestion.period'          => __('Période des compteurs', 'printgestion'),
-            'printgestion.link'            => __('Lien de saisie du relevé par le client', 'printgestion'),
+            'printgestion.link'            => __('Lien donné au client (saisie du relevé, téléchargement de l\'installeur)', 'printgestion'),
+            'printgestion.expires'         => __('Date de fin du lien de téléchargement', 'printgestion'),
             'printgestion.code'            => __('Code de téléchargement de l\'installeur (15 minutes)', 'printgestion'),
             'printgestion.glpi_url'        => __('URL de GLPI', 'printgestion'),
         ];
@@ -416,7 +428,13 @@ class PluginPrintgestionNotify {
         try {
             NotificationEvent::raiseEvent($event, $item, $options);
         } catch (Throwable $e) {
-            PluginPrintgestionLogger::error('notifications', sprintf('Événement %s (%s) : erreur pendant l\'émission.', $event, $itemtype), $e);
+            // Le lien ou le code d'un client n'entre jamais au journal : l'erreur y est dite sans la requête qu'elle cite.
+            $private = $item instanceof PluginPrintgestionInstalllink;
+            PluginPrintgestionLogger::error(
+                'notifications',
+                sprintf('Événement %s (%s) : erreur pendant l\'émission.', $event, $itemtype) . ($private ? ' ' . self::describeError($e) : ''),
+                $private ? null : $e
+            );
             $out['reason'] = 'exception';
             $out['error']  = __('erreur technique pendant l\'émission (détail dans le journal printgestion)', 'printgestion');
         }
@@ -457,6 +475,15 @@ class PluginPrintgestionNotify {
         }
         $out['ok'] = true;
         return $out;
+    }
+
+    /**
+     * Une erreur pour le journal, sans la requête SQL que GLPI ajoute à son message : à l'insertion dans la file d'attente,
+     * elle contient tout le corps du mail (en clair sous GLPI 11).
+     */
+    private static function describeError(Throwable $e): string {
+        $message = explode(' in SQL query', $e->getMessage(), 2)[0];
+        return sprintf('%s : %s (%s:%d)', get_class($e), PluginPrintgestionInstalllink::cleanMailError($message), $e->getFile(), $e->getLine());
     }
 
     /**
@@ -602,9 +629,9 @@ class PluginPrintgestionNotify {
 
     // ── Installation ──────────────────────────────────────────────────────────
 
-    /** Colonnes des gabarits arrivés après coup (suivi de colis, code d'un lien) : avant leur création, qui les écrit. */
+    /** Colonnes des gabarits arrivés après coup (suivi de colis, code d'un lien, lien) : avant leur création, qui les écrit. */
     public static function ensureSchema(): void {
-        foreach (['gabarit_suivi', 'gabarit_lien_code'] as $column) {
+        foreach (['gabarit_suivi', 'gabarit_lien_code', 'gabarit_lien'] as $column) {
             PluginPrintgestionSchema::ensureColumn(
                 'glpi_plugin_printgestion_configs',
                 $column,

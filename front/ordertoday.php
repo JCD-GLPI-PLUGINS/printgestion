@@ -47,7 +47,7 @@ PluginPrintgestionMenu::showTabBar('tn_alerts', false, '', $back);
 
 $chosen = array_slice($ids($_GET['ids'] ?? []), 0, PluginPrintgestionAlertview::TODAY_MAX);
 if (isset($_GET['prepare']) && $chosen !== []) {
-    PluginPrintgestionAlertview::showOrderTodayConfirm($chosen);
+    PluginPrintgestionAlertview::showOrderTodayConfirm($chosen, PluginPrintgestionAlertview::companionKeys($_GET['also'] ?? []));
 } else {
     if (isset($_GET['prepare'])) {
         echo "<div class='alert alert-warning'>" . $esc(__('Aucune cartouche cochée.', 'printgestion')) . '</div>';

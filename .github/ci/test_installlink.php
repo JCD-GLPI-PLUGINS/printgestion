@@ -2,6 +2,8 @@
 /**
  * Lien de téléchargement donné à un client (PluginPrintgestionInstalllink), joué sur la base simulée :
  *   - création et annulation : refus motivés, clés dérivées, rien en clair en base ni dans l'historique ;
+ *   - mail du lien : envoyé à la création, raison d'un échec, renvoi, clé jamais écrite, gabarit et notification posés
+ *     une seule fois par « Mettre à jour » ;
  *   - page du client : chaque état, une ouverture sans effet, rien d'interne montré, tout échappé ;
  *   - code par mail : délais, essais, demandes simultanées, envoi raté, déblocage ;
  *   - fichier : jamais sans code, liste blanche des systèmes, trente au plus, installation par un seul PC.
@@ -19,9 +21,10 @@ $N        = 'PluginPrintgestionNotify';
 $LINKS    = SchemaDB::LINKS;
 
 $entity = static function (int $id = 5): Entity { $entity = new Entity(); $entity->getFromDB($id); return $entity; };
-/** Crée un lien et rend sa clé, lue dans l'adresse montrée à son créateur. */
+/** Crée un lien et rend sa clé, lue dans l'adresse montrée à son créateur. Le mail du lien n'est pas gardé : $sent ne compte que les codes. */
 $create = static function (string $ips = '') use ($L, $entity): string {
     $L::createFor($entity(), 'contact@example.org', $ips);
+    PluginPrintgestionNotify::$sent = [];
     return substr((string) strrchr((string) end($_SESSION[$L::SESSION_KEY]), '='), 1);
 };
 $open = static fn(string $token): string => $L::respond($token, false, [])['html'] ?? '';
@@ -101,10 +104,11 @@ fake_install_reset();
 $check('aucun lien : rien d\'affiché', $L::getListHtml($entity()), '');
 $token = $create();
 $html  = $L::getListHtml($entity());
-$check('lien créé : adresse complète, « Copier », « Préparer un mail », « Annuler »', array_filter([$token, 'Copier le lien', 'mailto:contact@example.org', "name='cancel'", 'En attente'], static fn(string $part) => !str_contains($html, $part)), []);
+$check('lien créé : adresse complète, « Copier », « Annuler », mail envoyé', array_filter([$token, 'Copier le lien', "name='cancel'", 'En attente', 'Mail envoyé le ' . $link('date_mail')], static fn(string $part) => !str_contains($html, $part)), []);
+$check('mail parti : ni « Renvoyer », ni messagerie du technicien', [str_contains($html, "name='resend'"), str_contains($html, 'mailto:')], [false, false]);
 unset($_SESSION[$L::SESSION_KEY]);
 $html = $L::getListHtml($entity());
-$check('autre session : l\'état et « Annuler », plus le lien', [str_contains($html, "name='cancel'"), str_contains($html, 'Copier le lien'), str_contains($html, 'mailto:')], [true, false, false]);
+$check('autre session : l\'état et « Annuler », plus le lien', [str_contains($html, "name='cancel'"), str_contains($html, 'Copier le lien')], [true, false]);
 $states = [
     'Téléchargé le 2026-12-22 10:00:00' => ['date_download' => '2026-12-22 10:00:00'],
     'Expiré le'                         => ['expires_at' => time() - 1],
@@ -120,15 +124,186 @@ fake_set($LINKS, ['date_cancel' => null, 'date_installed' => null, 'expires_at' 
 $check('TAG changé : à refaire, encore annulable', [str_contains($L::getListHtml($entity()), 'À refaire'), str_contains($L::getListHtml($entity()), "name='cancel'")], [true, true]);
 $button = $L::getShareButton(5, true);
 $N::$active = false;
-$check('bouton : ouvert, ou grisé avec la raison', [str_contains($button, "name='email'"), str_contains($L::getShareButton(5, true), 'disabled') && str_contains($L::getShareButton(5, true), 'notification'), str_contains($L::getShareButton(5, false), 'disabled')], [true, true, true]);
+$check('bouton : ouvert (« Envoyer le lien »), ou grisé avec la raison', [str_contains($button, "name='email'") && str_contains($button, 'Envoyer le lien'), str_contains($L::getShareButton(5, true), 'disabled') && str_contains($L::getShareButton(5, true), 'notification'), str_contains($L::getShareButton(5, false), 'disabled')], [true, true, true]);
 
-$mailto = $L::getMailto('contact@example.org', $L::getURL($token), 'Maison « Médicale » & Cie', 1000);
-parse_str((string) parse_url($mailto, PHP_URL_QUERY), $parts);
-$check('mail préparé : le lien en tête, retours à la ligne et accents encodés, jamais de « + »', [str_starts_with($parts['body'], $L::getURL($token) . "\r\n"), str_contains($parts['body'], 'Maison « Médicale » & Cie'), str_contains($mailto, '+')], [true, true, false]);
-$check('mail préparé : borné, même avec un nom ou une adresse très longs', array_filter([
-    strlen($L::getMailto('contact@example.org', $L::getURL($token), str_repeat('é', 300), 1000)),
-    strlen($L::getMailto(str_repeat('a', 60) . '@example.org', 'https://' . str_repeat('glpi.', 40) . 'test/?t=' . $token, str_repeat('é', 300), 1000)),
-], static fn(int $length) => $length > $L::MAILTO_MAX), []);
+// ── Mail du lien ──────────────────────────────────────────────────────────────
+/** Le lien tel que son créateur le voit, et l'absence de sa clé là où elle ne doit jamais être écrite. */
+$url     = static fn(): string => (string) end($_SESSION[$L::SESSION_KEY]);
+$written = static fn(string $token): bool => str_contains(json_encode($GLOBALS['DB']->tables) . implode(Log::$lines) . implode(PluginPrintgestionLogger::$lines) . implode(PluginPrintgestionLogger::$errors), $token);
+fake_install_reset();
+$result = $L::createFor($entity(), ' contact@example.org ', '192.0.2.20');
+$check('créer un lien l\'envoie tout de suite à son client', [$result, $N::$sent], [['ok' => true, 'message' => 'Lien envoyé à contact@example.org.'], [[
+    'id' => 1, 'event' => 'installlink_send', 'entities_id' => 5, 'recipients' => [['email' => 'contact@example.org', 'usertype' => NotificationTarget::EXTERNAL_USER]],
+    'link' => $url(), 'client' => 'CABINETDEMO', 'expires' => date('d/m/Y \à H:i', $link('expires_at')),
+]]]);
+$check('mail daté, aucune erreur', [$link('date_mail') !== null, $link('mail_error')], [true, null]);
+$token  = substr($url(), -48);
+$bodies = static fn(): array => array_map(static fn(array $row): array => [$row['body_text'], $row['body_html']], $GLOBALS['DB']->tables['glpi_queuednotifications']);
+$check('file d\'attente de GLPI : le mail parti y reste, vidé de son lien', [$bodies(), $written($token)], [[[null, null]], false]);
+$post($token, ['do' => 'code']);
+$check('le mail du code n\'est pas touché', $bodies()[1], ['Bonjour, ' . $code(), 'Bonjour, ' . $code()]);
+
+fake_install_reset();
+$N::$works = false;
+$N::$error = "Expected response code \"250\" but got code \"554\", with message \"554 5.7.1\r\n %s refusé\".";
+$result    = $L::createFor($entity(), 'contact@example.org', '');
+$token     = substr($url(), -48);
+$html      = $L::getListHtml($entity());
+$check('mail refusé : le lien et ses clés restent, la raison est dite', [$result['ok'], str_contains((string) $link('mail_error'), '554 5.7.1'), count($DB->tables[$LINKS]), count($DB->tables[SchemaDB::KEYS]), $link('date_mail')], [false, true, 1, 9, null]);
+$check('la raison à l\'écran, « Renvoyer », « Copier le lien », « Annuler »', array_filter(['<warning>', "Mail non parti<span class='me-2'>[?Expected response code", "name='resend'", 'Copier le lien', "name='cancel'"], static fn(string $part) => !str_contains($html, $part)), []);
+$check('serveur mail qui cite le lien : sa clé n\'est écrite nulle part, ni dans le message', [$T::isWellFormed($token), $written($token), str_contains($result['message'], $token), str_contains((string) $link('mail_error'), "\n")], [true, false, false, false]);
+$check('l\'échec est au journal, une fois', count(preg_grep('/^warning installlink Mail du lien d\'installation 1 non parti/', PluginPrintgestionLogger::$lines)), 1);
+$check('la page du client s\'ouvre quand même', str_contains($open($token), 'Recevoir mon code'), true);
+$check('« Renvoyer » qui rate encore : dit, toujours possible', [$L::resend(1)['ok'], count($N::$sent), str_contains($L::getListHtml($entity()), "name='resend'")], [false, 2, true]);
+$N::$works = true;
+$result    = $L::resend(1);
+$check('« Renvoyer » : même lien, même adresse, mail daté', [$result, end($N::$sent)['link'] === $url(), end($N::$sent)['recipients'][0]['email'], $link('date_mail') !== null, $link('mail_error')], [['ok' => true, 'message' => 'Lien envoyé à contact@example.org.', 'entities_id' => 5], true, 'contact@example.org', true, null]);
+$check('mail parti : plus de bouton, une demande de trop n\'envoie rien', [str_contains($L::getListHtml($entity()), "name='resend'"), $L::resend(1)['ok'], count($N::$sent)], [false, false, 3]);
+
+$N::$sent = [];
+$refused  = [];
+foreach ([
+    'annulé'           => ['date_cancel' => '2026-12-22 10:00:00'],
+    'installé'         => ['date_cancel' => null, 'date_installed' => '2026-12-22 10:00:00', 'computer' => 'PC-ACCUEIL'],
+    'expiré'           => ['date_installed' => null, 'expires_at' => time() - 1],
+    'TAG changé'       => ['expires_at' => time() + 60, 'tag' => 'ANCIEN'],
+] as $what => $fields) {
+    fake_set($LINKS, ['mail_error' => 'serveur mail injoignable'] + $fields);
+    $html           = $L::getListHtml($entity());
+    $refused[$what] = [str_contains($html, "Mail non parti<span class='me-2'>[?serveur mail injoignable]"), str_contains($html, "name='resend'"), $L::resend(1)['ok'], $L::resend(1)['entities_id']];
+}
+fake_set($LINKS, ['tag' => 'CABINETDEMO']);
+unset($_SESSION[$L::SESSION_KEY]);
+$html                     = $L::getListHtml($entity());
+$refused['autre session'] = [str_contains($html, "Mail non parti<span class='me-2'>[?serveur mail injoignable]"), str_contains($html, "name='resend'"), $L::resend(1)['ok'], $L::resend(1)['entities_id']];
+$check('lien fini : la raison ne sert plus ; à refaire ou d\'une autre session : la raison seule ; rien n\'est renvoyé', [array_unique($refused, SORT_REGULAR), array_keys($refused, [true, false, false, 5]), $N::$sent], [['annulé' => [false, false, false, 5], 'TAG changé' => [true, false, false, 5]], ['TAG changé', 'autre session'], []]);
+fake_set($LINKS, ['entities_id' => 99]);
+$check('lien d\'une entité hors de portée, ou inconnu : introuvable, rien n\'est envoyé', [$L::resend(1)['entities_id'], $L::resend(42)['entities_id'], $L::resend(0)['entities_id'], $N::$sent], [null, null, null, []]);
+
+fake_install_reset();
+$N::$hangs = true;
+try {
+    $L::createFor($entity(), 'contact@example.org', '');
+} catch (Error $e) {
+}
+$N::$hangs = false;
+$check('requête arrêtée pendant l\'envoi : dit à la page suivante, le lien se renvoie', [str_contains($L::getListHtml($entity()), "Mail non parti<span class='me-2'>[?envoi interrompu]"), $L::resend(1)['ok'], $link('mail_error')], [true, true, null]);
+$L::purge();
+$waiting = $bodies();
+fake_set('glpi_queuednotifications', ['sent_time' => date('Y-m-d H:i:s')]);
+$L::purge();
+$check('mail resté dans la file : laissé à GLPI, vidé par la tâche du jour une fois parti', [$waiting, $bodies()], [[['Bonjour, ' . $url(), 'Bonjour, ' . $url()], [null, null]], [[null, null], [null, null]]]);
+
+$check('raison d\'un échec : une ligne, 255 caractères au plus, clé retirée même coupée, octets illisibles compris', [
+    $L::cleanMailError("  Hôte\r\n\t introuvable. "), mb_strlen($L::cleanMailError(str_repeat('é ', 400))), $L::cleanMailError('t=3D' . str_repeat('A1', 9) . "=\r\n" . str_repeat('b2', 15)), mb_check_encoding($L::cleanMailError("refus\xE9 550"), 'UTF-8'),
+], ['Hôte introuvable', 255, 't=…= …', true]);
+
+// ── Notification et gabarit du lien ───────────────────────────────────────────
+require_once $inc . '/notificationtargetinstalllink.class.php';
+require_once dirname($inc) . '/hook.php';
+$target = new PluginPrintgestionNotificationTargetInstalllink();
+$check('le lien et le code : envoyés tout de suite, contenu jamais montré par GLPI', [
+    array_diff(['installlink_send', 'installlink_code'], array_keys($target->getEvents())), array_diff(['installlink_send', 'installlink_code'], $target->getEventsToSendImmediately()),
+    $target->canNotificationContentBeDisclosed('installlink_send'), $target->canNotificationContentBeDisclosed('installlink_code'),
+], [[], [], false, false]);
+$target->addDataForTemplate('installlink_send', ['link' => 'https://glpi.exemple.test/?t=abc', 'client' => 'CABINETDEMO', 'expires' => '30/12/2026 à 10:00']);
+$template = plugin_printgestion_template_definitions()['gabarit_lien'];
+$mail     = array_map(static fn(string $text): string => strtr($text, $target->data), [$template['subject'], $template['html'], plugin_printgestion_email_text($template['html'])]);
+$check('gabarit : bouton, adresse en clair, client et date de fin, dans le HTML comme dans le texte', [
+    str_contains($mail[1], '<a href="https://glpi.exemple.test/?t=abc"'), substr_count($mail[1], 'https://glpi.exemple.test/?t=abc'), str_contains($mail[2], 'https://glpi.exemple.test/?t=abc'),
+    str_contains($mail[2], '(CABINETDEMO)'), str_contains($mail[2], 'Valable jusqu\'au 30/12/2026 à 10:00, pour un seul PC.'), str_contains(implode($mail), '##'),
+], [true, 2, true, true, true, false]);
+$check('jamais le lien dans le sujet : GLPI l\'écrit dans son journal des mails', str_contains($template['subject'], '##'), false);
+$check('toutes les balises du gabarit sont déclarées', array_diff(preg_match_all('/##([\w.]+)##/', $template['html'], $m) ? $m[1] : [], array_keys($target->getTags())), []);
+
+fake_install_reset();
+$DB->tables += [SchemaDB::CONFIGS => [['id' => 1] + SchemaDB::columns(SchemaDB::CONFIGS)], 'glpi_notificationtemplates' => [], 'glpi_notificationtemplatetranslations' => [], 'glpi_notifications' => [], 'glpi_notifications_notificationtemplates' => [], 'glpi_notificationtargets' => []];
+// Dans l'ordre de l'installation (hook.php) : la colonne, le gabarit qui s'y écrit, la notification.
+$update = static function (): void { PluginPrintgestionNotify::ensureSchema(); plugin_printgestion_create_templates(); PluginPrintgestionNotify::install(); };
+$counts = static fn(): array => array_map(static fn(string $table): int => count($GLOBALS['DB']->tables[$table]), ['glpi_notificationtemplates', 'glpi_notificationtemplatetranslations', 'glpi_notifications', 'glpi_notifications_notificationtemplates', 'glpi_notificationtargets']);
+$update();
+$fresh = $counts();
+// Base en 1.0.5 : tout, sauf le mail du lien ; le gabarit du code a été retouché par l'administrateur.
+$old = static fn(string $table, string $field, $value): bool => $GLOBALS['DB']->delete($table, [$field => $value]);
+$notification = $DB->request(['FROM' => 'glpi_notifications', 'WHERE' => ['event' => 'installlink_send']])->current();
+$templates_id = $DB->tables['glpi_plugin_printgestion_configs'][0]['gabarit_lien'];
+$old('glpi_notifications', 'id', $notification['id']);
+$old('glpi_notifications_notificationtemplates', 'notifications_id', $notification['id']);
+$old('glpi_notificationtargets', 'notifications_id', $notification['id']);
+$old('glpi_notificationtemplates', 'id', $templates_id);
+$old('glpi_notificationtemplatetranslations', 'notificationtemplates_id', $templates_id);
+unset($DB->tables[SchemaDB::CONFIGS][0]['gabarit_lien']);
+fake_set('glpi_notificationtemplatetranslations', ['subject' => 'Le code, à notre façon'], ['notificationtemplates_id' => $DB->tables['glpi_plugin_printgestion_configs'][0]['gabarit_lien_code']]);
+$before = $counts();
+$update();
+$notification = $DB->request(['FROM' => 'glpi_notifications', 'WHERE' => ['event' => 'installlink_send']])->current();
+$templates_id = $DB->tables['glpi_plugin_printgestion_configs'][0]['gabarit_lien'];
+$check('base en 1.0.5, « Mettre à jour » : le gabarit et la notification du lien, rien d\'autre', [array_map(static fn(int $a, int $b): int => $a - $b, $counts(), $before), $counts() === $fresh], [[1, 1, 1, 1, 1], true]);
+$check('notification active, reliée à son gabarit, au client choisi par le technicien', [
+    $notification['name'], $notification['itemtype'], $notification['is_active'], $notification['attach_documents'],
+    $DB->request(['FROM' => 'glpi_notifications_notificationtemplates', 'WHERE' => ['notifications_id' => $notification['id']]])->current()['notificationtemplates_id'] === $templates_id,
+    $DB->row('glpi_notificationtemplates', $templates_id)['itemtype'],
+    $DB->request(['FROM' => 'glpi_notificationtargets', 'WHERE' => ['notifications_id' => $notification['id']]])->current()['items_id'],
+], ['Print Gestion - Lien d\'installation', $L, 1, 0, true, $L, PluginPrintgestionNotify::GIVEN_RECIPIENTS]);
+fake_set('glpi_notificationtemplatetranslations', ['content_html' => '<img src="logo.png">'], ['notificationtemplates_id' => $templates_id]);
+$before = json_encode($DB->tables);
+$update();
+$check('relancé : aucun doublon, les gabarits retouchés sont gardés', json_encode($DB->tables) === $before, true);
+$check('colonnes : dans les tables d\'une base neuve, et ajoutées à une base installée', [
+    array_diff(['date_mail', 'mail_error'], array_keys(SchemaDB::columns($LINKS))), array_key_exists('gabarit_lien', SchemaDB::columns('glpi_plugin_printgestion_configs')),
+    preg_match_all("/^\s+\['" . $LINKS . "', '(date_mail|mail_error)', /m", REAL_SCHEMA),
+], [[], true, 2]);
+
+// Émission en erreur (vraie Notify::raise()) : DBmysql cite toute la requête, donc le corps du mail.
+$key    = str_repeat('ab12', 12);
+$failed = static function (CommonDBTM $item, string $event, string $message): array {
+    PluginPrintgestionLogger::$errors = [];
+    NotificationEvent::$error         = new RuntimeException($message);
+    return [RealNotify::raise($item, $event)['reason'], implode("\n", PluginPrintgestionLogger::$errors)];
+};
+$sql    = sprintf('MySQL query error: %s (%d) in SQL query "%s".', 'The table \'glpi_queuednotifications\' is full', 1114, "INSERT INTO `glpi_queuednotifications` (`body_text`) VALUES ('Bonjour,\nhttps://glpi.exemple.test/?t=$key\nCode : 123456')");
+$leaks  = [];
+foreach ([['installlink_send', $sql], ['installlink_code', $sql], ['installlink_send', "Adresse refusée : https://glpi.exemple.test/?t=$key"]] as [$event, $message]) {
+    [$reason, $line] = $failed(new $L(), $event, $message);
+    $leaks[]         = [$reason, str_contains($line, $key), str_contains($line, '123456'), preg_match('/RuntimeException : (.*) \(.+\.php:\d+\)$/', $line, $m) === 1 ? $m[1] : $line];
+}
+$check('mail du lien ou du code, erreur de GLPI : la raison au journal, jamais le lien ni le code', $leaks, [
+    ['exception', false, false, 'MySQL query error: The table \'glpi_queuednotifications\' is full (1114)'],
+    ['exception', false, false, 'MySQL query error: The table \'glpi_queuednotifications\' is full (1114)'],
+    ['exception', false, false, 'Adresse refusée : https://glpi.exemple.test/?t=…'],
+]);
+$DB->insert('glpi_notifications', ['itemtype' => Entity::class, 'event' => 'toner_alert', 'is_active' => 1]);
+$check('les autres mails : l\'erreur entière au journal, comme avant', str_ends_with($failed($entity(), 'toner_alert', $sql)[1], ' — ' . $sql), true);
+
+// ── Boutons du technicien (front/installlink.form.php) ────────────────────────
+class PageSession extends Session {
+    public static array $checked = [];
+    static function checkLoginUser() {}
+    static function checkRight($right, $value) { self::$checked[] = [$right, $value]; }
+}
+$page_source = str_replace('Session::', 'PageSession::', (string) file_get_contents(dirname($inc) . '/front/installlink.form.php'));
+$submit      = static function (array $post) use ($page_source): array {
+    $_POST = $post;
+    Session::$messages = [];
+    try {
+        eval('?>' . $page_source);
+    } catch (FakeRedirect $e) {
+        return [$e->getMessage(), html_entity_decode((string) end(Session::$messages), ENT_QUOTES)];
+    } catch (\Glpi\Exception\Http\NotFoundHttpException $e) {
+        return [404];
+    }
+};
+fake_install_reset();
+$back      = '/front/entity.form.php?id=5&forcetab=PluginPrintgestionAgentdeploy%241';
+$N::$works = false;
+$N::$error = 'refus de <b>%s</b>';
+$check('« Envoyer le lien » dont le mail rate, « Renvoyer », « Annuler » : retour à l\'onglet, le résultat dit', [
+    $submit(['add' => 1, 'entities_id' => 5, 'email' => 'contact@example.org']),
+    ($N::$works = true) ? $submit(['resend' => 1, 'id' => 1]) : [],
+    $submit(['cancel' => 1, 'id' => 1])[0],
+], [[$back, 'Le mail n\'est pas parti. Le lien est prêt : copiez-le ou renvoyez-le.'], [$back, 'Lien envoyé à contact@example.org.'], $back]);
+$check('« Renvoyer » un lien inconnu, ou aucun bouton : 404', [$submit(['resend' => 1, 'id' => 42]), $submit([])], [[404], [404]]);
+$check('mêmes droits pour chaque bouton', array_unique(PageSession::$checked, SORT_REGULAR), [['plugin_printgestion_deploiement', READ]]);
 
 // ── Page du client : états et contenu ─────────────────────────────────────────
 fake_install_reset();

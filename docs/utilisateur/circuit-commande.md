@@ -38,7 +38,8 @@ flowchart TD
 Dans [Alertes toner](alertes-toner.md), clic droit sur la ligne du toner :
 
 - **Commander…** : pas de demande, pas de validation : **la commande part directement aux Achats**. C'est le plus
-  rapide, pour une cartouche à envoyer tout de suite.
+  rapide, pour une cartouche à envoyer tout de suite. La fenêtre propose aussi les autres toners de l'imprimante
+  bientôt à commander, pour ne faire qu'[un seul envoi](alertes-toner.md#un-seul-envoi-pour-plusieurs-toners).
 - **Mettre en demande d'envoi…** : vous préparez vous-même une **demande**, qu'il faut **ensuite valider**. Utile
   par exemple pour **regrouper plusieurs toners d'un même client** avant d'envoyer : la commande partira en une fois.
 

@@ -22,7 +22,7 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 |---|---|---|---|
 | **Contrats** | Tableau de bord et liste des contrats | Onglet *Tarifs Print Gestion* du contrat | — |
 | **Mise en service** | — | — | Créer : mettre une imprimante sous contrat (droits GLPI de création sur contrats et imprimantes contrôlés en plus) |
-| **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et cartes « Erreur d'imprimante » de l'onglet Alertes | Ne plus alerter (toners et erreurs d'imprimante), *Solutionné* dans l'historique d'une imprimante, réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
+| **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et tableau **Imprimantes** de l'onglet Alertes | Ne plus alerter (toners et imprimantes), *Solutionné* et *Remettre en cours*, réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
 | **Expéditions** | Écran Expéditions et onglet Alertes (envois) | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |
 | **Demandes d'envoi** | Lire les demandes | Modifier, valider, annuler, **envoyer aux Achats**, **Commander** depuis les alertes | — |
 | **Collecte SNMP / Déploiement Agent** | Sondes, installeurs, **partager un lien** avec le client et l'annuler (1.0.5) ; cartes « Sonde en difficulté » de l'onglet Alertes ; carte *Commandes à distance* d'une sonde et ses résultats | Raccorder des imprimantes ; **Mettre à jour maintenant**, couper ou poser la mise à jour automatique d'une sonde, poser le script de sonde, ne plus alerter sur une sonde, **envoyer une commande à distance** ; **déplacer une ou plusieurs sondes** et **relever quand même** (avec les droits GLPI ci-dessous) | Supprimer définitivement : retirer une sonde |
@@ -32,18 +32,32 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 
 > **À savoir**
 > L'onglet Alertes s'ouvre avec **Expéditions**, **Alertes toner** ou **Collecte SNMP / Déploiement Agent** en
-> lecture : chacun n'y voit que les cartes de ses droits. Voir les demandes d'envoi est aussi permis avec **Alertes
+> lecture : chacun n'y voit que les parties de ses droits. Voir les demandes d'envoi est aussi permis avec **Alertes
 > toner → Lecture** : on peut suivre la file sans pouvoir la valider. Seul **Demandes d'envoi → Mettre à jour** permet de valider et de commander. Les rappels « référentiel
 > Sage non importé » ne s'affichent qu'à qui peut l'importer (**Référentiel Sage → Mettre à jour**).
 >
 > Les [tickets automatiques](configuration.md#tickets-automatiques) sont créés par le plugin lui-même : aucun droit
 > sur les tickets n'est demandé à personne. Ils suivent ensuite les droits natifs de GLPI sur les tickets.
 
+### Les gestes sur un toner ou une imprimante
+
+| Geste | Droit Print Gestion | Droit GLPI en plus |
+|---|---|---|
+| **Ne plus alerter jusqu'au remplacement**, **Ne plus alerter pendant…**, **Réactiver les alertes** | Alertes toner → Mettre à jour | — |
+| **Commander…**, et les autres toners proposés avec | Demandes d'envoi → Mettre à jour | — |
+| **Historique des cartouches…** | Aucun (module *Toner* allumé) | Imprimantes → Lecture |
+| Lire les notes d'une imprimante (colonne **Dernière note**, onglet **Notes**) | Celui de l'écran (Alertes toner ou Coût à la page → Lecture) | Imprimantes → Lecture et **Lire les notes** |
+| **Notes de l'imprimante…** : en ajouter une | Le même | Les deux précédents, et **Mise à jour des notes** |
+
+Avec le seul droit de lire les notes, l'entrée du menu ouvre l'onglet **Notes** de l'imprimante. Sans ce droit, ni
+l'entrée ni la colonne n'apparaissent.
+
 ## Droits GLPI à ne pas oublier
 
 Le plugin s'appuie sur les objets de GLPI ; leurs droits natifs s'appliquent :
 
-- **Imprimantes** (lecture) pour ouvrir les fiches et leurs onglets ;
+- **Imprimantes** (lecture) pour ouvrir les fiches et leurs onglets, et l'historique des cartouches ; **Lire les notes**
+  et **Mise à jour des notes** pour les notes d'une imprimante (1.0.6) ;
 - **Lieux** (modification) pour qui doit renseigner les **contacts du mail de courtoisie** dans les lieux ;
 - **Contrats** et **Imprimantes** (création) pour la *Mise en service* ;
 - **Cartouches** (modification) pour qui tient le référentiel des cartouches ; (création) en plus pour importer les

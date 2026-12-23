@@ -30,7 +30,16 @@ lancez le fichier. Le lien vaut 7 jours, pour un seul PC. Expiré ou annulé ? D
 
 **Le menu « Commander » ou « Mettre en demande d'envoi » n'apparaît pas sur une ligne.**
 Le toner est déjà pris en charge : une cartouche est déjà en route ou déjà demandée (colonne **Pris en charge**).
-C'est voulu : le plugin évite d'envoyer deux fois la même cartouche.
+C'est voulu : le plugin évite d'envoyer deux fois la même cartouche. Autre cas : son alerte est coupée jusqu'au
+remplacement (vue **Verrouillés**) ; **Alerte › Réactiver les alertes** rend la commande possible.
+
+**Je clique sur « Commander », et GLPI répond « Déjà traitée le … par … ».**
+Quelqu'un a coupé l'alerte de ce toner **jusqu'au remplacement** : la cartouche est sans doute déjà chez le client.
+Vérifiez avec cette personne ; pour commander quand même, **Alerte › Réactiver les alertes**.
+
+**Les jours restants d'un toner sont vides.**
+Passez la souris sur le tiret : soit la sonde n'a pas encore deux relevés différents, soit l'imprimante ne donne pas de
+pourcentage. Voir [Alertes toner](alertes-toner.md).
 
 **« Réf. non résolue » ou « Sans référence ».**
 Le plugin ne sait pas quelle cartouche correspond à ce toner pour ce modèle d'imprimante. C'est un réglage du
@@ -67,7 +76,8 @@ Vérifiez qu'une adresse est écrite dans le commentaire du lieu de l'imprimante
 | **Toner noir, cyan, magenta, jaune** | Les quatre emplacements de cartouche. Leur nom technique (`tonerblack`, `tonercyan`…) n'apparaît plus qu'en petit sur la fiche des cartouches, pour l'administrateur. |
 | **Jours restants** | L'estimation du nombre de jours avant que le toner soit vide, d'après la consommation habituelle. |
 | **Pris en charge** | Quelqu'un s'occupe déjà du toner : envoi en cours, demande en cours, cartouche posée il y a peu, ticket récent. On ne peut pas le recommander. |
-| **Verrouillé** | Toner dont l'alerte a été coupée avec « Ne plus alerter pendant… », jusqu'à la date choisie. |
+| **Verrouillé** | Toner dont l'alerte a été coupée avec « Ne plus alerter pendant… », jusqu'à la date choisie ou la pose d'une cartouche neuve. |
+| **En attente de remplacement** | Toner dont l'alerte a été coupée avec « Ne plus alerter jusqu'au remplacement » : elle revient seule pour la cartouche suivante, ou à la date limite. |
 | **Sous contrat / hors contrat** | Sous contrat : la cartouche est comprise dans le contrat du client (prix 0). Hors contrat : elle est facturée. |
 | **Gesconso** | Le fichier de commande envoyé aux Achats, lu par le logiciel de gestion. |
 | **Demande d'envoi** | Une proposition d'envoi (de vous ou de GLPI), à valider avant de partir aux Achats. |

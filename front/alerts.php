@@ -1,8 +1,8 @@
 <?php
 /**
- * Onglet « Alertes » du module toner : commandes non transmises aux Achats et alertes prioritaires (mauvaise
- * imprimante, livraison en retard, cartouche toujours pas changée), avec en haut un bandeau de filtres par nature
- * (PluginPrintgestionPriorityalert).
+ * Onglet « Alertes » du module toner, en trois parties dans un menu à gauche (PluginPrintgestionPriorityalert) :
+ * imprimantes (liste native de ce qu'elles signalent), envois (commandes non transmises aux Achats, retards, mauvaise
+ * imprimante) et sondes en difficulté.
  */
 include('../../../inc/includes.php');
 
@@ -35,16 +35,11 @@ PluginPrintgestionTracking::syncOnDisplay();
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('tn_prio');
 
-// Bandeau de filtres : ?kind=… ne garde qu'une nature d'alerte (valeur revérifiée par la classe).
-if (!PluginPrintgestionPriorityalert::show(null, is_string($_GET['kind'] ?? null) ? $_GET['kind'] : '')) {
-    echo PluginPrintgestionUi::emptyState(
-        __('Aucune alerte : aucune commande en attente de transmission aux Achats, aucune cartouche partie vers une autre imprimante, aucune livraison ni pose en retard.', 'printgestion'),
-        [
-            __('Expéditions', 'printgestion')   => PLUGIN_PRINTGESTION_WEBDIR . '/front/dashboard_expeditions.php',
-            __('Alertes toner', 'printgestion') => PLUGIN_PRINTGESTION_WEBDIR . '/front/dashboard_alerts.php',
-        ]
-    );
-}
+// ?onglet=… : la partie ; ?kind=… : une nature d'alerte, qui ouvre la sienne (valeurs revérifiées par la classe).
+PluginPrintgestionPriorityalert::showPage(
+    is_string($_GET['onglet'] ?? null) ? $_GET['onglet'] : '',
+    is_string($_GET['kind'] ?? null) ? $_GET['kind'] : ''
+);
 
 echo "</div>";
 Html::footer();

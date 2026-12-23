@@ -18,6 +18,7 @@ define('REAL_SCHEMA', str_replace("\r\n", "\n", (string) file_get_contents($inc 
 class SchemaDB extends FakeDB {
     const KEYS  = 'glpi_plugin_printgestion_installkeys';
     const LINKS = 'glpi_plugin_printgestion_installlinks';
+    const CONFIGS = 'glpi_plugin_printgestion_configs';
 
     /** Avant chaque écriture d'un lien ou d'une clé : ce qu'une demande simultanée fait au même moment. */
     public ?Closure $race = null;
@@ -34,8 +35,16 @@ class SchemaDB extends FakeDB {
         return $out;
     }
 
+    /** Colonne ajoutée par « Mettre à jour » à une table déjà installée. */
+    public static function ensureColumn(string $table, string $column, string $definition): void {
+        global $DB;
+
+        $DB->tables[$table] = array_map(static fn(array $row): array => $row + [$column => null], $DB->tables[$table]);
+    }
+
+    /** Configuration : les colonnes de la base installée, qui peut être plus ancienne que le fichier. */
     private function checked(string $table, array $row): array {
-        $unknown = array_diff_key($row, self::columns($table));
+        $unknown = array_diff_key($row, $table === self::CONFIGS ? $this->tables[$table][0] : self::columns($table));
         if ($unknown !== []) {
             throw new RuntimeException("Unknown column '" . implode("', '", array_keys($unknown)) . "' in $table");
         }
@@ -55,6 +64,9 @@ class SchemaDB extends FakeDB {
     }
 
     public function update(string $table, array $data, array $where): bool {
+        if ($table === self::CONFIGS) {
+            $this->checked($table, $data);
+        }
         if ($table === self::KEYS || $table === self::LINKS) {
             $this->checked($table, $data);
             if ($this->race !== null) {
@@ -76,13 +88,31 @@ class Config {
 }
 /** Clé de sécurité de GLPI. */
 class GLPIKey { public static ?string $key = 'cle-du-serveur-de-test'; function get(): ?string { return self::$key; } }
-class Entity extends CommonDBTM { static function getTable($classname = null) { return 'glpi_entities'; } }
+class Entity extends CommonDBTM {
+    static function getTable($classname = null) { return 'glpi_entities'; }
+    static function getFormURLWithID($id = 0, $full = true) { return '/front/entity.form.php?id=' . $id; }
+}
 class Log {
     const HISTORY_LOG_SIMPLE_MESSAGE = 12;
     public static array $lines = [];
     static function history($items_id, $itemtype, $changes, $itemtype_link = '', $linked_action = 0) { self::$lines[] = $items_id . ' ' . $changes[2]; }
 }
-class NotificationTarget { const EXTERNAL_USER = 2; }
+class NotificationTarget extends CommonDBTM {
+    const EXTERNAL_USER = 2;
+    public $data             = [];
+    public $tag_descriptions = [];
+    public array $targets    = [];
+    function addTarget($target = '', $label = '', $type = 1) { $this->targets[$target] = $label; }
+    function addTagToList($options = []) { $this->tag_descriptions[$options['tag']] = $options['label']; }
+}
+class Notification extends CommonDBTM { const USER_TYPE = 1; }
+class Notification_NotificationTemplate extends CommonDBTM {
+    const MODE_MAIL = 'mailing';
+    static function getTable($classname = null) { return 'glpi_notifications_notificationtemplates'; }
+}
+class DBConnection { static function getDefaultPrimaryKeySignOption(): string { return 'unsigned'; } }
+class NotificationSetting { const ATTACH_NO_DOCUMENT = 0; const ATTACH_ALL_DOCUMENTS = 1; }
+class PluginPrintgestionNotificationTargetPurchaseorder { const AUTHOR = 7320; }
 class Plugin {
     public function isInstalled($name) { return true; }
     public function isActivated($name) { return true; }
@@ -92,14 +122,29 @@ class PluginPrintgestionUi { static function hint(string $text): string { return
     static function statusRow(string $level, string $text, string $action_html = '', bool $admin = false): string { return "<$level>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . $action_html . "</$level>\n"; }
 }
 class PluginPrintgestionAgentreport { static function ensureStore(): void {} }
-class PluginPrintgestionNotify {
+// Mails : la vraie classe (circuits, balises, notifications posées par « Mettre à jour »), sauf l'envoi, simulé.
+eval('?>' . str_replace(['class PluginPrintgestionNotify {', 'PluginPrintgestionSchema::ensureColumn('], ['class RealNotify {', 'SchemaDB::ensureColumn('], (string) file_get_contents($inc . '/notify.class.php')));
+class PluginPrintgestionNotify extends RealNotify {
     public static bool $active = true;
     public static bool $works = true;
     public static array $sent = [];
+    /** Ce que répond le serveur mail quand l'envoi rate ; « %s » : le lien envoyé, cité dans la réponse. */
+    public static string $error = 'serveur mail injoignable';
+    /** Serveur mail muet : la requête est arrêtée pendant l'envoi. */
+    public static bool $hangs = false;
     static function isActive(string $itemtype, string $event): bool { return self::$active; }
     static function raise(CommonDBTM $item, string $event, array $options = []): array {
         self::$sent[] = ['id' => $item->getID(), 'event' => $event] + $options;
-        return ['ok' => self::$works, 'error' => self::$works ? '' : 'serveur mail injoignable'];
+        // File d'attente de GLPI 11 : le corps y est en clair, et reste une fois le mail parti. Un mail raté en est retiré.
+        if (self::$works || self::$hangs) {
+            $body = 'Bonjour, ' . ($options['link'] ?? $options['code'] ?? '');
+            $GLOBALS['DB']->insert('glpi_queuednotifications', ['itemtype' => $item::class, 'items_id' => $item->getID(), 'event' => $event,
+                'sent_time' => self::$hangs ? null : date('Y-m-d H:i:s'), 'body_text' => $body, 'body_html' => $body]);
+        }
+        if (self::$hangs) {
+            throw new Error('Maximum execution time exceeded');
+        }
+        return ['ok' => self::$works, 'error' => self::$works ? '' : str_replace('%s', (string) ($options['link'] ?? ''), self::$error)];
     }
 }
 class PluginPrintgestionAgentdeploy {
@@ -167,6 +212,7 @@ function fake_install_reset(): void {
         SchemaDB::KEYS  => [],
         SchemaDB::LINKS => [],
         'glpi_configs'  => [],
+        'glpi_queuednotifications' => [],
         'glpi_plugin_printgestion_tagrenames' => [],
     ];
     $_SESSION['glpi_currenttime'] = date('Y-m-d H:i:s');
@@ -177,6 +223,8 @@ function fake_install_reset(): void {
     PluginPrintgestionNotify::$active       = true;
     PluginPrintgestionNotify::$works        = true;
     PluginPrintgestionNotify::$sent         = [];
+    PluginPrintgestionNotify::$error        = 'serveur mail injoignable';
+    PluginPrintgestionNotify::$hangs        = false;
     PluginPrintgestionAgentdeploy::$version = '1.20';
     PluginPrintgestionAgentdeploy::$blocked = [];
     PluginPrintgestionAgentdeploy::$altered = false;

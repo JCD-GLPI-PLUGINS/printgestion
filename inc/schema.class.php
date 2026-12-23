@@ -80,6 +80,9 @@ class PluginPrintgestionSchema {
             `date_creation` timestamp NOT NULL DEFAULT current_timestamp(),
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `until_replaced` tinyint NOT NULL DEFAULT 0,
+            `level_ref` int NULL DEFAULT NULL,
+            `cleared_since` timestamp NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `is_recursive` (`is_recursive`),
@@ -133,6 +136,8 @@ class PluginPrintgestionSchema {
             `transfer_info` varchar(255) NULL DEFAULT NULL,
             `estimate_source` varchar(20) NULL DEFAULT NULL,
             `readings_age` int NULL DEFAULT NULL,
+            `last_install` timestamp NULL DEFAULT NULL,
+            `printer_levels` text NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `printers_id` (`printers_id`),
@@ -303,6 +308,8 @@ class PluginPrintgestionSchema {
             `tag` varchar(100) NOT NULL DEFAULT \'\',
             `token_hash` char(64) NOT NULL,
             `email` varchar(255) NOT NULL DEFAULT \'\',
+            `date_mail` timestamp NULL DEFAULT NULL,
+            `mail_error` varchar(255) NULL DEFAULT NULL,
             `ips` text NULL DEFAULT NULL,
             `expires_at` bigint NOT NULL DEFAULT 0,
             `code_hash` char(64) NULL DEFAULT NULL,
@@ -534,6 +541,8 @@ class PluginPrintgestionSchema {
             `delivery_date_tolerance_days` int NOT NULL DEFAULT 1,
             `orphan_slot_days` int NOT NULL DEFAULT 14,
             `public_tracking_max` int NOT NULL DEFAULT 150,
+            `snooze_replaced_max_days` int NOT NULL DEFAULT 90,
+            `companion_level` int NOT NULL DEFAULT 25,
             `group_technicien` int __KEY_SIGN__ NULL DEFAULT NULL,
             `mode_technicien` enum(\'group\',\'emails\') NOT NULL DEFAULT \'group\',
             `emails_technicien` text NULL DEFAULT NULL,
@@ -542,6 +551,7 @@ class PluginPrintgestionSchema {
             `gabarit_releve_client` int __KEY_SIGN__ NULL DEFAULT NULL,
             `gabarit_releve_relance` int __KEY_SIGN__ NULL DEFAULT NULL,
             `gabarit_lien_code` int __KEY_SIGN__ NULL DEFAULT NULL,
+            `gabarit_lien` int __KEY_SIGN__ NULL DEFAULT NULL,
             `enable_clientreading` tinyint NOT NULL DEFAULT 0,
             `clientreading_days` int NOT NULL DEFAULT 30,
             `clientreading_alert_days` int NOT NULL DEFAULT 7,
@@ -550,6 +560,7 @@ class PluginPrintgestionSchema {
             `enable_prioalerts` tinyint NOT NULL DEFAULT 1,
             `enable_ordertoday` tinyint NOT NULL DEFAULT 1,
             `printer_block_hours` int NOT NULL DEFAULT 4,
+            `printer_jam_hours` int NOT NULL DEFAULT 24,
             `billing_skip_partial` tinyint NOT NULL DEFAULT 1,
             `billing_reset_segments` tinyint NOT NULL DEFAULT 1,
             `billing_jump_factor` int NOT NULL DEFAULT 5,
@@ -1044,6 +1055,7 @@ class PluginPrintgestionSchema {
             `hr_errors` varchar(16) NULL DEFAULT NULL,
             `console` varchar(500) NULL DEFAULT NULL,
             `supplies_hash` varchar(40) NULL DEFAULT NULL,
+            `service_since` timestamp NULL DEFAULT NULL,
             `date_mod` timestamp NULL DEFAULT NULL,
             PRIMARY KEY (`id`),
             UNIQUE KEY `printers_id` (`printers_id`),
@@ -1367,6 +1379,9 @@ class PluginPrintgestionSchema {
      * dans le CREATE TABLE de TABLES ; ensureLate() l'ajoute sur une base déjà en 1.0.3.
      */
     const LATE_COLUMNS = [
+        // 1.0.6 : délai d'un bourrage ou d'un capot ouvert ; depuis quand l'imprimante demande une intervention.
+        ['glpi_plugin_printgestion_configs', 'printer_jam_hours', 'int NOT NULL DEFAULT 24'],
+        ['glpi_plugin_printgestion_printerstates', 'service_since', 'timestamp NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_probekeys', 'status_asked', 'timestamp NULL DEFAULT NULL'],
         // 1.0.5 : script de sonde du PC — son empreinte, celle du script que le serveur lui propose, et depuis quand.
         ['glpi_plugin_printgestion_probekeys', 'sonde_sha', 'char(64) NULL DEFAULT NULL'],
@@ -1375,6 +1390,9 @@ class PluginPrintgestionSchema {
         // 1.0.5 : TAG changé pour une seule sonde (0 : toutes celles de l'entité), et quand son PC l'a pris.
         ['glpi_plugin_printgestion_tagrenames', 'agents_id', 'int unsigned NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_tagrenames', 'date_end', 'timestamp NULL DEFAULT NULL'],
+        // 1.0.6 : mail du lien d'installation — parti quand, ou pourquoi il n'est pas parti.
+        ['glpi_plugin_printgestion_installlinks', 'date_mail', 'timestamp NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_installlinks', 'mail_error', 'varchar(255) NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_agentviews', 'probe_error', 'tinyint NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_agentviews', 'probe_error_label', 'varchar(255) NULL DEFAULT NULL'],
 
@@ -1402,9 +1420,15 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_configs', 'delivery_date_tolerance_days', 'int NOT NULL DEFAULT 1'],
         ['glpi_plugin_printgestion_configs', 'orphan_slot_days', 'int NOT NULL DEFAULT 14'],
         ['glpi_plugin_printgestion_configs', 'public_tracking_max', 'int NOT NULL DEFAULT 150'],
+        ['glpi_plugin_printgestion_configs', 'snooze_replaced_max_days', 'int NOT NULL DEFAULT 90'],
+        ['glpi_plugin_printgestion_configs', 'companion_level', 'int NOT NULL DEFAULT 25'],
         // Base de l'estimation (mesurée, cycle précédent, modèle, capacité, défaut, état) et relevés arrêtés.
         ['glpi_plugin_printgestion_alertview', 'estimate_source', 'varchar(20) NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_alertview', 'readings_age', 'int NULL DEFAULT NULL'],
+        // 1.0.6 : dernier changement de cartouche de chaque toner (« Changé le »).
+        ['glpi_plugin_printgestion_alertview', 'last_install', 'timestamp NULL DEFAULT NULL'],
+        // 1.0.6 : tous les toners de l'imprimante, sur chacune de ses lignes (mini-jauges).
+        ['glpi_plugin_printgestion_alertview', 'printer_levels', 'text NULL DEFAULT NULL'],
         // Compteur sur lequel le rendement d'un cycle a été mesuré (bw, color, total).
         ['glpi_plugin_printgestion_historical_yields', 'counter', 'varchar(10) NULL DEFAULT NULL'],
         // Mails qui suivent une commande : choix cochés à la commande, envoyés une seule fois, contacts servis.
@@ -1421,6 +1445,11 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_expeditions', 'slot_missing_since', 'timestamp NULL DEFAULT NULL'],
         // Masquage d'une alerte : état du toner au moment du masquage (levé s'il devient critique).
         ['glpi_plugin_printgestion_priority_mutes', 'toner_status', 'varchar(10) NULL DEFAULT NULL'],
+        // 1.0.6 : « Ne plus alerter jusqu'au remplacement » — niveau à la mise en veille (vide : toner sans pourcentage),
+        // et depuis quand l'imprimante ne dit plus ce toner vide ni presque vide.
+        ['glpi_plugin_printgestion_alert_snoozes', 'until_replaced', 'tinyint NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_alert_snoozes', 'level_ref', 'int NULL DEFAULT NULL'],
+        ['glpi_plugin_printgestion_alert_snoozes', 'cleared_since', 'timestamp NULL DEFAULT NULL'],
 
         // — facturation —
         // Réglages du coût à la page (relevés partiels, remises à zéro, sauts, prorata, rattrapage des envois).
@@ -1619,7 +1648,7 @@ class PluginPrintgestionSchema {
     const LATE_DATA_KEY = 'late_data_done';
 
     /** Reprises de lateData(), dans l'ordre : comptées dans la clé du contrôle (une reprise nouvelle est jouée tout de suite). */
-    const LATE_DATA_STEPS = ['level_tag', 'default_templates', 'probe_error_notification', 'autotickets_task', 'grouped_probe_templates'];
+    const LATE_DATA_STEPS = ['level_tag', 'default_templates', 'probe_error_notification', 'autotickets_task', 'grouped_probe_templates', 'alert_columns'];
 
     /**
      * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore : gabarits de mail à jour (balise du
@@ -1666,6 +1695,16 @@ class PluginPrintgestionSchema {
                 'gabarits des sondes groupées par entité',
                 static function (): void {
                     PluginPrintgestionNotificationTargetAgentalert::upgradeDefaultTemplates();
+                },
+            ],
+            // 1.0.6 : nouvelles colonnes d'« Alertes toner » dans les vues globales déjà en base, remplies par un recalcul.
+            'alert_columns' => [
+                'colonnes d\'Alertes toner',
+                static function (): void {
+                    self::upgradeAlertColumns();
+                    if (countElementsInTable('glpi_plugin_printgestion_alertview') > 0) {
+                        PluginPrintgestionAlertview::requestRebuild();
+                    }
                 },
             ],
         ];
@@ -1758,13 +1797,16 @@ class PluginPrintgestionSchema {
      * peut ensuite les changer (« Sélectionner les colonnes à afficher », vue globale ou personnelle).
      */
     const DISPLAY_PREFERENCES = [
-        'PluginPrintgestionAlertview'  => [2, 3, 4, 5, 6, 11, 16, 13, 15],
+        // Toner, niveau, tous les toners, jours restants, changé le, cartouche, statut, pris en charge.
+        'PluginPrintgestionAlertview'  => [2, 4, 19, 5, 20, 3, 6, 11],
         'PluginPrintgestionExpedition' => [2, 3, 5, 6, 7, 10, 11, 12],
         'PluginPrintgestionDemande'    => [7, 3, 4, 13, 121],
         'PluginPrintgestionContract'   => [20, 7, 9001],
         'PluginPrintgestionRaccordement' => [2, 3, 4, 9, 10, 6, 5],
         // Envois programmés des compteurs : client, cadence, imprimantes, destinataires, prochain et dernier envoi, résultat, actif.
         'PluginPrintgestionBillingschedule' => [2, 3, 4, 5, 6, 7, 8, 9],
+        // Alertes d'imprimantes : modèle, nature, situation, début, durée, état (imprimante et client toujours en tête).
+        'PluginPrintgestionPrinterevent' => [2, 3, 4, 5, 6, 7],
     ];
 
     /**
@@ -1786,6 +1828,48 @@ class PluginPrintgestionSchema {
                     'users_id'  => 0,
                     'interface' => 'central',
                 ]);
+            }
+        }
+    }
+
+    /** Colonnes par défaut d'« Alertes toner » avant la 1.0.6. */
+    const ALERT_COLUMNS_BEFORE = [2, 3, 4, 5, 6, 11, 16, 13, 15];
+
+    /**
+     * Vue globale d'« Alertes toner » d'avant la 1.0.6 : jamais changée, elle prend les nouvelles colonnes par défaut ; réglée
+     * à la main, elle garde ses colonnes, « Tous les toners » et « Changé le » s'ajoutent après « Niveau ».
+     */
+    public static function upgradedAlertColumns(array $columns): array {
+        if ($columns === self::ALERT_COLUMNS_BEFORE) {
+            return self::DISPLAY_PREFERENCES['PluginPrintgestionAlertview'];
+        }
+        $level = array_search(4, $columns, true);
+        array_splice($columns, $level === false ? count($columns) : $level + 1, 0, array_values(array_diff([19, 20], $columns)));
+        return $columns;
+    }
+
+    /** Reprise des vues globales d'« Alertes toner » (jouée une fois, lateData()) ; les vues personnelles ne sont pas touchées. */
+    private static function upgradeAlertColumns(): void {
+        global $DB;
+
+        $table = DisplayPreference::getTable();
+        $view  = ['itemtype' => 'PluginPrintgestionAlertview', 'users_id' => 0];
+        $views = [];
+        foreach ($DB->request(['SELECT' => ['id', 'num', 'interface'], 'FROM' => $table, 'WHERE' => $view, 'ORDER' => ['rank', 'id']]) as $row) {
+            $views[(string) $row['interface']][(int) $row['num']] = (int) $row['id'];
+        }
+        foreach ($views as $interface => $ids) {
+            $columns = self::upgradedAlertColumns(array_keys($ids));
+            foreach ($columns as $rank => $num) {
+                if (isset($ids[$num])) {
+                    $DB->update($table, ['rank' => $rank + 1], ['id' => $ids[$num]]);
+                } else {
+                    $DB->insert($table, $view + ['num' => $num, 'rank' => $rank + 1, 'interface' => $interface]);
+                }
+            }
+            $removed = array_diff_key($ids, array_flip($columns));
+            if (!empty($removed)) {
+                $DB->delete($table, ['id' => array_values($removed)]);
             }
         }
     }

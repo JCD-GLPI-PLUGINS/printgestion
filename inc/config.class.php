@@ -91,11 +91,13 @@ class PluginPrintgestionConfig extends CommonDBTM {
         'early_install_alert'               => [1, 0, 1],
         'mute_guard'                        => [1, 0, 1],
         'mute_auto_clear'                   => [1, 0, 1],
+        'snooze_replaced_max_days'          => [90, 15, 365],
         'resend_followups'                  => [1, 0, 1],
         'courtesy_queued'                   => [1, 0, 1],
         'delivery_date_tolerance_days'      => [1, 0, 30],
         'orphan_slot_days'                  => [14, 0, 365],
         'public_tracking_max'               => [150, 10, 2000],
+        'companion_level'                   => [25, 0, 60],
     ];
 
     /** Valeur d'un réglage de TONER_SETTINGS, ramenée dans ses bornes. */
@@ -146,7 +148,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         $switch('state_alerts', __('Toner sans pourcentage', 'printgestion'),
             __('Toner que l\'imprimante ne chiffre pas (OK, WARNING, -1, -2, -3) : son état vient de l\'inventaire (WARNING = presque vide, pour un toner seulement : un bac de récupération ou un tambour en WARNING a un niveau inconnu) et des alertes de l\'imprimante (toner presque vide, toner vide). « Presque vide » le met à surveiller, « vide » le met en critique ; sans l\'un ni l\'autre, il n\'a pas d\'alerte. Il se commande comme les autres.', 'printgestion'));
         $switch('install_resets', __('Une pose remet le toner à zéro', 'printgestion'),
-            __('Pose détectée ou confirmée (« Marquer posée ») : le cycle de la cartouche repart de la pose, même sans hausse de niveau (puce figée), et sa mise en veille « Ne plus alerter » est levée.', 'printgestion'));
+            __('Pose détectée ou confirmée (« Marquer posée ») : le cycle de la cartouche repart de la pose, même sans hausse de niveau (puce figée), et une alerte coupée par « Ne plus alerter pendant… » est réactivée.', 'printgestion'));
         $switch('suspect_no_auto', __('Estimation douteuse : ni mail ni proposition', 'printgestion'),
             __('Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, reste visible dans les alertes avec son marqueur, mais ne part ni dans le mail « toner bas » ni dans les demandes d\'envoi proposées automatiquement : quelqu\'un vérifie d\'abord.', 'printgestion'));
         $switch('state_install_detect', __('Pose d\'un toner sans pourcentage', 'printgestion'),
@@ -166,6 +168,8 @@ class PluginPrintgestionConfig extends CommonDBTM {
             __('« Définitivement » refusé sur « Commande sans nouvelles », « Livraison en retard » et « Cartouche posée avant l\'envoi » ; le masquage de ces cartes tombe quand le toner devient critique (s\'il ne l\'était pas déjà au masquage).', 'printgestion'));
         $switch('mute_auto_clear', __('Masquage levé quand c\'est réglé', 'printgestion'),
             __('Une alerte masquée dont le problème est réglé perd son masquage : un nouveau problème sur la même expédition, imprimante ou sonde s\'affiche.', 'printgestion'));
+        $number('snooze_replaced_max_days', __('En attente de remplacement, au plus (jours)', 'printgestion'),
+            __('« Ne plus alerter jusqu\'au remplacement » : l\'alerte revient pour la prochaine cartouche. Pendant ce temps, ce toner ne peut pas être commandé. Si aucun remplacement n\'est constaté, l\'alerte revient après ce nombre de jours.', 'printgestion'));
         $switch('resend_followups', __('« Renvoyer aux Achats » complet', 'printgestion'),
             __('Après un renvoi réussi, les mails cochés à la commande (planification, courtoisie client) partent, une seule fois.', 'printgestion'));
         $switch('courtesy_queued', __('Courtoisie par la file de GLPI', 'printgestion'),
@@ -383,6 +387,11 @@ class PluginPrintgestionConfig extends CommonDBTM {
 
         self::configField('number', 'threshold_days_critical', (int)($config->fields['threshold_days_critical'] ?? PluginPrintgestionAlert::DEFAULT_DAYS_CRITICAL), __('Critique sous (jours restants)', 'printgestion'), [
             'min' => 0, 'helper' => __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « Critique », quel que soit son pourcentage. Réglable aussi imprimante par imprimante (onglet « Seuils d'alerte » de la fiche, ou action « Seuils d'alerte… » du tableau des alertes).", 'printgestion'),
+        ]);
+
+        self::configField('number', 'companion_level', self::getTonerSetting('companion_level'), __('Bientôt à commander sous (%)', 'printgestion'), [
+            'min' => self::TONER_SETTINGS['companion_level'][1], 'max' => self::TONER_SETTINGS['companion_level'][2],
+            'helper' => sprintf(__("À ce pourcentage ou moins, ou en alerte, un toner est proposé, case décochée, quand vous commandez un autre toner de la même imprimante : un seul envoi pour les deux. S'il lui reste plus de %d jours, il n'est pas proposé. Sans jours restants fiables, il passe aussi « À surveiller » à l'écran, sans mail ni demande d'envoi automatique. 0 = rien de tout cela.", 'printgestion'), PluginPrintgestionAlertview::COMPANION_MAX_DAYS),
         ]);
 
         self::configField('number', 'reminder_days', max(1, (int)($config->fields['reminder_days'] ?? 7)), __('Délai rappel (jours)', 'printgestion'), [
@@ -950,7 +959,7 @@ HTML;
         self::startConfigPart('collecte');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>" . $escape(__('Collecte SNMP', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<div class='row'>";
-        echo "<div class='col-md-3'>"
+        echo "<div class='col-md-4'>"
             . $label_with_tip(
                 __('Imprimante muette après (jours)', 'printgestion'),
                 __("Sans inventaire depuis ce nombre de jours, une imprimante (ou l'agent qui l'inventorie) est signalée muette dans l'onglet « Imprimantes collectées » : elle ne peut plus déclencher d'alerte toner.", 'printgestion')
@@ -974,11 +983,17 @@ HTML;
             ), ENT_QUOTES, 'UTF-8') . "</div>";
         }
         echo "</div>";
-        // 1.0.3 : seuil des alertes « imprimante bloquée » (bourrage, capot, papier, bac de sortie plein), relevées par
-        // le script de sonde. En deçà, la situation reste dans l'historique de l'imprimante, sans alerte.
-        self::configField('number', 'printer_block_hours', PluginPrintgestionPrinterstatus::getBlockHours(), __('Imprimante bloquée : alerte après (heures)', 'printgestion'), [
-            'min' => 1, 'max' => 720, 'helper' => __('Bourrage, capot ouvert, plus de papier, bac de sortie plein : l\'alerte n\'arrive dans l\'onglet Alertes que si la situation dure plus longtemps. L\'imprimante donne l\'heure de début. Une intervention demandée ou un entretien dû, eux, alertent tout de suite.', 'printgestion'),
-        ]);
+        // Délais avant l'alerte d'une imprimante arrêtée ; en deçà, la situation reste dans son historique. Le papier, le bac
+        // de sortie et la pause n'alertent jamais (PluginPrintgestionPrinterstatus).
+        foreach ([
+            ['printer_jam_hours', PluginPrintgestionPrinterstatus::getJamHours(), __('Bourrage ou capot : alerte après (h)', 'printgestion'),
+                __('Le client s\'en occupe d\'habitude dans la journée. Dégagé avant : aucune alerte, la ligne reste dans l\'historique de l\'imprimante.', 'printgestion')],
+            ['printer_block_hours', PluginPrintgestionPrinterstatus::getBlockHours(), __('Imprimante bloquée : alerte après (h)', 'printgestion'),
+                __('Pièce absente, ou message critique que Print Gestion ne connaît pas. Une panne ou un entretien dû alerte tout de suite ; le papier et le bac de sortie plein, jamais.', 'printgestion')],
+        ] as [$field, $hours, $label, $tip]) {
+            echo "<div class='col-md-4'>" . $label_with_tip($label, $tip)
+                . "<input type='number' min='1' max='720' class='form-control' name='" . $field . "' value='" . (int) $hours . "'></div>";
+        }
 
         echo "</div>";
         // beta5 : raccordement sans saisie. Le témoin caché distingue « décochée » de « non envoyée ».
