@@ -247,6 +247,19 @@ $check('Konica, un bac vide : deux informations', $lecture([$tray, $sleep], '010
 $check('intervention demandée, imprimante arrêtée : intervention', $lecture([], '0100', 5), ['service Intervention demandée']);
 $check('intervention demandée, état général inconnu : intervention', $lecture([], '0100'), ['service Intervention demandée']);
 $check('panne dite par une alerte, imprimante en marche : intervention', $lecture([['sev' => 4, 'grp' => 10, 'code' => 30]], '0100', 3), ['service Panne']);
+// HP 66.80.xx : le module de finition est en panne, « hors ligne » n'en est que la conséquence.
+$hp = static fn(string $text, int $sev = 3): array => ['sev' => $sev, 'train' => 1, 'grp' => 5, 'grpi' => 1, 'code' => 1, 'desc' => $text];
+$panne = ['service Panne du module de finition (66.80.27)'];
+$check('HP 66.80, arrêtée et hors ligne : une seule ligne, une intervention', $lecture([$hp('66.80.27 Erreur')], '0200', 5), $panne);
+$check('… « intervention demandée » en plus : toujours une ligne', $lecture([$hp('66.80.27 Erreur')], '0300', 5), $panne);
+$check('… « hors ligne » dit par une alerte : toujours une ligne', $lecture([$hp('66.80.27 Erreur'), ['sev' => 3, 'grp' => 5, 'code' => 22]], '0000', 5), $panne);
+$check('… numéro à la fin du texte, simple avertissement : pareil', $lecture([$hp('Error 66.80.27', 4)], '0000', 3), $panne);
+$check('… un bourrage à côté garde sa ligne', $lecture([$hp('66.80.27 Erreur'), ['sev' => 3, 'grp' => 5, 'code' => 8]], '0200', 5), [...$panne, 'blocking Bourrage papier']);
+$check('HP 66.80 : l\'alerte part tout de suite', $alerts($hp('66.80.27 Erreur'), []), true);
+foreach (['13.80.27 Erreur', '66.10.27 Erreur', '10.66.80.27', '66.80.27.1', 'v66.80.271'] as $text) {
+    $check("« {$text} » : pas ce code", $S::classifyAlert($hp($text))['category'], 'blocking');
+}
+$check('hors ligne seule : toujours un blocage', $lecture([], '0200', 5), ['blocking Hors ligne']);
 // Ricoh : chaque arrêt lève « hors ligne » et « intervention demandée ».
 $ricoh = static fn(string $text, int $sev = 4, int $train = 5, int $code = 1, int $grp = 5): array => ['sev' => $sev, 'train' => $train, 'grp' => $grp, 'grpi' => 1, 'code' => $code, 'desc' => $text];
 $check('Ricoh, bac de sortie plein : un blocage, rien d\'autre', $lecture([$ricoh('Full: Finisher Shift Tray {40341}', 3, 3, 903, 9)], '0300', 5), ['blocking Bac de sortie plein']);

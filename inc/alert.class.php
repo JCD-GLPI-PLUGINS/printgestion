@@ -252,6 +252,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
         };
 
         $pages_per_day = 0.0;
+        $rate_days     = 0.0;   // Durée de relevés qui fonde la cadence (isReliable()).
         $cutoff_ts     = $now - (self::PAGES_RATE_DAYS * 86400);
         // Aucun relevé dans la fenêtre (relevés arrêtés) : la fenêtre se cale sur le dernier relevé, le dernier
         // rythme connu reste au lieu de tomber à zéro.
@@ -279,6 +280,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             if ($pages_last > $pages_past && $date_now > $date_past) {
                 $days_elapsed  = max(1, ($date_now - $date_past) / 86400);
                 $pages_per_day = ($pages_last - $pages_past) / $days_elapsed;
+                $rate_days     = ($date_now - $date_past) / 86400;
             }
         }
 
@@ -320,6 +322,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             'model_cycles' => $model_cycles,
             'readings_age' => $readings_age,
             'live_used'    => $live_used,
+            'rate_days'    => $rate_days,
         ];
 
         // ── 6. Jours restants ────────────────────────────────────────────
@@ -356,9 +359,39 @@ class PluginPrintgestionAlert extends CommonDBTM {
     /** Seuil « Critique sous X jours restants » par défaut (configuration). */
     const DEFAULT_DAYS_CRITICAL = 7;
 
+    /** Estimation fiable : le pourcentage général n'est plus qu'un filet de sécurité, à ce niveau. */
+    const SAFETY_LEVEL = 5;
+
+    /** Jours de relevés à partir desquels l'estimation peut être crue. */
+    const RELIABLE_DAYS = 14;
+
+    /**
+     * Jours restants fiables : consommation mesurée sur CETTE imprimante (cartouche en cours, ou ses précédentes), sur
+     * au moins RELIABLE_DAYS jours de relevés, niveau ni figé ni arrêté de remonter.
+     */
+    public static function isReliable(array $computed): bool {
+        return ($computed['days_remaining'] ?? null) !== null
+            && (float) ($computed['rate_days'] ?? 0) >= self::RELIABLE_DAYS
+            && in_array((string) ($computed['yield_source'] ?? ''), ['measured', 'historical'], true)
+            && empty($computed['level_suspect'])
+            && ($computed['readings_age'] ?? null) === null;
+    }
+
+    /**
+     * Pourcentage « Critique » à appliquer : 15 % durent un mois chez un client et un jour chez un autre. Celui de
+     * l'imprimante ($own) est toujours respecté ; le général s'efface devant des jours restants fiables, sauf sous
+     * SAFETY_LEVEL.
+     */
+    public static function levelThreshold(array $computed, int $general, ?int $own = null): int {
+        if ($own !== null) {
+            return $own;
+        }
+        return self::isReliable($computed) ? min($general, self::SAFETY_LEVEL) : $general;
+    }
+
     /**
      * Classe un calcul en ok / watch / critical. Les deux façons d'alerter sont possibles ensemble : en pourcentage
-     * (niveau sous X %) ou en jours restants estimés (sous X jours).
+     * (niveau sous X %, voir levelThreshold()) ou en jours restants estimés (sous X jours).
      *   - Critique : niveau <= $threshold_level %, OU jours restants <= $days_critical ;
      *   - À surveiller : jours restants <= $threshold_days.
      */
@@ -863,9 +896,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 // mail, pas de pulse, pas de badge orange).
                 $is_snoozed = isset($snoozed[$k]);
 
-                // Seuils : override par imprimante si défini, sinon config globale
+                // Seuils : ceux de l'imprimante s'ils sont saisis, sinon le réglage général.
                 $pt = $printer_thresholds[$printers_id] ?? null;
-                $eff_threshold_level = ($pt && !empty($pt['threshold_level'])) ? (int)$pt['threshold_level'] : $threshold_level_def;
+                $own_level           = ($pt && !empty($pt['threshold_level'])) ? (int)$pt['threshold_level'] : null;
                 $eff_threshold_days  = ($pt && !empty($pt['threshold_days']))  ? (int)$pt['threshold_days']  : $threshold_days_def;
                 $eff_days_critical   = ($pt && $pt['threshold_days_critical'] !== null) ? (int)$pt['threshold_days_critical'] : $days_critical_def;
                 $eff_yield           = ($pt && !empty($pt['pages_per_cartridge'])) ? (int)$pt['pages_per_cartridge'] : $default_yield_config;
@@ -944,7 +977,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                         $computed['is_estimate']   = (($computed['yield_source'] ?? 'default') !== 'measured') || $suspect_overrides[$k]
                             || ($computed['readings_age'] ?? null) !== null;
                     }
-                    $status = self::classify($computed, $eff_threshold_level, $eff_threshold_days, $eff_days_critical);
+                    $status = self::classify($computed, self::levelThreshold($computed, $threshold_level_def, $own_level), $eff_threshold_days, $eff_days_critical);
                 }
 
                 // Snooze actif : la cartouche n'est plus considérée comme en alerte.
