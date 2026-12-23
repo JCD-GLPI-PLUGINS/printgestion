@@ -6,24 +6,43 @@
  *   php tools/generate_apercu.php
  *
  * Chaque gabarit est rendu avec des balises d'exemple (variante simple et/ou
- * multi selon les usages réels du code).
+ * multi selon les usages réels du code). Conditions et listes des modèles
+ * (##IF…##, ##FOREACH…##) rendues comme par GLPI.
  */
 
+define('GLPI_ROOT', dirname(__DIR__));
+require __DIR__ . '/../inc/mailtemplate.class.php';
 require __DIR__ . '/../hook.php';
 
 $templates = plugin_printgestion_template_definitions();
 
 // ── Jeux de balises d'exemple ────────────────────────────────────────────────
 $li = function (array $lines, string $suffix = ''): string {
-    $html = '<ul>';
-    foreach ($lines as $l) {
-        $html .= '<li>' . $l . '</li>';
-    }
-    if ($suffix !== '') {
-        $html .= '<li>' . $suffix . '</li>';
+    // Même forme que PluginPrintgestionNotify::htmlList().
+    $html = '<ul style="margin:0;padding-left:20px">';
+    foreach (array_merge($lines, $suffix !== '' ? [$suffix] : []) as $l) {
+        $html .= '<li style="margin:0 0 4px">' . $l . '</li>';
     }
     return $html . '</ul>';
 };
+
+// Demande d'envoi : les mêmes lignes pour ses trois mails.
+$demande = [
+    '##demande.id##'           => '12',
+    '##demande.name##'         => 'Demande ACME SARL',
+    '##demande.status##'       => 'Proposée',
+    '##demande.entity##'       => 'ACME SARL',
+    '##demande.deliverymode##' => 'Envoi direct au client',
+    '##demande.site##'         => 'Siège',
+    '##demande.days##'         => '3',
+    '##demande.lines.count##'  => '2',
+    '##demande.url##'          => 'https://glpi.exemple.test/demande',
+    'lines'                    => [
+        ['##line.printer##' => 'Canon iR-ADV C3530i', '##line.toner##' => 'Toner noir', '##line.cartridge##' => 'C-EXV 49 Noir', '##line.quantity##' => '1', '##line.contract##' => 'Sous contrat'],
+        ['##line.printer##' => 'Canon iR-ADV C3530i', '##line.toner##' => 'Toner cyan', '##line.cartridge##' => 'C-EXV 49 Cyan', '##line.quantity##' => '1', '##line.contract##' => 'Sous contrat'],
+    ],
+];
+$probes = [['##probe.name##' => 'PCSONDE', '##probe.entity##' => 'ACME SARL', '##probe.host##' => 'PCSONDE', '##probe.version##' => '1.20', '##probe.lastcontact##' => '12/12/2026 08:10', '##probe.url##' => 'https://glpi.exemple.test/sonde']];
 
 $variants = [
     'gabarit_planif' => [
@@ -32,8 +51,8 @@ $variants = [
             'balises' => [
                 '##printgestion.client##'    => 'Client test &gt; Site test A',
                 '##printgestion.printer##'   => 'Canon iR-ADV C3530i',
-                '##printgestion.toner##'     => 'tonerblack',
-                '##printgestion.level##'     => '8',
+                '##printgestion.toner##'     => 'Toner noir',
+                '##printgestion.levelpercent##' => '8 %',
                 '##printgestion.days##'      => '4',
                 '##printgestion.cartridge##' => 'C-EXV 49 Noir',
                 '##printgestion.contract##'  => 'CONTRAT-TEST-2026',
@@ -68,9 +87,9 @@ $variants = [
                 '##printgestion.contract##'        => 'CONTRAT-TEST-2026',
                 '##printgestion.count##'           => '3',
                 '##printgestion.cartridges_list##' => $li([
-                    '<strong>C-EXV 49 Noir</strong> — tonerblack — 8% — 4 j',
-                    '<strong>C-EXV 49 Cyan</strong> — tonercyan — 12% — 6 j',
-                    '<strong>C-EXV 49 Magenta</strong> — tonermagenta — 15% — 9 j',
+                    '<strong>C-EXV 49 Noir</strong> — Toner noir — 8% — 4 j',
+                    '<strong>C-EXV 49 Cyan</strong> — Toner cyan — 12% — 6 j',
+                    '<strong>C-EXV 49 Magenta</strong> — Toner magenta — 15% — 9 j',
                 ]),
             ],
         ],
@@ -87,15 +106,13 @@ $variants = [
     ],
     'gabarit_commercial' => [
         [
-            'title'   => 'Envoi SIMPLE (info après expédition marquée envoyée — avec transporteur)',
+            'title'   => 'Une seule alerte',
             'balises' => [
                 '##printgestion.client##'   => 'Client test &gt; Site test A',
                 '##printgestion.printer##'  => 'Canon iR-ADV C3530i',
-                '##printgestion.toner##'    => 'tonerblack',
-                '##printgestion.level##'    => '8',
+                '##printgestion.toner##'    => 'Toner noir',
+                '##printgestion.levelpercent##' => '8 %',
                 '##printgestion.days##'     => '4',
-                '##printgestion.carrier##'  => 'GLS',
-                '##printgestion.tracking##' => '00TSTA1X',
             ],
         ],
         [
@@ -104,13 +121,13 @@ $variants = [
                 '##printgestion.client##'          => '4 clients',
                 '##printgestion.printer##'         => '6 imprimantes',
                 '##printgestion.toner##'           => '7 toners bas',
-                '##printgestion.level##'           => '5',
+                '##printgestion.levelpercent##' => '5 %',
                 '##printgestion.days##'            => '2',
                 '##printgestion.cartridges_list##' => $li([
-                    '<strong>Canon iR-ADV C3530i</strong> — ACME SARL — tonerblack — 8% — 4 j',
-                    '<strong>Konica C258</strong> — Collectivité test — tonercyan — 5% — 2 j',
-                    '<strong>TST-A-01</strong> — Client test A — tonerblack — 11% — 6 j',
-                    '<strong>TST-B-01</strong> — Client test B — tonermagenta — 14% — 8 j',
+                    '<strong>Canon iR-ADV C3530i</strong> — ACME SARL — Toner noir — 8% — 4 j',
+                    '<strong>Konica C258</strong> — Collectivité test — Toner cyan — 5% — 2 j',
+                    '<strong>TST-A-01</strong> — Client test A — Toner noir — 11% — 6 j',
+                    '<strong>TST-B-01</strong> — Client test B — Toner magenta — 14% — 8 j',
                 ], '… et 3 autres'),
                 '##printgestion.count##'           => '7',
             ],
@@ -122,7 +139,7 @@ $variants = [
             'balises' => [
                 '##printgestion.client##'   => 'Client test &gt; Site test A',
                 '##printgestion.printer##'  => 'Canon iR-ADV C3530i',
-                '##printgestion.toner##'    => 'tonerblack',
+                '##printgestion.toner##'    => 'Toner noir',
                 '##printgestion.carrier##'  => 'GLS',
                 '##printgestion.tracking##' => '00TSTA1X',
             ],
@@ -137,9 +154,9 @@ $variants = [
                 '##printgestion.client##'          => '2 clients',
                 '##printgestion.days##'            => '12',
                 '##printgestion.cartridges_list##' => $li([
-                    '<strong>Canon iR-ADV C3530i</strong> — ACME SARL — tonerblack — expédiée il y a 12 j',
-                    '<strong>Konica C258</strong> — Collectivité test — tonercyan — expédiée il y a 9 j',
-                    '<strong>HP E87640</strong> — ACME SARL — tonerblack — expédiée il y a 8 j',
+                    '<strong>Canon iR-ADV C3530i</strong> — ACME SARL — Toner noir — expédiée il y a 12 j',
+                    '<strong>Konica C258</strong> — Collectivité test — Toner cyan — expédiée il y a 9 j',
+                    '<strong>HP E87640</strong> — ACME SARL — Toner noir — expédiée il y a 8 j',
                 ]),
             ],
         ],
@@ -159,13 +176,155 @@ $variants = [
             ],
         ],
     ],
+    'gabarit_transfert' => [
+        [
+            'title'   => 'Une alerte transférée, avec un message',
+            'balises' => [
+                '##printgestion.author##'       => 'Camille Exemple',
+                '##printgestion.count##'        => '1',
+                '##printgestion.client##'       => 'ACME SARL',
+                '##printgestion.printer##'      => 'Canon iR-ADV C3530i',
+                '##printgestion.location##'     => 'Accueil',
+                '##printgestion.toner##'        => 'Toner noir',
+                '##printgestion.levelpercent##' => '8 %',
+                '##printgestion.days##'         => '4',
+                '##printgestion.cartridge##'    => 'C-EXV 49 Noir',
+                '##printgestion.comment##'      => 'Client à rappeler ce matin.',
+            ],
+        ],
+        [
+            'title'   => 'Plusieurs alertes transférées ensemble, sans message',
+            'balises' => [
+                '##printgestion.author##'          => 'Camille Exemple',
+                '##printgestion.count##'           => '2',
+                '##printgestion.client##'          => '2 clients',
+                '##printgestion.printer##'         => '2 imprimantes',
+                '##printgestion.comment##'         => '—',
+                '##printgestion.cartridges_list##' => $li([
+                    '<strong>Canon iR-ADV C3530i</strong> — ACME SARL — Accueil — Toner noir — 8% — 4 j',
+                    '<strong>Konica C258</strong> — Collectivité test — Toner cyan — 5% — 2 j',
+                ]),
+            ],
+        ],
+    ],
+    'gabarit_compteurs' => [
+        [
+            'title'      => 'Compteurs envoyés à date fixe',
+            'attachment' => 'Compteurs_ACME_2026-11.xlsx',
+            'balises'    => [
+                '##printgestion.client##'        => 'ACME SARL',
+                '##printgestion.period##'        => 'novembre 2026',
+                '##printgestion.count##'         => '2',
+                '##printgestion.printers_list##' => $li([
+                    '<strong>Canon iR-ADV C3530i</strong> — N&amp;B : 1 250 pages, couleur : 430 pages',
+                    '<strong>HP E87640</strong> — N&amp;B : 820 pages, couleur : 0 pages',
+                ]),
+            ],
+        ],
+    ],
+    'gabarit_releve_client' => [
+        [
+            'title'   => 'Un mail par contact, toutes ses imprimantes à relever',
+            'balises' => [
+                '##printgestion.printer##'       => 'Canon iR-ADV C3530i et HP E87640',
+                '##printgestion.printers_list##' => $li(['<strong>Canon iR-ADV C3530i</strong> — Accueil', '<strong>HP E87640</strong> — Comptabilité']),
+                '##printgestion.link##'          => 'https://glpi.exemple.test/releve',
+            ],
+        ],
+    ],
+    'gabarit_releve_relance' => [
+        [
+            'title'   => 'Un relevé sans réponse, un relevé à vérifier',
+            'balises' => [
+                '##printgestion.count##'         => '2',
+                '##printgestion.printers_list##' => $li([
+                    '<strong>Canon iR-ADV C3530i</strong> — ACME SARL — demandé il y a 8 j à contact@exemple.test',
+                    '<strong>HP E87640</strong> — ACME SARL — relevé reçu le 18/12/2026, à vérifier : compteur plus bas que le précédent',
+                ]),
+            ],
+        ],
+    ],
+    'gabarit_lien_code' => [
+        ['title' => 'Code demandé sur la page du lien', 'balises' => ['##printgestion.code##' => '482913']],
+    ],
+    'gabarit_lien' => [
+        [
+            'title'   => 'Lien envoyé au client',
+            'balises' => [
+                '##printgestion.client##'  => 'ACME SARL',
+                '##printgestion.link##'    => 'https://glpi.exemple.test/lien',
+                '##printgestion.expires##' => '30/12/2026 à 10:00',
+            ],
+        ],
+    ],
+    'demande_proposed' => [['title' => 'Demande à valider', 'balises' => $demande]],
+    'demande_stale'    => [['title' => 'Relance d\'une demande qui attend', 'balises' => $demande]],
+    'demande_exported' => [['title' => 'Demande partie aux Achats', 'balises' => ['##demande.status##' => 'Exportée'] + $demande]],
+    'agent_silent'     => [
+        ['title' => 'Un mail par entité', 'balises' => ['##alert.entity##' => 'ACME SARL', '##alert.days##' => '7', '##probes.count##' => '1', 'probes' => $probes]],
+    ],
+    'printer_silent' => [
+        [
+            'title'   => 'Un mail par entité',
+            'balises' => [
+                '##alert.entity##'    => 'ACME SARL',
+                '##alert.days##'      => '7',
+                '##printers.count##'  => '1',
+                '##collect.url##'     => 'https://glpi.exemple.test/collecte',
+                'printers'            => [['##printer.name##' => 'Canon iR-ADV C3530i', '##printer.ip##' => '192.0.2.20', '##printer.entity##' => 'ACME SARL', '##printer.reason##' => 'Ne répond plus à la sonde', '##printer.lastinventory##' => '01/12/2026 09:00', '##printer.probe##' => 'PCSONDE', '##printer.url##' => 'https://glpi.exemple.test/imprimante']],
+            ],
+        ],
+    ],
+    'probe_error' => [
+        [
+            'title'   => 'Un mail par entité',
+            'balises' => [
+                '##alert.entity##' => 'ACME SARL',
+                '##probes.count##' => '1',
+                'probes'           => $probes,
+                'errors'           => [['##error.probe##' => 'PCSONDE', '##error.where##' => 'Relevé des imprimantes', '##error.why##' => 'délai dépassé', '##error.since##' => '12/12/2026 08:10']],
+            ],
+        ],
+    ],
+    'purchaseorder_not_sent' => [
+        [
+            'title'   => 'Commande enregistrée, mail non parti',
+            'balises' => [
+                '##order.date##'     => '22/12/2026 10:00',
+                '##order.hours##'    => '26',
+                '##order.author##'   => 'Camille Exemple',
+                '##order.source##'   => 'Commande directe',
+                '##order.lines##'    => '3',
+                '##order.attempts##' => '1',
+                '##order.error##'    => 'serveur de messagerie injoignable',
+                '##order.url##'      => 'https://glpi.exemple.test/expeditions',
+            ],
+        ],
+    ],
 ];
 
 // ── Rendu ────────────────────────────────────────────────────────────────────
 $apply = function (string $text, array $balises): string {
+    // Conditions : ##IFbalise##, ##IFbalise=valeur##, et leur ##ELSE…##.
+    $conditions = static function (string $text, array $balises) use (&$conditions): string {
+        return (string) preg_replace_callback(
+            '/##IF([a-z._]+)(?:=(.*?))?##(.*?)##ENDIF\1##(?:##ELSE\1##(.*?)##ENDELSE\1##)?/s',
+            static function (array $m) use ($balises, &$conditions): string {
+                $value = (string) ($balises["##{$m[1]}##"] ?? '');
+                $kept  = ($m[2] !== '' ? $value === $m[2] : !in_array($value, ['', '0'], true)) ? $m[3] : ($m[4] ?? '');
+                return $conditions($kept, $balises);
+            },
+            $text
+        );
+    };
+    $text = (string) preg_replace_callback(
+        '/##FOREACH([a-z]+)##(.*?)##ENDFOREACH\1##/s',
+        static fn(array $m): string => implode('', array_map(static fn(array $line): string => strtr($conditions($m[2], $line), $line), $balises[$m[1]] ?? [])),
+        $text
+    );
+    $balises = array_filter($balises, 'is_string');
     // Balises non fournies → vides (même comportement que Notify::getDefaultTags())
-    $text = str_replace(array_keys($balises), array_values($balises), $text);
-    return (string)preg_replace('/##printgestion\.[a-z_]+##/', '', $text);
+    return (string) preg_replace('/##[a-z._]+##/', '', strtr($conditions($text, $balises), $balises));
 };
 
 $out = '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'

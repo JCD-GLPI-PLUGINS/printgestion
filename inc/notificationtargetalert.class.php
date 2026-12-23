@@ -51,6 +51,10 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 default                              => '?',
             }
             : (int) $row['level'] . '%';
+        // Jours restants d'une ligne de liste : « 12 j », ou dit en clair quand l'imprimante n'a pas encore d'estimation.
+        $days_cell = static fn(array $row): string => ($row['days_remaining'] ?? null) !== null
+            ? $row['days_remaining'] . ' j'
+            : __('temps restant non estimé', 'printgestion');
         // Plus bas niveau chiffré d'une liste, « ? » s'il n'y en a aucun (que des toners sans pourcentage).
         $level_min = static function (array $rows): string {
             $levels = array_filter(array_map(static fn(array $row) => $row['level'] ?? null, $rows), static fn($l) => $l !== null);
@@ -81,7 +85,7 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
                 foreach (array_slice($rows, 0, $max) as $row) {
                     $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
                         . ((string) $row['location'] !== '' ? ' — ' . $esc($row['location']) : '')
-                        . ' — ' . $esc($label($row)) . ' — ' . $esc($level_cell($row)) . ' — ' . $esc($days($row) . ' j')
+                        . ' — ' . $esc($label($row)) . ' — ' . $esc($level_cell($row)) . ' — ' . $esc($days_cell($row))
                         . ((string) $row['cartridge'] !== '' ? ' — ' . $esc($row['cartridge']) : '');
                 }
                 $clients  = array_values(array_unique(array_map(static fn(array $row) => (string) $row['entity_name'], $rows)));
@@ -113,10 +117,9 @@ class PluginPrintgestionNotificationTargetAlert extends NotificationTarget {
             $max   = PluginPrintgestionExpedition::MAIL_LIST_MAX;
             $lines = [];
             foreach (array_slice($pending, 0, $max) as $p) {
-                $row      = $p['row'];
-                $days_txt = $row['days_remaining'] !== null ? ($row['days_remaining'] . ' j') : 'N/A';
-                $lines[]  = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
-                    . ' — ' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['property'])) . ' — ' . $esc($level_cell($row)) . ' — ' . $esc($days_txt);
+                $row     = $p['row'];
+                $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong> — ' . $esc($row['entity_name'])
+                    . ' — ' . $esc(PluginPrintgestionManualreading::labelFor((string) $row['property'])) . ' — ' . $esc($level_cell($row)) . ' — ' . $esc($days_cell($row));
             }
             $clients   = array_values(array_unique(array_map(static fn($p) => (string) $p['row']['entity_name'], $pending)));
             $printers  = array_values(array_unique(array_map(static fn($p) => (string) $p['row']['printer_name'], $pending)));

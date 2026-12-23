@@ -21,7 +21,7 @@ eval('namespace Glpi\DBAL; class QueryExpression extends \QueryExpression {}');
 
 class CommonGLPI {}
 class Printer extends CommonDBTM {}
-class PluginPrintgestionNotify { static function isActive(string $itemtype, string $event): bool { return false; } }
+class PluginPrintgestionNotify { static function repairTemplates(string $event = ''): void {} static function isActive(string $itemtype, string $event): bool { return false; } }
 class PluginPrintgestionCartridgehistory { static function getTable() { return 'glpi_plugin_printgestion_cartridge_history'; } static function isStateCleared(...$args): bool { return false; } }
 fake_load_plugin($inc);
 foreach (['snmpmapping', 'snmprule', 'snmpadapter', 'tonerreading', 'tonerchart', 'toneroverride', 'compatimport', 'manualreading', 'ui', 'tonercell'] as $name) {

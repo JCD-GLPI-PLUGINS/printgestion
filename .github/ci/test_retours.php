@@ -9,6 +9,7 @@
  * Usage : php test_retours.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
  */
 require __DIR__ . '/fakeglpi.php';
+class PluginPrintgestionNotify { static function repairTemplates(string $event = ''): void {} }
 fake_load_plugin(rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\'));
 
 $FAILURES = 0;

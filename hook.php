@@ -7,7 +7,7 @@
 function plugin_printgestion_install() {
     // Chargement explicite des classes utiles à l'installation : l'ordre
     // d'exécution ne dépend plus de l'ordre alphabétique des fichiers de inc/.
-    foreach (['schema', 'config', 'snmpmapping', 'reminder', 'profile', 'notificationtargetdemande', 'agentsetting', 'agentalert', 'notificationtargetagentalert', 'purchaseorder', 'notificationtargetpurchaseorder', 'logger', 'entityscope', 'alertview', 'dependencies'] as $name) {
+    foreach (['schema', 'config', 'mailtemplate', 'snmpmapping', 'reminder', 'profile', 'notificationtargetdemande', 'agentsetting', 'agentalert', 'notificationtargetagentalert', 'purchaseorder', 'notificationtargetpurchaseorder', 'logger', 'entityscope', 'alertview', 'dependencies'] as $name) {
         if (!class_exists('PluginPrintgestion' . ucfirst($name), false)) {
             include_once(dirname(__FILE__) . '/inc/' . $name . '.class.php');
         }
@@ -104,7 +104,7 @@ function plugin_printgestion_install() {
         PluginPrintgestionProfile::createFirstAccess($_SESSION['glpiactiveprofile']['id']);
     }
 
-    // Gabarits de mail du plugin (jamais réécrits), puis les notifications natives de ses circuits (idempotent).
+    // Gabarits de mail du plugin (un texte modifié n'est jamais réécrit), puis les notifications natives de ses circuits (idempotent).
     PluginPrintgestionNotify::ensureSchema();
     plugin_printgestion_create_templates();
     PluginPrintgestionNotify::install();
@@ -117,6 +117,9 @@ function plugin_printgestion_install() {
 
     // Notification native des commandes non transmises aux Achats (créée active, idempotent).
     PluginPrintgestionNotificationTargetPurchaseorder::install();
+
+    // Modèle supprimé ou vidé : remis avec le texte du plugin et relié à sa notification.
+    PluginPrintgestionNotify::repairTemplates();
 
     // Ce que le plugin emprunte à GLPI : tables, colonnes, classes. Une mise à jour de GLPI peut en déplacer une,
     // et le plugin ne tombe alors pas en panne bruyamment — il devient aveugle. L'administrateur l'apprend ici,
@@ -258,359 +261,291 @@ function plugin_printgestion_uninstall() {
 }
 
 /**
- * Squelette HTML email-safe (CSS inline) : en-tête coloré + corps + pied de page.
+ * Valeur d'une ligne de mail qui peut être vide : la balise, sinon $empty (condition native des modèles de GLPI). Pas de
+ * ligne creuse, et le modèle reste entier quand il est retouché dans l'éditeur.
  */
-function plugin_printgestion_email_html(string $accent, string $title, string $bodyInner): string {
-    return '<div style="margin:0;padding:24px 0;background:#f4f5f7;'
-        . 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;">'
-        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;">'
-        . '<tr><td align="center">'
-        . '<table role="presentation" cellpadding="0" cellspacing="0" '
-        . 'style="width:600px;max-width:600px;background:#ffffff;border-radius:10px;overflow:hidden;border:1px solid #e7e9ec;">'
-        . '<tr><td style="background:' . $accent . ';padding:22px 28px;">'
-        . '<div style="color:#ffffff;font-size:12px;letter-spacing:1.5px;text-transform:uppercase;opacity:0.8;">Print Gestion</div>'
-        . '<div style="color:#ffffff;font-size:21px;font-weight:700;margin-top:5px;">' . $title . '</div>'
-        . '</td></tr>'
-        . '<tr><td style="padding:28px;color:#2c3338;font-size:15px;line-height:1.6;">' . $bodyInner . '</td></tr>'
-        . '<tr><td style="padding:16px 28px;background:#f8f9fa;border-top:1px solid #eceef0;color:#9aa0a6;font-size:12px;">'
-        . 'Message automatique — Print Gestion · JCD Groupe'
-        . '</td></tr>'
-        . '</table></td></tr></table></div>';
+function plugin_printgestion_mail_value(string $tag, string $empty): string {
+    return "##IF{$tag}####{$tag}####ENDIF{$tag}####ELSE{$tag}##{$empty}##ENDELSE{$tag}##";
 }
 
 /**
- * Habillage des mails du lien d'installation : celui des mails de signature des plugins Gestion et RP (bandeau aux couleurs
- * du menu de GLPI, carte blanche, pied facultatif). Couleurs en dur : une messagerie ne lit pas les styles de GLPI.
- */
-function plugin_printgestion_client_mail_html(string $title, string $inner, string $foot = ''): string {
-    return '<div style="background:#f5f7fb;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1d273b">'
-        . '<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dadfe5;border-radius:8px;overflow:hidden">'
-        . '<div style="background:#2f3f64;color:#ffffff;padding:16px 24px;font-size:16px;font-weight:bold">' . $title . '</div>'
-        . '<div style="padding:24px">' . $inner . '</div>'
-        . ($foot !== '' ? '<div style="padding:14px 24px;background:#f5f7fb;border-top:1px solid #dadfe5;color:#5b6270;font-size:12px">' . $foot . '</div>' : '')
-        . '</div></div>';
-}
-
-/**
- * Partie texte d'un gabarit, pour les messageries qui n'affichent pas le HTML : une ligne par paragraphe, sinon les
- * phrases se collent (« …téléchargement :558833Il est valable… »).
- */
-function plugin_printgestion_email_text(string $html): string {
-    $text = html_entity_decode(strip_tags(str_replace(['</p>', '</div>', '</tr>', '</li>', '<br>', '</td>'], ["\n", "\n", "\n", "\n", "\n", ' '], $html)), ENT_QUOTES, 'UTF-8');
-    return trim((string) preg_replace('/ *\n\s*/', "\n", $text));
-}
-
-/**
- * Tableau d'informations clé/valeur stylé (CSS inline) pour le corps d'un email.
- * @param array $rows Liste de [label, valeur] (la valeur peut contenir des balises ##...##).
- */
-function plugin_printgestion_email_rows(array $rows): string {
-    $html = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        . 'style="border-collapse:collapse;margin:6px 0 18px;">';
-    foreach ($rows as $r) {
-        $html .= '<tr>'
-            . '<td style="padding:9px 14px;background:#f8f9fa;border:1px solid #eceef0;'
-            . 'font-size:13px;color:#6b7280;width:42%;vertical-align:top;">' . $r[0] . '</td>'
-            . '<td style="padding:9px 14px;border:1px solid #eceef0;'
-            . 'font-size:14px;color:#1f2937;font-weight:600;">' . $r[1] . '</td>'
-            . '</tr>';
-    }
-    return $html . '</table>';
-}
-
-/**
- * Définitions des gabarits par défaut (pur, sans BDD) — partagées entre
- * create_templates() et tools/generate_apercu.php (aperçu HTML).
+ * Les modèles de mail du plugin (pur, sans BDD) : nom, sujet, texte, empreintes des textes livrés avant. Seule source des
+ * textes ; PluginPrintgestionNotify::mailDefs() y ajoute ce qui est en base. Clé « gabarit_* » : champ de la configuration
+ * où create_templates() range le numéro du modèle ; les autres clés sont l'événement notifié (modèle créé par sa cible).
+ *
+ * « previous » : PluginPrintgestionMailtemplate::fingerprint() de CHAQUE texte livré un jour. Changer un texte : y ajouter
+ * l'empreinte de l'ancien, sinon les bases déjà installées le gardent.
  */
 function plugin_printgestion_template_definitions(): array {
+    $m     = PluginPrintgestionMailtemplate::class;
+    $hello = $m::p('Bonjour,');
+    $bye   = $m::p('Cordialement,');
+    // Partie absente quand la balise est vide (condition native des modèles de GLPI).
+    $if    = static fn(string $tag, string $html): string => "##IF{$tag}##{$html}##ENDIF{$tag}##";
+    $list  = static fn(string $loop, string $line): string => $m::block(
+        "<ul style=\"margin:0;padding-left:20px\">##FOREACH{$loop}##<li style=\"margin:0 0 4px\">{$line}</li>##ENDFOREACH{$loop}##</ul>"
+    );
+    // « N/A » : l'imprimante n'a pas encore d'estimation.
+    $days = '##IFprintgestion.days=N/A##Non estimé##ENDIFprintgestion.days####ELSEprintgestion.days####printgestion.days## jours##ENDELSEprintgestion.days##';
+    // Demandes d'envoi : la demande, ses lignes, le bouton.
+    $demande = $m::rows([
+        ['Demande', '##demande.name## (n° ##demande.id##)'],
+        ['Statut', '##demande.status##'],
+        ['Client', '##demande.entity##'],
+        ['Livraison', '##demande.deliverymode####IFdemande.site##, ##demande.site####ENDIFdemande.site##'],
+    ])
+        . $list('lines', '##line.printer## — ##line.toner## — ##line.cartridge## × ##line.quantity## (##line.contract##)')
+        . $m::button('Ouvrir la demande', '##demande.url##');
+
     return [
         'gabarit_planif' => [
-            'name'    => 'Print Gestion - Expédition cartouche',
-            'subject' => '[Print Gestion] Cartouche à expédier — ##printgestion.client## · ##printgestion.printer##',
-            'html'    => plugin_printgestion_email_html('#2563eb', 'Expédition cartouche requise',
-                '<p style="margin:0 0 6px;">Une cartouche est à expédier pour le client suivant :</p>'
-                . plugin_printgestion_email_rows([
-                    ['Client',                '##printgestion.client##'],
-                    ['Imprimante',            '##printgestion.printer##'],
-                    ['Toner',                 '##printgestion.toner## — ##printgestion.levelpercent##'],
-                    ['Temps estimé restant',  '##printgestion.days## jours'],
-                    ['Cartouche à envoyer',   '##printgestion.cartridge##'],
-                    ['Contrat',               '##printgestion.contract##'],
-                ])
-                . '<p style="margin:0;color:#4b5563;">Merci de procéder à l\'expédition et de mettre à jour le statut dans GLPI.</p>'
-            ),
+            'name'     => 'Print Gestion - Expédition cartouche',
+            'subject'  => '[Print Gestion] Cartouche à expédier — ##printgestion.client## · ##printgestion.printer##',
+            'html'     => $m::frame('Cartouche à expédier', $m::rows([
+                ['Client', '##printgestion.client##'],
+                ['Imprimante', '##printgestion.printer##'],
+                ['Toner', '##printgestion.toner##, ##printgestion.levelpercent##'],
+                ['Temps restant', $days],
+                ['Cartouche', '##printgestion.cartridge##'],
+                ['Contrat', plugin_printgestion_mail_value('printgestion.contract', 'Aucun')],
+            ])
+                . $m::p('Après l\'envoi, mettez à jour le statut dans GLPI.')),
+            'previous' => ['8c8e8045814f13ab12d79d362e308976b0b00475', 'd3041659ac5cd72c309c8a6ed77cb31a6ad48ba0'],
         ],
         'gabarit_planif_group' => [
-            'name'    => 'Print Gestion - Expédition cartouches groupée',
-            'subject' => '[Print Gestion] Cartouches à expédier (##printgestion.count##) — ##printgestion.client##',
-            'html'    => plugin_printgestion_email_html('#2563eb', 'Expédition de cartouches',
-                plugin_printgestion_email_rows([
-                    ['Client(s)',     '##printgestion.client##'],
-                    ['Imprimante(s)', '##printgestion.printer##'],
-                    ['Contrat',       '##printgestion.contract##'],
-                ])
-                . '<p style="margin:0 0 6px;font-weight:600;color:#1f2937;">Cartouches à préparer (##printgestion.count##) :</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.cartridges_list##</div>'
-                . '<p style="margin:0 0 14px;color:#4b5563;">Le détail complet (code client, adresse de livraison, référence article) figure dans le <strong>fichier Gesconso joint</strong>.</p>'
-                . '<p style="margin:0;color:#4b5563;">Merci de procéder aux expéditions et de mettre à jour le statut dans GLPI.</p>'
-            ),
+            'name'     => 'Print Gestion - Expédition cartouches groupée',
+            'subject'  => '[Print Gestion] Cartouches à expédier (##printgestion.count##) — ##printgestion.client##',
+            'html'     => $m::frame('Cartouches à expédier', $m::rows([
+                ['Client', '##printgestion.client##'],
+                ['Imprimante', '##printgestion.printer##'],
+                ['Cartouches à préparer', '##printgestion.count##'],
+            ])
+                . $if('printgestion.contract', $m::p('Contrat : ##printgestion.contract##'))
+                . $m::block('##printgestion.cartridges_list##')
+                . $m::p('Le détail (code client, adresse de livraison, référence article) est dans le <b>fichier Gesconso joint</b>.')
+                . $m::p('Après les envois, mettez à jour le statut dans GLPI.')),
+            'previous' => ['756906074ec586c5c86872274362e78c20672a79', '12b8a375a8e72795e14a84c374f49c7861f6d2dc'],
         ],
         'gabarit_achat' => [
-            'name'    => 'Print Gestion - Commande cartouches (Achats)',
-            'subject' => '[Print Gestion] Commande cartouches — ##printgestion.count## référence(s)',
-            'html'    => plugin_printgestion_email_html('#ea580c', 'Commande cartouche requise',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 14px;"><strong>##printgestion.count## référence(s)</strong> de cartouches sont à commander'
-                . ' (client(s) : ##printgestion.client##).</p>'
-                . '<p style="margin:0 0 14px;">Le détail complet (code client, adresse de livraison, référence article, quantité, prix) figure dans le '
-                . '<strong>fichier Gesconso joint</strong>, prêt à importer.</p>'
-                . '<p style="margin:0;color:#4b5563;">Merci de passer commande via Sage.</p>'
-            ),
+            'name'     => 'Print Gestion - Commande cartouches (Achats)',
+            'subject'  => '[Print Gestion] Commande cartouches — ##printgestion.count## référence(s)',
+            'html'     => $m::frame('Cartouches à commander', $hello
+                . $m::p('##IFprintgestion.count=1##<b>1 référence</b> est##ENDIFprintgestion.count####ELSEprintgestion.count##<b>##printgestion.count## références</b> sont##ENDELSEprintgestion.count## à commander pour ##printgestion.client##.')
+                . $m::p('Le détail est dans le <b>fichier Gesconso joint</b>, prêt à importer.')
+                . $m::p('Merci de passer la commande dans Sage.')),
+            'previous' => ['601370fb3b5a1cc59879f0e5a7c6ee1cd11079cb'],
         ],
         'gabarit_commercial' => [
-            'name'    => 'Print Gestion - Information client toner',
-            'subject' => '[Print Gestion] Alerte toner — ##printgestion.client##',
-            'html'    => plugin_printgestion_email_html('#0891b2', 'Information toner client',
-                plugin_printgestion_email_rows([
-                    ['Client',            '##printgestion.client##'],
-                    ['Imprimante',        '##printgestion.printer##'],
-                    ['Toner',             '##printgestion.toner## — ##printgestion.levelpercent##'],
-                    ['Temps estimé',      '##printgestion.days## jours'],
-                    ['Statut expédition', '##printgestion.carrier## ##printgestion.tracking##'],
-                ])
-                // Liste détaillée — renseignée uniquement par les digests
-                // (balise vide sur un envoi unitaire → bloc invisible)
-                . '<div style="margin:0;color:#374151;">##printgestion.cartridges_list##</div>'
-            ),
+            'name'     => 'Print Gestion - Information client toner',
+            'subject'  => '[Print Gestion] Alerte toner — ##printgestion.client##',
+            'html'     => $m::frame('Alerte toner', $m::rows([
+                ['Client', '##printgestion.client##'],
+                ['Imprimante', '##printgestion.printer##'],
+                ['Toner', '##printgestion.toner##, ##printgestion.levelpercent##'],
+                ['Temps restant', $days],
+            ])
+                // La liste n'est remplie que pour plusieurs alertes.
+                . $if('printgestion.cartridges_list', $m::block('##printgestion.cartridges_list##'))),
+            'previous' => ['44626d3994c3c34353be34f9f565d605c321ea8a', 'b6c4ffccec53ed517051504c78cf9c9dccc48f68'],
         ],
         'gabarit_suivi' => [
-            'name'    => 'Print Gestion - Suivi de colis (commercial)',
-            'subject' => '[Print Gestion] Cartouche expédiée — ##printgestion.client## · ##printgestion.printer##',
-            'html'    => plugin_printgestion_email_html('#0891b2', 'Cartouche expédiée',
-                plugin_printgestion_email_rows([
-                    ['Client',          '##printgestion.client##'],
-                    ['Imprimante',      '##printgestion.printer##'],
-                    ['Toner',           '##printgestion.toner##'],
-                    ['Transporteur',    '##printgestion.carrier##'],
-                    ['Numéro de suivi', '##printgestion.tracking##'],
-                ])
-                . '<p style="margin:0;color:#4b5563;">La cartouche est partie ; le suivi du colis est visible dans GLPI (Print Gestion → Expéditions).</p>'
-            ),
+            'name'     => 'Print Gestion - Suivi de colis (commercial)',
+            'subject'  => '[Print Gestion] Cartouche expédiée — ##printgestion.client## · ##printgestion.printer##',
+            'html'     => $m::frame('Cartouche expédiée', $m::rows([
+                ['Client', '##printgestion.client##'],
+                ['Imprimante', '##printgestion.printer##'],
+                ['Toner', '##printgestion.toner##'],
+                ['Transporteur', plugin_printgestion_mail_value('printgestion.carrier', 'Non renseigné')],
+                ['Numéro de suivi', plugin_printgestion_mail_value('printgestion.tracking', 'Non renseigné')],
+            ])
+                . $m::p('La cartouche est partie. Le suivi du colis est dans GLPI : Print Gestion → Expéditions.')),
+            'previous' => ['f0aa1523e60be58dcc570db4ccbb3129e9a52b7e'],
         ],
         'gabarit_rappel' => [
-            'name'    => 'Print Gestion - Rappel installation cartouche',
-            'subject' => '[Print Gestion] Rappel — ##printgestion.count## cartouche(s) expédiée(s) non installée(s)',
-            'html'    => plugin_printgestion_email_html('#dc2626', 'Rappel installation cartouche',
-                '<p style="margin:0 0 6px;">Les cartouches suivantes ont été expédiées mais n\'ont pas encore été '
-                . 'détectées comme installées :</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.cartridges_list##</div>'
-                . '<p style="margin:0;color:#4b5563;">Merci de vérifier l\'installation côté client.</p>'
-            ),
+            'name'     => 'Print Gestion - Rappel installation cartouche',
+            'subject'  => '[Print Gestion] Rappel — ##printgestion.count## cartouche(s) expédiée(s) non installée(s)',
+            'html'     => $m::frame('Cartouches non installées', $m::p('Ces cartouches sont parties, mais leur installation n\'est pas encore détectée :')
+                . $m::block('##printgestion.cartridges_list##')
+                . $m::p('Merci de vérifier l\'installation chez le client.')),
+            'previous' => ['d4445ec1d68a17f5d269636676c5b4fe8398bd72'],
         ],
         'gabarit_courtoisie' => [
-            'name'    => 'Print Gestion - Courtoisie client (cartouche en route)',
-            'subject' => 'Cartouche(s) en cours d\'envoi pour votre parc d\'impression',
-            'html'    => plugin_printgestion_email_html('#16a34a', 'Cartouche(s) en cours d\'envoi',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 6px;">Nous vous informons que des cartouches vont être expédiées pour la ou les imprimantes suivantes :</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
-                . '<p style="margin:0 0 14px;">Vous les recevrez prochainement ; merci de procéder à leur installation dès réception.</p>'
-                . '<p style="margin:0;color:#4b5563;">Cordialement,</p>'
-            ),
+            'name'     => 'Print Gestion - Courtoisie client (cartouche en route)',
+            'subject'  => 'Cartouche(s) en cours d\'envoi pour votre parc d\'impression',
+            'html'     => $m::frame('Cartouches en cours d\'envoi', $hello
+                . $m::p('Des cartouches vont être expédiées pour :')
+                . $m::block('##printgestion.printers_list##')
+                . $m::p('Merci de les installer dès réception.')
+                . $bye),
+            'previous' => ['0932a9b7ae03ba4b3cdec360082b8ac4cf395602'],
         ],
-        // beta5 : alerte transférée à la planification ou au technicien depuis Alertes toner (clic droit « Transférer »).
+        // Alerte transférée à la planification ou au technicien (clic droit « Transférer ») : une seule, son détail ;
+        // plusieurs, leur liste.
         'gabarit_transfert' => [
-            'name'    => 'Print Gestion - Alerte transférée',
-            'subject' => '[Print Gestion] À prendre en charge — ##printgestion.client## · ##printgestion.printer##',
-            'html'    => plugin_printgestion_email_html('#7c3aed', 'Alerte transférée',
-                '<p style="margin:0 0 6px;">##printgestion.author## vous transmet cette alerte :</p>'
-                . plugin_printgestion_email_rows([
-                    ['Client',               '##printgestion.client##'],
-                    ['Imprimante',           '##printgestion.printer##'],
-                    ['Lieu',                 '##printgestion.location##'],
-                    ['Consommable',          '##printgestion.toner## — ##printgestion.levelpercent##'],
-                    ['Temps estimé restant', '##printgestion.days## jours'],
-                    ['Cartouche',            '##printgestion.cartridge##'],
-                    ['Message',              '##printgestion.comment##'],
+            'name'     => 'Print Gestion - Alerte transférée',
+            'subject'  => '[Print Gestion] À prendre en charge — ##printgestion.client## · ##printgestion.printer##',
+            'html'     => $m::frame('Alerte transférée', '##IFprintgestion.count=1##'
+                . $m::p('<b>##printgestion.author##</b> vous transmet cette alerte :')
+                . $m::rows([
+                    ['Client', '##printgestion.client##'],
+                    ['Imprimante', '##printgestion.printer##'],
+                    ['Lieu', '##printgestion.location##'],
+                    ['Consommable', '##printgestion.toner##, ##printgestion.levelpercent##'],
+                    ['Temps restant', $days],
+                    ['Cartouche', '##printgestion.cartridge##'],
                 ])
-                . '<p style="margin:0;color:#4b5563;">Plusieurs alertes transférées ensemble : ##printgestion.cartridges_list##</p>'
-            ),
+                . '##ENDIFprintgestion.count####ELSEprintgestion.count##'
+                . $m::p('<b>##printgestion.author##</b> vous transmet ces alertes :')
+                . $m::block('##printgestion.cartridges_list##')
+                . '##ENDELSEprintgestion.count##'
+                // « — » : pas de message.
+                . '##IFprintgestion.comment=—####ENDIFprintgestion.comment####ELSEprintgestion.comment##' . $m::rows([['Message', '##printgestion.comment##']]) . '##ENDELSEprintgestion.comment##'),
+            'previous' => ['873e54943f36f07bee72d29a1f18fdf31b540b3d', '6c94b21ac2fab7a562d55e93b1c66dbe1b9f13ef'],
         ],
-        // beta5 : compteurs d'un client envoyés à date fixe (Facturation → Envois programmés), fichier Excel joint.
+        // Compteurs d'un client envoyés à date fixe (Coût à la page → Envois programmés), fichier Excel joint.
         'gabarit_compteurs' => [
-            'name'    => 'Print Gestion - Compteurs programmés',
-            'subject' => '[Print Gestion] Compteurs ##printgestion.client## — ##printgestion.period##',
-            'html'    => plugin_printgestion_email_html('#0891b2', 'Compteurs de la période',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 6px;">Voici les compteurs de la période pour le client suivant :</p>'
-                . plugin_printgestion_email_rows([
-                    ['Client',      '##printgestion.client##'],
-                    ['Période',     '##printgestion.period##'],
+            'name'     => 'Print Gestion - Compteurs programmés',
+            'subject'  => '[Print Gestion] Compteurs ##printgestion.client## — ##printgestion.period##',
+            'html'     => $m::frame('Compteurs de la période', $hello
+                . $m::p('Voici les compteurs de la période, dans le <b>fichier Excel joint</b>.')
+                . $m::rows([
+                    ['Client', '##printgestion.client##'],
+                    ['Période', '##printgestion.period##'],
                     ['Imprimantes', '##printgestion.count##'],
                 ])
-                . '<p style="margin:0 0 14px;">Le détail par imprimante est dans le <strong>fichier Excel joint</strong> : pages et coût, et les relevés de début et de fin de période dans la feuille « Compteurs ».</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
-                . '<p style="margin:0;color:#4b5563;">Envoi automatique, réglé dans Print Gestion → Coût à la page → Envois programmés.</p>'
-            ),
+                . $m::block('##printgestion.printers_list##')
+                . $m::p('Le fichier donne les pages et le coût de chaque imprimante. Les relevés de début et de fin de période sont dans la feuille « Compteurs ».')
+                . $bye
+                . $m::small('Envoi automatique, réglé dans Print Gestion → Coût à la page → Envois programmés.')),
+            'previous' => ['30286ca14f6c9d14cc0944019fbf12864a81b931', 'c84bf5c6c82c35a73dfed1c5014e75c8c0767b99'],
         ],
-        // beta5 : relevé demandé au client (imprimante sans sonde), lien de saisie sans compte. Un mail par contact :
-        // toutes ses imprimantes à relever, un seul lien.
+        // Relevé demandé au client (imprimante sans sonde) : un mail par contact, un seul lien de saisie, sans compte.
         'gabarit_releve_client' => [
-            'name'    => 'Print Gestion - Relevé demandé au client',
-            'subject' => 'Relevé de compteurs : ##printgestion.printer##',
-            'html'    => plugin_printgestion_email_html('#16a34a', 'Relevé de vos imprimantes',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 6px;">Pour assurer le suivi de votre matériel d\'impression, nous avons besoin du compteur de pages '
-                . 'et du niveau des cartouches de :</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
-                . '<p style="margin:0 0 14px;">Ils figurent sur la page d\'état de chaque imprimante.</p>'
-                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#16a34a;color:#ffffff;'
-                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Saisir le relevé</a></p>'
-                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
-                . '<p style="margin:0;color:#4b5563;">Merci, et bonne journée.</p>'
-            ),
+            'name'     => 'Print Gestion - Relevé demandé au client',
+            'subject'  => 'Relevé de compteurs : ##printgestion.printer##',
+            'html'     => $m::frame('Relevé de vos imprimantes', $hello
+                . $m::p('Nous avons besoin du compteur de pages et du niveau des cartouches de :')
+                . $m::block('##printgestion.printers_list##')
+                . $m::button('Saisir le relevé', '##printgestion.link##')
+                . $m::small('Ces chiffres figurent sur la page d\'état de chaque imprimante.'), $m::linkFoot('##printgestion.link##')),
+            'previous' => ['4cd2fc1bcd32ee08c7f87e7ba194956cc6af3a6d', '05fa2acc0952d8046801a49058d6881ba27c88d9'],
         ],
-        // beta5 : relevés demandés restés sans réponse (les clients à appeler), et relevés reçus avec une anomalie à
-        // vérifier avant de facturer.
+        // Relevés demandés restés sans réponse, et relevés reçus avec une anomalie à vérifier avant de facturer.
         'gabarit_releve_relance' => [
-            'name'    => 'Print Gestion - Relevé client sans réponse',
-            'subject' => '[Print Gestion] ##printgestion.count## relevé(s) client à suivre',
-            'html'    => plugin_printgestion_email_html('#dc2626', 'Relevés clients à suivre',
-                '<p style="margin:0 0 6px;">Ces relevés demandés aux clients appellent une action. Sans réponse : un appel au client '
-                . 'permettra de le saisir (fiche de l\'imprimante → Saisir un relevé manuel). Reçu avec une anomalie : le vérifier avant de facturer.</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
-                . '<p style="margin:0;color:#4b5563;">Sans relevé fiable, ni les alertes toner ni les compteurs de facturation ne sont justes pour elles.</p>'
-            ),
+            'name'     => 'Print Gestion - Relevé client sans réponse',
+            'subject'  => '[Print Gestion] ##printgestion.count## relevé(s) client à suivre',
+            'html'     => $m::frame('Relevés clients à suivre', $m::p('Ces relevés demandés aux clients sont à suivre :')
+                . $m::block('##printgestion.printers_list##')
+                . $m::p('<b>Sans réponse :</b> appelez le client, puis saisissez le relevé (fiche de l\'imprimante → Saisir un relevé manuel).')
+                . $m::p('<b>Avec une anomalie :</b> vérifiez le relevé avant de facturer.')
+                . $m::small('Sans relevé fiable, les alertes toner et les compteurs de facturation de ces imprimantes ne sont pas justes.')),
+            'previous' => ['b70efd72144d2111942ab14ff0262f7ca6d58d16', '1810f74e4586598364a9516b0dc1dcda2ab4a0d8'],
         ],
-        // 1.0.5 : code demandé sur la page d'un lien de téléchargement. Jamais dans le sujet : GLPI l'écrit dans son
-        // journal des mails.
+        // Code demandé sur la page d'un lien de téléchargement. Jamais dans le sujet : GLPI l'écrit dans son journal des mails.
         'gabarit_lien_code' => [
-            'name'    => 'Print Gestion - Code du lien d\'installation',
-            'subject' => 'Votre code de téléchargement',
-            'html'    => plugin_printgestion_client_mail_html('Votre code de téléchargement',
-                '<p style="margin:0 0 12px">Voici le code à saisir sur la page d\'installation :</p>'
-                . '<p style="margin:0 0 18px;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#2f3f64">##printgestion.code##</p>'
-                . '<p style="margin:0;color:#5b6270;font-size:13px">Code valable 15 minutes. Si vous n\'avez rien demandé, ignorez ce message.</p>'
-            ),
+            'name'     => 'Print Gestion - Code du lien d\'installation',
+            'subject'  => 'Votre code de téléchargement',
+            'html'     => $m::frame('Votre code de téléchargement', $m::p('Voici le code à saisir sur la page d\'installation :')
+                . $m::code('##printgestion.code##')
+                . $m::small('Code valable 15 minutes. Si vous n\'avez rien demandé, ignorez ce message.')),
+            'previous' => ['54b86b1eaca057dda57fe27a8ffed021dda1fa8e', '7749de67a8a4e4ea0bc1d20755276566e3a65439'],
         ],
-        // 1.0.6 : lien de téléchargement envoyé au client. Jamais dans le sujet, comme le code.
+        // Lien de téléchargement envoyé au client. Jamais dans le sujet, comme le code.
         'gabarit_lien' => [
-            'name'    => 'Print Gestion - Lien d\'installation',
-            'subject' => 'Installation du suivi de vos imprimantes',
-            'html'    => plugin_printgestion_client_mail_html('Installation du suivi de vos imprimantes',
-                '<p style="margin:0 0 12px">Bonjour,</p>'
-                . '<p style="margin:0 0 6px">Ce lien installe le suivi de vos imprimantes :</p>'
-                . '<p style="margin:0 0 12px;font-size:16px;font-weight:bold">##printgestion.client##</p>'
-                . '<p style="margin:0 0 22px">Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.</p>'
-                . '<p style="margin:0 0 22px;text-align:center"><a href="##printgestion.link##" style="display:inline-block;padding:14px 30px;background:#fec95c;color:#1d273b;font-weight:bold;text-decoration:none;border-radius:6px">Ouvrir la page d\'installation</a></p>'
-                . '<p style="margin:0;color:#5b6270;font-size:13px">Valable jusqu\'au ##printgestion.expires##, pour un seul PC. Un code vous sera ensuite envoyé à cette adresse. Le mot de passe administrateur du PC peut être demandé.</p>',
-                '<p style="margin:0 0 6px">Vous n\'attendiez pas ce lien ? N\'installez rien.</p>'
-                . '<p style="margin:0">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>##printgestion.link##</p>'
-            ),
+            'name'     => 'Print Gestion - Lien d\'installation',
+            'subject'  => 'Installation du suivi de vos imprimantes',
+            'html'     => $m::frame('Installation du suivi de vos imprimantes', $hello
+                . $m::p('Ce lien installe le suivi de vos imprimantes :')
+                . $m::strong('##printgestion.client##')
+                . $m::p('Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.')
+                . $m::button('Ouvrir la page d\'installation', '##printgestion.link##')
+                . $m::small('Valable jusqu\'au ##printgestion.expires##, pour un seul PC. Un code vous sera ensuite envoyé à cette adresse. Le mot de passe administrateur du PC peut être demandé.'),
+                'Vous n\'attendiez pas ce lien ? N\'installez rien.<br>' . $m::linkFoot('##printgestion.link##')),
+            'previous' => ['ff036e1d13aa5f5bf87ecbe59ab2d6193d9578dd', 'a02ac8dcffa40c332fcba69bc1bc3f5dc43a3b1e'],
+        ],
+        'demande_proposed' => [
+            'name'     => 'Print Gestion - Demande d\'envoi proposée',
+            'subject'  => '[Print Gestion] Demande d\'envoi à valider — ##demande.entity## (##demande.lines.count## ligne(s))',
+            'html'     => $m::frame('Demande d\'envoi à valider', $m::p('Cette demande de consommables vient des alertes toner. Elle attend votre validation.') . $demande),
+            'previous' => ['aedc1792a5a0a19dce849c0ae82fce56668f6739'],
+        ],
+        'demande_stale' => [
+            'name'     => 'Print Gestion - Demande d\'envoi en attente',
+            'subject'  => '[Print Gestion] Relance : demande n° ##demande.id## ##demande.status## depuis ##demande.days## jour(s)',
+            'html'     => $m::frame('Demande d\'envoi en attente', $m::p('Cette demande attend depuis <b>##demande.days## jour(s)</b>. Tant qu\'elle n\'est ni exportée ni annulée, ses cartouches ne peuvent pas être commandées.') . $demande),
+            'previous' => ['038a01951543649359ad5afbc4e7f4ad237bc989'],
+        ],
+        'demande_exported' => [
+            'name'     => 'Print Gestion - Demande d\'envoi exportée',
+            'subject'  => '[Print Gestion] Demande n° ##demande.id## envoyée aux Achats — ##demande.entity##',
+            'html'     => $m::frame('Demande envoyée aux Achats', $m::p('Cette demande est partie aux Achats. Le fichier Gesconso est archivé sur la demande.') . $demande),
+            'previous' => ['2c1bf33c3cd315efcfbcd3df8a5d58277f4de39e'],
+        ],
+        // Alertes de sondes : une notification par entité, ou un résumé de plusieurs entités.
+        'agent_silent' => [
+            'name'     => 'Print Gestion - Sonde GLPI Agent sans contact',
+            'subject'  => '[Print Gestion] ##probes.count## sonde(s) sans contact : ##alert.entity##',
+            'html'     => $m::frame('Sondes sans contact', $m::p('Ces sondes de <b>##alert.entity##</b> ne contactent plus GLPI (seuil : ##alert.days## jours) :')
+                . $list('probes', '<a href="##probe.url##">##probe.name##</a> (##probe.entity##) — PC hôte ##probe.host## — dernier contact : ##probe.lastcontact## — GLPI Agent ##probe.version##')
+                . $if('probes.more', $m::p('##probes.more##'))
+                . $m::p('Tant qu\'une sonde ne contacte pas GLPI, les imprimantes de son site ne sont plus relevées et aucune alerte toner ne part.')
+                . $m::p('Causes habituelles : PC éteint, remplacé ou débranché du réseau, service GLPI Agent arrêté, accès au serveur GLPI bloqué. Plusieurs sondes à la fois : cherchez une cause commune (fermeture, coupure réseau).')),
+            'previous' => ['be1e73dbecbf497b77e261a484300b3767081996', 'aff978ea3399cb96ed772d497696b6afd5b0a7c6'],
+        ],
+        'printer_silent' => [
+            'name'     => 'Print Gestion - Imprimantes qui ne remontent plus',
+            'subject'  => '[Print Gestion] ##printers.count## imprimante(s) ne remontent plus : ##alert.entity##',
+            'html'     => $m::frame('Imprimantes qui ne remontent plus', $m::p('Chez <b>##alert.entity##</b>, ces imprimantes ne remontent plus alors que leur sonde contacte GLPI (seuil : ##alert.days## jours) :')
+                . $list('printers', '<a href="##printer.url##">##printer.name##</a>##IFprinter.ip## (##printer.ip##)##ENDIFprinter.ip## — ##printer.entity## — ##printer.reason## — dernier inventaire réseau : ##printer.lastinventory## — sonde ##printer.probe##')
+                . $if('printers.more', $m::p('##printers.more##'))
+                . $m::p('Causes habituelles : imprimante éteinte ou remplacée, adresse IP changée, SNMP désactivé ou communauté modifiée. Une imprimante qui ne remonte plus ne déclenche aucune alerte toner.')
+                . $m::button('Contrôle de la remontée', '##collect.url##')),
+            'previous' => ['3d358bf0ae0f3594328342a2c74609b7a637f2b3', '69fc688c8b57119a4a32225e7dfce8a1d36ab5af'],
+        ],
+        'probe_error' => [
+            'name'     => 'Print Gestion - Erreur rencontrée sur une sonde',
+            'subject'  => '[Print Gestion] ##probes.count## sonde(s) en erreur : ##alert.entity##',
+            'html'     => $m::frame('Sondes en erreur', $m::p('Ces sondes de <b>##alert.entity##</b> sont en « Erreur rencontrée » :')
+                . $list('errors', '<b>##error.probe##</b> — ##error.where## : ##error.why## (depuis le ##error.since##)')
+                . $if('errors.more', $m::p('##errors.more##'))
+                . $m::p('Une erreur se referme d\'elle-même quand sa cause disparaît. La page de chaque sonde dit où, pourquoi et depuis quand, avec le détail technique :')
+                . $list('probes', '<a href="##probe.url##">##probe.name##</a> (##probe.entity##)')
+                . $if('probes.more', $m::p('##probes.more##'))),
+            'previous' => ['89083d4483afc123fa12a65e988e56bd1c99e816', '5d4ce0962219843833e1c98ab3fcff1acc37ebb8'],
+        ],
+        'purchaseorder_not_sent' => [
+            'name'     => 'Print Gestion - Commande non transmise aux Achats',
+            'subject'  => '[Print Gestion] Commande non transmise aux Achats depuis ##order.hours## h (##order.lines## ligne(s))',
+            'html'     => $m::frame('Commande non transmise aux Achats', $m::p('Cette commande de cartouches est enregistrée dans GLPI, mais elle n\'a pas été transmise aux Achats.')
+                . $m::p('Ses cartouches restent verrouillées : sans renvoi, elles ne seront ni commandées ni proposées à nouveau.')
+                . $m::rows([
+                    ['Enregistrée le', '##order.date##'],
+                    ['Par', '##order.author##'],
+                    ['Origine', '##order.source##, ##order.lines## ligne(s)'],
+                    ['Tentatives d\'envoi', '##order.attempts##'],
+                    ['Dernière erreur', plugin_printgestion_mail_value('order.error', 'Aucune')],
+                ])
+                . $m::p('Dans l\'écran Expéditions, cliquez sur « Renvoyer aux Achats ».')
+                . $m::button('Ouvrir les expéditions', '##order.url##')),
+            'previous' => ['310f23c2f9fa1b1cb2d1b6747d02ea123b602606'],
         ],
     ];
 }
 
 /**
- * Textes par défaut d'avant de gabarits dont le texte a changé : config_field => [[sujet, html], …]. Un gabarit
- * encore exactement dans l'un de ces états n'a jamais été touché par l'administrateur ; il peut recevoir le texte
- * actuel (plugin_printgestion_upgrade_default_templates()).
- */
-function plugin_printgestion_template_previous_definitions(): array {
-    return [
-        // Jusqu'à la 1.0.3 : une imprimante par mail, lieu entre parenthèses (« (—) » quand il n'y en avait pas).
-        'gabarit_releve_client' => [[
-            'Relevé de votre imprimante ##printgestion.printer##',
-            plugin_printgestion_email_html('#16a34a', 'Relevé de votre imprimante',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 14px;">Pour assurer le suivi de votre imprimante <strong>##printgestion.printer##</strong> (##printgestion.location##), '
-                . 'nous avons besoin de son compteur de pages et du niveau de ses cartouches. Ils figurent sur la page d\'état de l\'imprimante.</p>'
-                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#16a34a;color:#ffffff;'
-                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Saisir le relevé</a></p>'
-                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
-                . '<p style="margin:0;color:#4b5563;">Merci, et bonne journée.</p>'
-            ),
-        ]],
-        // Jusqu'à la 1.0.3 : les seuls relevés sans réponse.
-        'gabarit_releve_relance' => [[
-            '[Print Gestion] ##printgestion.count## relevé(s) client sans réponse : à appeler',
-            plugin_printgestion_email_html('#dc2626', 'Relevés sans réponse',
-                '<p style="margin:0 0 6px;">Ces imprimantes sans sonde n\'ont pas reçu le relevé demandé à leur contact. '
-                . 'Un appel au client permettra de le saisir (fiche de l\'imprimante → Saisir un relevé manuel) :</p>'
-                . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
-                . '<p style="margin:0;color:#4b5563;">Sans relevé, ni les alertes toner ni les compteurs de facturation ne sont à jour pour elles.</p>'
-            ),
-        ]],
-        // 1.0.5 et premiers jours de la 1.0.6 : bandeau bleu « Print Gestion ».
-        'gabarit_lien_code' => [[
-            'Votre code de téléchargement',
-            plugin_printgestion_email_html('#2563eb', 'Votre code de téléchargement',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 6px;">Voici le code à saisir sur la page de téléchargement :</p>'
-                . '<p style="margin:0 0 14px;font-size:34px;font-weight:700;letter-spacing:8px;color:#1f2937;">##printgestion.code##</p>'
-                . '<p style="margin:0 0 14px;">Il est valable 15 minutes.</p>'
-                . '<p style="margin:0;color:#4b5563;">Si vous n\'avez rien demandé, ignorez ce message.</p>'
-            ),
-        ]],
-        'gabarit_lien' => [[
-            'Installation du suivi de vos imprimantes',
-            plugin_printgestion_email_html('#2563eb', 'Installation du suivi de vos imprimantes',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 14px;">Ce lien installe le suivi de vos imprimantes (##printgestion.client##). '
-                . 'Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.</p>'
-                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#2563eb;color:#ffffff;'
-                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Ouvrir la page d\'installation</a></p>'
-                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
-                . '<p style="margin:0 0 14px;">Un code vous sera ensuite envoyé à cette adresse mail. Le mot de passe administrateur du PC peut être demandé.</p>'
-                . '<p style="margin:0 0 14px;">Valable jusqu\'au ##printgestion.expires##, pour un seul PC.</p>'
-                . '<p style="margin:0;color:#4b5563;">Vous n\'attendiez pas ce lien ? N\'installez rien.</p>'
-            ),
-        ]],
-    ];
-}
-
-/**
- * Gabarits du plugin jamais modifiés par l'administrateur (sujet et texte encore exactement ceux d'une version
- * d'avant) : ils reçoivent le texte actuel. Un gabarit retouché, lui, n'est jamais réécrit. Appelée par « Mettre à
- * jour » (plugin_printgestion_create_templates()) et avant le premier envoi des circuits concernés.
+ * Modèles du plugin encore dans un texte livré avant, jamais modifiés par l'administrateur : ils reçoivent le texte actuel,
+ * sur place. Un modèle retouché n'est jamais réécrit. Appelée par « Mettre à jour » (plugin_printgestion_create_templates())
+ * et avant l'envoi des relevés demandés.
  *
- * @return int gabarits mis à jour
+ * @return int modèles mis à jour
  */
 function plugin_printgestion_upgrade_default_templates(): int {
-    global $DB;
-
-    $current = plugin_printgestion_template_definitions();
-    $updated = 0;
-    foreach (plugin_printgestion_template_previous_definitions() as $config_field => $versions) {
-        if (!isset($current[$config_field])) {
-            continue;
-        }
-        $tpl = $current[$config_field];
-        foreach ($DB->request([
-            'SELECT'     => ['tr.id', 'tr.subject', 'tr.content_html'],
-            'FROM'       => 'glpi_notificationtemplatetranslations AS tr',
-            'INNER JOIN' => ['glpi_notificationtemplates AS t' => ['ON' => ['tr' => 'notificationtemplates_id', 't' => 'id']]],
-            'WHERE'      => ['t.name' => $tpl['name'], 't.comment' => 'Created by plugin printgestion', 'tr.language' => 'fr_FR'],
-        ]) as $row) {
-            foreach ($versions as [$subject, $html]) {
-                if ((string) $row['subject'] === $subject && (string) $row['content_html'] === $html) {
-                    $DB->update('glpi_notificationtemplatetranslations', [
-                        'subject'      => $tpl['subject'],
-                        'content_text' => plugin_printgestion_email_text($tpl['html']),
-                        'content_html' => $tpl['html'],
-                    ], ['id' => (int) $row['id']]);
-                    $updated++;
-                    break;
-                }
-            }
-        }
-    }
-    return $updated;
+    return PluginPrintgestionNotify::upgradeTemplates();
 }
 
 /**
- * Crée les gabarits de notifications par défaut (pattern plugin Gestion), seulement ceux qui manquent :
- * un gabarit existant n'est jamais réécrit. Les IDs sont stockés dans glpi_plugin_printgestion_configs (id=1).
+ * Crée les gabarits de notifications par défaut (pattern plugin Gestion), seulement ceux qui manquent, puis met à jour
+ * ceux jamais modifiés : un texte de l'administrateur n'est jamais réécrit. Les IDs sont stockés dans glpi_plugin_printgestion_configs (id=1).
  */
 function plugin_printgestion_create_templates() {
     global $DB;
@@ -626,6 +561,9 @@ function plugin_printgestion_create_templates() {
     $config_updates = [];
 
     foreach ($templates as $config_field => $tpl) {
+        if (!isset($types[$config_field])) {
+            continue; // modèle d'un événement, créé par sa cible avec sa notification
+        }
         $existing = $DB->request([
             'SELECT' => ['id'],
             'FROM'   => 'glpi_notificationtemplates',
@@ -634,43 +572,25 @@ function plugin_printgestion_create_templates() {
         ])->current();
 
         if (is_array($existing) && !empty($existing['id'])) {
-            // Gabarit existant : jamais réécrit. Sujet et contenu appartiennent à l'administrateur dès l'installation,
-            // une mise à jour du plugin ne défait pas ses modifications ; seul l'identifiant est repris dans la
-            // configuration. Un gabarit supprimé est recréé avec le texte par défaut.
+            // Gabarit existant : un texte modifié par l'administrateur n'est jamais réécrit, seul l'identifiant est repris
+            // dans la configuration (texte d'origine : plus bas). Un gabarit supprimé est recréé avec le texte par défaut.
             $tpl_id = (int)$existing['id'];
             // Type d'objet : celui du circuit (anciennes versions : 'Printer', puis 'Ticket' faute de cible).
-            if (isset($types[$config_field])) {
-                $DB->update('glpi_notificationtemplates', ['itemtype' => $types[$config_field]], ['id' => $tpl_id, 'NOT' => ['itemtype' => $types[$config_field]]]);
-            }
+            $DB->update('glpi_notificationtemplates', ['itemtype' => $types[$config_field]], ['id' => $tpl_id, 'NOT' => ['itemtype' => $types[$config_field]]]);
             $config_updates[$config_field] = $tpl_id;
             continue;
         }
 
-        $DB->insert('glpi_notificationtemplates', [
-            'name'          => $tpl['name'],
-            'itemtype'      => $types[$config_field] ?? 'Ticket',
-            'comment'       => 'Created by plugin printgestion',
-            'css'           => '',
-            'date_creation' => date('Y-m-d H:i:s'),
-            'date_mod'      => date('Y-m-d H:i:s'),
-        ]);
-        $tpl_id = (int)$DB->insertId();
-
-        $DB->insert('glpi_notificationtemplatetranslations', [
-            'notificationtemplates_id' => $tpl_id,
-            'language'                 => 'fr_FR',
-            'subject'                  => $tpl['subject'],
-            'content_text'             => plugin_printgestion_email_text($tpl['html']),
-            'content_html'             => $tpl['html'],
-        ]);
-
-        $config_updates[$config_field] = $tpl_id;
+        $tpl_id = PluginPrintgestionMailtemplate::create($tpl['name'], $types[$config_field], PluginPrintgestionNotify::COMMENT, $tpl + ['text' => PluginPrintgestionMailtemplate::text($tpl['html'])]);
+        if ($tpl_id > 0) {
+            $config_updates[$config_field] = $tpl_id;
+        }
     }
 
     if (!empty($config_updates)) {
         $DB->update('glpi_plugin_printgestion_configs', $config_updates, ['id' => 1]);
     }
-    // Gabarits encore dans leur texte d'origine : le texte actuel (relevés demandés groupés par contact).
+    // Gabarits encore dans un texte livré avant : le texte actuel, pour tous les modèles du plugin.
     plugin_printgestion_upgrade_default_templates();
 }
 

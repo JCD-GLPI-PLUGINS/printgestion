@@ -290,125 +290,18 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
 
     // ── Installation ──────────────────────────────────────────────────────────
 
-    /** Gabarits par défaut : événement => [nom, sujet, corps HTML]. Une notification par entité, ou un résumé. */
-    private static function getDefaultTemplates(): array {
-        return [
-            PluginPrintgestionAgentalert::TYPE_AGENT => [
-                'Print Gestion - Sonde GLPI Agent sans contact',
-                '[Print Gestion] ##probes.count## sonde(s) sans contact : ##alert.entity##',
-                '<p>Ces sondes de ##alert.entity## ne contactent plus GLPI (seuil : ##alert.days## jours) :</p>'
-                . '<ul>##FOREACHprobes##<li><a href="##probe.url##">##probe.name##</a> (##probe.entity##) — PC hôte ##probe.host## — dernier contact : ##probe.lastcontact## — GLPI Agent ##probe.version##</li>##ENDFOREACHprobes##</ul>'
-                . '<p>##probes.more##</p>'
-                . '<p>Tant qu\'une sonde ne contacte pas GLPI, les imprimantes de son site ne sont plus inventoriées et aucune alerte toner ne peut partir. Causes habituelles : PC éteint, remplacé ou débranché du réseau, service GLPI Agent arrêté, accès au serveur GLPI bloqué. Plusieurs sondes à la fois : chercher une cause commune (fermeture, coupure réseau).</p>',
-            ],
-            PluginPrintgestionAgentalert::TYPE_PRINTER => [
-                'Print Gestion - Imprimantes qui ne remontent plus',
-                '[Print Gestion] ##printers.count## imprimante(s) ne remontent plus : ##alert.entity##',
-                '<p>Chez ##alert.entity##, ces imprimantes ne remontent plus alors que leur sonde contacte GLPI (seuil : ##alert.days## jours) :</p>'
-                . '<ul>##FOREACHprinters##<li><a href="##printer.url##">##printer.name##</a> (##printer.ip##) — ##printer.entity## — ##printer.reason## — dernier inventaire réseau : ##printer.lastinventory## — sonde ##printer.probe##</li>##ENDFOREACHprinters##</ul>'
-                . '<p>##printers.more##</p>'
-                . '<p>Causes habituelles : imprimante éteinte ou remplacée, adresse IP changée, SNMP désactivé ou communauté modifiée. Une imprimante qui ne remonte plus ne déclenche aucune alerte toner.</p>'
-                . '<p><a href="##collect.url##">Contrôle de la remontée</a></p>',
-            ],
-            PluginPrintgestionAgentalert::TYPE_PROBE => [
-                'Print Gestion - Erreur rencontrée sur une sonde',
-                '[Print Gestion] ##probes.count## sonde(s) en erreur : ##alert.entity##',
-                '<p>Ces sondes de ##alert.entity## sont en « Erreur rencontrée » :</p>'
-                . '<ul>##FOREACHerrors##<li><strong>##error.probe##</strong> — ##error.where## : ##error.why## (depuis le ##error.since##)</li>##ENDFOREACHerrors##</ul>'
-                . '<p>##errors.more##</p>'
-                . '<p>Une erreur se referme d\'elle-même quand sa cause disparaît ; la page de chaque sonde dit où, pourquoi et depuis quand, avec le détail technique.</p>'
-                . '<ul>##FOREACHprobes##<li><a href="##probe.url##">##probe.name##</a> (##probe.entity##)</li>##ENDFOREACHprobes##</ul>'
-                . '<p>##probes.more##</p>',
-            ],
-        ];
-    }
-
-    /**
-     * Gabarits par défaut d'avant le regroupement par entité (1.0.3) : un gabarit encore identique à l'un d'eux est
-     * remplacé par le texte actuel (upgradeDefaultTemplates()) ; un gabarit modifié par l'administrateur est gardé.
-     */
-    private static function getPreviousDefaultTemplates(): array {
-        return [
-            PluginPrintgestionAgentalert::TYPE_AGENT => [
-                'Print Gestion - Sonde GLPI Agent sans contact',
-                '[Print Gestion] Sonde sans contact : ##agent.name## (##alert.entity##)',
-                '<p>La sonde <strong>##agent.name##</strong> de ##alert.entity## ne contacte plus GLPI depuis le ##agent.lastcontact## (seuil : ##alert.days## jours).</p>'
-                . '<p>PC hôte : ##agent.host## — GLPI Agent ##agent.version##</p>'
-                . '<p>Tant qu\'elle ne contacte pas GLPI, les imprimantes de ce site ne sont plus inventoriées et aucune alerte toner ne peut partir. Causes habituelles : PC éteint, remplacé ou débranché du réseau, service GLPI Agent arrêté, accès au serveur GLPI bloqué.</p>'
-                . '<p><a href="##agent.url##">Ouvrir la sonde dans GLPI</a></p>',
-            ],
-            PluginPrintgestionAgentalert::TYPE_PRINTER => [
-                'Print Gestion - Imprimantes qui ne remontent plus',
-                '[Print Gestion] ##printers.count## imprimante(s) ne remontent plus : ##alert.entity##',
-                '<p>Chez ##alert.entity##, ces imprimantes ne remontent plus alors que leur sonde contacte GLPI (seuil : ##alert.days## jours) :</p>'
-                . '<ul>##FOREACHprinters##<li><a href="##printer.url##">##printer.name##</a> (##printer.ip##) — ##printer.reason## — dernier inventaire réseau : ##printer.lastinventory## — sonde ##printer.probe##</li>##ENDFOREACHprinters##</ul>'
-                . '<p>Causes habituelles : imprimante éteinte ou remplacée, adresse IP changée, SNMP désactivé ou communauté modifiée. Une imprimante qui ne remonte plus ne déclenche aucune alerte toner.</p>'
-                . '<p><a href="##collect.url##">Contrôle de la remontée</a></p>',
-            ],
-            PluginPrintgestionAgentalert::TYPE_PROBE => [
-                'Print Gestion - Erreur rencontrée sur une sonde',
-                '[Print Gestion] Erreur sur la sonde ##agent.name## (##alert.entity##)',
-                '<p>La sonde <strong>##agent.name##</strong> de ##alert.entity## est en « Erreur rencontrée » depuis le ##alert.datebegin## :</p>'
-                . '<ul>##FOREACHerrors##<li><strong>##error.where##</strong> : ##error.why## (depuis le ##error.since##)</li>##ENDFOREACHerrors##</ul>'
-                . '<p>Une erreur se referme d\'elle-même quand sa cause disparaît ; la page de la sonde dit où, pourquoi et depuis quand, avec le détail technique.</p>'
-                . '<p><a href="##agent.url##">Ouvrir la sonde dans GLPI</a></p>',
-            ],
-        ];
-    }
-
-    /** Version texte d'un gabarit : liens écrits « libellé : adresse », un paragraphe ou un élément de liste par ligne. */
-    private static function toText(string $html): string {
-        $text = (string) preg_replace('/<a href="([^"]+)">(.*?)<\/a>/', '$2 : $1', $html);
-        return trim(html_entity_decode(strip_tags(str_replace(['</p>', '</li>'], "\n", $text))));
-    }
-
-    /**
-     * Gabarits par défaut encore identiques à ceux d'avant le regroupement par entité : remplacés par le texte actuel
-     * (une reprise par base, PluginPrintgestionSchema::lateData()). Un gabarit modifié par l'administrateur n'est pas
-     * touché : ses balises d'une seule sonde donnent alors les valeurs de toutes les sondes du mail.
-     *
-     * @return int traductions remplacées
-     */
-    public static function upgradeDefaultTemplates(): int {
-        global $DB;
-
-        $current = self::getDefaultTemplates();
-        $updated = 0;
-        foreach (self::getPreviousDefaultTemplates() as $event => [$name, $subject, $html]) {
-            if (!isset($current[$event])) {
-                continue;
-            }
-            [, $new_subject, $new_html] = $current[$event];
-            foreach ($DB->request([
-                'SELECT'     => ['tr.id', 'tr.subject', 'tr.content_html'],
-                'FROM'       => 'glpi_notificationtemplatetranslations AS tr',
-                'INNER JOIN' => ['glpi_notificationtemplates AS t' => ['ON' => ['tr' => 'notificationtemplates_id', 't' => 'id']]],
-                'WHERE'      => ['t.itemtype' => PluginPrintgestionAgentalert::class, 't.name' => $name, 't.comment' => 'Created by plugin printgestion'],
-            ]) as $row) {
-                if ((string) $row['subject'] !== $subject || (string) $row['content_html'] !== $html) {
-                    continue;
-                }
-                $DB->update('glpi_notificationtemplatetranslations', [
-                    'subject'      => $new_subject,
-                    'content_text' => self::toText($new_html),
-                    'content_html' => $new_html,
-                ], ['id' => (int) $row['id']]);
-                $updated++;
-            }
-        }
-        return $updated;
-    }
-
     /**
      * Crée, s'ils manquent, les gabarits et les notifications (INACTIVES, destinataire par défaut :
-     * administrateur GLPI). Idempotent : rien n'est modifié s'ils existent.
+     * administrateur GLPI). Idempotent : rien n'est modifié s'ils existent. Textes : hook.php.
      */
     public static function install(): void {
         global $DB;
 
         $itemtype = PluginPrintgestionAgentalert::class;
         $now      = $_SESSION['glpi_currenttime'] ?? date('Y-m-d H:i:s');
-        foreach (self::getDefaultTemplates() as $event => [$name, $subject, $html]) {
+        $defs     = PluginPrintgestionNotify::mailDefs();
+        foreach ([PluginPrintgestionAgentalert::TYPE_AGENT, PluginPrintgestionAgentalert::TYPE_PRINTER, PluginPrintgestionAgentalert::TYPE_PROBE] as $event) {
+            $name = $defs[$event]['name'];
             if (countElementsInTable('glpi_notifications', ['itemtype' => $itemtype, 'event' => $event]) > 0) {
                 continue;
             }
@@ -421,21 +314,7 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
             ])->current();
             $templates_id = is_array($existing) ? (int) $existing['id'] : 0;
             if ($templates_id <= 0) {
-                $template     = new NotificationTemplate();
-                $templates_id = (int) $template->add([
-                    'name'     => $name,
-                    'itemtype' => $itemtype,
-                    'date_mod' => $now,
-                    'comment'  => 'Created by plugin printgestion',
-                    'css'      => '',
-                ]);
-                (new NotificationTemplateTranslation())->add([
-                    'notificationtemplates_id' => $templates_id,
-                    'language'                 => '',
-                    'subject'                  => $subject,
-                    'content_text'             => self::toText($html),
-                    'content_html'             => $html,
-                ]);
+                $templates_id = PluginPrintgestionMailtemplate::create($name, $itemtype, PluginPrintgestionNotify::COMMENT, $defs[$event]);
             }
 
             $notification     = new Notification();
