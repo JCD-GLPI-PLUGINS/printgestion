@@ -53,6 +53,9 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
 
     const STATE_OPEN      = 'open';
     const STATE_REDO      = 'redo';
+
+    /** Message de la page du client → couleur de l'encadré de GLPI. */
+    const ALERTS = ['ok' => 'success', 'info' => 'info', 'error' => 'danger'];
     const STATE_EXPIRED   = 'expired';
     const STATE_CANCELLED = 'cancelled';
     const STATE_INSTALLED = 'installed';
@@ -722,8 +725,8 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
     }
 
     /**
-     * La page que le client voit : autonome (aucun élément de GLPI, il n'est pas connecté), sans script. Elle ne montre ni
-     * TAG, ni arborescence, ni adresse d'imprimante.
+     * La page que le client voit : habillée par GLPI (templates/client_page.html.twig), sans script ni CSS à nous. Elle ne
+     * montre ni TAG, ni arborescence, ni adresse d'imprimante.
      *
      * @param string $view 'start' (demander un code), 'code' (le saisir), 'download' (fichier débloqué), un état fini du
      *                     lien (STATE_*), 'unknown' ou 'trouble' (erreur du serveur)
@@ -738,22 +741,22 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
         $body  = '';
 
         if (in_array($view, ['start', 'code', 'download'], true)) {
-            $body .= "<p class='lead'>" . $esc($data['client']) . "</p><p class='muted'>" . $esc(sprintf(__('Lien valable jusqu\'au %s, pour un seul PC.', 'printgestion'), $data['expires'])) . '</p>';
+            $body .= "<p class='h2 mb-1'>" . $esc($data['client']) . "</p><p class='text-muted'>" . $esc(sprintf(__('Lien valable jusqu\'au %s, pour un seul PC.', 'printgestion'), $data['expires'])) . '</p>';
             if (self::isMobile()) {
-                $body .= "<div class='info'>" . $esc(__('Ouvrez ce lien sur le PC qui restera allumé, sur le réseau des imprimantes.', 'printgestion')) . '</div>';
+                $body .= "<div class='alert alert-info mb-0'>" . $esc(__('Ouvrez ce lien sur le PC qui restera allumé, sur le réseau des imprimantes.', 'printgestion')) . '</div>';
             } else {
                 if (isset($data['message'])) {
-                    $body .= "<div class='" . $data['message'][0] . "' role='status'>" . $esc($data['message'][1]) . '</div>';
+                    $body .= "<div class='alert alert-" . self::ALERTS[$data['message'][0]] . "' role='status'>" . $esc($data['message'][1]) . '</div>';
                 }
                 $body .= match ($view) {
                     'start'    => '<p>' . $esc(__('Ouvrez cette page sur le PC qui restera allumé, sur le réseau des imprimantes.', 'printgestion')) . '</p>'
-                        . $form('code', '<button>' . $esc(__('Recevoir mon code', 'printgestion')) . '</button>')
-                        . "<p class='muted'>" . $esc(sprintf(__('Le code part à %s.', 'printgestion'), $data['email'])) . '</p>',
-                    'code'     => $form('verify', "<label for='code'>" . $esc(sprintf(__('Code reçu à %s', 'printgestion'), $data['email'])) . '</label>'
-                            . "<input id='code' name='code' type='text' inputmode='numeric' autocomplete='one-time-code' maxlength='7' required autofocus>"
-                            . "<p class='muted'>" . $esc(__('Il est valable 15 minutes.', 'printgestion')) . '</p>'
-                            . '<button>' . $esc(__('Valider', 'printgestion')) . '</button>')
-                        . $form('code', "<button class='second'>" . $esc(__('Recevoir un autre code', 'printgestion')) . '</button>'),
+                        . $form('code', "<button class='btn btn-primary btn-lg w-100 my-3'>" . $esc(__('Recevoir mon code', 'printgestion')) . '</button>')
+                        . "<p class='text-muted mb-0'>" . $esc(sprintf(__('Le code part à %s.', 'printgestion'), $data['email'])) . '</p>',
+                    'code'     => $form('verify', "<label class='form-label fs-3' for='code'>" . $esc(sprintf(__('Code reçu à %s', 'printgestion'), $data['email'])) . '</label>'
+                            . "<input class='form-control form-control-lg text-center font-monospace fs-1' id='code' name='code' type='text' inputmode='numeric' autocomplete='one-time-code' maxlength='7' required autofocus>"
+                            . "<p class='text-muted mt-2'>" . $esc(__('Il est valable 15 minutes.', 'printgestion')) . '</p>'
+                            . "<button class='btn btn-primary btn-lg w-100'>" . $esc(__('Valider', 'printgestion')) . '</button>')
+                        . $form('code', "<button class='btn btn-link w-100 mt-2'>" . $esc(__('Recevoir un autre code', 'printgestion')) . '</button>'),
                     'download' => self::renderDownload($data, $form),
                 };
             }
@@ -767,25 +770,19 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
                 'trouble'             => ['error', __('La page ne répond pas pour le moment. Réessayez dans quelques minutes.', 'printgestion')],
                 default               => ['info', __('Ce lien n\'est pas reconnu. Vérifiez qu\'il est complet.', 'printgestion') . $again],
             };
-            $body .= "<div class='" . $class . "'>" . $esc($text) . '</div>';
+            $body .= "<div class='alert alert-" . self::ALERTS[$class] . " mb-0'>" . $esc($text) . '</div>';
         }
 
+        $body .= "<p class='text-muted fs-4 mt-4 mb-0'>" . $esc(__('Vous n\'attendiez pas ce lien ? N\'installez rien.', 'printgestion')) . '</p>';
         // Un guillemet ou un « ? » ne passe pas seul à la ligne suivante.
         $body = str_replace(['« ', ' »', ' ?'], ["«\u{A0}", "\u{A0}»", "\u{A0}?"], $body);
-        return "<!doctype html><html lang='fr'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
-            . "<meta name='robots' content='noindex, nofollow'><title>" . $esc($title) . '</title><style>'
-            . 'body{margin:0;background:#f3f4f6;color:#1f2937;font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}'
-            . 'main{max-width:560px;margin:0 auto;padding:16px}.card{background:#fff;border-radius:10px;padding:22px;box-shadow:0 1px 3px rgba(0,0,0,.12)}'
-            . 'h1{font-size:22px;margin:0 0 14px;color:#1d4ed8}.lead{font-size:18px;font-weight:600;margin:0}.muted{color:#6b7280}.small{font-size:14px;margin-top:22px}'
-            . 'p{margin:0 0 12px}label{display:block;margin:12px 0 4px;font-weight:600}ol{margin:16px 0 0;padding-left:22px}li{margin:0 0 8px}'
-            . 'input[type=text]{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d1d5db;border-radius:6px;font:inherit;font-size:24px;letter-spacing:6px;text-align:center}'
-            . 'button{margin:8px 0 12px;width:100%;padding:12px;border:0;border-radius:6px;background:#2563eb;color:#fff;font:inherit;font-weight:600;cursor:pointer}'
-            . 'button.second{background:#fff;color:#2563eb;border:1px solid #bfdbfe}'
-            . 'details{border-top:1px solid #e5e7eb;margin-top:16px;padding-top:12px}summary{cursor:pointer;color:#374151}details>*:not(summary){margin-top:12px}'
-            . '.ok,.info,.error{padding:12px;border-radius:6px;margin:0 0 12px;border:1px solid}'
-            . '.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}.info{background:#eff6ff;border-color:#bfdbfe;color:#1e40af}.error{background:#fef2f2;border-color:#fecaca;color:#991b1b}'
-            . "</style></head><body><main><div class='card'><h1>" . $esc($title) . '</h1>' . $body
-            . "<p class='muted small'>" . $esc(__('Vous n\'attendiez pas ce lien ? N\'installez rien.', 'printgestion')) . '</p></div></main></body></html>';
+        try {
+            return \Glpi\Application\View\TemplateRenderer::getInstance()->render('@printgestion/client_page.html.twig', ['title' => $title, 'body' => $body]);
+        } catch (Throwable $e) {
+            // Habillage indisponible : le client garde la page, sans mise en forme.
+            PluginPrintgestionLogger::error('installlink', 'Page d\'un lien d\'installation affichée sans mise en forme.', $e);
+            return "<!doctype html><html lang='fr'><head><meta charset='utf-8'><meta name='robots' content='noindex, nofollow'><title>" . $esc($title) . '</title></head><body><h1>' . $esc($title) . '</h1>' . $body . '</body></html>';
+        }
     }
 
     /** Fichier du système de ce PC et ses étapes ; les autres systèmes repliés, chacun avec les siennes. */
@@ -793,19 +790,19 @@ class PluginPrintgestionInstalllink extends CommonDBTM {
         $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $labels = PluginPrintgestionAgentdeploy::getPlatforms();
         $block  = static fn(string $platform): string => $form('file', "<input type='hidden' name='unlock' value='" . $esc($data['unlock']) . "'><input type='hidden' name='os' value='" . $platform . "'>"
-                . '<button>' . $esc(sprintf(__('Télécharger pour %s', 'printgestion'), $labels[$platform])) . '</button>')
-            . '<ol><li>' . implode('</li><li>', array_map($esc, self::getSteps($platform))) . '</li></ol>';
+                . "<button class='btn btn-primary btn-lg w-100 my-3'>" . $esc(sprintf(__('Télécharger pour %s', 'printgestion'), $labels[$platform])) . '</button>')
+            . "<ol class='mb-0 ps-4'><li class='mb-2'>" . implode("</li><li class='mb-2'>", array_map($esc, self::getSteps($platform))) . '</li></ol>';
 
         $mine = PluginPrintgestionAgentdeploy::getVisitorPlatform();
         $html = in_array($mine, $data['ready'], true)
             ? $block($mine)
-            : "<div class='info'>" . $esc(sprintf(__('Pas de fichier prêt pour %s. Appelez votre technicien.', 'printgestion'), $labels[$mine])) . '</div>';
+            : "<div class='alert alert-info'>" . $esc(sprintf(__('Pas de fichier prêt pour %s. Appelez votre technicien.', 'printgestion'), $labels[$mine])) . '</div>';
         if ($mine === 'windows') {
-            $html .= '<details><summary>' . $esc(__('Windows bloque le fichier ?', 'printgestion')) . '</summary><p>'
-                . $esc(__('Ne changez aucun réglage de protection : appelez votre technicien, il finira avec vous.', 'printgestion')) . '</p></details>';
+            $html .= "<div class='border-top pt-3 mt-3'><details><summary>" . $esc(__('Windows bloque le fichier ?', 'printgestion')) . "</summary><p class='mt-2 mb-0'>"
+                . $esc(__('Ne changez aucun réglage de protection : appelez votre technicien, il finira avec vous.', 'printgestion')) . '</p></details></div>';
         }
         foreach (array_diff($data['ready'], [$mine]) as $platform) {
-            $html .= '<details><summary>' . $esc(sprintf(__('Le PC est sous %s', 'printgestion'), $labels[$platform])) . '</summary><div>' . $block($platform) . '</div></details>';
+            $html .= "<div class='border-top pt-3 mt-3'><details><summary>" . $esc(sprintf(__('Le PC est sous %s', 'printgestion'), $labels[$platform])) . '</summary>' . $block($platform) . '</details></div>';
         }
         return $html;
     }

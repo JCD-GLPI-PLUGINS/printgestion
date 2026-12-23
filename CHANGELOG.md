@@ -18,6 +18,10 @@ Historique : les informations sont gardées 3 mois, le reste 12 mois. Les lignes
 
 Lien d'installation : **Envoyer le lien** l'envoie lui-même au client, sans passer par votre messagerie. « Préparer un mail » disparaît ; « Copier le lien » et « Annuler » restent. La ligne dit « Mail envoyé le … », ou pourquoi il n'est pas parti, avec **Renvoyer**. Texte et logo se changent dans son modèle, comme les autres mails du plugin.
 
+Mails du lien d'installation : deux listes dans les réglages du plugin, onglet **Notifications**, pour choisir votre modèle : « Modèle du mail du lien » et « Modèle du mail du code à 6 chiffres ». Un modèle sans la balise du lien ou du code est refusé, avec la raison.
+
+Page du client et ses deux mails : même présentation que GLPI et que les mails de signature. Un modèle jamais modifié la reçoit tout seul ; un modèle retouché n'est pas touché.
+
 Graphique des cartouches : il s'affiche dès le premier relevé, avec le niveau actuel comme dernier point. Une imprimante qui ne donne pas de pourcentage le dit clairement.
 
 ### Alertes toner : un tableau plus lisible

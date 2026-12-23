@@ -105,7 +105,8 @@ class NotificationTarget extends CommonDBTM {
     function addTarget($target = '', $label = '', $type = 1) { $this->targets[$target] = $label; }
     function addTagToList($options = []) { $this->tag_descriptions[$options['tag']] = $options['label']; }
 }
-class Notification extends CommonDBTM { const USER_TYPE = 1; }
+class Notification extends CommonDBTM { const USER_TYPE = 1; public static bool $may = true; static function canUpdate(): bool { return self::$may; } }
+class NotificationTemplate extends CommonDBTM { static function canView(): bool { return true; } }
 class Notification_NotificationTemplate extends CommonDBTM {
     const MODE_MAIL = 'mailing';
     static function getTable($classname = null) { return 'glpi_notifications_notificationtemplates'; }
@@ -122,6 +123,12 @@ class PluginPrintgestionUi { static function hint(string $text): string { return
     static function statusRow(string $level, string $text, string $action_html = '', bool $admin = false): string { return "<$level>" . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') . $action_html . "</$level>\n"; }
 }
 class PluginPrintgestionAgentreport { static function ensureStore(): void {} }
+// Habillage de la page du client par GLPI : ici, son titre et son corps seulement.
+class FakeTemplateRenderer {
+    static function getInstance(): self { return new self(); }
+    function render(string $template, array $variables = []): string { return '<h1>' . htmlspecialchars($variables['title'], ENT_QUOTES, 'UTF-8') . '</h1>' . $variables['body']; }
+}
+class_alias('FakeTemplateRenderer', 'Glpi\\Application\\View\\TemplateRenderer');
 // Mails : la vraie classe (circuits, balises, notifications posées par « Mettre à jour »), sauf l'envoi, simulé.
 eval('?>' . str_replace(['class PluginPrintgestionNotify {', 'PluginPrintgestionSchema::ensureColumn('], ['class RealNotify {', 'SchemaDB::ensureColumn('], (string) file_get_contents($inc . '/notify.class.php')));
 class PluginPrintgestionNotify extends RealNotify {
