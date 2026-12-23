@@ -49,6 +49,15 @@ class PluginPrintgestionNotify {
     /** @var array<int, string[]> langues des gabarits d'une notification, par identifiant de notification */
     private static array $languages = [];
 
+    /**
+     * Mails dont le modèle se choisit dans la configuration du plugin : événement → balise sans laquelle le mail ne sert
+     * à rien au client (setTemplate() refuse un modèle qui ne la porte pas).
+     */
+    const CHOSEN_TEMPLATES = [
+        'installlink_send' => '##printgestion.link##',
+        'installlink_code' => '##printgestion.code##',
+    ];
+
     /** Gabarit (champ de configuration) → objet dont il notifie les événements. */
     public static function getTemplateTypes(): array {
         return [
@@ -590,6 +599,110 @@ class PluginPrintgestionNotify {
 
     // ── Configuration : état des circuits ─────────────────────────────────────
 
+    /** Notification d'un circuit (id, nom, active) et son gabarit de mail, celle qui envoie d'abord ; null si elle est absente. */
+    private static function findNotification(string $itemtype, string $event): ?array {
+        global $DB;
+
+        $row = $DB->request([
+            'SELECT'    => ['n.id', 'n.name', 'n.is_active', 't.id AS templates_id', 't.name AS template'],
+            'FROM'      => 'glpi_notifications AS n',
+            'LEFT JOIN' => [
+                'glpi_notifications_notificationtemplates AS nt' => [
+                    'ON' => ['nt' => 'notifications_id', 'n' => 'id', ['AND' => ['nt.mode' => Notification_NotificationTemplate::MODE_MAIL]]],
+                ],
+                'glpi_notificationtemplates AS t' => ['ON' => ['t' => 'id', 'nt' => 'notificationtemplates_id']],
+            ],
+            'WHERE'     => ['n.itemtype' => $itemtype, 'n.event' => $event],
+            'ORDER'     => ['n.is_active DESC', 'n.id', 'nt.id'],
+            'LIMIT'     => 1,
+        ])->current();
+        return is_array($row) ? $row : null;
+    }
+
+    /** Pourquoi cette personne ne peut pas changer le modèle de cette notification (droits natifs de GLPI), ou une chaîne vide. */
+    public static function getTemplateLock(int $notifications_id): string {
+        if (!Notification::canUpdate() || !NotificationTemplate::canView()) {
+            return __('Votre profil ne peut pas modifier les notifications de GLPI.', 'printgestion');
+        }
+        return (new Notification())->can($notifications_id, UPDATE) ? '' : __('Pour le changer, se placer sur l\'entité racine.', 'printgestion');
+    }
+
+    /**
+     * Relie la notification d'un mail de CHOSEN_TEMPLATES à un autre modèle, par l'enregistrement natif de GLPI (son
+     * onglet « Gabarits » montre le même choix). GLPI accepte plusieurs modèles de mail sur une notification et n'en
+     * envoie qu'un : il ne reste ici que celui choisi. Rend la raison d'un refus, ou une chaîne vide.
+     */
+    public static function setTemplate(string $event, int $templates_id): string {
+        global $DB;
+
+        $circuit = isset(self::CHOSEN_TEMPLATES[$event]) ? self::getCircuits()[$event] : null;
+        $row     = $circuit === null ? null : self::findNotification($circuit['itemtype'], $event);
+        if ($row === null) {
+            return __('Modèle non enregistré : la notification est absente. Relancer « Mettre à jour » du plugin.', 'printgestion');
+        }
+        if ((int) $row['templates_id'] === $templates_id) {
+            return '';
+        }
+        $lock = self::getTemplateLock((int) $row['id']);
+        if ($lock !== '') {
+            return __('Modèle non enregistré.', 'printgestion') . ' ' . $lock;
+        }
+        $refusal = self::getTemplateRefusal($event, $templates_id);
+        if ($refusal !== '') {
+            return $refusal;
+        }
+        $mail  = ['notifications_id' => (int) $row['id'], 'mode' => Notification_NotificationTemplate::MODE_MAIL];
+        $links = [];
+        foreach ($DB->request(['FROM' => 'glpi_notifications_notificationtemplates', 'WHERE' => $mail, 'ORDER' => ['id']]) as $link) {
+            $links[(int) $link['id']] = (int) $link['notificationtemplates_id'];
+        }
+        try {
+            $link = new Notification_NotificationTemplate();
+            $kept = (int) array_search($templates_id, $links, true);
+            if ($kept > 0) {
+                $done = true;
+            } elseif ($links !== []) {
+                $kept = array_key_first($links);
+                $done = $link->update(['id' => $kept, 'notificationtemplates_id' => $templates_id]);
+            } else {
+                $done = $link->add($mail + ['notificationtemplates_id' => $templates_id]) > 0;
+            }
+            foreach (array_keys($links) as $id) {
+                if ($done && $id !== $kept) {
+                    $done = $link->delete(['id' => $id]);
+                }
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::warning('notifications', 'Modèle du mail non enregistré : ' . $e->getMessage());
+            $done = false;
+        }
+        return $done ? '' : __('Modèle non enregistré : recharger la page, puis réessayer.', 'printgestion');
+    }
+
+    /** Pourquoi ce modèle ne convient pas à ce mail (type, texte absent, balise absente), ou une chaîne vide. */
+    private static function getTemplateRefusal(string $event, int $templates_id): string {
+        global $DB;
+
+        $template = $DB->request(['FROM' => 'glpi_notificationtemplates', 'WHERE' => ['id' => $templates_id]])->current();
+        if (!is_array($template) || $template['itemtype'] !== self::getCircuits()[$event]['itemtype']) {
+            return __('Modèle non enregistré : il n\'existe plus, ou n\'est pas du type « Lien d\'installation ».', 'printgestion');
+        }
+        $texts = [];
+        foreach ($DB->request(['FROM' => 'glpi_notificationtemplatetranslations', 'WHERE' => ['notificationtemplates_id' => $templates_id]]) as $row) {
+            // Le client lit le HTML ; le texte seul si le HTML est vide.
+            $texts[] = trim((string) $row['content_html']) !== '' ? (string) $row['content_html'] : (string) $row['content_text'];
+        }
+        if ($texts === []) {
+            return sprintf(__('Modèle « %s » non enregistré : il n\'a pas encore de texte (onglet « Traductions de modèle »).', 'printgestion'), $template['name']);
+        }
+        foreach ($texts as $text) {
+            if (!str_contains($text, self::CHOSEN_TEMPLATES[$event])) {
+                return sprintf(__('Modèle « %1$s » non enregistré : la balise %2$s manque dans son texte.', 'printgestion'), $template['name'], self::CHOSEN_TEMPLATES[$event]);
+            }
+        }
+        return '';
+    }
+
     /** Pour chaque circuit : sa notification (id, nom, active), son gabarit, ses destinataires en clair. */
     public static function describeCircuits(): array {
         global $DB;
@@ -598,21 +711,9 @@ class PluginPrintgestionNotify {
         $out       = [];
         $instances = [];
         foreach (self::getCircuits() as $event => $circuit) {
-            $row = $DB->request([
-                'SELECT'    => ['n.id', 'n.name', 'n.is_active', 't.id AS templates_id', 't.name AS template'],
-                'FROM'      => 'glpi_notifications AS n',
-                'LEFT JOIN' => [
-                    'glpi_notifications_notificationtemplates AS nt' => [
-                        'ON' => ['nt' => 'notifications_id', 'n' => 'id', ['AND' => ['nt.mode' => Notification_NotificationTemplate::MODE_MAIL]]],
-                    ],
-                    'glpi_notificationtemplates AS t' => ['ON' => ['t' => 'id', 'nt' => 'notificationtemplates_id']],
-                ],
-                'WHERE'     => ['n.itemtype' => $circuit['itemtype'], 'n.event' => $event],
-                'ORDER'     => ['n.id'],
-                'LIMIT'     => 1,
-            ])->current();
+            $row     = self::findNotification($circuit['itemtype'], $event);
             $targets = [];
-            if (is_array($row)) {
+            if ($row !== null) {
                 if (!array_key_exists($circuit['itemtype'], $instances)) {
                     $instances[$circuit['itemtype']] = NotificationTarget::getInstanceByType($circuit['itemtype'], $event);
                 }
@@ -622,7 +723,7 @@ class PluginPrintgestionNotify {
                     $targets[] = ((int) ($target['is_exclusion'] ?? 0) === 1 ? '− ' : '') . $label;
                 }
             }
-            $out[$event] = ['label' => $circuit['label'], 'notification' => is_array($row) ? $row : null, 'targets' => $targets];
+            $out[$event] = ['label' => $circuit['label'], 'notification' => $row, 'targets' => $targets];
         }
         return $out;
     }

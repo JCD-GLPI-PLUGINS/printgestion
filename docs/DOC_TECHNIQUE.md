@@ -2412,7 +2412,7 @@ base + md5 des trois listes, gardé un jour ; une liste qui change revérifie) u
 `ensureIndexes()` et `lateData()` : `Notify::upgradeLevelTag()` (`level_tag`),
 `plugin_printgestion_upgrade_default_templates()` (`default_templates`), `NotificationTargetAgentalert::install()`
 (`probe_error_notification` : notification `probe_error`, inactive), `CronTask::Register()` de
-`PrintgestionAutoTickets` (`autotickets_task`) ; 1.0.6 : `alert_columns` (colonnes par défaut des Alertes toner). Chaque étape est jouée **une fois par base** : son identifiant entre
+`PrintgestionAutoTickets` (`autotickets_task`) ; 1.0.6 : `alert_columns` (colonnes par défaut des Alertes toner), `link_mail_style` (mails du lien). Chaque étape est jouée **une fois par base** : son identifiant entre
 dans `late_data_done` (`Config`, contexte `plugin:printgestion`, `LATE_DATA_KEY`, liste séparée par des virgules,
 effacé par `uninstall()`), écrit seulement quand une étape vient de réussir ; une étape faite n'est pas rejouée à
 chaque fin du cache (une notification supprimée par l'administrateur n'est pas recréée par là). Un échec est
@@ -3006,6 +3006,17 @@ suivante 1.7.0.
 rangé dans `mail_error` (jamais la clé du lien) et n'annule pas le lien ; **Renvoyer** seulement tant que l'adresse du lien
 est dans la session. Contenu masqué dans la file native, comme le code. `getMailto()` n'existe plus.
 
+**Modèles des deux mails au choix** (`Notify::CHOSEN_TEMPLATES` : événement → balise obligatoire). Deux listes natives dans la
+carte « Rôles & notifications » (`Config::renderTemplateChoices()`). Rien en base côté plugin : le choix est le lien natif
+`Notification_NotificationTemplate`, écrit par `Notify::setTemplate()`. Il rend la raison d'un refus : droits natifs
+(`getTemplateLock()`), autre type, sans texte, balise absente d'une traduction. GLPI n'envoie qu'un modèle de mail par
+notification : il ne reste que celui choisi. Le champ caché `template_shown_<événement>` évite qu'une page restée ouverte
+défasse un choix fait ailleurs. `configs.gabarit_lien` et `gabarit_lien_code` ne servent qu'à la création.
+
+**Présentation** (`templates/client_page.html.twig`). La page du client charge les feuilles de style de GLPI et n'emploie que ses
+classes : aucun CSS du plugin, aucun script. Les deux mails : `plugin_printgestion_client_mail_html()` (`hook.php`), même
+cadre que les mails de signature. `link_mail_style` (`LATE_DATA_STEPS`) le donne aux modèles dont le texte n'a jamais changé.
+
 **Graphique des cartouches** (`Tonerchart::withCurrent()`, pure). Le niveau lu à l'affichage est ajouté comme dernier
 point, sans rien écrire : niveaux chiffrés seulement, daté du jour où il a changé, ignoré s'il est plus ancien que le
 dernier relevé.
@@ -3123,7 +3134,7 @@ sans session pour le client).
   lot : un seul PC, un seul système, et le même fichier peut être refait à l'identique sans rien garder en clair. Le lien
   seul ne permet pas de les calculer ; et tant qu'aucun fichier n'a été rendu, elles n'ouvrent rien (`isServed()`).
 - Page du client (`respond()`) : un GET n'a **aucun effet** (les robots des messageries ouvrent les liens) ; seuls les
-  boutons agissent, en POST. Autonome, sans script, `no-store`, `noindex` ; ni TAG, ni arborescence, ni adresse
+  boutons agissent, en POST. Sans script, `no-store`, `noindex` ; ni TAG, ni arborescence, ni adresse
   d'imprimante ; adresse mail masquée.
 - Code : 6 chiffres, empreinte HMAC avec la clé du lien, `CODE_TTL` 15 min, `CODE_TRIES` 5, `CODE_WAIT` 60 s,
   `CODES_MAX` 10 par lien. Un essai est compté avant d'être jugé. Un bon code donne une clé de déblocage d'une heure

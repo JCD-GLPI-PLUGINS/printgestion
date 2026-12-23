@@ -211,8 +211,13 @@ $template = plugin_printgestion_template_definitions()['gabarit_lien'];
 $mail     = array_map(static fn(string $text): string => strtr($text, $target->data), [$template['subject'], $template['html'], plugin_printgestion_email_text($template['html'])]);
 $check('gabarit : bouton, adresse en clair, client et date de fin, dans le HTML comme dans le texte', [
     str_contains($mail[1], '<a href="https://glpi.exemple.test/?t=abc"'), substr_count($mail[1], 'https://glpi.exemple.test/?t=abc'), str_contains($mail[2], 'https://glpi.exemple.test/?t=abc'),
-    str_contains($mail[2], '(CABINETDEMO)'), str_contains($mail[2], 'Valable jusqu\'au 30/12/2026 à 10:00, pour un seul PC.'), str_contains(implode($mail), '##'),
+    str_contains($mail[2], "\nCABINETDEMO\n"), str_contains($mail[2], 'Valable jusqu\'au 30/12/2026 à 10:00, pour un seul PC.'), str_contains(implode($mail), '##'),
 ], [true, 2, true, true, true, false]);
+$styles = array_map(static fn(string $key): string => plugin_printgestion_template_definitions()[$key]['html'], ['gabarit_lien', 'gabarit_lien_code']);
+$check('les deux mails : même bandeau que les mails de signature, plus rien de l\'ancien habillage', [
+    array_map(static fn(string $html): bool => str_contains($html, 'background:#2f3f64') && !str_contains($html, '#2563eb') && !str_contains($html, 'Print Gestion'), $styles),
+    array_map(static fn(string $key): int => count(plugin_printgestion_template_previous_definitions()[$key]), ['gabarit_lien', 'gabarit_lien_code']),
+], [[true, true], [1, 1]]);
 $check('jamais le lien dans le sujet : GLPI l\'écrit dans son journal des mails', str_contains($template['subject'], '##'), false);
 $check('toutes les balises du gabarit sont déclarées', array_diff(preg_match_all('/##([\w.]+)##/', $template['html'], $m) ? $m[1] : [], array_keys($target->getTags())), []);
 
@@ -245,6 +250,15 @@ $check('notification active, reliée à son gabarit, au client choisi par le tec
     $DB->row('glpi_notificationtemplates', $templates_id)['itemtype'],
     $DB->request(['FROM' => 'glpi_notificationtargets', 'WHERE' => ['notifications_id' => $notification['id']]])->current()['items_id'],
 ], ['Print Gestion - Lien d\'installation', $L, 1, 0, true, $L, PluginPrintgestionNotify::GIVEN_RECIPIENTS]);
+// Base qui a déjà les textes d'avant : celui du code a été retouché, celui du lien non.
+[$subject, $html] = plugin_printgestion_template_previous_definitions()['gabarit_lien'][0];
+fake_set('glpi_notificationtemplatetranslations', ['subject' => $subject, 'content_html' => $html], ['notificationtemplates_id' => $templates_id]);
+$text = static fn(int $id): string => $GLOBALS['DB']->request(['FROM' => 'glpi_notificationtemplatetranslations', 'WHERE' => ['notificationtemplates_id' => $id]])->current()['subject'] . '|'
+    . $GLOBALS['DB']->request(['FROM' => 'glpi_notificationtemplatetranslations', 'WHERE' => ['notificationtemplates_id' => $id]])->current()['content_html'];
+$count = plugin_printgestion_upgrade_default_templates();
+$check('texte d\'avant jamais modifié : nouvel habillage ; texte retouché : gardé', [
+    $count, $text($templates_id) === $template['subject'] . '|' . $template['html'], str_starts_with($text($DB->tables[SchemaDB::CONFIGS][0]['gabarit_lien_code']), 'Le code, à notre façon|'),
+], [1, true, true]);
 fake_set('glpi_notificationtemplatetranslations', ['content_html' => '<img src="logo.png">'], ['notificationtemplates_id' => $templates_id]);
 $before = json_encode($DB->tables);
 $update();
@@ -253,6 +267,50 @@ $check('colonnes : dans les tables d\'une base neuve, et ajoutées à une base i
     array_diff(['date_mail', 'mail_error'], array_keys(SchemaDB::columns($LINKS))), array_key_exists('gabarit_lien', SchemaDB::columns('glpi_plugin_printgestion_configs')),
     preg_match_all("/^\s+\['" . $LINKS . "', '(date_mail|mail_error)', /m", REAL_SCHEMA),
 ], [[], true, 2]);
+
+// Modèle choisi dans la configuration du plugin : celui de la notification, jamais un modèle qui laisserait le client sans lien ni code.
+$model = static function (string $name, ?string $html, string $type = '', string $text = '') use ($L): int {
+    $GLOBALS['DB']->insert('glpi_notificationtemplates', ['name' => $name, 'itemtype' => $type === '' ? $L : $type, 'comment' => '']);
+    $id = (int) $GLOBALS['DB']->insertId();
+    if ($html !== null) {
+        $GLOBALS['DB']->insert('glpi_notificationtemplatetranslations', ['notificationtemplates_id' => $id, 'language' => 'fr_FR', 'subject' => $name, 'content_text' => $text, 'content_html' => $html]);
+    }
+    return $id;
+};
+$used    = static fn(string $event): int => (int) $GLOBALS['DB']->request(['FROM' => 'glpi_notifications_notificationtemplates', 'WHERE' => [
+    'notifications_id' => $GLOBALS['DB']->request(['FROM' => 'glpi_notifications', 'WHERE' => ['event' => $event]])->current()['id'],
+]])->current()['notificationtemplates_id'];
+$links   = static fn(): int => count($GLOBALS['DB']->tables['glpi_notifications_notificationtemplates']);
+$origin  = [$used('installlink_send'), $used('installlink_code')];
+$count   = $links();
+$refused = array_map(static fn(array $try): bool => $N::setTemplate($try[0], $try[1]) !== '', [
+    ['installlink_send', $model('Sans lien', '<p>Bonjour</p>')], ['installlink_send', $model('Balise dans le texte seul', '<p>Bonjour</p>', '', '##printgestion.link##')],
+    ['installlink_code', $model('Le lien, pas le code', '<p>##printgestion.link##</p>')], ['installlink_send', $model('Sans texte', null)],
+    ['installlink_send', $model('Autre type', '<p>##printgestion.link##</p>', 'Ticket')], ['installlink_send', 9999], ['purchaseorder_sent', $origin[0]],
+]);
+$check('modèle sans sa balise, sans texte, d\'un autre type, disparu, ou autre mail : refusé, rien ne change', [array_filter($refused, static fn(bool $no): bool => !$no), [$used('installlink_send'), $used('installlink_code')] === $origin], [[], true]);
+$ours = [$model('Notre lien', '<p>##printgestion.link##</p>'), $model('Notre code', '', '', 'Code : ##printgestion.code##')];
+$check('modèle choisi : la notification l\'emploie, son lien est changé et non doublé', [
+    $N::setTemplate('installlink_send', $ours[0]), $N::setTemplate('installlink_code', $ours[1]), [$used('installlink_send'), $used('installlink_code')] === $ours, $links() === $count,
+], ['', '', true, true]);
+// Deux modèles de mail reliés à la main (GLPI le permet, et n'en envoie qu'un) : il ne reste que celui choisi, sans doublon refusé par la base.
+$third = $model('Troisième', '<p>##printgestion.link##</p>');
+$pair  = static function (int $chosen) use ($N, $DB, $third, $ours, $origin): array {
+    $id   = (int) $DB->request(['FROM' => 'glpi_notifications', 'WHERE' => ['event' => 'installlink_send']])->current()['id'];
+    $mail = ['notifications_id' => $id, 'mode' => 'mailing'];
+    $DB->delete('glpi_notifications_notificationtemplates', $mail);
+    foreach ([$origin[0], $third] as $linked) {
+        $DB->insert('glpi_notifications_notificationtemplates', $mail + ['notificationtemplates_id' => $linked]);
+    }
+    $said = $N::setTemplate('installlink_send', $chosen);
+    return [$said, array_column(iterator_to_array($DB->request(['FROM' => 'glpi_notifications_notificationtemplates', 'WHERE' => $mail]), false), 'notificationtemplates_id')];
+};
+$check('deux modèles reliés : le choix de l\'un ou d\'un autre n\'en laisse qu\'un', [$pair($third), $pair($ours[0])], [['', [$third]], ['', [$ours[0]]]]);
+Notification::$may = false;
+$check('profil sans droit sur les notifications : refusé, rien ne change', [$N::setTemplate('installlink_send', $third) !== '', $used('installlink_send') === $ours[0]], [true, true]);
+Notification::$may = true;
+$update();
+$check('« Mettre à jour » garde les modèles choisis', [$used('installlink_send'), $used('installlink_code')] === $ours, true);
 
 // Émission en erreur (vraie Notify::raise()) : DBmysql cite toute la requête, donc le corps du mail.
 $key    = str_repeat('ab12', 12);
