@@ -27,7 +27,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 |---|---|
 | `test_deliverylocation.php` | Lieu de livraison (code du lieu = intitulé Sage, commentaire = contacts) |
 | `test_tonerchart.php` | Graphique des cartouches |
-| `test_alerts.php` | Alertes toner : seuils, niveau figé suspect, actions, capacité importée du consommable avant le rendement par défaut |
+| `test_alerts.php` | Alertes toner : seuils, jours restants fiables avant le pourcentage, niveau figé suspect, actions, capacité importée du consommable avant le rendement par défaut |
 | `test_cancel.php` | Annulation d'un envoi |
 | `test_retours.php` | Retours en arrière d'un envoi |
 | `test_alertes.php` | Onglet Alertes de la fiche imprimante |

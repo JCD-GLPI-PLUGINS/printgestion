@@ -116,42 +116,45 @@ class PluginPrintgestionPrinterThresholdsTab extends CommonGLPI {
         echo "<div class='card mt-3'>";
         echo "<div class='card-header'><h3 class='card-title mb-0'>"
             . "<i class='fa-solid fa-sliders me-2'></i>"
-            . __('Seuils d\'alerte personnalisés', 'printgestion') . "</h3></div>";
+            . __('Seuils d\'alerte de cette imprimante', 'printgestion') . "</h3></div>";
         echo "<div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
-            . __("Ces valeurs surchargent la configuration globale du plugin pour cette imprimante uniquement. "
-                . "Laisse un champ vide pour utiliser la valeur par défaut (affichée en placeholder).", 'printgestion')
+            . __('Adaptez les alertes toner à l\'usage de cette imprimante. Un champ vide garde le réglage général.', 'printgestion')
             . "</p>";
         echo "<form class='row g-3 align-items-start' id='{$uid}-form' onsubmit='return false;'>";
 
         // Deux façons d'alerter, ensemble : niveau sous X %, ou jours restants estimés sous X jours.
         echo "<div class='col-md-3'><label class='form-label mb-1'>"
-            . __('Critique sous (%)', 'printgestion') . "</label>";
+            . __('Critique sous (%)', 'printgestion')
+            . PluginPrintgestionUi::hint(sprintf(__('Saisi ici, ce pourcentage est toujours respecté. Vide : les jours restants décident dès qu\'ils sont fiables, avec un filet de sécurité à %d %%.', 'printgestion'), PluginPrintgestionAlert::SAFETY_LEVEL)) . "</label>";
         echo "<input type='number' min='0' max='100' class='form-control' name='threshold_level' "
             . "value='" . htmlspecialchars((string)($cur_level ?? ''), ENT_QUOTES, 'UTF-8') . "' "
             . "placeholder='" . $def_level . "'{$disabled}>";
-        echo "<small class='text-muted'>" . sprintf(__('Défaut global : %d', 'printgestion'), $def_level) . "</small></div>";
+        echo "<small class='text-muted'>" . sprintf(__('Réglage général : %d %%', 'printgestion'), $def_level) . "</small></div>";
 
         echo "<div class='col-md-3'><label class='form-label mb-1'>"
-            . __('Critique sous (jours restants)', 'printgestion') . "</label>";
+            . __('Critique sous (jours)', 'printgestion')
+            . PluginPrintgestionUi::hint(__('Jours restants estimés. À augmenter si la livraison chez ce client prend plus de temps.', 'printgestion')) . "</label>";
         echo "<input type='number' min='0' class='form-control' name='threshold_days_critical' "
             . "value='" . htmlspecialchars((string)($cur_critical ?? ''), ENT_QUOTES, 'UTF-8') . "' "
             . "placeholder='" . $def_critical . "'{$disabled}>";
-        echo "<small class='text-muted'>" . sprintf(__('Défaut global : %d', 'printgestion'), $def_critical) . "</small></div>";
+        echo "<small class='text-muted'>" . sprintf(__('Réglage général : %d jours', 'printgestion'), $def_critical) . "</small></div>";
 
         echo "<div class='col-md-3'><label class='form-label mb-1'>"
-            . __('À surveiller sous (jours restants)', 'printgestion') . "</label>";
+            . __('À surveiller sous (jours)', 'printgestion')
+            . PluginPrintgestionUi::hint(__('Jours restants estimés. Un premier signal, avant l\'alerte critique.', 'printgestion')) . "</label>";
         echo "<input type='number' min='0' class='form-control' name='threshold_days' "
             . "value='" . htmlspecialchars((string)($cur_days ?? ''), ENT_QUOTES, 'UTF-8') . "' "
             . "placeholder='" . $def_days . "'{$disabled}>";
-        echo "<small class='text-muted'>" . sprintf(__('Défaut global : %d', 'printgestion'), $def_days) . "</small></div>";
+        echo "<small class='text-muted'>" . sprintf(__('Réglage général : %d jours', 'printgestion'), $def_days) . "</small></div>";
 
         echo "<div class='col-md-3'><label class='form-label mb-1'>"
-            . __('Yield (pages/cartouche)', 'printgestion') . "</label>";
+            . __('Pages par cartouche', 'printgestion')
+            . PluginPrintgestionUi::hint(__('Sert à estimer les jours restants tant que la vraie consommation n\'est pas mesurée.', 'printgestion')) . "</label>";
         echo "<input type='number' min='100' class='form-control' name='pages_per_cartridge' "
             . "value='" . htmlspecialchars((string)($cur_yield ?? ''), ENT_QUOTES, 'UTF-8') . "' "
             . "placeholder='" . $def_yield . "'{$disabled}>";
-        echo "<small class='text-muted'>" . sprintf(__('Défaut global : %d', 'printgestion'), $def_yield) . "</small></div>";
+        echo "<small class='text-muted'>" . sprintf(__('Réglage général : %d pages', 'printgestion'), $def_yield) . "</small></div>";
 
         if ($can_edit) {
             // Bouton aligné sur la ligne des inputs via un label fantôme de même hauteur
@@ -187,7 +190,7 @@ class PluginPrintgestionPrinterThresholdsTab extends CommonGLPI {
   const thForm = document.getElementById(cfg.uid + '-form');
   if (!thForm) return;
 
-  // Seuils personnalisés : submit AJAX silencieux + reload (GLPI flash message)
+  // Seuils de l'imprimante : submit AJAX silencieux + reload (GLPI flash message)
   thForm.addEventListener('submit', function(e) {
     e.preventDefault();
     const fd = new FormData(thForm);

@@ -51,7 +51,9 @@ Dans le tableau, une ligne par toner en alerte :
   même modèle d'imprimante (3 cartouches mesurées) — relevés arrêtés depuis 40 j »). Tant que l'imprimante est
   inventoriée, ce sont les pages imprimées depuis le dernier relevé qui font baisser l'estimation, pas les jours : une
   imprimante à l'arrêt pendant les vacances ne perd rien.
-- **Statut** : *Critique* (rouge) ou *À surveiller* (orange).
+- **Statut** : *Critique* (rouge) ou *À surveiller* (orange). Quand les jours restants sont fiables, ce sont eux qui
+  décident : un toner à 15 % qui tient encore un mois est *À surveiller*, un toner à 22 % qui finit dans la semaine est
+  *Critique*. Sous 5 %, il est toujours *Critique*. Sur une imprimante récente, le pourcentage (15 %) décide encore.
 - **Pris en charge** : qui s'en occupe déjà, une couleur par cas : *Envoi en cours* en bleu (une cartouche est
   partie), *Demande en cours* en violet (elle est déjà dans une demande d'envoi), *Garde après pose* en turquoise (une
   cartouche vient d'être posée), *Ticket récent* en indigo. Vide : personne, c'est à vous.
@@ -123,8 +125,8 @@ cartouche reste à commander normalement.
 
   ![La vue Verrouillés](../images/alertes_verrouilles.png)
 
-- Cette imprimante imprime peu et alerte trop tôt : **Alerte › Seuils d'alerte de l'imprimante…**, puis baissez
-  le seuil (en % ou en jours restants) pour elle seule.
+- Cette imprimante alerte trop tôt, ou trop tard (livraison longue) : **Alerte › Seuils d'alerte de l'imprimante…**,
+  puis changez le seuil, en % ou en jours restants, pour elle seule. Le pourcentage saisi ici est toujours respecté.
 - Le niveau affiché est faux, parce que l'imprimante ne remonte plus rien : faites un [relevé manuel](releve-manuel.md).
 - Un toner au niveau figé suspect, ou dont les relevés sont arrêtés (horloge), reste dans le tableau, mais ne part ni
   dans le mail « toner bas » ni dans les demandes d'envoi proposées : vérifiez-le avant de commander.
