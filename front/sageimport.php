@@ -101,7 +101,7 @@ if (isset($_POST['apply']) || isset($_POST['abandon'])) {
             $counts['slots'],
             $counts['capacities']
         )], INFO);
-        Html::redirect($page);
+        Html::redirect($page . '?onglet=historique');
     }
 
     $result = PluginPrintgestionSageimport::apply((string) $pending['type'], (array) $pending['rows'], (string) $pending['filename']);
@@ -119,7 +119,7 @@ if (isset($_POST['apply']) || isset($_POST['abandon'])) {
         $counts['unchanged'],
         $counts['absent']
     )], INFO);
-    Html::redirect($page);
+    Html::redirect($page . '?onglet=historique');
 }
 
 Html::header(
@@ -137,8 +137,7 @@ $pending = $_SESSION[$key] ?? null;
 if (isset($_GET['preview']) && is_array($pending) && hash_equals((string) $pending['token'], (string) $_GET['preview'])) {
     PluginPrintgestionSageimport::showPreview($pending);
 } else {
-    PluginPrintgestionSageimport::showUploadForm();
-    PluginPrintgestionSageimport::showHistory();
+    PluginPrintgestionSageimport::showPage((string) ($_GET['onglet'] ?? ''));
 }
 
 echo "</div>";

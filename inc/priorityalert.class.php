@@ -156,7 +156,7 @@ class PluginPrintgestionPriorityalert {
         if ($pa['kind'] === 'probe_update') {
             $row  = (array) $pa['probe'];
             $link = (int) $row['agents_id'] > 0
-                ? "<a href='" . self::esc(PluginPrintgestionAgentsetting::getPageURL((int) $row['agents_id'])) . "'><strong>" . self::esc((string) $row['computer']) . "</strong></a>"
+                ? "<a href='" . self::esc(PluginPrintgestionAgentsetting::getPageURL((int) $row['agents_id'], !empty($row['events']) ? 'erreurs' : '')) . "'><strong>" . self::esc((string) $row['computer']) . "</strong></a>"
                 : "<strong>" . self::esc((string) $row['computer']) . "</strong>" . PluginPrintgestionUi::hint(__('Sonde que GLPI n\'a pas encore rattachée à son agent : GLPI Agent n\'a jamais fait d\'inventaire de ce PC, ou son nom ne correspond pas. Tant qu\'elle n\'est pas rattachée, elle n\'a pas de page de sonde : ses erreurs sont ici.', 'printgestion'));
             // 1.0.3 : erreurs de la sonde (où, pourquoi) — la plus récente, et combien d'autres.
             if (!empty($row['events'])) {

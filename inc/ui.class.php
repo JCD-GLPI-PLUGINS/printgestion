@@ -143,6 +143,52 @@ class PluginPrintgestionUi {
         return $out;
     }
 
+    /** Menus de gauche ouverts : false quand la page n'a qu'une partie (contenu rendu sans menu). */
+    private static array $side = [];
+
+    /**
+     * Menu à gauche d'une page qui a plusieurs parties : le rendu et l'identifiant des onglets des fiches de GLPI, donc
+     * ses couleurs dans tous les thèmes. Chaque entrée est un lien : seule la partie demandée est calculée, et son
+     * adresse se garde ou s'envoie. Une seule entrée : pas de menu. Se referme par sideEnd().
+     *
+     * @param array $items clé => ['label' => court, 'icon' => 'ti …', 'url' => '' si pas encore ouvrable,
+     *                     'title' => libellé complet, 'count' => nombre (0 : rien), 'level' => ok|warning|error|busy]
+     */
+    public static function sideStart(array $items, string $active): void {
+        self::$side[] = count($items) > 1;
+        if (count($items) < 2) {
+            return;
+        }
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $marks = [
+            'ok'      => "<i class='ti ti-circle-check text-success ms-2'></i>",
+            'warning' => "<i class='ti ti-alert-triangle text-warning ms-2'></i>",
+            'error'   => "<i class='ti ti-alert-octagon text-danger ms-2'></i>",
+            'busy'    => "<span class='spinner-border spinner-border-sm text-muted ms-2'></span>",
+        ];
+        echo "<div class='d-flex card-tabs flex-column flex-md-row vertical pg-side mb-3'><ul class='nav nav-tabs flex-row flex-md-column' id='tabspanel'>";
+        foreach ($items as $key => $item) {
+            $url   = (string) ($item['url'] ?? '');
+            $title = (string) ($item['title'] ?? '');
+            $level = (string) ($item['level'] ?? '');
+            $count = (int) ($item['count'] ?? 0);
+            $end   = $count > 0
+                ? "<span class='badge " . ($level === 'error' ? 'bg-red text-red-fg' : 'glpi-badge') . "'>{$count}</span>"
+                : ($marks[$level] ?? '');
+            $class = 'nav-link justify-content-between pe-2' . ($key === $active ? ' active' : '') . ($url === '' ? ' disabled' : '');
+            echo "<li class='nav-item ms-0'><a class='{$class}'" . ($url !== '' ? " href='" . $esc($url) . "'" : " aria-disabled='true'")
+                . ($key === $active ? " aria-current='page'" : '') . ($title !== '' ? " title='" . $esc($title) . "'" : '') . ">"
+                . "<span class='d-flex align-items-center text-nowrap'><i class='" . $esc($item['icon'] ?? 'ti ti-point') . " me-2'></i>" . $esc($item['label'] ?? '') . "</span>{$end}</a></li>";
+        }
+        echo "</ul><div class='tab-content p-2 flex-grow-1 card border-start-0 pg-side-pane'>";
+    }
+
+    public static function sideEnd(): void {
+        if (array_pop(self::$side)) {
+            echo "</div></div>";
+        }
+    }
+
     /** Section repliée (fermée) pour l'administrateur seulement ; chaîne vide pour les autres. */
     public static function adminDetails(string $label, string $html): string {
         if (!self::isAdmin() || $html === '') {

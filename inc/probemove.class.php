@@ -4075,13 +4075,27 @@ class PluginPrintgestionProbemove {
     }
 
     /** En-tête de la carte : titre, badge du suivi, aide, retour à la sonde (ou à la liste). */
-    private static function headerHtml(string $title, array $ids, string $extra = ''): string {
+    /** Page ouverte dans le menu d'une sonde (showInMenu()). */
+    private static bool $in_menu = false;
+
+    /** Page du déplacement d'une seule sonde : dans l'en-tête et le menu de cette sonde, comme ses autres parties. */
+    public static function showInMenu(int $agents_id, int $target, bool $followup, int $ignored = 0, ?string $new_tag = null): void {
+        $agent = new Agent();
+        if (!$agent->getFromDB($agents_id)) {
+            echo PluginPrintgestionUi::emptyState(__('Sonde introuvable.', 'printgestion'));
+            return;
+        }
+        self::$in_menu = true;
+        PluginPrintgestionAgentsetting::showMovePage($agent, static fn() => self::showPage($agents_id, $target, $followup, $ignored, $new_tag));
+        self::$in_menu = false;
+    }
+
+    private static function headerHtml(string $title, string $extra = ''): string {
         $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $back = count($ids) === 1
-            ? [PluginPrintgestionAgentsetting::getPageURL((int) $ids[0]), __('Page de la sonde', 'printgestion')]
-            : [PluginPrintgestionAgentsetting::getPageURL(), __('Sondes', 'printgestion')];
+        // Une seule sonde : la page a déjà son en-tête et son menu, un retour n'aurait rien à dire.
+        $back = self::$in_menu ? '' : "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(PluginPrintgestionAgentsetting::getPageURL()) . "'><i class='ti ti-arrow-left me-1'></i>" . $esc(__('Sondes', 'printgestion')) . "</a>";
         return "<div class='card-header d-flex flex-wrap align-items-center gap-2'><h3 class='card-title mb-0'>" . $esc($title) . "</h3>{$extra}"
-            . "<div class='ms-auto d-flex gap-2'><a class='btn btn-sm btn-ghost-secondary' href='" . $esc($back[0]) . "'><i class='ti ti-arrow-left me-1'></i>" . $esc($back[1]) . "</a>"
+            . "<div class='ms-auto d-flex gap-2'>{$back}"
             . PluginPrintgestionUi::infoButton(__('Ce que fait le déplacement', 'printgestion'), self::explainHtml(), true) . "</div></div>";
     }
 
@@ -4101,7 +4115,7 @@ class PluginPrintgestionProbemove {
         $state   = count($ids) === 1 ? self::readState($ids[0]) : null;
         $title   = self::moveTitle(array_map(static fn(Agent $agent): string => self::pcName($agent->fields), $agents));
 
-        echo "<div class='card mb-3'>" . self::headerHtml($title, $ids) . "<div class='card-body'>";
+        echo "<div class='card mb-3'>" . self::headerHtml($title) . "<div class='card-body'>";
         if ($ignored > 0) {
             echo "<p class='text-muted small mb-2'><i class='ti ti-info-circle me-1'></i>" . $esc(sprintf(_n('%d agent choisi laissé de côté : pas une sonde de Print Gestion, ou hors de vos droits.', '%d agents choisis laissés de côté : pas des sondes de Print Gestion, ou hors de vos droits.', $ignored, 'printgestion'), $ignored)) . "</p>";
         }
@@ -4300,7 +4314,7 @@ class PluginPrintgestionProbemove {
         };
         $title = $several ? sprintf(__('Déplacement de %d sondes', 'printgestion'), count($states)) : sprintf(__('Déplacement de la sonde %s', 'printgestion'), self::stateName($state));
 
-        echo "<div class='card mb-3'>" . self::headerHtml($title, $ids, "<span class='badge {$badge_class}'>" . $esc($badge_text) . "</span>") . "<div class='card-body'>";
+        echo "<div class='card mb-3'>" . self::headerHtml($title, "<span class='badge {$badge_class}'>" . $esc($badge_text) . "</span>") . "<div class='card-body'>";
         if ($current !== null && self::activeAccess(array_merge(array_column($waiting, 'source'), [(int) $state['target']])) === self::ACCESS_ACTIVE) {
             echo self::activeEntityHtml(array_merge(array_column($waiting, 'source'), [(int) $state['target']]));
         }
@@ -4498,10 +4512,30 @@ class PluginPrintgestionProbemove {
     }
 
     /**
-     * Bloc de l'onglet « Déploiement Agent » d'une entité : ses sondes (déplacer, ou reprendre), et les sondes
-     * d'ailleurs qui ont trouvé des imprimantes rangées ici (« Dans une autre entité ») — les faire venir, jamais quand
-     * la sonde y perdrait des imprimantes qu'elle relève déjà (sonde déjà déplacée, vue depuis son ancienne entité). Rien
-     * à montrer : pas de bloc.
+     * Entrée « Déplacement » du menu d'une sonde : [adresse, interrompu]. Déplacement interrompu : son suivi ; sinon
+     * l'aperçu d'un nouveau, ou le suivi du dernier quand il n'y a aucune autre entité où aller. Adresse vide : rien à
+     * montrer, ou pas les droits du geste (mêmes règles que getButtonHtml()).
+     */
+    public static function getMenuLink(int $agents_id): array {
+        if (self::moveAccess($agents_id, 0) === self::ACCESS_NO) {
+            return ['', false];
+        }
+        $state  = self::readState($agents_id);
+        $halted = $state !== null && empty($state['finished']);
+        return match (true) {
+            $halted                           => [self::getFollowUpUrl($agents_id), true],
+            self::hasOtherTarget($agents_id)  => [self::getMoveUrl($agents_id), false],
+            $state !== null                   => [self::getFollowUpUrl($agents_id), false],
+            default                           => ['', false],
+        };
+    }
+
+    /**
+     * Bloc de l'onglet « Déploiement Agent » d'une entité, seulement quand il y a quelque chose à y faire : un
+     * déplacement interrompu à reprendre, et les sondes d'ailleurs qui ont trouvé des imprimantes rangées ici (« Dans une
+     * autre entité ») — les faire venir, jamais quand la sonde y perdrait des imprimantes qu'elle relève déjà (sonde déjà
+     * déplacée, vue depuis son ancienne entité). Déplacer une sonde d'ici : bouton « Actions » du tableau des sondes, ou
+     * la page de la sonde.
      */
     public static function showForEntity(Entity $entity): void {
         global $DB;
@@ -4542,15 +4576,13 @@ class PluginPrintgestionProbemove {
                 if (!$agent->getFromDB($agents_id) || self::moveAccess($agents_id, 0) === self::ACCESS_NO || self::detectSource($agent) !== $id) {
                     continue;
                 }
-                $name  = PluginPrintgestionAgentsetting::getHostName($agent->fields);
                 $state = self::readState($agents_id);
-                if (($state === null || !empty($state['finished'])) && !self::hasOtherTarget($agents_id)) {
-                    continue; // aucune autre entité à choisir : « Déplacer vers… » mènerait à une liste vide
+                if ($state === null || !empty($state['finished'])) {
+                    continue; // rien d'interrompu : le tableau des sondes a déjà « Déplacer vers… » (bouton « Actions »)
                 }
-                $link  = $state !== null && empty($state['finished'])
-                    ? "<a class='btn btn-sm btn-outline-warning' href='" . $esc(self::getFollowUpUrl($agents_id)) . "'><i class='ti ti-player-play me-1'></i>" . $esc(__('Reprendre le déplacement', 'printgestion')) . "</a>"
-                    : "<a class='btn btn-sm btn-outline-secondary' href='" . $esc(self::getMoveUrl($agents_id)) . "'><i class='ti ti-arrows-exchange me-1'></i>" . $esc(__('Déplacer vers…', 'printgestion')) . "</a>";
-                $rows[] = PluginPrintgestionUi::statusRow('info', sprintf(__('Sonde « %s »', 'printgestion'), $name !== '' ? $name : (string) $agent->fields['name']), $link);
+                $name   = PluginPrintgestionAgentsetting::getHostName($agent->fields);
+                $rows[] = PluginPrintgestionUi::statusRow('warning', sprintf(__('Sonde « %s » : déplacement interrompu', 'printgestion'), $name !== '' ? $name : (string) $agent->fields['name']),
+                    "<a class='btn btn-sm btn-outline-warning' href='" . $esc(self::getFollowUpUrl($agents_id)) . "'><i class='ti ti-player-play me-1'></i>" . $esc(__('Reprendre le déplacement', 'printgestion')) . "</a>");
             }
             foreach ($from_elsewhere as $agents_id => $count) {
                 // Sonde rangée hors de l'entité active : bouton gardé, la page dit d'en changer.

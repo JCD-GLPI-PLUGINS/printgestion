@@ -129,7 +129,7 @@ class PluginPrintgestionNotificationTargetAgentalert extends NotificationTarget 
             $owner     = $agents_id > 0 ? 'a' . $agents_id : 'k' . (int) $row['printers_id'];
             $name      = $agent !== null ? (string) $agent['name']
                 : (($computers[$owner] ?? '') !== '' ? (string) $computers[$owner] : sprintf(__('Agent n° %d', 'printgestion'), $agents_id));
-            $url       = $agent !== null ? $base . '/sondes.php?id=' . $agents_id
+            $url       = $agent !== null ? $base . '/sondes.php?id=' . $agents_id . ($event === PluginPrintgestionAgentalert::TYPE_PROBE ? '&onglet=erreurs' : '')
                 : ($event === PluginPrintgestionAgentalert::TYPE_PROBE ? $base . '/alerts.php?kind=probe_update' : $base . '/sondes.php');
             $version   = $agent !== null ? PluginPrintgestionAgentsetting::getAgentVersion($agent) : '';
             $host      = $agent !== null ? PluginPrintgestionAgentsetting::getHostName($agent) : '';
