@@ -345,6 +345,17 @@ if (isset($_POST['activate_contract_alerts'])) {
         Session::addMessageAfterRedirect(__('Erreur lors de la mise à jour', 'printgestion'), true, ERROR);
     }
 
+    // Modèles des mails du lien d'installation : sur leur notification GLPI. Seul un choix changé dans ce formulaire est écrit.
+    foreach (array_keys(PluginPrintgestionNotify::CHOSEN_TEMPLATES) as $event) {
+        $chosen = (int) ($_POST['template_' . $event] ?? 0);
+        if ($chosen > 0 && $chosen !== (int) ($_POST['template_shown_' . $event] ?? 0)) {
+            $refusal = PluginPrintgestionNotify::setTemplate($event, $chosen);
+            if ($refusal !== '') {
+                Session::addMessageAfterRedirect(htmlspecialchars($refusal, ENT_QUOTES, 'UTF-8'), true, ERROR);
+            }
+        }
+    }
+
     if ($probe_after !== $probe_before) {
         try {
             PluginPrintgestionProbefilter::ensureRules(true, $probe_after);

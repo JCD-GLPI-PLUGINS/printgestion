@@ -161,7 +161,7 @@ saisir. **Sans type choisi, tout est hors contrat.**
 
 ![Rôles et notifications](../images/admin_roles.png)
 
-Les mails du plugin sont des **notifications natives de GLPI** : gabarit, activation et destinataires se règlent
+Les mails du plugin sont des **notifications natives de GLPI** : modèle, activation et destinataires se règlent
 dans *Configuration → Notifications*. Le plugin définit quatre **rôles** que l'on retrouve comme destinataires
 (« Rôle … (Print Gestion) ») :
 
@@ -174,7 +174,9 @@ dans *Configuration → Notifications*. Le plugin définit quatre **rôles** que
 
 Pour chaque rôle : un **groupe GLPI**, ou des **utilisateurs** choisis un par un (interrupteur). La ligne *Adresses
 résolues* montre à qui le mail partira vraiment. Le tableau **Notifications du plugin**, en dessous, liste chaque
-envoi avec son état et ses destinataires : un clic sur son nom ouvre la notification GLPI.
+envoi avec son état, son modèle et ses destinataires : un clic sur son nom ouvre la notification GLPI.
+
+![Le tableau Notifications du plugin](../images/admin_notifications.png)
 
 Le **mail de courtoisie** au client n'a pas de rôle : il part au contact de chaque imprimante, trouvé dans le
 commentaire de son lieu (voir [Clients, lieux et cartouches](referentiel.md#les-lieux)). Planification et
@@ -215,14 +217,29 @@ Notification du code coupée : plus de lien à partager, le bouton est gris et l
 ### Changer le texte ou le logo d'un mail
 
 1. Dans **Notifications du plugin**, cliquez le mail à changer : sa notification GLPI s'ouvre.
-2. Onglet **Modèles** : ouvrez le modèle, puis sa traduction.
+2. Onglet **Gabarits** : ouvrez le modèle, puis sa traduction (onglet **Traductions de modèle**).
 3. Changez le texte dans l'éditeur ; un logo s'ajoute avec le bouton image, ou par son adresse web.
 4. Gardez les **balises** entre `##` : GLPI les remplace. Pour le mail du lien, `##printgestion.link##` (le lien),
    `##printgestion.client##` (le client) et `##printgestion.expires##` (la date de fin).
 
-Une mise à jour du plugin ne réécrit jamais un modèle existant.
+Une mise à jour du plugin ne réécrit jamais un modèle que vous avez changé.
 
 ![Le modèle du mail du lien](../images/lien_mail_modele.png)
+
+### Choisir un autre modèle pour les mails du lien d'installation
+
+![Les deux listes : modèle du mail du lien, modèle du mail du code](../images/admin_modeles_mail.png)
+
+1. *Configuration → Notifications → Modèles de notifications* : ouvrez **Print Gestion - Lien d'installation** (ou
+   **Print Gestion - Code du lien d'installation**), puis **Actions → Clôner**.
+2. Ouvrez la copie : donnez-lui un nom, puis changez son texte dans l'onglet **Traductions de modèle**.
+3. Dans les réglages du plugin, onglet **Notifications**, choisissez-la dans **Modèle du mail du lien** ou **Modèle du
+   mail du code à 6 chiffres**, puis **Sauvegarder**.
+
+Le modèle doit garder sa balise : `##printgestion.link##` pour le lien, `##printgestion.code##` pour le code. Sans elle, le
+client ne recevrait ni lien ni code : le plugin refuse le modèle et dit pourquoi.
+
+Pour revenir au mail d'origine, choisissez de nouveau le modèle **Print Gestion - …** dans la liste.
 
 Les **compteurs programmés** (Coût à la page → Envois programmés) n'ont pas de rôle non plus : chaque envoi a ses
 propres destinataires. Une adresse qui n'est pas celle d'un utilisateur GLPI ne reçoit le fichier joint que si

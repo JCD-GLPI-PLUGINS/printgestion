@@ -1,0 +1,26 @@
+{# Page ouverte par un client sans compte GLPI : feuilles de style, police et palette de GLPI, sans aucun script. Le bandeau
+   prend les couleurs du menu de GLPI ; le CSS personnalisé de l'entité racine s'applique, comme sur la page de connexion. #}
+{% set theme = current_theme() %}
+<!doctype html>
+<html lang="fr" data-glpi-theme="{{ theme.getKey() }}" data-glpi-theme-dark="{{ theme.isDarkTheme() ? '1' : '0' }}">
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <meta name="robots" content="noindex, nofollow">
+   <title>{{ title }}</title>
+   {% for path in ['lib/base.css', 'lib/tabler.css', 'css/glpi.scss', 'css/core_palettes.scss']|merge(get_custom_themes_paths()) %}
+      <link rel="stylesheet" type="text/css" href="{{ css_path(path) }}">
+   {% endfor %}
+   {{ custom_css() }}
+</head>
+<body class="welcome-anonymous">
+   <main class="page-anonymous container-tight py-4">
+      <div class="card card-md">
+         <div class="card-header" style="background: var(--glpi-mainmenu-bg); color: var(--glpi-mainmenu-fg);">
+            <h1 class="card-title fs-2 m-0">{{ title }}</h1>
+         </div>
+         <div class="card-body fs-3">{{ body|raw }}</div>
+      </div>
+   </main>
+</body>
+</html>
