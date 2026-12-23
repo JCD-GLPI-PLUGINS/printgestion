@@ -32,7 +32,7 @@ if ($is_post) {
     // Jeton CSRF déjà validé par CheckCsrfListener avant ce fichier.
     Session::checkRight('plugin_printgestion_deploiement', UPDATE);
     if (isset($_POST['recompute_views'])) {
-        PluginPrintgestionCollectview::processRecompute(PluginPrintgestionSonde::getSearchURL());
+        PluginPrintgestionCollectview::processRecompute(PluginPrintgestionCollectview::getRecomputeURL('sondes'));
     }
     // 1.0.3 : la mise à jour se commande d'ici, le script de sonde l'applique à son prochain passage.
     if ($agent !== null && (isset($_POST['probe_update_now']) || isset($_POST['probe_auto']))) {
@@ -76,12 +76,12 @@ Html::header(
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('dp_probes');
 if ($agent !== null) {
-    PluginPrintgestionAgentsetting::showDetail($agent);
+    PluginPrintgestionAgentsetting::showDetail($agent, (string) ($_GET['onglet'] ?? ''));
 } else {
     // Le dernier calcul, jamais refait dans la page : trop vieux, il est demandé à la tâche minute et l'écran se met
     // à jour seul. Les PC des sondes sont marqués par la tâche des raccordements (toutes les 10 minutes).
     PluginPrintgestionCollectview::requestIfStale();
-    PluginPrintgestionCollectview::showPage('sondes');
+    PluginPrintgestionCollectview::showPage('sondes', (string) ($_GET['onglet'] ?? ''));
 }
 echo "</div>";
 Html::footer();

@@ -72,7 +72,9 @@ Html::header(
 echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('dp_probes');
 try {
-    if ($inactive === []) {
+    if ($inactive === [] && count($ids) === 1) {
+        PluginPrintgestionProbemove::showInMenu($openable[0], (int) ($_GET['target'] ?? 0), !empty($_GET['suivi']), 0, PluginPrintgestionProbemove::parseTagChoice($_GET));
+    } elseif ($inactive === []) {
         PluginPrintgestionProbemove::showPage($openable, (int) ($_GET['target'] ?? 0), !empty($_GET['suivi']), count($ids) - count($openable), PluginPrintgestionProbemove::parseTagChoice($_GET));
     } else {
         // Une sonde hors de l'entité active : le dire, avec le passage en structure complète, plutôt que d'en laisser une.

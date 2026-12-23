@@ -80,8 +80,9 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         return _n('Sonde', 'Sondes', $nb, 'printgestion');
     }
 
-    public static function getPageURL(?int $agents_id = null): string {
-        return PLUGIN_PRINTGESTION_WEBDIR . '/front/sondes.php' . ($agents_id !== null ? '?id=' . $agents_id : '');
+    /** Page « Sondes », ou page d'une sonde ; $tab : la partie à ouvrir (clé de getSideItems()), la première sinon. */
+    public static function getPageURL(?int $agents_id = null, string $tab = ''): string {
+        return PLUGIN_PRINTGESTION_WEBDIR . '/front/sondes.php' . ($agents_id !== null ? '?id=' . $agents_id . ($tab !== '' ? '&onglet=' . $tab : '') : '');
     }
 
     /**
@@ -1336,6 +1337,8 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
                     $count ? count(PluginPrintgestionProbeevent::getOpenByAgents([$agents_id])[$agents_id] ?? []) : 0, null, 'ti ti-alert-triangle'),
                 3 => self::createTabEntry(__('Commandes à distance', 'printgestion'),
                     $count ? PluginPrintgestionProbecommand::countWaiting($agents_id) : 0, null, 'ti ti-terminal-2'),
+                4 => self::createTabEntry(__('Imprimantes collectées', 'printgestion'),
+                    $count ? count(self::getCoveredPrinters($agents_id)) : 0, null, 'ti ti-printer'),
             ];
         }
         return '';
@@ -1345,7 +1348,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
     private static array $probe_tabs = [];
 
     /**
-     * Les trois onglets de sonde seulement sur un agent qui est une sonde (1.0.4) : clé de sonde posée par le fichier
+     * Les quatre onglets de sonde seulement sur un agent qui est une sonde (1.0.4) : clé de sonde posée par le fichier
      * d'installation, agent utilisé par Print Gestion (raccordement, tâche « Print Gestion · »), ou agent qui relève
      * des imprimantes (couverture). Un agent de poste ordinaire n'a rien à y montrer.
      */
@@ -1364,7 +1367,8 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         match ((int) $tabnum) {
             2       => PluginPrintgestionProbeevent::showForAgent((int) $item->getID()),
             3       => PluginPrintgestionProbecommand::showForAgent((int) $item->getID()),
-            default => self::showForAgent($item, false),
+            4       => self::showCoverage((int) $item->getID()),
+            default => self::showForAgent($item),
         };
         return true;
     }
@@ -1473,7 +1477,7 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
     }
 
     /**
-     * PC des sondes dans le parc : une carte à part de la page « Installeur GLPI Agent », sur toute la largeur. Le
+     * PC des sondes dans le parc : partie « PC sondes » de la page « Installeur GLPI Agent ». Le
      * type « Sonde imprimantes » se pose tout seul ; seul le statut facultatif se choisit ici. Administrateur
      * seulement ; sans le droit de modifier la configuration, le statut est seulement dit.
      */
@@ -1537,15 +1541,14 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         return "<div class='d-flex align-items-center gap-2 py-1 mb-2'><i class='ti {$icon} {$color} fs-2'></i><span class='fw-bold'>" . $esc($court) . "</span>{$bulle}</div>";
     }
 
-    /**
-     * Conformité, mise à jour automatique, imprimantes collectées : ce qui manque à la fiche Agent native.
-     *
-     * @param bool $with_probe_cards aussi les cartes « Erreurs de la sonde » et « Commandes à distance » (page Sondes
-     *                               du module) ; la fiche native les a dans leurs propres onglets
-     */
-    public static function showForAgent(Agent $agent, bool $with_probe_cards = true): void {
-        global $DB;
+    /** Onglet « Sonde Print Gestion » de la fiche native d'un agent : le déplacement, puis la version. */
+    public static function showForAgent(Agent $agent): void {
+        echo PluginPrintgestionProbemove::getButtonHtml((int) $agent->getID());
+        self::showVersion($agent);
+    }
 
+    /** Conformité et mise à jour de la sonde, script de sonde compris : ce qui manque à la fiche Agent native. */
+    public static function showVersion(Agent $agent): void {
         $esc        = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $agents_id  = (int) $agent->getID();
         $can_edit   = Session::haveRight(self::$rightname, UPDATE);
@@ -1558,8 +1561,6 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         $probe    = PluginPrintgestionProbekey::getForAgent($agents_id);
         $platform = self::getHostPlatform($agent->fields) ?? (($probe['platform'] ?? '') !== '' ? (string) $probe['platform'] : null);
         $page     = self::getPageURL($agents_id);
-        // 1.0.4 : déplacer la sonde vers une autre entité (rien sans les droits du geste).
-        echo PluginPrintgestionProbemove::getButtonHtml($agents_id);
         // 1.0.3 : une carte, trois lignes — la version, ce que le script de sonde a rendu compte, et les gestes. Le
         // détail est derrière le « i ».
         echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Version et mise à jour', 'printgestion')) . "</h3>"
@@ -1647,19 +1648,26 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
 
         // 1.0.4 : le PC de cette sonde appelle avec une clé que ce GLPI ne connaît pas : « Adopter » (administrateurs).
         PluginPrintgestionProbekey::showRefusedForAgent($agent);
+    }
 
-        if ($with_probe_cards) {
-            // 1.0.3 : erreurs de la sonde (où, pourquoi, depuis quand) et leur historique — jamais celles des imprimantes.
-            PluginPrintgestionProbeevent::showForAgent($agents_id);
-            // Commandes lancées depuis GLPI sur le PC (test d'une imprimante, capture, journal, agent).
-            PluginPrintgestionProbecommand::showForAgent($agents_id);
+    /** Listes de getCoveredPrinters() déjà lues pendant cette requête (nombre du menu, puis tableau). */
+    private static array $covered = [];
+
+    /**
+     * Imprimantes collectées par une sonde. Couverture en cache : le calcul est global (toutes les sondes), un affichage
+     * n'a pas à le payer. Les imprimantes mises à la corbeille depuis le calcul sont écartées, comme il l'aurait fait.
+     *
+     * @return int[]
+     */
+    private static function getCoveredPrinters(int $agents_id): array {
+        global $DB;
+
+        if (isset(self::$covered[$agents_id])) {
+            return self::$covered[$agents_id];
         }
-
-        // Couverture en cache : le calcul est global (toutes les sondes), un affichage n'a pas à le payer. Les
-        // imprimantes mises à la corbeille depuis le calcul sont écartées, comme le calcul l'aurait fait.
         $coverage = array_keys(self::getCoverage(true)[$agents_id] ?? []);
-        if (!empty($coverage)) {
-            $kept = [];
+        $kept     = [];
+        if ($coverage !== []) {
             foreach ($DB->request([
                 'SELECT' => ['id'],
                 'FROM'   => Printer::getTable(),
@@ -1667,8 +1675,16 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             ]) as $row) {
                 $kept[] = (int) $row['id'];
             }
-            $coverage = $kept;
         }
+        return self::$covered[$agents_id] = $kept;
+    }
+
+    /** Imprimantes collectées par une sonde : la liste, ou pourquoi il n'y en a aucune. */
+    public static function showCoverage(int $agents_id): void {
+        global $DB;
+
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $coverage = self::getCoveredPrinters($agents_id);
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(sprintf(__('Imprimantes collectées par cette sonde (%d)', 'printgestion'), count($coverage))) . "</h3></div><div class='card-body'>";
         if (empty($coverage)) {
             // 1.0.4 : pourquoi zéro (plages, tâches, entités), plutôt qu'un « pour l'instant » qui n'apprend rien. Les
@@ -1730,8 +1746,58 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
         echo "</div></div>";
     }
 
-    /** Page « Sondes » du module, vue d'une sonde : en-tête (PC et statut « PC sonde »), puis le contenu de l'onglet. */
-    public static function showDetail(Agent $agent): void {
+    /**
+     * Menu de la page d'une sonde. « Déplacement » mène à la page du déplacement, qui garde ce menu ; sans les droits du
+     * geste ni déplacement à suivre, il n'y est pas. Les raccordements : seulement s'il y en a.
+     */
+    private static function getSideItems(int $agents_id): array {
+        $url    = static fn(string $tab): string => self::getPageURL($agents_id, $tab);
+        $errors = count(PluginPrintgestionProbeevent::getOpenByAgents([$agents_id])[$agents_id] ?? []);
+        $items  = [
+            'version'     => ['label' => __('Version', 'printgestion'), 'icon' => 'ti ti-refresh', 'url' => self::getPageURL($agents_id), 'title' => __('Version et mise à jour', 'printgestion')],
+            'erreurs'     => ['label' => __('Erreurs', 'printgestion'), 'icon' => 'ti ti-alert-triangle', 'url' => $url('erreurs'), 'title' => __('Erreurs de la sonde', 'printgestion'), 'count' => $errors, 'level' => $errors > 0 ? 'error' : ''],
+            'commandes'   => ['label' => __('Commandes', 'printgestion'), 'icon' => 'ti ti-terminal-2', 'url' => $url('commandes'), 'title' => __('Commandes à distance', 'printgestion'), 'count' => PluginPrintgestionProbecommand::countWaiting($agents_id)],
+            'imprimantes' => ['label' => __('Imprimantes', 'printgestion'), 'icon' => 'ti ti-printer', 'url' => $url('imprimantes'), 'title' => __('Imprimantes collectées', 'printgestion'), 'count' => count(self::getCoveredPrinters($agents_id))],
+        ];
+        $connections = PluginPrintgestionRaccordement::countForProbe($agents_id);
+        if ($connections > 0) {
+            $items['raccordements'] = ['label' => __('Raccordements', 'printgestion'), 'icon' => 'ti ti-plug-connected', 'url' => $url('raccordements'), 'count' => $connections];
+        }
+        [$move, $halted] = PluginPrintgestionProbemove::getMenuLink($agents_id);
+        if ($move !== '') {
+            $items['deplacement'] = ['label' => __('Déplacement', 'printgestion'), 'icon' => 'ti ti-arrows-exchange', 'url' => $move, 'title' => $halted
+                ? __('Déplacement interrompu : reprendre', 'printgestion') : __('Déplacer vers une autre entité…', 'printgestion'), 'level' => $halted ? 'warning' : ''];
+        }
+        return $items;
+    }
+
+    /** Page « Sondes » du module, vue d'une sonde : en-tête, menu, et la partie demandée. */
+    public static function showDetail(Agent $agent, string $tab = ''): void {
+        $agents_id = (int) $agent->getID();
+        $items     = self::getSideItems($agents_id);
+        $tab       = isset($items[$tab]) && $tab !== 'deplacement' ? $tab : 'version';
+        self::showHeader($agent);
+        PluginPrintgestionUi::sideStart($items, $tab);
+        match ($tab) {
+            'erreurs'       => PluginPrintgestionProbeevent::showForAgent($agents_id),
+            'commandes'     => PluginPrintgestionProbecommand::showForAgent($agents_id),
+            'imprimantes'   => self::showCoverage($agents_id),
+            'raccordements' => PluginPrintgestionRaccordement::showForProbe($agents_id),
+            default         => self::showVersion($agent),
+        };
+        PluginPrintgestionUi::sideEnd();
+    }
+
+    /** La page du déplacement d'une seule sonde (front/probemove.php) : même en-tête, même menu. */
+    public static function showMovePage(Agent $agent, callable $content): void {
+        self::showHeader($agent);
+        PluginPrintgestionUi::sideStart(self::getSideItems((int) $agent->getID()), 'deplacement');
+        $content();
+        PluginPrintgestionUi::sideEnd();
+    }
+
+    /** En-tête de la page d'une sonde : son nom, son entité, son dernier contact, son PC et le statut « PC sonde ». */
+    private static function showHeader(Agent $agent): void {
         $esc       = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $agents_id = (int) $agent->getID();
         // Le PC d'une sonde est marqué d'office (statut « PC sonde », mention en commentaire) : plus de bouton à
@@ -1772,7 +1838,6 @@ class PluginPrintgestionAgentsetting extends CommonDBTM {
             }
         }
         echo "</div></div></div>";
-        self::showForAgent($agent);
     }
 
     static function uninstall(Migration $migration) {

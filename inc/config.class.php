@@ -275,6 +275,47 @@ class PluginPrintgestionConfig extends CommonDBTM {
     //  FORMULAIRE DE CONFIGURATION
     // ─────────────────────────────────────────────────────────────
 
+    /** Marque le début d'une partie du formulaire (clé d'un onglet de buildConfigTabs(), '' : toujours visible). */
+    private static function startConfigPart(string $key): void {
+        echo '<!--pg-part:' . $key . '-->';
+    }
+
+    /**
+     * Les blocs du formulaire rangés par onglet. Un seul formulaire, un seul « Enregistrer » : les autres onglets sont
+     * cachés mais toujours là, et partent avec lui — une case absente voudrait dire « coupé ». Un onglet sans bloc
+     * (module coupé) n'apparaît pas. Le choix de l'onglet est fait par printgestion.js, qui s'en souvient.
+     */
+    private static function buildConfigTabs(string $html): string {
+        $tabs = [
+            'general'       => [__('Général', 'printgestion'), 'ti ti-settings'],
+            'contrats'      => [__('Contrats', 'printgestion'), 'ti ti-file-text'],
+            'toner'         => [__('Toner', 'printgestion'), 'ti ti-droplet'],
+            'envois'        => [__('Envois', 'printgestion'), 'ti ti-package'],
+            'transporteurs' => [__('Transporteurs', 'printgestion'), 'ti ti-truck'],
+            'notifications' => [__('Notifications', 'printgestion'), 'ti ti-bell'],
+            'collecte'      => [__('Collecte', 'printgestion'), 'ti ti-access-point'],
+            'facturation'   => [__('Facturation', 'printgestion'), 'ti ti-currency-euro'],
+        ];
+        $parts = preg_split('/<!--pg-part:([a-z]*)-->/', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$html];
+        $body  = (string) array_shift($parts);
+        $found = [];
+        foreach (array_chunk($parts, 2) as [$key, $part]) {
+            if (!isset($tabs[$key]) || trim((string) $part) === '') {
+                $body .= $part;
+                continue;
+            }
+            $found[$key] = true;
+            $body .= "<div class='pg-config-pane' data-pg-pane='{$key}'" . ($key !== 'general' ? ' hidden' : '') . ">{$part}</div>";
+        }
+        $nav = '';
+        foreach (array_intersect_key($tabs, $found) as $key => [$label, $icon]) {
+            $nav .= "<li class='nav-item'><button type='button' class='nav-link" . ($key === 'general' ? ' active' : '') . "' data-pg-config-tab='{$key}'>"
+                . "<i class='{$icon} me-1'></i>" . htmlspecialchars($label, ENT_QUOTES, 'UTF-8') . "</button></li>";
+        }
+        return "<div class='card mb-3'><div class='card-body py-2 px-3'><ul class='nav nav-tabs nav-bordered printgestion-tabs border-0 flex-wrap mb-0' id='pg-config-tabs'>{$nav}</ul></div></div>"
+            . $body . "<script>if (window.pgConfigTabs) { window.pgConfigTabs(); }</script>";
+    }
+
     static function showConfigForm() {
         global $CFG_GLPI;
 
@@ -288,6 +329,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         ob_start();
 
         // En tête : état réel de l'environnement (contrôles automatiques, journal du plugin compris).
+        self::startConfigPart('general');
         PluginPrintgestionConfighealth::showCard($canedit);
 
         $escape = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -321,9 +363,11 @@ class PluginPrintgestionConfig extends CommonDBTM {
         $feature_toggle('sage', __('Référentiel Sage', 'printgestion'));
         echo "</div></div></div>";
 
+        self::startConfigPart('contrats');
         PluginPrintgestionContractalert::showConfigCard();
 
 
+        self::startConfigPart('toner');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __("Seuils d'alerte", 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>" . $escape(__('Ce qui fait passer un toner « à surveiller » puis « critique », l\'estimation des jours restants, la détection d\'une cartouche changée.', 'printgestion')) . "</p>";
@@ -365,6 +409,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "</div></div></div>";
 
         // ── Anti-double-envoi ─────────────────────────────────────
+        self::startConfigPart('envois');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Anti-double-envoi', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
@@ -387,9 +432,11 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "</div></div></div>";
 
         // — toner → livraison — : estimation, envois et suivi.
+        self::startConfigPart('envois');
         self::showTonerSettingsCard();
 
         // ── Contrats : consommables inclus (sous contrat / hors contrat) ──
+        self::startConfigPart('contrats');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Contrats — consommables inclus', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
@@ -410,6 +457,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "</div></div>";
 
         // ── Fichier Gesconso (commande aux Achats) ───────────────
+        self::startConfigPart('envois');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Fichier Gesconso (commande aux Achats)', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
@@ -433,9 +481,11 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "</div></div></div>";
 
         // ── Lecture des niveaux SNMP : règles par constructeur ────
+        self::startConfigPart('toner');
         PluginPrintgestionSnmprule::showConfigCard();
 
         // ── Notifications natives des demandes d'envoi ───────────
+        self::startConfigPart('notifications');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . __('Notifications natives des demandes d\'envoi', 'printgestion') . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
@@ -699,6 +749,7 @@ HTML;
         // ── Liaison avec le plugin Gestion (un BL signé vaut preuve de livraison) ──
         // Carte absente d'un GLPI qui n'a pas le plugin Gestion : un réglage qui ne peut rien régler n'a pas à
         // occuper l'écran. Plugin présent mais désactivé : la carte le dit, et l'interrupteur reste réglable.
+        self::startConfigPart('envois');
         if (PluginPrintgestionTracking::isGestionPresent()) {
             $link_on     = PluginPrintgestionTracking::isGestionLinkEnabled();
             $link_usable = PluginPrintgestionTracking::isGestionUsable();
@@ -728,6 +779,7 @@ HTML;
             echo "</div></div>";
         }
 
+        self::startConfigPart('toner');
         // ── beta6 : ce que le module Toner montre à tout le monde ; chacun affine dans « Mes préférences » ──
         if (self::isFeatureEnabled('toner')) {
             $pg_e = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -745,6 +797,7 @@ HTML;
             echo "<p class='text-muted small mb-0'>" . $pg_e(__('Ce qui est allumé ici, chaque utilisateur peut le masquer pour lui-même : Mes préférences → Print Gestion.', 'printgestion')) . "</p></div></div>";
         }
 
+        self::startConfigPart('envois');
         // ── Proposition automatique des demandes d'envoi ──
         // Un choix de fonctionnement, pas une correction : sa place est ici, avec un interrupteur, et non dans la
         // carte de santé qui ne montre que ce qui est cassé. Absente si le module Toner est coupé (l'automatisation
@@ -781,6 +834,7 @@ HTML;
         $gls_id     = (string) ($config->fields['gls_client_id'] ?? '');
         $gls_set    = (string) ($config->fields['gls_client_secret'] ?? '') !== '';
         $gls_date   = (string) ($config->fields['gls_secret_date'] ?? '');
+        self::startConfigPart('transporteurs');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>"
             . $esc(__('Suivi GLS', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<p class='text-muted small mb-3'>"
@@ -893,6 +947,7 @@ HTML;
         // demandé au client, règles SNMP…) était hors du formulaire, et « Sauvegarder » ne l'envoyait pas.
 
 
+        self::startConfigPart('collecte');
         echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title'><i class='ti ti-settings me-2' aria-hidden='true'></i>" . $escape(__('Collecte SNMP', 'printgestion')) . "</h3></div><div class='card-body'>";
         echo "<div class='row'>";
         echo "<div class='col-md-3'>"
@@ -949,8 +1004,8 @@ HTML;
             echo "<button type='submit' name='probe_filter_repair' value='1' data-pg-submit-once='1' class='btn btn-sm btn-outline-primary mt-2' formnovalidate>"
                 . "<i class='ti ti-tool me-1'></i>" . $escape(__('Remettre la règle en état', 'printgestion')) . "</button>";
         }
-        echo "<p class='text-muted small mt-3 mb-0'><i class='ti ti-arrow-right me-1'></i><a href='" . $escape(PLUGIN_PRINTGESTION_WEBDIR . '/front/agentdeploy.php') . "'>"
-            . $escape(__('Réglages des sondes : page « Installeur GLPI Agent »', 'printgestion')) . "</a></p>";
+        echo "<p class='text-muted small mt-3 mb-0'><i class='ti ti-arrow-right me-1'></i><a href='" . $escape(PluginPrintgestionAgentdeploy::getPageURL('reglages')) . "'>"
+            . $escape(__('Réglages des sondes : page « Installeur GLPI Agent », « Réglages »', 'printgestion')) . "</a></p>";
         echo "</div></div>";
 
         // beta5 : relevé demandé au client par mail, pour les imprimantes sans sonde. Coupé par défaut : aucun mail ne
@@ -981,16 +1036,20 @@ HTML;
         }
 
         // Coût à la page : ce qui protège une facture.
+        self::startConfigPart('facturation');
         if (self::isFeatureEnabled('cout')) {
             PluginPrintgestionBilling::showConfigCard((array) $config->fields);
         }
 
+        self::startConfigPart('general');
         self::showOrphansCard();
+        self::startConfigPart('toner');
         self::showSnmpMappingCard();
-        // Une seule fenêtre pour les deux tests de connexion, rendue en fin de formulaire.
+        // Une seule fenêtre pour les deux tests de connexion, rendue en fin de formulaire, hors des onglets.
+        self::startConfigPart('');
         self::showTestModal();
 
-        $html = (string) ob_get_clean();
+        $html = self::buildConfigTabs((string) ob_get_clean());
         if (!$canedit) {
             // Lecture seule réelle : champs, listes, zones de texte et boutons d'envoi désactivés ; les boutons
             // « type=button » (chevrons, fenêtres d'information) restent utilisables.

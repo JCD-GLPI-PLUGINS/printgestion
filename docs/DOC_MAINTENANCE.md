@@ -261,7 +261,7 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
 
 1. Config GLPI → Notifications : mode mail activé + serveur SMTP fonctionnel (tester avec une
    notification native).
-2. Plugin → Configuration → carte **« Rôles & notifications »** : adresses résolues de chaque rôle (rouge si
+2. Plugin → Configuration → onglet **Notifications**, carte **« Rôles & notifications »** : adresses résolues de chaque rôle (rouge si
    aucune) et tableau « Notifications du plugin » — active ?, gabarit, destinataires ; chaque ligne mène à la
    notification native, et l'interrupteur de la colonne « État » l'active ou la coupe. Un rôle se compose d'un groupe
    GLPI, ou d'utilisateurs et d'adresses tapées (colonne `emails_<rôle>` : identifiants et adresses en CSV). Une
@@ -478,7 +478,7 @@ Une fois pour tout le parc :
    la 1.0.4 avec `/^(.*)$/` est corrigée au premier geste d'un administrateur sur le TAG (enregistrer un TAG, activer
    la règle, déplacer une sonde), s'il peut modifier les règles d'import ; la mise à jour du plugin seule ne la
    touche pas. Une règle faite à la main n'est jamais touchée. Ou, en administrateur : bouton « Créer la règle d'affectation par TAG » (onglet Déploiement Agent
-   d'une entité, bloc 1, ou page Installeur GLPI Agent, carte Prérequis), ou simplement « Créer le TAG et la règle
+   d'une entité, bloc 1, ou page Installeur GLPI Agent, ligne Prérequis → **Détail**), ou simplement « Créer le TAG et la règle
    d'affectation » sur la première entité sans TAG : une seule règle pour tous les clients, créée en dernière
    position ; si d'autres règles actives passent avant, le chevron du bloc 1 les nomme : les vérifier ou déplacer la
    nouvelle. Une règle présente mais **désactivée** compte comme absente (elle n'affecte rien) : état rouge « Règle
@@ -486,7 +486,8 @@ Une fois pour tout le parc :
    d'affectation ») à la place du bouton de création ; les boutons ne disparaissent qu'avec une règle active. Un
    technicien qui crée un TAG sans règle active n'obtient que le TAG, avec le message « l'administrateur doit la
    créer » ou « doit l'activer ».
-3. Print Gestion → Collecte SNMP / Déploiement Agent → Installeur GLPI Agent : « Récupérer depuis GitHub » pour
+3. Print Gestion → Collecte SNMP / Déploiement Agent → Installeur GLPI Agent, partie **Installeur**, bouton
+   **Fichiers** : « Récupérer depuis GitHub » pour
    chaque fichier utile (MSI Windows ; installeur Perl Linux ; les deux paquets macOS). Sans accès Internet sur le
    serveur : déposer le fichier dans le dossier indiqué, choisir lequel, puis vérifier son empreinte.
 4. Même page : vérifier « Dernière version connue » (GitHub, sinon saisie), choisir si les nouveaux paquets posent la
@@ -653,7 +654,7 @@ plages IP, les deux tâches de GLPI Inventory et le raccordement sont dans CABIN
 **Ce qu'on voit** :
 - raccordement : les imprimantes répondent, mais sont « Dans une autre entité » (entité sœur), bandeau orange ; pas
   de « Ramener ici » (bulle « entité sœur ») ;
-- page de la sonde : « Imprimantes collectées par cette sonde (0) », avec la raison : « 12 imprimantes vues dans ses
+- page de la sonde, partie **Imprimantes** : « Imprimantes collectées par cette sonde (0) », avec la raison : « 12 imprimantes vues dans ses
   plages sont dans … CABINETDEMO SIEGE (entité sœur) : depuis une plage de … CABINETDEMO, GLPI Inventory ne relève
   que cette entité et ses entités mères » ;
 - carte « Sonde responsable » d'une imprimante : « Vue par la sonde …, pas relevée », relation « entité sœur » ;
@@ -668,7 +669,7 @@ découverte, elle, ne filtre pas l'entité : elle met à jour les fiches de la s
 imprimantes vues mais jamais relevées.
 
 **Le remède** : **Déplacer la sonde vers CABINETDEMO SIEGE** (bandeau du raccordement, « La faire venir ici », ou
-« Déplacer vers une autre entité… » sur la page de la sonde). Lire l'aperçu, lever les blocages s'il y en a, puis
+partie **Déplacement** de la page de la sonde). Lire l'aperçu, lever les blocages s'il y en a, puis
 **Déplacer la sonde**. Après les six étapes : TAG seulement sur CABINETDEMO SIEGE, PC, agent, clé, plages, tâches et
 raccordement dedans, relevés préparés de nouveau. Si CABINETDEMO SIEGE a déjà son TAG : **Prendre le TAG de la cible
 « … »** (1.0.5). Il reste à attendre le prochain contact de la sonde avec GLPI : l'« Inventaire immédiat » le fait venir au prochain passage du script (30 minutes au plus) ;
@@ -701,9 +702,10 @@ retire de lui-même les cibles devenues inutiles.
 
 ### Déplacer une sonde : étapes, reprise, droits (1.0.4, revu en 1.0.5)
 
-- **Où** : page de la sonde (onglet « Sonde Print Gestion » de l'agent, ou page Sondes), bouton **Déplacer vers une
-  autre entité…** ; onglet *Déploiement Agent* d'une entité, carte « Déplacer une sonde » (sondes rangées ici :
-  « Déplacer vers… » ; sondes d'ailleurs qui ont trouvé des imprimantes d'ici : « La faire venir ici ») ; bandeau
+- **Où** : page de la sonde, partie **Déplacement** du menu ; onglet « Sonde Print Gestion » de l'agent, bouton
+  **Déplacer vers une autre entité…** ; onglet *Déploiement Agent* d'une entité, bouton **Actions** du tableau des
+  sondes, et carte « Déplacer une sonde », montrée seulement quand elle sert (sonde d'ailleurs qui a trouvé des
+  imprimantes d'ici : « La faire venir ici » ; déplacement interrompu : « Reprendre le déplacement ») ; bandeau
   « Dans une autre entité » d'un raccordement, quand toutes les fiches hors de portée sont dans une seule entité.
   Page `front/probemove.php`. La cible est proposée d'office quand toutes les imprimantes « Dans une autre entité »
   de la sonde sont dans une seule entité.
@@ -758,7 +760,7 @@ retire de lui-même les cibles devenues inutiles.
   clic : « La situation a changé depuis l'aperçu » et rien ne part.
 - **Arrêt et reprise** : l'état est gardé dans la configuration du plugin (`glpi_configs`, contexte
   `plugin:printgestion`, clé `probe_move_<agent>`). Un verrou par sonde empêche deux déplacements en même temps.
-  Après un arrêt, la page de la sonde montre **Déplacement interrompu : reprendre** ; le suivi propose, en haut,
+  Après un arrêt, un triangle orange marque **Déplacement** dans le menu de la page de la sonde ; le suivi propose, en haut,
   **Reprendre à l'étape N** (une fois la cause levée) et **Oublier** (rien n'est défait). Avec plusieurs sondes, un état
   par sonde : reprendre repart de la sonde arrêtée puis continue avec les suivantes ; oublier vaut pour toutes celles qui
   ne sont pas finies.
@@ -843,8 +845,9 @@ retire de lui-même les cibles devenues inutiles.
   sonde) la recalcule au-delà de 20 minutes. Une plage ou
   une tâche modifiée à la main dans GLPI Inventory est donc prise en compte en 20 minutes au plus. Journal de la
   tâche : « Couverture des sondes recalculée : N sonde(s), x s ».
-- **Pages Sondes et Imprimantes collectées** : elles montrent le dernier calcul (« État calculé le … », durée en
-  bulle). Au-delà de 75 minutes, ou avec **Recalculer maintenant**, un calcul est demandé à la même tâche ; l'écran
+- **Pages Sondes et Imprimantes collectées** : elles montrent le dernier calcul (horloge en haut à droite du tableau,
+  date en bulle ; un rond qui tourne pendant un calcul). Au-delà de 75 minutes, ou avec **Recalculer maintenant**
+  (partie **Recalcul** du menu), un calcul est demandé à la même tâche ; l'écran
   se recharge seul à la fin. « Recalcul demandé le …, toujours en attente » (orange) : la tâche
   `PrintgestionRebuildAlerts` ne passe pas (Configuration → Actions automatiques) ; sans cron, l'écran lance lui-même
   le calcul au bout de 90 secondes. « Dernier recalcul en échec » : l'état précédent reste affiché, la cause est dans
@@ -896,8 +899,8 @@ retire de lui-même les cibles devenues inutiles.
   pour une reprise à la main, il est effacé au téléchargement suivant.
 - **Où regarder** : page « Sondes » (colonnes **Script de sonde**, **Dernière vérification** et **Erreurs de la
   sonde**), page de la sonde
-  (cartes **Version et mise à jour**, **Erreurs de la sonde** et **Commandes à distance** ; dans la fiche Agent de
-  GLPI, les mêmes en trois onglets), santé de la configuration
+  (parties **Version**, **Erreurs** et **Commandes** du menu ; dans la fiche Agent de GLPI, les mêmes en onglets, avec
+  **Imprimantes collectées**), santé de la configuration
   (sondes en erreur, sans nouvelles, encore sur l'ancien mécanisme, pas encore rattachées à un agent), onglet Alertes
   du module (carte « Sonde en difficulté »), et le mail « Erreur rencontrée sur une sonde » s'il est allumé. Sur le PC :
   `sonde.log`, une ligne par événement (« Vérification de version : … rien a faire », « Mise a jour … en echec : … »,
@@ -951,7 +954,7 @@ retire de lui-même les cibles devenues inutiles.
   simulateur SNMP pour reproduire l'imprimante : il contient son nom, son lieu et son numéro de série, à ne pas publier.
 - **SNMP v3 sur une sonde Linux** : « Crypt::Rijndael perl module needs to be installed » — GLPI Agent n'installe pas le
   chiffrement AES ; `sudo apt install libcrypt-rijndael-perl` (Debian, Ubuntu) ou `sudo dnf install perl-Crypt-Rijndael`.
-- **Erreurs de la sonde** (carte de la page de la sonde : où, pourquoi, depuis quand ; le détail technique en bulle).
+- **Erreurs** (partie de la page de la sonde : où, pourquoi, depuis quand ; le détail technique en bulle).
   *Lanceur* : « GLPI Agent introuvable » (agent désinstallé ou déplacé : réinstaller avec le fichier de l'entité),
   « Script de sonde absent » (**Reposer le script de sonde**), « arrêté net (code N) » — N est le dernier code
   d'erreur du système, la cause est dans le détail (premières lignes d'erreur de perl) ; souvent un script abîmé :
@@ -996,7 +999,7 @@ retire de lui-même les cibles devenues inutiles.
 - **Ne plus remonter une imprimante** : supprimer ne suffit pas (la sonde la retrouve). Carte « Sonde responsable »
   de sa fiche, clic droit d'« Imprimantes collectées » ou résultats d'un raccordement → **Ne plus remonter** : règle
   d'import « Print Gestion — ne plus remonter : … » en tête (Administration → Règles → Règles d'import et de liaison
-  des équipements), imprimante à la corbeille. Revenir en arrière : Imprimantes collectées → **Imprimantes exclues**
+  des équipements), imprimante à la corbeille. Revenir en arrière : Imprimantes collectées → **Exclues**
   → **Remonter à nouveau**, ou restaurer l'imprimante depuis la corbeille. Quand une autre fiche, hors corbeille, porte
   le même numéro de série, la sortir de la corbeille ferait un doublon : **Remonter à nouveau** retire alors la règle
   seule (elle bloquait aussi cette autre fiche) et laisse l'imprimante à la corbeille (bulle), et la restauration depuis
@@ -1044,7 +1047,7 @@ retire de lui-même les cibles devenues inutiles.
   *Collecte SNMP / Déploiement Agent*, en modification.
 - **Dernier passage du script** (carte « Version et mise à jour ») : date et adresse du dernier appel du PC. Il
   distingue un PC éteint la nuit d'une tâche arrêtée, bien avant les trois jours de « Sans nouvelles ».
-- **Sonde à zéro imprimante** : la carte « Imprimantes collectées par cette sonde (0) » dit pourquoi : aucune plage
+- **Sonde à zéro imprimante** : la partie **Imprimantes** de sa page (« Imprimantes collectées par cette sonde (0) ») dit pourquoi : aucune plage
   ni imprimante confiée ; plages sans tâche d'inventaire réseau active (la découverte seule ne relève pas les
   niveaux) ; aucune imprimante connue dans ses plages ; imprimantes vues dans ses plages mais rangées dans une autre
   entité (avec la relation : sœur, fille…) ; imprimantes sans identifiant SNMP ; imprimantes d'une entité mère que
@@ -1081,8 +1084,8 @@ retire de lui-même les cibles devenues inutiles.
 
 ### Commandes à distance d'une sonde (1.0.3)
 
-- **Où** : page de la sonde, carte « Commandes à distance », ou onglet « Commandes à distance » de la fiche Agent de
-  GLPI (droit Déploiement en lecture pour voir, en modification pour envoyer). La carte dit « Disponible une fois le script de sonde posé » sur une sonde sans script.
+- **Où** : page de la sonde, partie **Commandes**, ou onglet « Commandes à distance » de la fiche Agent de
+  GLPI (droit Déploiement en lecture pour voir, en modification pour envoyer). Elle dit « Disponible une fois le script de sonde posé » sur une sonde sans script.
 - **Rien ne se passe** : le PC ne prend ses commandes qu'à son passage (30 minutes au plus). « Jamais reçue par le PC »
   après deux jours : sonde éteinte ou script arrêté (voir sa carte des erreurs). « En échec — aucun résultat du PC »
   une heure après la remise : passage interrompu, ou résultat refusé (plus de 2 Mo).

@@ -21,7 +21,7 @@ if ($state !== '' && isset(PluginPrintgestionCollect::getStateLabels()[$state]))
     Html::redirect(PluginPrintgestionCollectview::getStateURL($state));
 }
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-    PluginPrintgestionCollectview::processRecompute(PluginPrintgestionPrintercollect::getSearchURL());
+    PluginPrintgestionCollectview::processRecompute(PluginPrintgestionCollectview::getRecomputeURL('imprimantes'));
 }
 
 Html::header(
@@ -35,12 +35,12 @@ echo "<div class='container-fluid mt-3'>";
 PluginPrintgestionMenu::showTabBar('dp_collect');
 if ((string) ($_GET['report'] ?? '') === 'models') {
     // 1.0.3 : ce que remonte chaque modèle d'imprimante (onglet natif « Cartouches »).
-    PluginPrintgestionCartridgefill::showModelReport();
+    PluginPrintgestionCollectview::showInPrintersMenu('modeles', [PluginPrintgestionCartridgefill::class, 'showModelReport']);
 } else {
     // Le dernier calcul, jamais refait dans la page : trop vieux, il est demandé à la tâche minute et l'écran se met
-    // à jour seul. Puis l'onglet : tuiles, prérequis, liste native, analyses.
+    // à jour seul. Puis la partie demandée : liste, santé ou recalcul.
     PluginPrintgestionCollectview::requestIfStale();
-    PluginPrintgestionCollectview::showPage('imprimantes');
+    PluginPrintgestionCollectview::showPage('imprimantes', (string) ($_GET['onglet'] ?? ''));
 }
 echo "</div>";
 Html::footer();

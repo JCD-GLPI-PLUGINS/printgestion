@@ -628,6 +628,22 @@ class PluginPrintgestionSageimport extends CommonDBTM {
     // ── Écrans ────────────────────────────────────────────────────────────────
 
     /** Formulaire de dépôt, avec les colonnes attendues pour chaque référentiel. */
+    /** Page « Import » hors contrôle d'un fichier : déposer un fichier, les colonnes attendues, les derniers imports. */
+    public static function showPage(string $part = ''): void {
+        $part = in_array($part, ['colonnes', 'historique'], true) ? $part : 'importer';
+        PluginPrintgestionUi::sideStart([
+            'importer'   => ['label' => __('Importer', 'printgestion'), 'icon' => 'ti ti-file-import', 'url' => self::getPageURL()],
+            'colonnes'   => ['label' => __('Colonnes', 'printgestion'), 'icon' => 'ti ti-columns', 'url' => self::getPageURL() . '?onglet=colonnes', 'title' => __('Colonnes attendues dans chaque fichier', 'printgestion')],
+            'historique' => ['label' => __('Historique', 'printgestion'), 'icon' => 'ti ti-history', 'url' => self::getPageURL() . '?onglet=historique', 'title' => __('Derniers imports', 'printgestion')],
+        ], $part);
+        match ($part) {
+            'colonnes'   => self::showExpectedColumns(),
+            'historique' => self::showHistory(),
+            default      => self::showUploadForm(),
+        };
+        PluginPrintgestionUi::sideEnd();
+    }
+
     public static function showUploadForm(): void {
         $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 
@@ -637,7 +653,7 @@ class PluginPrintgestionSageimport extends CommonDBTM {
             . $esc(__('Un fichier par référentiel (xlsx, xls, ods ou csv), première feuille, ligne 1 = en-têtes. Le fichier est d\'abord analysé : rien n\'est enregistré avant la validation de la prévisualisation. Une ligne présente en base mais absente du fichier est marquée absente, jamais supprimée. Les consommables compatibles d\'un fournisseur créent ou complètent des cartouches GLPI, après un écran de contrôle.', 'printgestion'))
             . "</p>";
 
-        echo "<form method='post' enctype='multipart/form-data' action='" . $esc(self::getPageURL()) . "' class='row g-3 align-items-end mb-3'>";
+        echo "<form method='post' enctype='multipart/form-data' action='" . $esc(self::getPageURL()) . "' class='row g-3 align-items-end'>";
         echo "<div class='col-md-4'><label class='form-label'>" . $esc(__('Référentiel', 'printgestion')) . "</label>";
         Dropdown::showFromArray('type', self::getTypeLabels(), ['width' => '100%']);
         echo "</div>";
@@ -646,7 +662,13 @@ class PluginPrintgestionSageimport extends CommonDBTM {
         echo "<div class='col-md-3'><button type='submit' data-pg-submit-once='1' name='analyze' value='1' class='btn btn-primary'>"
             . "<i class='ti ti-file-search me-1'></i>" . $esc(__('Analyser', 'printgestion')) . "</button></div>";
         Html::closeForm();
+        echo "</div></div>";
+    }
 
+    /** Ce que chaque fichier doit contenir, et à quoi ses lignes sont rapprochées dans GLPI. */
+    private static function showExpectedColumns(): void {
+        $esc = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Colonnes attendues dans chaque fichier', 'printgestion')) . "</h3></div><div class='card-body'>";
         $matching = [
             self::TYPE_DELIVERIES => __('Vérification seulement : l\'export prend le code client dans le nom de l\'entité (ou d\'un parent) et l\'intitulé de livraison dans le champ « Code » du lieu de livraison (ou d\'un lieu parent), sinon dans les commentaires de l\'entité ; un intitulé absent des adresses de son client donne un avertissement.', 'printgestion'),
             self::TYPE_ARTICLES   => __('Cartouche GLPI dont la référence vaut la référence article ; une référence absente du référentiel bloque la ligne.', 'printgestion'),
