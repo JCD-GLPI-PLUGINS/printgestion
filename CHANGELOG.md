@@ -22,6 +22,10 @@ Entité que sa sonde a quittée : l'onglet *Déploiement Agent* disait « TAG de
 
 TAG d'une entité changé dans GLPI : ses sondes prennent le nouveau toutes seules, au passage suivant du script (30 minutes au plus ; un ou deux passages de plus pour une sonde dont le script n'est pas à jour), puis GLPI Agent est relancé une fois, au repos. D'ici là, ce qui arrive avec l'ancien TAG est rangé dans la bonne entité. L'onglet *Déploiement Agent* et la page de la sonde disent où ça en est (« Nouveau TAG : reçu par 1 sonde sur 2 »). L'ancien TAG est refusé pour un autre client tant qu'un PC l'envoie encore. Il faut la règle d'affectation par TAG active. Avant, il fallait relancer un fichier d'installation sur chaque PC.
 
+Écrans rangés en menus, comme dans GLPI : la page d'une sonde, **Imprimantes collectées**, un raccordement, **Installeur GLPI Agent** et l'import Sage montrent leurs parties une par une, dans un menu à gauche. La configuration du plugin a huit onglets ; **Sauvegarder** enregistre toujours tout. **Recalculer maintenant** a sa partie **Recalcul** ; au-dessus des listes, il ne reste qu'une petite horloge, ou un rond qui tourne pendant un calcul. La fiche Agent de GLPI a un onglet de plus, « Imprimantes collectées ».
+
+Onglet *Déploiement Agent* : la carte « Déplacer une sonde » ne s'affiche plus que lorsqu'elle sert (sonde à faire venir, déplacement à reprendre). Pour déplacer une sonde d'ici : bouton **Actions** du tableau des sondes.
+
 Commandes à distance : « Inventaire immédiat » n'est « Faite » que lorsque GLPI Agent a vraiment contacté GLPI. S'il a accepté sans rien envoyer, la commande passe à « Acceptée, aucun contact reçu » après dix minutes et dit d'envoyer **Relancer GLPI Agent**. Avant, elle était donnée pour faite alors que l'agent restait sur une autre tâche. Les deux commandes en attente ensemble sont jouées dans le bon ordre : la relance, puis l'inventaire.
 
 Commande **Rapatrier le journal** : elle ajoute l'état de GLPI Agent et la fin de son propre journal, sans les mots de passe.

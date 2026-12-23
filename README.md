@@ -35,7 +35,7 @@ intervention, entretien) et celles des sondes elles-mêmes, et permet de ne plus
 La 1.0.4 range une sonde dans la bonne entité : **Déplacer la sonde** avec tout ce qui va avec, ou **Relever
 quand même** les imprimantes d'une autre entité. Elle dit pourquoi une sonde ne relève rien, et tient mieux un gros parc.
 La 1.0.5 permet au client d'installer la sonde lui-même : un lien, un code reçu par mail. Elle déplace plusieurs sondes
-d'un coup, et donne aux sondes le nouveau TAG d'une entité.
+d'un coup, donne aux sondes le nouveau TAG d'une entité, et range ses écrans dans des menus à gauche, comme GLPI.
 
 ## Prérequis
 

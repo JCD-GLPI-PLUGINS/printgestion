@@ -521,19 +521,155 @@ class PluginPrintgestionCollectview extends CommonDBTM {
         Html::redirect($back);
     }
 
+    /** Adresse d'une partie de la page « Imprimantes collectées » ou « Sondes » ; vide : la liste. */
+    private static function getPartURL(string $vue, string $part = ''): string {
+        $page = $vue === 'imprimantes' ? PluginPrintgestionPrintercollect::getSearchURL() : PluginPrintgestionSonde::getSearchURL();
+        return $page . ($part !== '' ? '?onglet=' . $part : '');
+    }
+
+    /** Retour du bouton « Recalculer maintenant » : la partie « Recalcul » de la même page. */
+    public static function getRecomputeURL(string $vue): string {
+        return self::getPartURL($vue, 'recalcul');
+    }
+
     /**
-     * L'un des deux onglets du module : « sondes » (Agents de GLPI, colonnes du plugin) ou « imprimantes » (état de
-     * la collecte). Tuiles, fraîcheur et recalcul, liste native ; pour les imprimantes, la ligne des prérequis et
-     * les analyses de réglage de l'administrateur. Une liste native par page — c'est ce que le moteur de recherche
-     * sait faire —, d'où deux onglets et non deux boutons sur un même écran.
+     * Menu des pages « Imprimantes collectées » et « Sondes ». Libellés courts : le menu ne prend au tableau que la
+     * largeur qu'il lui faut. « Santé » : administrateur ; « Recalcul » : droit Déploiement en modification.
      */
-    public static function showPage(string $vue): void {
-        $esc        = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-        $admin      = PluginPrintgestionUi::isAdmin();
-        $can_update = Session::haveRight(self::$rightname, UPDATE);
-        $silent     = PluginPrintgestionCollect::getSilentDays();
-        $printers   = $vue === 'imprimantes';
-        $page       = $printers ? PluginPrintgestionPrintercollect::getSearchURL() : PluginPrintgestionSonde::getSearchURL();
+    private static function getSideItems(string $vue): array {
+        $fresh = self::getFreshness();
+        $items = ['liste' => ['label' => __('Liste', 'printgestion'), 'icon' => 'ti ti-list', 'url' => self::getPartURL($vue)]];
+        if ($vue === 'imprimantes') {
+            $items['modeles'] = ['label' => __('Par modèle', 'printgestion'), 'icon' => 'ti ti-table', 'url' => PLUGIN_PRINTGESTION_WEBDIR . '/front/collect.php?report=models', 'title' => __('Ce que remonte chaque modèle', 'printgestion')];
+            $items['exclues'] = ['label' => __('Exclues', 'printgestion'), 'icon' => 'ti ti-eye-off', 'url' => PluginPrintgestionPrinterexclusion::getPageURL(), 'title' => __('Imprimantes exclues', 'printgestion'), 'count' => PluginPrintgestionPrinterexclusion::countForSession()];
+            if (PluginPrintgestionUi::isAdmin()) {
+                [$level]        = PluginPrintgestionCollect::getPrerequisitesState(self::getPrerequisites());
+                $items['sante'] = ['label' => __('Santé', 'printgestion'), 'icon' => 'ti ti-heartbeat', 'url' => self::getPartURL($vue, 'sante'), 'title' => __('Prérequis et contrôles de la collecte', 'printgestion'), 'level' => $level === 'ok' ? '' : $level];
+            }
+        }
+        if (Session::haveRight(self::$rightname, UPDATE)) {
+            $items['recalcul'] = ['label' => __('Recalcul', 'printgestion'), 'icon' => 'ti ti-refresh', 'url' => self::getPartURL($vue, 'recalcul'), 'title' => __('Date de l\'état affiché, recalcul', 'printgestion'), 'level' => $fresh['level'] === 'warning' ? 'warning' : ''];
+        }
+        return $items;
+    }
+
+    /** Une partie servie par une autre page (modèles, exclues) : son contenu dans le menu des imprimantes collectées. */
+    public static function showInPrintersMenu(string $active, callable $content): void {
+        PluginPrintgestionUi::sideStart(self::getSideItems('imprimantes'), $active);
+        $content();
+        PluginPrintgestionUi::sideEnd();
+    }
+
+    /**
+     * L'un des deux onglets du module : « sondes » (Agents de GLPI, colonnes du plugin) ou « imprimantes » (état de la
+     * collecte), et la partie demandée : la liste (tuiles, liste native), la santé (prérequis, analyses) ou le recalcul.
+     * Une liste native par page — c'est ce que le moteur de recherche sait faire.
+     */
+    public static function showPage(string $vue, string $part = ''): void {
+        $items = self::getSideItems($vue);
+        $part  = in_array($part, ['sante', 'recalcul'], true) && isset($items[$part]) ? $part : 'liste';
+        PluginPrintgestionUi::sideStart($items, $part);
+        match ($part) {
+            'sante'    => self::showHealth(),
+            'recalcul' => self::showRecompute($vue),
+            default    => self::showListPart($vue),
+        };
+        PluginPrintgestionUi::sideEnd();
+        if (self::getPendingRequest() !== null) {
+            self::renderPendingScript();
+        }
+    }
+
+    /** Partie « Santé » : les prérequis de la collecte et les analyses de réglage de l'administrateur. */
+    private static function showHealth(): void {
+        PluginPrintgestionCollect::showPrerequisitesLine(self::getPrerequisites());
+        echo "<div class='px-3 pb-2'>";
+        PluginPrintgestionCollect::showAdminAnalyses(self::getPrinterIds());
+        echo "</div>";
+    }
+
+    /**
+     * Où en est le calcul des deux vues (elles sont calculées ensemble, hors de la page) : 'level' ok|busy|warning,
+     * 'text' la phrase à montrer, 'failed' le dernier échec s'il est plus récent que le dernier calcul.
+     */
+    private static function getFreshness(): array {
+        $computed = self::getComputedAt();
+        $pending  = self::getPendingRequest();
+        $waiting  = self::getRequestedAt(); // pas encore pris (ni tâche ni relais)
+        $late     = $waiting !== null && strtotime($waiting) < time() - self::REQUEST_LATE_SECONDS;
+        $failed   = self::getFailedAt();
+        $failed   = $failed !== null && ($computed === null || strtotime($failed) > strtotime($computed))
+            ? sprintf(__('Dernier recalcul en échec le %s : l\'état précédent reste affiché (journal printgestion).', 'printgestion'), Html::convDateTime($failed)) : '';
+        if ($pending === null) {
+            $text = $computed !== null ? sprintf(__('État calculé le %s', 'printgestion'), Html::convDateTime($computed)) : __('État pas encore calculé', 'printgestion');
+        } elseif ($late) {
+            $text = sprintf(__('Recalcul demandé le %s, toujours en attente : la tâche « PrintgestionRebuildAlerts » ne passe pas (Configuration → Actions automatiques).', 'printgestion'), Html::convDateTime($pending));
+        } elseif ($computed === null) {
+            $text = sprintf(__('Premier calcul en cours (demandé le %s)…', 'printgestion'), Html::convDateTime($pending));
+        } else {
+            $text = sprintf(__('Recalcul en cours (demandé le %1$s)… État du %2$s affiché.', 'printgestion'), Html::convDateTime($pending), Html::convDateTime($computed));
+        }
+        // Orange et non rouge : l'écran reste juste, il montre seulement un état plus ancien.
+        return ['level' => $late || ($pending === null && $failed !== '') ? 'warning' : ($pending !== null ? 'busy' : 'ok'), 'text' => $text, 'failed' => $failed];
+    }
+
+    /** Le coin de la liste : une horloge discrète, un rond qui tourne pendant un recalcul ; le détail est dans la bulle. */
+    private static function freshnessMark(string $vue): string {
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $fresh = self::getFreshness();
+        $title = $esc(trim($fresh['text'] . ' ' . $fresh['failed']));
+        $icon  = match ($fresh['level']) {
+            'busy'    => "<span class='spinner-border spinner-border-sm text-primary' role='status'></span>",
+            'warning' => "<i class='ti ti-alert-triangle text-warning'></i>",
+            default   => "<i class='ti ti-clock text-muted'></i>",
+        };
+        $attrs = " id='pg-collect-fresh' data-bs-toggle='tooltip' title='{$title}' aria-label='{$title}'";
+        return Session::haveRight(self::$rightname, UPDATE)
+            ? "<a class='btn btn-sm btn-ghost-secondary btn-icon' href='" . $esc(self::getRecomputeURL($vue)) . "'{$attrs}>{$icon}</a>"
+            : "<span{$attrs}>{$icon}</span>";
+    }
+
+    /** Partie « Recalcul » : la date de l'état affiché, le dernier calcul, et « Recalculer maintenant ». */
+    private static function showRecompute(string $vue): void {
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $fresh    = self::getFreshness();
+        $last_run = self::getLastRun();
+        $busy     = self::getPendingRequest() !== null;
+        echo "<div class='card mb-3'><div class='card-header'><h3 class='card-title mb-0'>" . $esc(__('Recalcul', 'printgestion')) . "</h3></div><div class='card-body'>";
+        echo "<p class='mb-2'>" . match ($fresh['level']) {
+            'busy'    => "<span class='spinner-border spinner-border-sm text-primary me-2'></span>",
+            'warning' => "<i class='ti ti-alert-triangle text-warning me-2'></i>",
+            default   => "<i class='ti ti-circle-check text-success me-2'></i>",
+        } . $esc($fresh['text']) . "</p>";
+        if ($fresh['failed'] !== '') {
+            echo "<p class='mb-2'><i class='ti ti-alert-triangle text-warning me-2'></i>" . $esc($fresh['failed']) . "</p>";
+        }
+        if (!$busy && $last_run !== null) {
+            echo "<p class='text-muted small mb-2'>" . $esc(sprintf(
+                __('Dernier calcul : %1$s s pour %2$d imprimante(s) et %3$d agent(s).', 'printgestion'),
+                Html::formatNumber((float) $last_run['seconds'], false, 1),
+                (int) $last_run['printers'],
+                (int) $last_run['agents']
+            )) . PluginPrintgestionUi::hint(__('Détail : journal printgestion et journaux des actions automatiques PrintgestionCheckAlerts et PrintgestionRebuildAlerts.', 'printgestion')) . "</p>";
+        }
+        echo "<p class='text-muted small'>" . $esc(__('Les sondes et les imprimantes sont recalculées ensemble, toutes les heures. Ce bouton le fait tout de suite, en arrière-plan : la page se met à jour toute seule.', 'printgestion')) . "</p>";
+        echo "<form method='post' action='" . $esc(self::getPartURL($vue)) . "'><button type='submit' name='recompute_views' value='1' class='btn btn-primary'" . ($busy ? ' disabled' : '') . ">"
+            . "<i class='ti ti-refresh me-1'></i>" . $esc(__('Recalculer maintenant', 'printgestion')) . "</button>";
+        Html::closeForm();
+        echo "</div></div>";
+    }
+
+    /** Partie « Liste » : les tuiles (chacune ouvre la liste filtrée) et la liste native. */
+    private static function showListPart(string $vue): void {
+        $esc      = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $admin    = PluginPrintgestionUi::isAdmin();
+        $silent   = PluginPrintgestionCollect::getSilentDays();
+        $printers = $vue === 'imprimantes';
+        $corner   = self::freshnessMark($vue) . PluginPrintgestionUi::infoButton($printers ? __('Imprimantes collectées', 'printgestion') : __('Sondes', 'printgestion'), $admin
+            ? "<p>" . $esc(__('Sonde : agent qui porte le script de sonde, qui collecte au moins une imprimante, ou qu\'un raccordement utilise. Imprimante collectée : ce que l\'inventaire GLPI reçoit réellement, avant tout calcul d\'alerte.', 'printgestion')) . "</p>"
+                . "<p>" . $esc(sprintf(__('Date de référence : dernier inventaire réseau (SNMP) du journal d\'import GLPI ; une simple découverte réseau ne compte pas. Muette : aucun inventaire depuis plus de %d jour(s) (Configuration → Print Gestion). L\'état est recalculé toutes les heures et sur demande, en arrière-plan : l\'écran montre le dernier calcul et se met à jour tout seul.', 'printgestion'), $silent)) . "</p>"
+                . "<p class='mb-0'>" . $esc(__('Les mêmes colonnes existent dans Administration → Agents et Parc → Imprimantes : c\'est là que se font les actions massives natives sur ces objets, avec leurs droits.', 'printgestion')) . "</p>"
+            : '');
 
         // ── Tuiles : chacune ouvre la liste filtrée ──
         if ($printers) {
@@ -555,15 +691,11 @@ class PluginPrintgestionCollectview extends CommonDBTM {
                     'url'   => self::getStateURL($state),
                 ];
             }
-            // 1.0.3 : ce que remonte chaque modèle (toner, tambour, bac, kits) — une page à part, calculée à la demande ;
-            // et les imprimantes que les sondes ne remontent plus (« Ne plus remonter »).
-            $excluded = PluginPrintgestionPrinterexclusion::countForSession();
-            PluginPrintgestionUi::statsBar($tiles, 'printgestionCollectStatsBar', "<a class='btn btn-sm btn-ghost-secondary' href='"
-                . $esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/collect.php?report=models') . "'><i class='ti ti-table me-1'></i>"
-                . $esc(__('Ce que remonte chaque modèle', 'printgestion')) . "</a>"
-                . "<a class='btn btn-sm btn-ghost-secondary' href='" . $esc(PluginPrintgestionPrinterexclusion::getPageURL()) . "'><i class='ti ti-eye-off me-1'></i>"
-                . $esc(sprintf(__('Imprimantes exclues (%d)', 'printgestion'), $excluded)) . "</a>");
-            PluginPrintgestionCollect::showPrerequisitesLine(self::getPrerequisites());
+            PluginPrintgestionUi::statsBar($tiles, 'printgestionCollectStatsBar', $corner);
+            // Prérequis : ici, seulement quand quelque chose manque ; le reste est dans « Santé ».
+            if (PluginPrintgestionCollect::getPrerequisitesState(self::getPrerequisites())[0] !== 'ok') {
+                PluginPrintgestionCollect::showPrerequisitesLine(self::getPrerequisites());
+            }
         } else {
             $agents = PluginPrintgestionAgentview::getCounts();
             $tiles  = [
@@ -612,66 +744,13 @@ class PluginPrintgestionCollectview extends CommonDBTM {
                     'color'   => 'secondary',
                 ];
             }
-            PluginPrintgestionUi::statsBar($tiles, 'printgestionSondesStatsBar');
+            PluginPrintgestionUi::statsBar($tiles, 'printgestionSondesStatsBar', $corner);
         }
-
-        // ── Fraîcheur et recalcul : les deux vues sont calculées ensemble, hors de la page ──
-        $computed = self::getComputedAt();
-        $pending  = self::getPendingRequest();
-        $waiting  = self::getRequestedAt(); // pas encore pris (ni tâche ni relais)
-        $late     = $waiting !== null && strtotime($waiting) < time() - self::REQUEST_LATE_SECONDS;
-        $failed   = self::getFailedAt();
-        $last_run = self::getLastRun();
-        echo "<div class='d-flex flex-wrap align-items-center gap-2 mb-3'>";
-        if ($pending === null) {
-            echo "<span class='text-muted small'" . ($computed !== null && $last_run !== null ? " title='" . $esc(sprintf(
-                __('Dernier calcul : %1$s s pour %2$d imprimante(s) et %3$d agent(s). Détail : journal printgestion et journaux des actions automatiques PrintgestionCheckAlerts et PrintgestionRebuildAlerts.', 'printgestion'),
-                Html::formatNumber((float) $last_run['seconds'], false, 1),
-                (int) $last_run['printers'],
-                (int) $last_run['agents']
-            )) . "' style='cursor: help'" : '') . ">" . $esc($computed !== null
-                ? sprintf(__('État calculé le %s', 'printgestion'), Html::convDateTime($computed))
-                : __('État pas encore calculé', 'printgestion')) . "</span>";
-        } else {
-            // Orange et non rouge : l'écran reste juste, il montre seulement un état plus ancien.
-            echo "<span class='small text-muted' id='pg-collect-pending'>"
-                . ($late ? "<i class='ti ti-alert-triangle text-warning me-1'></i>" : "<span class='spinner-border spinner-border-sm me-1'></span>")
-                . $esc($late
-                    ? sprintf(__('Recalcul demandé le %s, toujours en attente : la tâche « PrintgestionRebuildAlerts » ne passe pas (Configuration → Actions automatiques).', 'printgestion'), Html::convDateTime($pending))
-                    : ($computed === null
-                        ? sprintf(__('Premier calcul en cours (demandé le %s)…', 'printgestion'), Html::convDateTime($pending))
-                        : sprintf(__('Recalcul en cours (demandé le %1$s)… État du %2$s affiché.', 'printgestion'), Html::convDateTime($pending), Html::convDateTime($computed))))
-                . "</span>";
-        }
-        if ($failed !== null && ($computed === null || strtotime($failed) > strtotime($computed))) {
-            echo "<span class='small text-muted'><i class='ti ti-alert-triangle text-warning me-1'></i>"
-                . $esc(sprintf(__('Dernier recalcul en échec le %s : l\'état précédent reste affiché (journal printgestion).', 'printgestion'), Html::convDateTime($failed)))
-                . "</span>";
-        }
-        if ($can_update) {
-            echo "<form method='post' action='" . $esc($page) . "' class='ms-auto'>";
-            echo "<button type='submit' name='recompute_views' value='1' class='btn btn-sm btn-outline-secondary'"
-                . ($pending !== null ? ' disabled' : '') . ">"
-                . "<i class='ti ti-refresh me-1'></i>" . $esc(__('Recalculer maintenant', 'printgestion')) . "</button>";
-            Html::closeForm();
-        }
-        echo PluginPrintgestionUi::infoButton($printers ? __('Imprimantes collectées', 'printgestion') : __('Sondes', 'printgestion'), $admin
-            ? "<p>" . $esc(__('Sonde : agent qui porte le script de sonde, qui collecte au moins une imprimante, ou qu\'un raccordement utilise. Imprimante collectée : ce que l\'inventaire GLPI reçoit réellement, avant tout calcul d\'alerte.', 'printgestion')) . "</p>"
-                . "<p>" . $esc(sprintf(__('Date de référence : dernier inventaire réseau (SNMP) du journal d\'import GLPI ; une simple découverte réseau ne compte pas. Muette : aucun inventaire depuis plus de %d jour(s) (Configuration → Print Gestion). L\'état est recalculé toutes les heures et sur demande, en arrière-plan : l\'écran montre le dernier calcul et se met à jour tout seul.', 'printgestion'), $silent)) . "</p>"
-                . "<p class='mb-0'>" . $esc(__('Les mêmes colonnes existent dans Administration → Agents et Parc → Imprimantes : c\'est là que se font les actions massives natives sur ces objets, avec leurs droits.', 'printgestion')) . "</p>"
-            : '');
-        echo "</div>";
 
         if ($printers) {
             self::showPrintersList($admin);
-            if ($admin) {
-                PluginPrintgestionCollect::showAdminAnalyses(self::getPrinterIds());
-            }
         } else {
             self::showProbesList($admin);
-        }
-        if ($pending !== null) {
-            self::renderPendingScript();
         }
     }
 

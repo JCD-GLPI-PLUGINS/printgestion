@@ -58,6 +58,42 @@
     font-weight: 600;
 }
 
+/* Menu de gauche (PluginPrintgestionUi::sideStart) : le style est celui des onglets de GLPI. Ici, sa largeur au plus
+   juste, et des cartes à plat dans le panneau, qui a déjà son cadre. */
+.pg-side-pane {
+    min-width: 0;
+    min-height: 150px;
+}
+.pg-side-pane > .card {
+    border: 0;
+    box-shadow: none;
+    margin-bottom: 0 !important;
+}
+.pg-side-pane > .card + .card {
+    border-top: 1px solid var(--tblr-border-color);
+    border-radius: 0;
+}
+/* Onglets de la configuration : soulignés, comme en haut des pages du plugin — la fiche de configuration de GLPI, où ils
+   sont posés, les dessinerait sinon en cases comme son propre menu. */
+#pg-config-tabs .nav-link {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    padding: .5rem .6rem;
+}
+#pg-config-tabs .nav-item {
+    margin: 0;
+}
+#pg-config-tabs .nav-link.active {
+    border-bottom-color: var(--tblr-primary);
+    font-weight: 600;
+}
+/* Les autres parties restent dans le formulaire, cachées, et partent avec lui. */
+.pg-config-pane[hidden] {
+    display: none !important;
+}
+
 /* Chevrons de détail (PluginPrintgestionUi) : pointent vers le bas fermés, vers le haut ouverts. Bootstrap pose
    aria-expanded sur le bouton à chaque ouverture ou fermeture. */
 /* Propriété rotate (indépendante de transform, qu'une règle de GLPI impose déjà à l'icône du bouton). */

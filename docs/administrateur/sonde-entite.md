@@ -6,10 +6,11 @@ nav_order: 7
 
 # Une sonde et ses entités
 
-**Où :** la page de la sonde (Print Gestion → Collecte SNMP / Déploiement Agent → **Sondes** → clic sur son nom) ;
+**Où :** la page de la sonde (Print Gestion → Collecte SNMP / Déploiement Agent → **Sondes** → clic sur son nom),
+partie **Déplacement** ;
 la carte **Sonde responsable (Print Gestion)** de la fiche d'une imprimante ; l'étape 4 d'un raccordement ; l'onglet
-*Déploiement Agent* d'une entité, carte **Déplacer une sonde** ; et, pour plusieurs sondes, l'action **Déplacer
-vers…** des listes de sondes.
+*Déploiement Agent* d'une entité, bouton **Actions** du tableau des sondes ; et, pour plusieurs sondes, l'action
+**Déplacer vers…** des listes de sondes.
 
 Une sonde relève les imprimantes de **son entité** et des **entités au-dessus** d'elle. Jamais celles d'une entité
 voisine ou d'en dessous. C'est la règle de GLPI Inventory ; Print Gestion la suit partout depuis la 1.0.4 et dit
@@ -36,7 +37,7 @@ jamais.
 
 ## Voir que quelque chose cloche
 
-- **Page de la sonde**, carte *Imprimantes collectées par cette sonde (0)* : la raison est écrite. Par exemple
+- **Page de la sonde**, partie **Imprimantes**, à zéro : la raison est écrite. Par exemple
   « 12 imprimantes vues dans ses plages sont dans … > CABINETDEMO SIEGE (entité sœur) : depuis une plage de
   … > CABINETDEMO, GLPI Inventory ne relève que cette entité et ses entités mères. » Les autres raisons : aucune
   plage IP, aucune tâche d'inventaire réseau active, imprimantes sans identifiant SNMP, aucune imprimante trouvée.
@@ -50,16 +51,16 @@ jamais.
 
   ![La carte Sonde responsable (Print Gestion) d'une imprimante vue mais pas relevée](../images/imprimante_sonde_responsable.png)
 
-- **Raccordement**, étape 4 : les imprimantes concernées sont **Dans une autre entité** (orange). Le bandeau dit
+- **Raccordement**, étape 4 (**Découverte** dans le menu) : les imprimantes concernées sont **Dans une autre entité** (orange). Le bandeau dit
   d'où viennent ces fiches : là avant le raccordement, arrivées avec lui, ou à la corbeille. Il propose **Déplacer la
   sonde vers « … »** et **Relever ces N imprimantes dans leur entité actuelle**. N compte celles qui peuvent l'être :
   ici 10 sur 12, deux sont écartées (voir [Relever quand même](#relever-quand-même-sans-rien-déplacer)).
 
-  ![Raccordement : imprimantes « Dans une autre entité » et le bandeau orange](../images/raccordement_autre_entite.png)
+  ![Raccordement, partie Découverte : imprimantes « Dans une autre entité » et le bandeau orange](../images/raccordement_autre_entite.png)
 
 - **Onglet *Déploiement Agent* de l'entité des imprimantes**, carte *Déplacer une sonde* : « La sonde … (rangée dans
   « … ») a trouvé 12 imprimantes d'ici : elle ne les relèvera pas tant qu'elle n'est pas ici », bouton **La faire
-  venir ici**.
+  venir ici**. La carte ne s'affiche que dans ce cas, ou pour reprendre un déplacement interrompu.
 
   ![La carte Déplacer une sonde, dans l'onglet Déploiement Agent d'une entité](../images/entite_deplacer_une_sonde.png)
 
@@ -71,13 +72,14 @@ jamais.
 Le déplacement range la sonde, et tout ce qui va avec, dans l'entité de ses imprimantes. Les imprimantes, leurs
 contrats et leurs lieux ne bougent pas. Rien à faire sur le PC.
 
-1. Ouvrez le déplacement : **Déplacer vers une autre entité…** sur la page de la sonde, **La faire venir ici** ou
-   **Déplacer vers…** sur la carte de l'entité, ou **Déplacer la sonde vers « … »** dans le bandeau du raccordement.
+1. Ouvrez le déplacement : partie **Déplacement** de la page de la sonde, **La faire venir ici** sur la carte de
+   l'entité, ou **Déplacer la sonde vers « … »** dans le bandeau du raccordement. Dans une liste de sondes : cocher,
+   **Actions**, **Déplacer vers…**.
    La cible est proposée d'office quand toutes les imprimantes hors de portée sont dans une seule entité.
 2. Cliquez **Voir ce qui sera fait** : c'est l'aperçu. Rien n'est encore changé.
 3. Lisez l'aperçu, puis cliquez **Déplacer la sonde**. Les étapes s'enchaînent.
 
-![L'aperçu d'un déplacement : le résumé, le bouton Déplacer la sonde, puis une ligne par étape](../images/sonde_deplacer_apercu.png)
+![L'aperçu, dans la page de la sonde : le résumé, le bouton Déplacer la sonde, puis une ligne par étape](../images/sonde_deplacer_apercu.png)
 
 **Lire l'aperçu** (refait en 1.0.5) :
 - en haut, le résumé : d'où, vers où, et combien d'ordinateurs, de plages, de tâches et d'imprimantes retrouvées ;
@@ -145,7 +147,8 @@ désactivée.
 
 ### Suivre le déplacement
 
-Le suivi (bouton **Suivi du dernier déplacement** sur la page de la sonde) donne l'heure et le résultat de chaque
+Le suivi s'affiche dès le lancement. Plus tard, il se rouvre dans la partie **Déplacement** de la page de la sonde :
+« Dernier déplacement : vers … », puis **Voir le suivi**. Il donne l'heure et le résultat de chaque
 étape. Puis la carte **Ce qu'il reste à attendre** dit :
 - le prochain contact de la sonde avec GLPI, avec son heure limite (« au plus tard le … ») ;
 - où en est l'« Inventaire immédiat » : le script de sonde le passe à son prochain passage, trente minutes au plus.
@@ -164,8 +167,9 @@ Après le passage de la sonde, **Vérifier le raccordement** met ses adresses à
 
 ### Si une étape échoue
 
-Tout s'arrête là, et rien n'est fait après. La page de la sonde affiche **Déplacement interrompu : reprendre**. Le
-suivi dit où : « Arrêté à l'étape 2 », avec la raison.
+Tout s'arrête là, et rien n'est fait après. Un triangle orange apparaît à côté de **Déplacement**, dans le menu de la
+page de la sonde : ouvrez cette partie. Le suivi dit où : « Arrêté à l'étape 2 », avec la raison. L'onglet
+*Déploiement Agent* de l'entité propose aussi **Reprendre le déplacement**.
 
 ![Un déplacement arrêté à l'étape 2 : la raison, Reprendre à l'étape 2 et Oublier](../images/sonde_deplacer_arrete.png)
 

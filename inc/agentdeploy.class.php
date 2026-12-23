@@ -100,8 +100,9 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
 
     // ── Réglages ──────────────────────────────────────────────────────────────
 
-    public static function getPageURL(): string {
-        return PLUGIN_PRINTGESTION_WEBDIR . '/front/agentdeploy.php';
+    /** Page « Installeur GLPI Agent » ; $part : reglages ou pc (administrateur), l'installeur sinon. */
+    public static function getPageURL(string $part = ''): string {
+        return PLUGIN_PRINTGESTION_WEBDIR . '/front/agentdeploy.php' . ($part !== '' ? '?onglet=' . $part : '');
     }
 
     public static function getDownloadURL(int $entities_id, string $os): string {
@@ -6596,9 +6597,25 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
     /** Marque de session : fenêtre à rouvrir à la page suivante, après une action faite dedans (« compat »). */
     const SESSION_MODAL = 'plugin_printgestion_installer_modal';
 
-    /** Page « Installeur GLPI Agent » : installeur servi, adresses, prérequis ; actions avec le droit de configuration. */
-    public static function showPage(): void {
+    /**
+     * Page « Installeur GLPI Agent ». Administrateur : trois parties (installeurs servis, réglages des sondes, PC des
+     * sondes) ; technicien : l'état des installeurs seul, sans menu.
+     */
+    public static function showPage(string $part = ''): void {
         global $CFG_GLPI;
+
+        $items = ['installeur' => ['label' => __('Installeur', 'printgestion'), 'icon' => 'ti ti-download', 'url' => self::getPageURL()]];
+        if (PluginPrintgestionUi::isAdmin()) {
+            $items['reglages'] = ['label' => __('Réglages', 'printgestion'), 'icon' => 'ti ti-settings', 'url' => self::getPageURL('reglages'), 'title' => __('Réglages des sondes', 'printgestion')];
+            $items['pc']       = ['label' => __('PC sondes', 'printgestion'), 'icon' => 'ti ti-device-desktop', 'url' => self::getPageURL('pc'), 'title' => __('PC des sondes dans le parc', 'printgestion')];
+        }
+        $part = isset($items[$part]) ? $part : 'installeur';
+        PluginPrintgestionUi::sideStart($items, $part);
+        if ($part === 'pc') {
+            PluginPrintgestionAgentsetting::showProbeStateCard(self::getPageURL());
+            PluginPrintgestionUi::sideEnd();
+            return;
+        }
 
         $esc       = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $can_edit  = Session::haveRight('plugin_printgestion_config', UPDATE);
@@ -6718,7 +6735,7 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             // ne voulait rien dire pour qui lit l'écran, et laissait croire à une recommandation.
             echo "<div class='col-md-4'><label class='form-label'>" . $esc(__('Version des agents', 'printgestion')) . "</label>"
                 . PluginPrintgestionAgentsetting::versionField('agent_version', trim((string) ($config->fields['agent_version'] ?? '')), sprintf(__('Ne rien épingler — version connue du plugin : %s', 'printgestion'), self::DEFAULT_VERSION))
-                . "<div class='form-hint'>" . $esc(__('Distribuée aux nouvelles sondes, et visée par les mises à jour des autres. À récupérer ci-dessous après changement.', 'printgestion')) . "</div></div>";
+                . "<div class='form-hint'>" . $esc(__('Distribuée aux nouvelles sondes, et visée par les mises à jour des autres. À récupérer ensuite dans « Installeur ».', 'printgestion')) . "</div></div>";
             PluginPrintgestionAgentsetting::showLatestVersionColumn(true, 'col-md-4');
             PluginPrintgestionAgentsetting::showUpdateRuleColumn(true, 'col-md-4');
             // Adresse du serveur : déduite de l'URL de l'application, affichée, jamais saisie ici.
@@ -6769,8 +6786,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             self::checkItem($with_tag > 0, __('Entités avec un TAG', 'printgestion'), $esc(sprintf(__('%d entité(s) ont un TAG renseigné.', 'printgestion'), $with_tag))),
         ];
 
-        // Une carte d'état et une carte de réglages, côte à côte sur un écran large. Chaque ligne d'état dit une
-        // chose et range son détail dans une fenêtre : l'écran se lit d'un coup d'œil, rien n'est perdu.
+        // Chaque ligne d'état dit une chose et range son détail dans une fenêtre : l'écran se lit d'un coup d'œil,
+        // rien n'est perdu.
         // Technicien : les états seuls (ni version, ni fichier, ni réglage).
         $admin  = PluginPrintgestionUi::isAdmin();
         $ready  = true;
@@ -6784,7 +6801,15 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
         unset($_SESSION[self::SESSION_INSTALLERS_OPEN], $_SESSION[self::SESSION_MODAL]);
         $prerequisites_ok = $inventory_on && empty($inventory['blocking']) && $rule['active'] !== null && $with_tag > 0;
 
-        echo "<div class='row g-3 mb-3'><div class='" . ($admin ? 'col-xl-5' : 'col-12') . "'><div class='card h-100'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Installeur GLPI Agent', 'printgestion')) . "</h3>"
+        if ($part === 'reglages') {
+            // Toujours visibles : ce sont des réglages qu'on vient changer, pas un détail qu'on consulte.
+            echo "<div class='card mb-3' data-pg-admin='1'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Réglages des sondes', 'printgestion')) . "</h3>"
+                . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Ce que le fichier d\'installation transmet aux sondes', 'printgestion'), $transmis_html) . "</div></div>"
+                . "<div class='card-body'>" . $params_html . "</div></div>";
+            PluginPrintgestionUi::sideEnd();
+            return;
+        }
+        echo "<div class='card mb-3'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Installeur GLPI Agent', 'printgestion')) . "</h3>"
             . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Installeur GLPI Agent', 'printgestion'), $admin ? $intro_html : '') . "</div></div><div class='card-body py-2'><div class='list-group list-group-flush'>";
         echo PluginPrintgestionUi::statusRow(
             $ready ? 'ok' : 'error',
@@ -6815,17 +6840,8 @@ class PluginPrintgestionAgentdeploy extends CommonGLPI {
             $prerequisites_ok ? __('Prérequis : corrects', 'printgestion') : __('Configuration incomplète — contactez l\'administrateur', 'printgestion'),
             PluginPrintgestionUi::modalButton(__('Détail', 'printgestion'), __('Prérequis', 'printgestion'), "<div class='row g-3'>" . implode('', $checks) . "</div>", ['icon' => 'ti ti-list-check', 'admin' => true])
         );
-        echo "</div>" . self::getTagRuleForm(-1, $rule) . "</div></div></div>";
-        if ($admin) {
-            // Toujours visibles : ce sont des réglages qu'on vient changer, pas un détail qu'on consulte.
-            echo "<div class='col-xl-7' data-pg-admin='1'><div class='card h-100'><div class='card-header d-flex align-items-center'><h3 class='card-title mb-0'>" . $esc(__('Réglages des sondes', 'printgestion')) . "</h3>"
-                . "<div class='ms-auto'>" . PluginPrintgestionUi::infoButton(__('Ce que le fichier d\'installation transmet aux sondes', 'printgestion'), $transmis_html) . "</div></div>"
-                . "<div class='card-body'>" . $params_html . "</div></div></div>";
-        }
-        echo "</div>";
-        // Statut GLPI des PC sondes : sa propre carte, sur toute la largeur, sous les deux autres. Ce n'est pas un
-        // réglage du fichier d'installation, et il se perdait au bas de la carte des réglages.
-        PluginPrintgestionAgentsetting::showProbeStateCard($page);
+        echo "</div>" . self::getTagRuleForm(-1, $rule) . "</div></div>";
+        PluginPrintgestionUi::sideEnd();
     }
 
     static function install(Migration $migration) {

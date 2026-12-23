@@ -54,11 +54,11 @@ nav_order: 9
 | « Script enregistré à hh:mm, rattachement au prochain passage » (bleu) | Le script a été posé avant le premier inventaire du PC : GLPI ne connaît pas encore son agent | Rien : il se rattache dès que GLPI crée l'agent, au plus tard au passage suivant |
 | Carte « Clé de sonde refusée » sur une sonde | Le PC appelle avec une clé inconnue de ce GLPI (sonde retirée puis revenue, base restaurée) | Vérifier l'adresse du PC, puis **Adopter** ([Les sondes](sondes.md)) |
 | GLPI Inventory « pas encore confirmée par un relevé » (note bleue) | Version plus récente que celle validée avec Print Gestion | Rien : la note part au premier relevé de niveaux réussi avec cette version |
-| Page Sondes ou Imprimantes collectées en retard sur un changement | Elles montrent le dernier calcul, fait par la tâche de chaque minute | **Recalculer maintenant** ; si rien ne vient, vérifier le cron système (tâche `PrintgestionRebuildAlerts`) |
+| Page Sondes ou Imprimantes collectées en retard sur un changement | Elles montrent le dernier calcul, fait par la tâche de chaque minute | Menu à gauche → **Recalcul** → **Recalculer maintenant** ; si rien ne vient, vérifier le cron système (tâche `PrintgestionRebuildAlerts`) |
 | « Sans nouvelles depuis le… » sur une sonde | PC éteint, script de sonde retiré, ou GLPI injoignable depuis ce PC | Voir avec le client ; sur le PC, journal `C:\ProgramData\PrintGestion\sonde.log` (`/var/log/printgestion-sonde.log` sous Linux et macOS) ; au besoin **Reposer le script de sonde** |
 | « Crypt::Rijndael perl module needs to be installed » sur une imprimante suivie par une sonde Linux (erreur de la sonde « Module Perl absent du PC ») | Imprimante en SNMP v3 chiffré (AES) : GLPI Agent n'installe pas ce module | Sur le PC : `sudo apt install libcrypt-rijndael-perl` (ou `perl-Crypt-Rijndael`) |
 | Sonde « Erreur rencontrée » : *GLPI Agent ne répond pas sur ce PC* | Service GLPI Agent arrêté | Le relancer (Windows : Services, « GLPI Agent » ; Linux : `sudo systemctl start glpi-agent`) ; l'erreur se referme au passage suivant |
-| Sonde « Erreur rencontrée » : *GLPI Agent introuvable* ou *Script de sonde absent* | Agent désinstallé ou déplacé, script effacé | Réinstaller avec le fichier de l'entité, ou **Reposer le script de sonde** (page de la sonde) |
+| Sonde « Erreur rencontrée » : *GLPI Agent introuvable* ou *Script de sonde absent* | Agent désinstallé ou déplacé, script effacé | Réinstaller avec le fichier de l'entité, ou **Reposer le script de sonde** (page de la sonde, partie **Version**) |
 | Sonde « Erreur rencontrée » : *Le script de sonde s'est arrêté net (code N)* | Script abîmé, ou perl en panne | Le détail (bulle) donne les premières lignes d'erreur ; **Reposer le script de sonde** |
 | Sonde « Erreur rencontrée » : *GLPI injoignable depuis ce PC* | Coupure réseau, pare-feu, proxy ou serveur arrêté pendant un moment | Rien si elle est refermée ; sinon vérifier l'accès du PC à l'adresse de GLPI |
 | Sonde « Erreur rencontrée » : *Le script de sonde n'arrive plus à joindre GLPI alors que le PC, lui, y arrive* | Réglages réseau de GLPI Agent : proxy, certificat du serveur (le lanceur, lui, passe par Windows ou curl) | Le détail donne la réponse obtenue ; corriger le proxy ou le certificat dans la configuration de GLPI Agent, puis **Inventaire immédiat** pour vérifier |
@@ -111,7 +111,7 @@ les tâches et le raccordement sont donc dans CABINETDEMO.
 **Ce que l'on voit :**
 - le raccordement trouve les 12 imprimantes, mais les classe **Dans une autre entité** (entité sœur), avec le
   bandeau orange ;
-- la page de la sonde dit « Imprimantes collectées par cette sonde (0) » et la raison : « 12 imprimantes vues dans
+- la page de la sonde, partie **Imprimantes**, dit « Imprimantes collectées par cette sonde (0) » et la raison : « 12 imprimantes vues dans
   ses plages sont dans … > CABINETDEMO SIEGE (entité sœur) : depuis une plage de … > CABINETDEMO, GLPI Inventory ne
   relève que cette entité et ses entités mères. » ;
 - sur chaque imprimante, la carte *Sonde responsable* dit « Vue par la sonde « … », pas relevée » ;

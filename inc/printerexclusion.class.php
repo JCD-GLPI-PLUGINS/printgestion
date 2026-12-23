@@ -719,7 +719,7 @@ class PluginPrintgestionPrinterexclusion extends CommonDBTM {
                 ? sprintf(__('Une règle d\'import de GLPI refusera toute imprimante de numéro de série %s : ni cette sonde ni une autre ne la feront revenir.', 'printgestion'), $identity['value'])
                 : sprintf(__('Une règle d\'import de GLPI refusera toute imprimante d\'adresse MAC %s : ni cette sonde ni une autre ne la feront revenir.', 'printgestion'), $identity['value'])) . "</li>"
             . "<li>" . $esc(__('L\'imprimante passe à la corbeille : son historique reste, elle n\'est plus relevée et n\'alerte plus.', 'printgestion')) . "</li>"
-            . "<li>" . $esc(__('Pour revenir en arrière : Imprimantes collectées → Imprimantes exclues → « Remonter à nouveau », ou la restaurer depuis la corbeille.', 'printgestion')) . "</li>"
+            . "<li>" . $esc(__('Pour revenir en arrière : Imprimantes collectées → Exclues → « Remonter à nouveau », ou la restaurer depuis la corbeille.', 'printgestion')) . "</li>"
             . "</ul>";
         if (!$check['ok']) {
             echo "<div class='alert alert-warning mb-0'>" . $esc($check['reason']) . "</div></div></div>";

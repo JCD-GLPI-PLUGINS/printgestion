@@ -7,13 +7,28 @@ nav_order: 3
 # Configuration du plugin
 
 **Où :** Configuration → Plugins → Print Gestion (ou Configuration → Générale → onglet **Print Gestion**).
-Les réglages sont regroupés par carte. Les bulles d’aide affichées à côté des champs expliquent leur rôle. Le bouton **Sauvegarder** est en bas à droite.
+Les réglages sont rangés en huit onglets (1.0.5). Les bulles d’aide affichées à côté des champs expliquent leur rôle. Le bouton **Sauvegarder** est en bas à droite : il enregistre **tous les onglets**, pas seulement celui qui est ouvert.
+
+![Les onglets de la configuration, ouverte sur Toner](../images/config_onglets.png)
+
+| Onglet | Ce qu'on y règle |
+|---|---|
+| **Général** | [Santé de la configuration](#santé-de-la-configuration), [modules](#modules) |
+| **Contrats** | Alertes de contrat, [contrats consommables inclus](#contrats-consommables-inclus) |
+| **Toner** | [Seuils d'alerte](#seuils-dalerte), [écrans du module Toner](#écrans-du-module-toner), lecture des niveaux SNMP |
+| **Envois** | [Anti-double-envoi](#anti-double-envoi), [fiabilité](#fiabilité-des-alertes-et-des-envois), [proposition automatique](#proposition-automatique-des-demandes-denvoi), fichier Gesconso |
+| **Transporteurs** | [GLS, MBE, pages de suivi publiques](#transport) |
+| **Notifications** | [Rôles et notifications](#rôles-et-notifications) |
+| **Collecte** | [Collecte SNMP](#collecte-snmp), [relevé demandé au client](#relevé-demandé-au-client-imprimantes-sans-sonde), [tickets automatiques](#tickets-automatiques) |
+| **Facturation** | [Facturation à la page](#coût-à-la-page--facturation-à-la-page) |
+
+Un onglet sans réglage à montrer (module éteint) ne s'affiche pas.
 
 ## Santé de la configuration
 
 ![La carte Santé de la configuration](../images/admin_sante.png)
 
-La première carte vérifie la configuration et liste ce qui manque ou n'a jamais été confirmé par le réel :
+Onglet **Général**. La première carte vérifie la configuration et liste ce qui manque ou n'a jamais été confirmé par le réel :
 notifications inactives, tâches automatiques arrêtées, inventaire GLPI désactivé, types de document absents… Chaque
 point mène à l'écran où le corriger. **C'est la carte à ouvrir en premier** quand quelque chose ne marche pas.
 
@@ -79,7 +94,7 @@ Un ticket ouvert par Print Gestion lui-même ([tickets automatiques](#tickets-au
 
 ## Fiabilité des alertes et des envois
 
-Carte de la section *Gestion toner & expéditions*, juste après l'anti-double-envoi. Chaque réglage corrige un
+Onglet **Envois**, juste après l'anti-double-envoi. Chaque réglage corrige un
 comportement : ils sont tous allumés, ou à leur valeur de correction, d'origine. Coupez-en un seulement pour retrouver
 l'ancien comportement. Chaque champ a sa bulle **i**.
 
@@ -223,7 +238,7 @@ situation reste dans l'historique de l'imprimante (onglet *Erreurs et alertes*).
 l'imprimante, ou un entretien dû, alertent tout de suite.
 
 Les réglages des sondes elles-mêmes (version servie, mise à jour automatique des nouvelles sondes) sont sur la page
-**Installeur GLPI Agent** du module ; le suivi de chacune, sur la page [Les sondes](sondes.md). Le rythme du relevé
+**Installeur GLPI Agent** du module, partie **Réglages** ; le suivi de chacune, sur la page [Les sondes](sondes.md). Le rythme du relevé
 des erreurs des imprimantes (toutes les heures par défaut) se règle par client, dans l'onglet *Déploiement Agent* de
 l'entité ([Les sondes](sondes.md#le-relevé-des-erreurs-des-imprimantes)) ; le mail des sondes en erreur, dans
 *Configuration → Inventaire → Agent cleanup* ([Être prévenu](sondes.md#être-prévenu-dune-sonde-en-erreur)). Le
@@ -279,12 +294,12 @@ inventaire). Un ordinateur qui porte déjà un statut choisi par quelqu'un n'est
 peut-être un poste inventorié pour lui-même. Pour le traiter en sonde, ouvrez la sonde et cliquez **Marquer ce PC
 comme sonde**.
 
-Facultatif : *Collecte SNMP → Installeur GLPI Agent*, carte **PC des sondes dans le parc**, pour leur donner aussi un
+Facultatif : *Collecte SNMP → Installeur GLPI Agent*, partie **PC sondes**, pour leur donner aussi un
 statut (« Installé », par exemple).
 
 ### Relevé demandé au client (imprimantes sans sonde)
 
-Carte **Relevé demandé au client**, **coupée par défaut** : aucun mail ne part chez un client sans que vous l'ayez
+Onglet **Collecte**, carte **Relevé demandé au client**, **coupée par défaut** : aucun mail ne part chez un client sans que vous l'ayez
 voulu.
 
 | Réglage | Effet |
@@ -308,7 +323,7 @@ voulu.
 
 ### Tickets automatiques
 
-Carte **Tickets automatiques** de la section *Collecte SNMP* (module Collecte SNMP / Déploiement Agent allumé),
+Onglet **Collecte**, carte **Tickets automatiques** (module Collecte SNMP / Déploiement Agent allumé),
 **coupée par défaut**. Allumée, elle ouvre d'elle-même un ticket GLPI pour ce qui demande quelqu'un : la file des
 techniciens l'a avant que le client n'appelle, avec les délais (SLA, OLA) de sa catégorie.
 

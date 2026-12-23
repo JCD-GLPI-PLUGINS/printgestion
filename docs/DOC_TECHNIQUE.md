@@ -1253,6 +1253,29 @@ d'affectation « Entity from TAG », fiche Agent (lien seulement).
   Inventory, l'agent ne reçoit aucune tâche réseau, et l'URL du serveur à lui donner change à l'installation
   du plugin.
 
+### Pages en parties : menu à gauche (`Ui::sideStart()`, `Ui::sideEnd()`)
+
+Une page qui a plusieurs parties les montre une par une, dans le menu vertical des fiches de GLPI (`#tabspanel`,
+classes `pg-side` et `pg-side-pane`). `Ui::sideStart($items, $active)` ouvre le menu et le volet, `Ui::sideEnd()` les
+ferme. Une entrée : `label` (court), `icon`, `url` (vide : entrée grisée), `title` (libellé complet, en bulle),
+`count`, `level` (`ok`, `warning`, `error`, `busy`). Moins de deux entrées : pas de menu. Écran étroit : le menu passe
+au-dessus (CSS). Chaque partie a son adresse : la page ne calcule que celle qu'elle montre, et un POST revient sur la
+partie d'où il part.
+
+| Page | Parties |
+|---|---|
+| `sondes.php` | liste, `?onglet=recalcul` |
+| `sondes.php?id=N` | version, `&onglet=erreurs`, `commandes`, `imprimantes`, `raccordements` ; déplacement : `probemove.php?agents_id=N`, même en-tête et même menu (`Probemove::showInMenu()`, `Agentsetting::showMovePage()`) |
+| `collect.php` | liste, `?report=models`, `exclusion.php`, `?onglet=sante` (administrateur), `?onglet=recalcul` (`deploiement` UPDATE) ; `Collectview::showInPrintersMenu()` pour les parties servies par une autre page |
+| `raccordement.php?id=N` | `&step=1` à `5`, `&vue=journal`, `&vue=abandon` |
+| `agentdeploy.php` | installeur, `?onglet=reglages`, `?onglet=pc` (administrateur) |
+| `sageimport.php` | importer, `?onglet=colonnes`, `?onglet=historique` |
+
+**Configuration du plugin** : un seul formulaire, donc un seul enregistrement. `Config::startConfigPart()` pose des
+marques dans le HTML, `buildConfigTabs()` les range en volets `.pg-config-pane` ; un volet fermé porte `hidden`, ses
+champs partent quand même avec le formulaire. `pgConfigTabs()` (`printgestion.js`) change de volet et retient le
+dernier ouvert le temps de la session du navigateur.
+
 ### Listes du module : gabarit natif (`inc/ui.class.php`)
 
 Les lignes des listes que le plugin affiche sont de vrais objets GLPI — `Agent` pour les sondes, `Printer` pour le
@@ -1341,9 +1364,9 @@ de l'onglet « Déploiement Agent » de l'entité (« Nouveau raccordement ») e
 Lecture : droit `deploiement` READ ; toute action (POST) : `deploiement` UPDATE ; l'entité du raccordement est
 revérifiée à chaque requête (hors périmètre : 404). Lieu, commentaire et contrat des imprimantes : phase 3.
 
-- **Une étape ouverte à la fois** (`showWizard()`). La barre 1 → 5 est la navigation : les étapes que l'état des
+- **Une étape ouverte à la fois** (`showWizard()`). Le menu à gauche (`getSideItems()`) est la navigation : les étapes que l'état des
   données permet d'ouvrir (`getReachableStep()` : 2 sans adresse, 4 dès qu'il y a des adresses, 5 dès que la
-  découverte est lancée) sont des liens, les autres des libellés éteints. L'étape voyage dans l'URL (`&step=N`,
+  découverte est lancée) sont des liens, les autres des libellés éteints ; le journal et l'abandon sont deux autres parties. L'étape voyage dans l'URL (`&step=N`,
   bornée à la relecture) et dans chaque formulaire (champ caché `step`, `stepField()`) : après un enregistrement on
   revient là où l'on travaillait, et non sur l'étape que l'état des données suggère — sans quoi enregistrer à
   l'étape 5 renverrait à l'étape 4. Sans `step` demandé, `getCurrentStep()` ouvre celle où il reste à faire.
@@ -1685,8 +1708,9 @@ visible ; `Agentsetting::getTabNameForItem()`, onglets 1 à 3) : « Sonde Print 
 imprimantes collectées, rien de ce que la fiche native affiche déjà ; `showForAgent($agent, false)`), « Erreurs de la
 sonde » (`Probeevent::showForAgent()`, nombre d'erreurs ouvertes) et « Commandes à distance »
 (`Probecommand::showForAgent()`, nombre `countWaiting()` : en attente ou parties) ; les nombres seulement si GLPI
-affiche les nombres sur les onglets (`glpishow_count_on_tabs`). Même contenu, avec les deux cartes, dans la page
-« Sondes » du module (`front/sondes.php?id=`), pour les profils sans droit Agent. Enregistrement : droit
+affiche les nombres sur les onglets (`glpishow_count_on_tabs`). Quatrième onglet (1.0.5) : « Imprimantes collectées »
+(`showCoverage()`). Même contenu, dans le menu de la page d'une sonde du module (`front/sondes.php?id=`), pour les
+profils sans droit Agent. Enregistrement : droit
 Déploiement en modification, sonde dans les entités de l'utilisateur.
 
 **Qui décide de la mise à jour automatique** (règle du OU, décidée le 20/09/2026) : le réglage
@@ -1965,7 +1989,8 @@ facturation), sans rien changer à GLPI : `PluginPrintgestionContextmenu::render
 
 Deux onglets, `front/sondes.php` (`Collectview::showPage('sondes')`) et `front/collect.php`
 (`showPage('imprimantes')`), parce que le moteur de recherche natif ne sait rendre qu'une liste par page — et deux
-pastilles sur un même écran n'auraient rien apporté. `collect.php?state=` redirige vers le filtre natif
+pastilles sur un même écran n'auraient rien apporté. La fraîcheur (`getFreshness()`) est une icône dans le coin de la
+liste ; le bouton est dans la partie « Recalcul ». `collect.php?state=` redirige vers le filtre natif
 (`Collectview::getStateURL()`). Le POST « Recalculer maintenant » passe par `Collectview::processRecompute($back)`.
 
 - **`glpi_plugin_printgestion_collectviews`** (une ligne par imprimante : `state`, `last_inventory`,
