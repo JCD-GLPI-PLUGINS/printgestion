@@ -218,13 +218,30 @@ Notification du code coupée : plus de lien à partager, le bouton est gris et l
 
 1. Dans **Notifications du plugin**, cliquez le mail à changer : sa notification GLPI s'ouvre.
 2. Onglet **Gabarits** : ouvrez le modèle, puis sa traduction (onglet **Traductions de modèle**).
-3. Changez le texte dans l'éditeur ; un logo s'ajoute avec le bouton image, ou par son adresse web.
-4. Gardez les **balises** entre `##` : GLPI les remplace. Pour le mail du lien, `##printgestion.link##` (le lien),
+3. Changez le texte dans l'éditeur.
+4. Pour le logo, cliquez dans la **case vide à gauche du titre**, insérez l'image, puis réglez sa taille.
+5. Gardez les **balises** entre `##` : GLPI les remplace. Pour le mail du lien, `##printgestion.link##` (le lien),
    `##printgestion.client##` (le client) et `##printgestion.expires##` (la date de fin).
 
-Une mise à jour du plugin ne réécrit jamais un modèle que vous avez changé.
-
 ![Le modèle du mail du lien](../images/lien_mail_modele.png)
+
+Tous les mails ont la même présentation, neutre : ni logo ni nom de société (1.0.7). Le logo s'ajoute dans chaque modèle
+où vous le voulez.
+
+### Garder votre texte, ou reprendre celui du plugin
+
+![La carte Modèles de mails](../images/admin_carte_modeles_mail.png)
+
+La carte **Modèles de mails** (réglages du plugin, onglet **Notifications**, en bas) montre chaque modèle. Cliquez son
+nom pour l'ouvrir dans GLPI.
+
+| État | À la mise à jour du plugin |
+|---|---|
+| **À jour** | Le modèle suit le texte du plugin. |
+| **Modifié, texte conservé** | Votre modèle est gardé, tel quel. |
+
+**Reprendre le nouveau modèle** remplace votre texte par celui du plugin. Votre texte et votre logo sont alors perdus dans
+ce modèle : copiez-les avant, si vous voulez les remettre.
 
 ### Choisir un autre modèle pour les mails du lien d'installation
 

@@ -105,8 +105,9 @@ class NotificationTarget extends CommonDBTM {
     function addTarget($target = '', $label = '', $type = 1) { $this->targets[$target] = $label; }
     function addTagToList($options = []) { $this->tag_descriptions[$options['tag']] = $options['label']; }
 }
-class Notification extends CommonDBTM { const USER_TYPE = 1; public static bool $may = true; static function canUpdate(): bool { return self::$may; } }
+class Notification extends CommonDBTM { const USER_TYPE = 1; const GLOBAL_ADMINISTRATOR = 1; const ENTITY_ADMINISTRATOR = 11; public static bool $may = true; static function canUpdate(): bool { return self::$may; } }
 class NotificationTemplate extends CommonDBTM { static function canView(): bool { return true; } }
+class NotificationTemplateTranslation extends CommonDBTM { static function getTable($classname = null) { return 'glpi_notificationtemplatetranslations'; } }
 class Notification_NotificationTemplate extends CommonDBTM {
     const MODE_MAIL = 'mailing';
     static function getTable($classname = null) { return 'glpi_notifications_notificationtemplates'; }

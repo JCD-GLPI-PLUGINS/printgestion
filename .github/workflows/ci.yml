@@ -229,6 +229,10 @@ jobs:
       # fichier sans code vérifié, rien d'interne montré, tout échappé.
       - name: Lien de téléchargement et code par mail (tests sans base)
         run: php .github/ci/test_installlink.php inc
+      # 1.0.7 : modèles de mail neutres, balises attendues, textes d'avant reconnus, mise à jour sur place, texte modifié
+      # gardé, « Reprendre le nouveau modèle ».
+      - name: Modèles de mail (tests sans base)
+        run: php .github/ci/test_mails.php inc
 
   glpi:
     name: GLPI 11.0.12 — ${{ matrix.scenario }}

@@ -1,5 +1,19 @@
 # Journal des changements
 
+## 1.0.7 — 2026-12-23
+
+Mails du plugin : les 20 modèles ont la même présentation, claire et neutre, sans logo ni nom de société. Les textes sont plus courts, et une information absente ne laisse plus de ligne vide.
+
+Votre logo et votre texte s'ajoutent dans chaque modèle : **Configuration → Notifications → Modèles de notifications**. Le logo se place dans la case vide à gauche du titre.
+
+Mise à jour : un modèle jamais modifié prend la nouvelle présentation tout seul. Un modèle que vous avez modifié est gardé. Un modèle supprimé ou vidé reprend le texte du plugin : le mail part quand même. Pour ne plus l'envoyer, désactiver sa notification.
+
+Nouvelle carte **Modèles de mails**, dans les réglages du plugin, onglet **Notifications** : l'état de chaque modèle, et **Reprendre le nouveau modèle** sur ceux que vous avez modifiés.
+
+Les objets des mails, les destinataires et les envois ne changent pas. Aucune table, colonne ni tâche nouvelle, script de sonde inchangé.
+
+Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
+
 ## 1.0.6 — 2026-12-23
 
 Alertes d'imprimantes : une alerte veut dire que quelqu'un doit agir. Le papier à recharger, le format demandé et le bac de sortie plein deviennent des informations : jamais d'alerte, jamais de ticket. Une imprimante qui se dit « hors ligne » alors qu'elle répond au relevé est notée « En pause, mais joignable », en information.

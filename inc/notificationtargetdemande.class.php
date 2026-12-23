@@ -116,41 +116,17 @@ class PluginPrintgestionNotificationTargetDemande extends NotificationTarget {
 
     // ── Installation ──────────────────────────────────────────────────────────
 
-    /** Gabarits par défaut : événement => [nom, sujet, corps HTML]. */
-    private static function getDefaultTemplates(): array {
-        $lines = '<ul>##FOREACHlines##<li>##line.printer## — ##line.toner## — ##line.cartridge## × ##line.quantity## (##line.contract##)</li>##ENDFOREACHlines##</ul>';
-        $head  = '<p><strong>##demande.name##</strong> (demande n° ##demande.id##) — ##demande.status##</p>'
-            . '<p>Client : ##demande.entity## — Site : ##demande.site## — ##demande.deliverymode##</p>';
-        $link  = '<p><a href="##demande.url##">Ouvrir la demande dans GLPI</a></p>';
-
-        return [
-            'demande_proposed' => [
-                'Print Gestion - Demande d\'envoi proposée',
-                '[Print Gestion] Demande d\'envoi à valider — ##demande.entity## (##demande.lines.count## ligne(s))',
-                '<p>Une demande d\'envoi de consommables a été proposée à partir des alertes toner et attend votre validation.</p>' . $head . $lines . $link,
-            ],
-            'demande_stale' => [
-                'Print Gestion - Demande d\'envoi en attente',
-                '[Print Gestion] Relance : demande n° ##demande.id## ##demande.status## depuis ##demande.days## jour(s)',
-                '<p>Cette demande d\'envoi attend depuis ##demande.days## jour(s) : tant qu\'elle n\'est ni exportée ni annulée, ses cartouches ne peuvent pas être commandées.</p>' . $head . $lines . $link,
-            ],
-            'demande_exported' => [
-                'Print Gestion - Demande d\'envoi exportée',
-                '[Print Gestion] Demande n° ##demande.id## envoyée aux Achats — ##demande.entity##',
-                '<p>La demande d\'envoi a été exportée vers les Achats (fichier Gesconso archivé sur la demande).</p>' . $head . $lines . $link,
-            ],
-        ];
-    }
-
     /**
      * Crée, s'ils manquent, les gabarits et les notifications (INACTIVES, destinataire par
-     * défaut : administrateur de l'entité). Idempotent : rien n'est modifié s'ils existent.
+     * défaut : administrateur de l'entité). Idempotent : rien n'est modifié s'ils existent. Textes : hook.php.
      */
     public static function install(): void {
         global $DB;
 
-        $now = $_SESSION['glpi_currenttime'] ?? date('Y-m-d H:i:s');
-        foreach (self::getDefaultTemplates() as $event => [$name, $subject, $html]) {
+        $now  = $_SESSION['glpi_currenttime'] ?? date('Y-m-d H:i:s');
+        $defs = PluginPrintgestionNotify::mailDefs();
+        foreach (['demande_proposed', 'demande_stale', 'demande_exported'] as $event) {
+            $name = $defs[$event]['name'];
             if (countElementsInTable('glpi_notifications', ['itemtype' => PluginPrintgestionDemande::class, 'event' => $event]) > 0) {
                 continue;
             }
@@ -163,21 +139,7 @@ class PluginPrintgestionNotificationTargetDemande extends NotificationTarget {
             ])->current();
             $templates_id = is_array($existing) ? (int) $existing['id'] : 0;
             if ($templates_id <= 0) {
-                $template     = new NotificationTemplate();
-                $templates_id = (int) $template->add([
-                    'name'     => $name,
-                    'itemtype' => PluginPrintgestionDemande::class,
-                    'date_mod' => $now,
-                    'comment'  => 'Created by plugin printgestion',
-                    'css'      => '',
-                ]);
-                (new NotificationTemplateTranslation())->add([
-                    'notificationtemplates_id' => $templates_id,
-                    'language'                 => '',
-                    'subject'                  => $subject,
-                    'content_text'             => trim(html_entity_decode(strip_tags(str_replace(['</p>', '</li>'], "\n", $html)))),
-                    'content_html'             => $html,
-                ]);
+                $templates_id = PluginPrintgestionMailtemplate::create($name, PluginPrintgestionDemande::class, PluginPrintgestionNotify::COMMENT, $defs[$event]);
             }
 
             $notification     = new Notification();

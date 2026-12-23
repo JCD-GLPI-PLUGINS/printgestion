@@ -48,7 +48,7 @@ Gestion) désignent une structure suivie, pas du code copié (vérifié ligne à
 ```
 printgestion/
 ├── setup.php            # init plugin : hooks, mapping itemtype/table, menu, versions min/max GLPI
-├── hook.php             # install/uninstall + DÉFINITIONS DES GABARITS MAIL (source de vérité)
+├── hook.php             # install/uninstall + DÉFINITIONS DES 20 GABARITS MAIL (source de vérité)
 ├── inc/                 # classes PluginPrintgestionXxx (1 fichier = 1 classe)
 ├── front/               # pages (dashboards, formulaires, listes)
 ├── ajax/                # endpoints AJAX (actions dashboard, envois cartouches, exports…)
@@ -98,6 +98,7 @@ La page de configuration charge le gabarit Twig `templates/config.html.twig`. Le
 | `Alertview` | Table **matérialisée** des alertes et écran natif (recherche, colonnes verrou / référence, actions de masse Commander, Ne plus alerter, Réactiver) ; autres toners proposés à la commande (1.0.6) |
 | `Tonercell` | Cellules du tableau « Alertes toner » (crochet `giveItem`) : niveau en barre, tous les toners, client court (1.0.6) |
 | `Printernote` | Notes natives de l'imprimante depuis Alertes toner et la Facturation : fenêtre, action, colonne « Dernière note » (1.0.6) |
+| `Mailtemplate` | Mails du plugin (1.0.7) : présentation commune, neutre ; état d'un gabarit (actuel, livré avant, modifié), mise à jour sur place, carte « Modèles de mails » |
 | `Expedition` | Cycle d'expédition des cartouches, **tous les circuits mail** (planif/achats/courtoisie/rappels) |
 | `Demande` / `Demandeline` | Demande d'envoi (en-tête client + site, lignes) : statuts, contrôles avant validation, historique natif |
 | `Guard` | Verrous anti-double-envoi (envoi en cours, demande ouverte, garde après pose, ticket récent) |
@@ -2417,9 +2418,9 @@ numéro est déclaré deux fois : dans `Schema::TABLES` (installation neuve) et 
 `plugin_init_printgestion()` l'appelle à chaque requête : une lecture du cache de GLPI (`getLateCacheKey()` : nom de la
 base + md5 des trois listes, gardé un jour ; une liste qui change revérifie) une fois tout posé, sinon la base. Puis
 `ensureIndexes()` et `lateData()` : `Notify::upgradeLevelTag()` (`level_tag`),
-`plugin_printgestion_upgrade_default_templates()` (`default_templates`), `NotificationTargetAgentalert::install()`
+`Notify::upgradeTemplates()` (`default_templates`), `NotificationTargetAgentalert::install()`
 (`probe_error_notification` : notification `probe_error`, inactive), `CronTask::Register()` de
-`PrintgestionAutoTickets` (`autotickets_task`) ; 1.0.6 : `alert_columns` (colonnes par défaut des Alertes toner), `link_mail_style` (mails du lien). Chaque étape est jouée **une fois par base** : son identifiant entre
+`PrintgestionAutoTickets` (`autotickets_task`) ; 1.0.6 : `alert_columns` (colonnes par défaut des Alertes toner), `link_mail_style` (mails du lien) ; 1.0.7 : `mail_style` (présentation de tous les mails). Chaque étape est jouée **une fois par base** : son identifiant entre
 dans `late_data_done` (`Config`, contexte `plugin:printgestion`, `LATE_DATA_KEY`, liste séparée par des virgules,
 effacé par `uninstall()`), écrit seulement quand une étape vient de réussir ; une étape faite n'est pas rejouée à
 chaque fin du cache (une notification supprimée par l'administrateur n'est pas recréée par là). Un échec est
@@ -3022,8 +3023,8 @@ défasse un choix fait ailleurs. `configs.gabarit_lien` et `gabarit_lien_code` n
 
 **Présentation** (`templates/installlink_page.html.twig`). La page du client charge les feuilles de style de GLPI et n'emploie que ses
 classes : aucun CSS du plugin, aucun script. **Le modifier = le renommer** : en production, GLPI garde un gabarit compilé sous
-son nom et ne relit pas le fichier remplacé. Les deux mails : `plugin_printgestion_client_mail_html()` (`hook.php`), même
-cadre que les mails de signature. `link_mail_style` (`LATE_DATA_STEPS`) le donne aux modèles dont le texte n'a jamais changé.
+son nom et ne relit pas le fichier remplacé. Les deux mails ont, depuis la 1.0.7, la présentation de tous les mails du
+plugin (§6.3).
 
 **Graphique des cartouches** (`Tonerchart::withCurrent()`, pure). Le niveau lu à l'affichage est ajouté comme dernier
 point, sans rien écrire : niveaux chiffrés seulement, daté du jour où il a changé, ignoré s'il est plus ancien que le
@@ -3835,8 +3836,8 @@ automatiques n'envoient aucun mail du plugin (un ticket suit les notifications n
 ### 6.3 Gabarits de notification
 
 - **Source de vérité des textes par défaut : `hook.php` → `plugin_printgestion_template_definitions()`** (fonction
-  pure, sept gabarits). À chaque install/« Mettre à jour », `plugin_printgestion_create_templates()` crée les
-  gabarits **manquants** (jamais réécrits, à deux exceptions près de la 1.0.3 : voir plus bas), avec pour type l'objet
+  pure, les 20 gabarits du plugin). À chaque install/« Mettre à jour », `plugin_printgestion_create_templates()` crée les
+  gabarits **manquants** des circuits (un gabarit modifié n'est jamais réécrit : voir plus bas), avec pour type l'objet
   de leur circuit (`Notify::getTemplateTypes()` ; les anciens types `Printer` puis `Ticket` sont corrigés) ; les
   identifiants restent stockés dans la configuration (`gabarit_*`, dont `gabarit_suivi`) et servent à `Notify::install()`.
 - **Notifications** (`Notify::install()`, idempotent, jamais modifiées ensuite ; appelé par « Mettre à jour », et à
@@ -3853,14 +3854,23 @@ automatiques n'envoient aucun mail du plugin (un ticket suit les notifications n
   natif (« Généré automatiquement par GLPI », signature) s'ajoute au corps.
 - **Aperçu** : `docs/apercu_gabarits.html`, régénérable par `php tools/generate_apercu.php`
   (lit les vraies définitions, aucune BDD).
-- **Gabarits repris (1.0.3)** : `plugin_printgestion_upgrade_default_templates()` donne leur texte actuel aux
-  gabarits « Relevé demandé au client » et « Relevé client sans réponse » dont la traduction fr_FR est encore
-  exactement celle d'une version d'avant (`plugin_printgestion_template_previous_definitions()`) : un gabarit retouché
-  n'est pas touché. `Notify::upgradeLevelTag()` remplace `##printgestion.level##%` par `##printgestion.levelpercent##`
-  dans tous les gabarits du plugin, toutes langues, retouchés compris. La première passe à chaque « Mettre à jour »
-  (`plugin_printgestion_create_templates()`), avant chaque envoi des relevés demandés et une fois par base par
-  `Schema::lateData()` ; la seconde une fois par base seulement, par `lateData()` (étape `level_tag` du repère
-  `late_data_done`) : un `##printgestion.level##%` remis ensuite à la main reste.
+- **Présentation (1.0.7)** : `PluginPrintgestionMailtemplate`. `frame()` donne le cadre (carte blanche, titre, corps,
+  pied), en tableaux et styles en ligne : une messagerie ne lit pas les styles de GLPI. Ni logo, ni société, ni réglage :
+  l'administrateur les ajoute dans le gabarit, le logo dans la case vide à gauche du titre. Une valeur qui peut manquer
+  est entourée de `##IF…##`, pour ne pas laisser de ligne vide.
+- **Mise à jour des gabarits (1.0.7)** : chaque définition porte `previous`, les empreintes de tous les textes livrés
+  avant. `Notify::upgradeTemplates()` lit chaque exemplaire, dans toutes ses traductions : un texte livré avant prend le
+  texte actuel sur place, même numéro ; un texte modifié est gardé. Elle passe à chaque « Mettre à jour », avant chaque
+  envoi des relevés demandés et une fois par base par `Schema::lateData()` (étape `mail_style`).
+- **Carte « Modèles de mails »** (onglet Notifications des réglages, droit de modifier la configuration) :
+  `Notify::mailDefs()` donne le gabarit employé par chaque notification, `Mailtemplate::card()` son état.
+  « Reprendre le nouveau modèle » (`handlePost()`) écrit le texte actuel dans ce gabarit.
+- **Gabarit supprimé ou vidé** : `Notify::repairTemplates()`, avant chaque envoi et à chaque « Mettre à jour », le remet
+  avec le texte du plugin et le relie à sa notification. Un gabarit de l'administrateur et une notification réglée pour
+  le navigateur seulement ne sont pas touchés ; une notification inactive le reste.
+- **Balise du niveau (1.0.3)** : `Notify::upgradeLevelTag()` remplace `##printgestion.level##%` par
+  `##printgestion.levelpercent##` dans tous les gabarits du plugin, toutes langues, retouchés compris, une fois par base
+  (étape `level_tag` du repère `late_data_done`) : un `##printgestion.level##%` remis ensuite à la main reste.
 
 ### 6.4 Balises disponibles
 

@@ -200,6 +200,7 @@ $check('raison d\'un échec : une ligne, 255 caractères au plus, clé retirée 
 
 // ── Notification et gabarit du lien ───────────────────────────────────────────
 require_once $inc . '/notificationtargetinstalllink.class.php';
+require_once $inc . '/mailtemplate.class.php';
 require_once dirname($inc) . '/hook.php';
 $target = new PluginPrintgestionNotificationTargetInstalllink();
 $check('le lien et le code : envoyés tout de suite, contenu jamais montré par GLPI', [
@@ -208,16 +209,11 @@ $check('le lien et le code : envoyés tout de suite, contenu jamais montré par 
 ], [[], [], false, false]);
 $target->addDataForTemplate('installlink_send', ['link' => 'https://glpi.exemple.test/?t=abc', 'client' => 'CABINETDEMO', 'expires' => '30/12/2026 à 10:00']);
 $template = plugin_printgestion_template_definitions()['gabarit_lien'];
-$mail     = array_map(static fn(string $text): string => strtr($text, $target->data), [$template['subject'], $template['html'], plugin_printgestion_email_text($template['html'])]);
+$mail     = array_map(static fn(string $text): string => strtr($text, $target->data), [$template['subject'], $template['html'], PluginPrintgestionMailtemplate::text($template['html'])]);
 $check('gabarit : bouton, adresse en clair, client et date de fin, dans le HTML comme dans le texte', [
     str_contains($mail[1], '<a href="https://glpi.exemple.test/?t=abc"'), substr_count($mail[1], 'https://glpi.exemple.test/?t=abc'), str_contains($mail[2], 'https://glpi.exemple.test/?t=abc'),
     str_contains($mail[2], "\nCABINETDEMO\n"), str_contains($mail[2], 'Valable jusqu\'au 30/12/2026 à 10:00, pour un seul PC.'), str_contains(implode($mail), '##'),
 ], [true, 2, true, true, true, false]);
-$styles = array_map(static fn(string $key): string => plugin_printgestion_template_definitions()[$key]['html'], ['gabarit_lien', 'gabarit_lien_code']);
-$check('les deux mails : même bandeau que les mails de signature, plus rien de l\'ancien habillage', [
-    array_map(static fn(string $html): bool => str_contains($html, 'background:#2f3f64') && !str_contains($html, '#2563eb') && !str_contains($html, 'Print Gestion'), $styles),
-    array_map(static fn(string $key): int => count(plugin_printgestion_template_previous_definitions()[$key]), ['gabarit_lien', 'gabarit_lien_code']),
-], [[true, true], [1, 1]]);
 $check('jamais le lien dans le sujet : GLPI l\'écrit dans son journal des mails', str_contains($template['subject'], '##'), false);
 $check('toutes les balises du gabarit sont déclarées', array_diff(preg_match_all('/##([\w.]+)##/', $template['html'], $m) ? $m[1] : [], array_keys($target->getTags())), []);
 
@@ -250,15 +246,6 @@ $check('notification active, reliée à son gabarit, au client choisi par le tec
     $DB->row('glpi_notificationtemplates', $templates_id)['itemtype'],
     $DB->request(['FROM' => 'glpi_notificationtargets', 'WHERE' => ['notifications_id' => $notification['id']]])->current()['items_id'],
 ], ['Print Gestion - Lien d\'installation', $L, 1, 0, true, $L, PluginPrintgestionNotify::GIVEN_RECIPIENTS]);
-// Base qui a déjà les textes d'avant : celui du code a été retouché, celui du lien non.
-[$subject, $html] = plugin_printgestion_template_previous_definitions()['gabarit_lien'][0];
-fake_set('glpi_notificationtemplatetranslations', ['subject' => $subject, 'content_html' => $html], ['notificationtemplates_id' => $templates_id]);
-$text = static fn(int $id): string => $GLOBALS['DB']->request(['FROM' => 'glpi_notificationtemplatetranslations', 'WHERE' => ['notificationtemplates_id' => $id]])->current()['subject'] . '|'
-    . $GLOBALS['DB']->request(['FROM' => 'glpi_notificationtemplatetranslations', 'WHERE' => ['notificationtemplates_id' => $id]])->current()['content_html'];
-$count = plugin_printgestion_upgrade_default_templates();
-$check('texte d\'avant jamais modifié : nouvel habillage ; texte retouché : gardé', [
-    $count, $text($templates_id) === $template['subject'] . '|' . $template['html'], str_starts_with($text($DB->tables[SchemaDB::CONFIGS][0]['gabarit_lien_code']), 'Le code, à notre façon|'),
-], [1, true, true]);
 fake_set('glpi_notificationtemplatetranslations', ['content_html' => '<img src="logo.png">'], ['notificationtemplates_id' => $templates_id]);
 $before = json_encode($DB->tables);
 $update();

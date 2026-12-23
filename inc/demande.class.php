@@ -1403,6 +1403,7 @@ class PluginPrintgestionDemande extends CommonDBTM implements \Glpi\Search\Defau
         try {
             $demande = new self();
             if ($demandes_id > 0 && $demande->getFromDB($demandes_id)) {
+                PluginPrintgestionNotify::repairTemplates($event);
                 NotificationEvent::raiseEvent($event, $demande);
             }
         } catch (Throwable $e) {

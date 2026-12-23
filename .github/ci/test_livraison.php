@@ -28,6 +28,7 @@ foreach (['snmpmapping', 'snmprule', 'snmpadapter', 'tonerreading', 'publictrack
 
 /** Notifications : actives, parties, notées. */
 class PluginPrintgestionNotify {
+    static function repairTemplates(string $event = ''): void {}
     public static array $raised = [];
     static function isActive(string $itemtype, string $event): bool { return true; }
     static function ensureDocumentLink(CommonDBTM $item, int $documents_id): void {}

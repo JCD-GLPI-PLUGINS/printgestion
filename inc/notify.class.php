@@ -78,6 +78,161 @@ class PluginPrintgestionNotify {
     }
 
     /**
+     * Les modèles de mail du plugin (textes : hook.php), avec leur numéro en base, dans l'ordre de hook.php. « id » : le
+     * modèle que sa notification emploie s'il vient du plugin (celui d'origine ou sa copie), sinon celui d'origine, 0 s'il
+     * n'y en a plus. « ids » : tous ses exemplaires, une base peut en avoir plusieurs du même nom.
+     *
+     * @return array<string,array> clé de plugin_printgestion_template_definitions() => modèle (PluginPrintgestionMailtemplate)
+     */
+    public static function mailDefs(): array {
+        global $DB;
+
+        if (!function_exists('plugin_printgestion_template_definitions')) {
+            include_once dirname(__DIR__) . '/hook.php';
+        }
+        $defs   = plugin_printgestion_template_definitions();
+        $names  = array_column($defs, 'name');
+        $events = [];
+        foreach (self::getCircuits() as $event => $circuit) {
+            $events[$circuit['gabarits'][0]] = $event;
+        }
+        // Les autres modèles portent le nom de leur événement.
+        $events += array_combine(array_keys($defs), array_keys($defs));
+        $own = [];
+        foreach ($DB->request(['SELECT' => ['id', 'name'], 'FROM' => 'glpi_notificationtemplates', 'WHERE' => ['comment' => self::COMMENT], 'ORDER' => ['id']]) as $row) {
+            $own[(int) $row['id']] = (string) $row['name'];
+        }
+        // Modèle employé par la notification de chaque événement : celle qui envoie d'abord.
+        $used = [];
+        foreach ($DB->request([
+            'SELECT'     => ['n.event', 'n.itemtype', 'nt.notificationtemplates_id'],
+            'FROM'       => 'glpi_notifications AS n',
+            'INNER JOIN' => ['glpi_notifications_notificationtemplates AS nt' => ['ON' => ['nt' => 'notifications_id', 'n' => 'id']]],
+            'WHERE'      => ['n.event' => array_values($events), 'nt.mode' => Notification_NotificationTemplate::MODE_MAIL],
+            'ORDER'      => ['n.is_active DESC', 'n.id', 'nt.id'],
+        ]) as $row) {
+            if (str_starts_with((string) $row['itemtype'], 'PluginPrintgestion')) {
+                $used[(string) $row['event']] ??= (int) $row['notificationtemplates_id'];
+            }
+        }
+        foreach ($defs as $key => $def) {
+            $ids    = array_keys($own, $def['name'], true);
+            $chosen = $used[$events[$key]] ?? 0;
+            // Une copie choisie compte ; le modèle d'un autre mail du plugin, non.
+            if (isset($own[$chosen]) && !in_array($chosen, $ids, true) && !in_array($own[$chosen], $names, true)) {
+                $ids[] = $chosen;
+            }
+            $defs[$key] += [
+                'id'    => in_array($chosen, $ids, true) ? $chosen : ($ids[0] ?? 0),
+                'ids'   => $ids,
+                'label' => str_replace('Print Gestion - ', '', $def['name']),
+                'text'  => PluginPrintgestionMailtemplate::text($def['html']),
+            ];
+        }
+        return $defs;
+    }
+
+    /**
+     * Chaque modèle encore dans un texte livré avant reçoit le texte actuel, sur place ; un modèle modifié par
+     * l'administrateur garde le sien. Sans effet une fois fait. Toutes les traductions sont lues : GLPI envoie d'abord
+     * celle de la langue du destinataire.
+     *
+     * @return int traductions mises à jour
+     */
+    public static function upgradeTemplates(): int {
+        global $DB;
+
+        $updated = 0;
+        foreach (self::mailDefs() as $def) {
+            if ($def['ids'] === []) {
+                continue;
+            }
+            foreach ($DB->request(['FROM' => 'glpi_notificationtemplatetranslations', 'WHERE' => ['notificationtemplates_id' => $def['ids']], 'ORDER' => ['id']]) as $row) {
+                $print = PluginPrintgestionMailtemplate::fingerprint((string) $row['subject'], (string) $row['content_html']);
+                if (in_array($print, $def['previous'], true) && (new NotificationTemplateTranslation())->update([
+                    'id'           => (int) $row['id'],
+                    'subject'      => $def['subject'],
+                    'content_html' => $def['html'],
+                    'content_text' => $def['text'],
+                ])) {
+                    $updated++;
+                }
+            }
+        }
+        return $updated;
+    }
+
+    /**
+     * Un mail du plugin part toujours avec un texte : un modèle supprimé (GLPI retire alors son lien avec la notification)
+     * est recréé avec le texte du plugin et relié ; un modèle du plugin entièrement vidé reprend ce texte. Un modèle qui
+     * a encore un texte, un modèle de l'administrateur et l'état actif ou non de la notification ne changent pas.
+     *
+     * @param string $event événement qui va être envoyé, vide pour tous (« Mettre à jour »)
+     */
+    public static function repairTemplates(string $event = ''): void {
+        global $DB;
+
+        try {
+            $broken = [];
+            $ready  = [];
+            foreach ($DB->request([
+                'SELECT'    => ['n.id', 'n.event', 'n.itemtype', 'nt.mode', 'nt.notificationtemplates_id', 't.content_html', 't.content_text'],
+                'FROM'      => 'glpi_notifications AS n',
+                'LEFT JOIN' => [
+                    'glpi_notifications_notificationtemplates AS nt' => ['ON' => ['nt' => 'notifications_id', 'n' => 'id']],
+                    'glpi_notificationtemplatetranslations AS t'     => ['ON' => ['t' => 'notificationtemplates_id', 'nt' => 'notificationtemplates_id']],
+                ],
+                'WHERE'     => ['n.itemtype' => ['LIKE', 'PluginPrintgestion%']] + ($event === '' ? [] : ['n.event' => $event]),
+            ]) as $row) {
+                // Une notification sans mail mais avec un autre mode (navigateur) est un choix : elle reste ainsi.
+                if (trim($row['content_html'] . $row['content_text']) !== '' || !in_array($row['mode'], [null, Notification_NotificationTemplate::MODE_MAIL], true)) {
+                    $ready[(int) $row['id']] = true;
+                }
+                $broken[(int) $row['id']] = $row;
+            }
+            $broken = array_diff_key($broken, $ready);
+            if ($broken === []) {
+                return;
+            }
+            $defs     = self::mailDefs();
+            $circuits = self::getCircuits();
+            foreach ($broken as $notifications_id => $row) {
+                $def    = $defs[$circuits[$row['event']]['gabarits'][0] ?? $row['event']] ?? null;
+                $linked = (int) $row['notificationtemplates_id'];
+                if ($def === null || ($linked > 0 && !in_array($linked, $def['ids'], true))) {
+                    continue;
+                }
+                $templates_id = $linked ?: ($def['id'] ?: PluginPrintgestionMailtemplate::create($def['name'], $row['itemtype'], self::COMMENT, $def));
+                if ($templates_id <= 0) {
+                    continue;
+                }
+                $text = PluginPrintgestionMailtemplate::translation($templates_id);
+                if ($text === null) {
+                    (new NotificationTemplateTranslation())->add([
+                        'notificationtemplates_id' => $templates_id,
+                        'language'                 => '',
+                        'subject'                  => $def['subject'],
+                        'content_html'             => $def['html'],
+                        'content_text'             => $def['text'],
+                    ]);
+                } elseif (trim($text['content_html'] . $text['content_text']) === '') {
+                    PluginPrintgestionMailtemplate::write(['id' => $templates_id] + $def);
+                }
+                if ($linked <= 0) {
+                    (new Notification_NotificationTemplate())->add([
+                        'notifications_id'         => $notifications_id,
+                        'mode'                     => Notification_NotificationTemplate::MODE_MAIL,
+                        'notificationtemplates_id' => $templates_id,
+                    ]);
+                }
+                PluginPrintgestionLogger::info('notifications', sprintf('Modèle du mail « %s » absent ou vide : remis avec le texte du plugin.', $def['label']));
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::warning('notifications', 'Modèles des mails non vérifiés : ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Les circuits : événement → objet, nom de la notification, gabarits par ordre de préférence (le premier
      * choisi dans la configuration), destinataires posés à la création, pièces jointes. Un circuit était actif
      * quand son gabarit était choisi : la notification est créée dans le même état.
@@ -393,12 +548,13 @@ class PluginPrintgestionNotify {
 
     /** Liste HTML détaillée, plafonnée : chaque valeur est échappée ici, la liste est rendue telle quelle. */
     public static function htmlList(array $lines, int $hidden = 0, string $more = ''): string {
-        $list = '<ul>';
+        $item = '<li style="margin:0 0 4px">';
+        $list = '<ul style="margin:0;padding-left:20px">';
         foreach ($lines as $line) {
-            $list .= '<li>' . $line . '</li>';
+            $list .= $item . $line . '</li>';
         }
         if ($hidden > 0) {
-            $list .= '<li>' . htmlspecialchars($more !== '' ? $more : sprintf(__('… et %d autres', 'printgestion'), $hidden), ENT_QUOTES, 'UTF-8') . '</li>';
+            $list .= $item . htmlspecialchars($more !== '' ? $more : sprintf(__('… et %d autres', 'printgestion'), $hidden), ENT_QUOTES, 'UTF-8') . '</li>';
         }
         return $list . '</ul>';
     }
@@ -432,6 +588,7 @@ class PluginPrintgestionNotify {
             $out['error']  = sprintf(__('notification « %s » inactive (Configuration → Notifications)', 'printgestion'), self::getLabel($event));
             return $out;
         }
+        self::repairTemplates($event);
         $before   = (int) ($DB->request(['SELECT' => ['MAX' => 'id AS max_id'], 'FROM' => 'glpi_queuednotifications'])->current()['max_id'] ?? 0);
         $messages = count($_SESSION['MESSAGE_AFTER_REDIRECT'][ERROR] ?? []);
         try {

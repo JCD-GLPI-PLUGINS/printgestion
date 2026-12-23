@@ -68,6 +68,10 @@ d'installation**, active d'origine. À savoir :
 - ces deux colonnes affichent « — » jusqu'au premier recalcul, que la mise à jour demande d'elle-même ;
 - faire **Ctrl + F5** une fois dans le navigateur, pour prendre le nouveau tableau et le nouveau graphique.
 
+**Passage en 1.0.7.** Rien de nouveau en base. Les modèles de mails jamais modifiés prennent la nouvelle présentation
+d'eux-mêmes ; ceux que vous avez modifiés sont gardés. La carte **Modèles de mails** dit lesquels : voir
+[Garder votre texte, ou reprendre celui du plugin](configuration.md#garder-votre-texte-ou-reprendre-celui-du-plugin).
+
 La 1.0.3 crée inactifs les réglages qui envoient quelque chose de nouveau : **tickets automatiques** (carte coupée) et
 mail des **sondes en erreur** (réglage à Non, notification inactive). Les réglages de la carte *Fiabilité des alertes
 et des envois* et de la carte *Facturation à la page* sont, eux, allumés d'origine : ils corrigent des comportements

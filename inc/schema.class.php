@@ -1648,7 +1648,7 @@ class PluginPrintgestionSchema {
     const LATE_DATA_KEY = 'late_data_done';
 
     /** Reprises de lateData(), dans l'ordre : comptées dans la clé du contrôle (une reprise nouvelle est jouée tout de suite). */
-    const LATE_DATA_STEPS = ['level_tag', 'default_templates', 'probe_error_notification', 'autotickets_task', 'grouped_probe_templates', 'alert_columns', 'link_mail_style'];
+    const LATE_DATA_STEPS = ['level_tag', 'default_templates', 'probe_error_notification', 'autotickets_task', 'grouped_probe_templates', 'alert_columns', 'link_mail_style', 'mail_style'];
 
     /**
      * Ce qu'une installation pose et qu'une base déjà en 1.0.3 n'a pas encore : gabarits de mail à jour (balise du
@@ -1664,10 +1664,7 @@ class PluginPrintgestionSchema {
         $done  = array_values(array_filter(explode(',', (string) (Config::getConfigurationValue(self::CONFIG_CONTEXT, self::LATE_DATA_KEY) ?? ''))));
         // Textes d'origine jamais modifiés par l'administrateur : remplacés par ceux d'aujourd'hui.
         $refresh_templates = static function (): void {
-            if (!function_exists('plugin_printgestion_upgrade_default_templates')) {
-                include_once PLUGIN_PRINTGESTION_DIR . '/hook.php';
-            }
-            plugin_printgestion_upgrade_default_templates();
+            PluginPrintgestionNotify::upgradeTemplates();
         };
         $steps = [
             'level_tag' => [
@@ -1695,9 +1692,7 @@ class PluginPrintgestionSchema {
             // Gros parc : gabarits des sondes muettes et en erreur, une notification par entité (liste des sondes).
             'grouped_probe_templates' => [
                 'gabarits des sondes groupées par entité',
-                static function (): void {
-                    PluginPrintgestionNotificationTargetAgentalert::upgradeDefaultTemplates();
-                },
+                $refresh_templates,
             ],
             // 1.0.6 : nouvelles colonnes d'« Alertes toner » dans les vues globales déjà en base, remplies par un recalcul.
             'alert_columns' => [
@@ -1712,6 +1707,11 @@ class PluginPrintgestionSchema {
             // 1.0.6 : mails du lien d'installation et de son code, à l'habillage des mails de signature.
             'link_mail_style' => [
                 'habillage des mails du lien d\'installation',
+                $refresh_templates,
+            ],
+            // 1.0.7 : une seule présentation pour tous les mails du plugin.
+            'mail_style' => [
+                'présentation des mails',
                 $refresh_templates,
             ],
         ];

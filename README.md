@@ -24,8 +24,8 @@ Print Gestion est un plugin pour GLPI qui suit un parc d'imprimantes sous contra
 
 | GLPI | Branche | Version du plugin | Téléchargement |
 |---|---|---|---|
-| 12.0.x | `GLPI_12` | 1.0.6 | `printgestion-1.0.6_glpi12` |
-| 11.0.x | `GLPI_11` | 1.0.6 | `printgestion-1.0.6_glpi11` |
+| 12.0.x | `GLPI_12` | 1.0.7 | `printgestion-1.0.7_glpi12` |
+| 11.0.x | `GLPI_11` | 1.0.7 | `printgestion-1.0.7_glpi11` |
 
 Prenez la version qui correspond à votre GLPI : une version prévue pour une série de GLPI ne s'installe pas sur une autre.
 La 1.0.1 est la première version stable, la même sur les deux séries ; elle succède aux bêtas (1.0.0_beta1 à
@@ -39,6 +39,7 @@ d'un coup, donne aux sondes le nouveau TAG d'une entité, et range ses écrans d
 La 1.0.6 n'alerte plus pour le papier, range les alertes d'imprimantes dans un vrai tableau GLPI, et envoie elle-même le
 lien d'installation au client. Ses Alertes toner montrent tous les toners d'une imprimante, proposent de les commander
 ensemble, et savent attendre le remplacement d'une cartouche.
+La 1.0.7 donne la même présentation à tous les mails, neutre et prête pour votre logo. Vos modèles modifiés sont gardés.
 
 ## Prérequis
 

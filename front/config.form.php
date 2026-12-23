@@ -11,7 +11,10 @@ Session::checkRight('plugin_printgestion_config', UPDATE);
 
 global $DB, $CFG_GLPI;
 
-if (isset($_POST['activate_contract_alerts'])) {
+if (isset($_POST['mailtemplate_restore'])) {
+    // Carte « Modèles de mails » : le modèle choisi reprend le texte du plugin.
+    PluginPrintgestionMailtemplate::handlePost(PluginPrintgestionNotify::mailDefs());
+} elseif (isset($_POST['activate_contract_alerts'])) {
     // Réglages natifs GLPI (action automatique, entité racine, notifications) : droit GLPI.
     if (!Session::haveRight('config', UPDATE)) {
         throw new \Glpi\Exception\Http\AccessDeniedHttpException();

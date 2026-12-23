@@ -19,7 +19,7 @@ nav_order: 2
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.6`, le même sur GLPI 11
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.7`, le même sur GLPI 11
   et GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et depuis
   (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 dix tables — `probekeys`, `printerstates`,
@@ -35,9 +35,9 @@ Le plugin porte deux numéros :
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
 **« Notifications du plugin »** (Rôles & notifications).
 
-**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.5) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.6) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
-`ensureIndexes()`), tâches réenregistrées, gabarits existants jamais réécrits hors les deux reprises de la 1.0.3 (§3).
+`ensureIndexes()`), tâches réenregistrées, gabarits encore dans un texte livré avant mis au texte actuel, gabarits modifiés gardés (§3).
 Aucune donnée n'est perdue.
 
 **Passage en 1.0.5** : les clés d'installation encore valables quittent `glpi_configs` (`agent_pull_tokens`) pour la
@@ -100,7 +100,7 @@ le vérifie à chaque passe.
   d'un jour, propre à la base et au contenu des listes : une liste modifiée revérifie aussitôt) et à « Mettre à jour »
   sans cache. Chaque reprise de données n'est jouée **qu'une fois par base** : son identifiant s'ajoute au repère
   `late_data_done` (`glpi_configs`, contexte `plugin:printgestion` ; `level_tag`, `default_templates`,
-  `probe_error_notification`, `autotickets_task`, `grouped_probe_templates`, `alert_columns`, séparés par des virgules), effacé à la désinstallation ; elle n'est
+  `probe_error_notification`, `autotickets_task`, `grouped_probe_templates`, `alert_columns`, `link_mail_style`, `mail_style`, séparés par des virgules), effacé à la désinstallation ; elle n'est
   pas rejouée à chaque fin du cache, et une notification que l'administrateur a supprimée n'est pas recréée par ce
   contrôle. Une étape qui échoue est journalisée (`printgestion.log`, contexte `schema` : « Tables ou colonnes de la
   1.0.3 non posées : vérifier les droits de la base », « Reprise de la 1.0.3 non faite (…) ») et reprise au contrôle
@@ -116,24 +116,30 @@ le vérifie à chaque passe.
 
 ## 3. Gabarits mail : source de vérité et cycle de vie
 
-- **Le texte par défaut est dans le code** : `hook.php → plugin_printgestion_template_definitions()`.
-  À l'installation, les gabarits manquants sont créés en base (`glpi_notificationtemplates`, marqueur
-  `comment = 'Created by plugin printgestion'`). **Un gabarit existant n'est jamais réécrit** : les
-  modifications faites dans l'interface GLPI (Configuration → Notifications → Modèles) survivent aux mises à jour.
-- Pour revenir au texte par défaut d'un gabarit : le supprimer dans GLPI, puis « Mettre à jour » le plugin,
-  qui le recrée et reprend son identifiant dans la configuration.
-- **Deux reprises, en 1.0.3** : `plugin_printgestion_upgrade_default_templates()` (à chaque « Mettre à jour », avant
-  chaque envoi des relevés demandés au client, et une fois par base par `Schema::lateData()`) donne le texte actuel aux
-  gabarits « Relevé demandé au client » et « Relevé client sans réponse » encore **exactement** dans un texte d'avant
-  (`plugin_printgestion_template_previous_definitions()`, traduction fr_FR) — un gabarit retouché garde le sien ;
-  `Notify::upgradeLevelTag()` (une fois par base, par `lateData()`, étape `level_tag`) remplace
-  `##printgestion.level##%` par `##printgestion.levelpercent##` dans **tous** les gabarits du plugin, toutes langues,
-  retouchés compris. Elle n'est pas rejouée ensuite : un `##printgestion.level##%` remis à la main dans un gabarit
-  reste ; pour la rejouer, retirer `level_tag` du repère `late_data_done` (§2). Un gabarit retouché qui écrivait
-  « (##printgestion.location##) » dans le relevé demandé affiche désormais « () » quand le mail liste plusieurs
-  imprimantes.
-- Changer un texte par défaut : ajouter l'ancien texte exact à `plugin_printgestion_template_previous_definitions()`,
-  sinon les bases déjà installées gardent l'ancien.
+- **Le texte par défaut est dans le code** : `hook.php → plugin_printgestion_template_definitions()`, les 20 gabarits du
+  plugin. À l'installation, les gabarits manquants sont créés en base (`glpi_notificationtemplates`, marqueur
+  `comment = 'Created by plugin printgestion'`), en « traduction par défaut ».
+- **La présentation est dans une seule classe** : `PluginPrintgestionMailtemplate` (`frame()`, `p()`, `rows()`,
+  `button()`…). Neutre : ni logo, ni nom de société, ni image externe ; `test_mails.php` le vérifie.
+- **Mise à jour (1.0.7)** : `Notify::upgradeTemplates()` passe à chaque « Mettre à jour », une fois par base par
+  `Schema::lateData()`, et avant chaque envoi des relevés demandés au client. Un gabarit encore dans un texte livré
+  avant prend le texte actuel, sur place ; un gabarit **modifié est gardé**. Les textes d'avant sont reconnus par leur
+  empreinte (`Mailtemplate::fingerprint()` : espaces, fins de ligne et caractères encodés sans effet), rangée dans
+  `previous`.
+- **Revenir au texte du plugin** : réglages du plugin, onglet **Notifications**, carte **Modèles de mails**, bouton
+  **Reprendre le nouveau modèle**. Le texte modifié est perdu.
+- **Gabarit supprimé ou vidé dans GLPI** : `Notify::repairTemplates()` le remet avec le texte du plugin et le relie à sa
+  notification, avant chaque envoi et à chaque « Mettre à jour ». Pour ne plus envoyer un mail, désactiver sa
+  notification.
+- **Balise du niveau (1.0.3)** : `Notify::upgradeLevelTag()` (une fois par base, par `lateData()`, étape `level_tag`)
+  remplace `##printgestion.level##%` par `##printgestion.levelpercent##` dans **tous** les gabarits du plugin, toutes
+  langues, retouchés compris. Elle n'est pas rejouée ensuite : un `##printgestion.level##%` remis à la main reste ;
+  pour la rejouer, retirer `level_tag` du repère `late_data_done` (§2). Un gabarit retouché qui écrivait
+  « (##printgestion.location##) » dans le relevé demandé affiche « () » quand le mail liste plusieurs imprimantes.
+- **Changer un texte par défaut** : avant de le changer, ajouter l'empreinte du texte actuel (sujet et HTML) à `previous`
+  du même gabarit, et une étape à `LATE_DATA_STEPS` si la version est déjà publiée. Sinon, les bases installées gardent
+  l'ancien texte et la carte les dit « Modifié ». Même règle si `frame()` ou un autre bloc de la classe change :
+  les 20 gabarits changent d'empreinte.
 - Après toute modification de gabarit, **régénérer l'aperçu** :
 
   ```bash
@@ -158,8 +164,9 @@ activation et destinataires appartiennent à l'administrateur. Une notification 
 
 ### Ajouter un nouveau gabarit (nouveau circuit)
 
-1. Ajouter l'entrée dans `plugin_printgestion_template_definitions()` (clé = nom du champ config) et son type
-   dans `Notify::getTemplateTypes()`.
+1. Ajouter l'entrée dans `plugin_printgestion_template_definitions()` (clé = nom du champ config), HTML écrit avec
+   `PluginPrintgestionMailtemplate`, `previous` vide, et son type dans `Notify::getTemplateTypes()`. Il paraît de
+   lui-même dans la carte « Modèles de mails ».
 2. Ajouter la colonne `gabarit_xxx` dans la table configs (`Schema`, et `Notify::ensureSchema()` pour les
    installations existantes) ; `create_templates()` stocke automatiquement l'ID créé dans ce champ.
 3. Déclarer le circuit dans `Notify::getCircuits()` (objet, événement, destinataires, pièces jointes) et

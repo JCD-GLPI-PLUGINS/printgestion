@@ -733,6 +733,7 @@ class PluginPrintgestionAgentalert extends CommonDBTM {
                 $options['summary_entities'] = count($group['entities']);
             }
             try {
+                PluginPrintgestionNotify::repairTemplates($group['type']);
                 $raised = NotificationEvent::raiseEvent($group['type'], $alert, $options);
             } catch (Throwable $e) {
                 PluginPrintgestionLogger::error('notifications', sprintf('Notification %s des alertes %s non émise.', $group['type'], implode(', ', array_slice($ids, 0, 50))), $e);

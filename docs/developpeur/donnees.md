@@ -37,6 +37,9 @@ sonde refusées, 40 au plus, 30 jours), `glpiinventory_seen_version` et `glpiinv
 GLPI Inventory vue, puis confirmée par un relevé), `cron_outage` (dernière panne du cron système). Les cibles de
 « Relever quand même » sont dans les jobs de GLPI Inventory eux-mêmes (`targets`).
 
+La 1.0.7 n'ajoute ni table ni colonne : l'état d'un modèle de mail se lit en comparant son texte à ceux du plugin, rien n'est
+rangé en base (sauf l'étape `mail_style` de `late_data_done`).
+
 La 1.0.6 ajoute douze colonnes. Alertes d'imprimantes et lien : `configs.printer_jam_hours` (délai d'un bourrage ou d'un capot ouvert),
 `configs.gabarit_lien` (modèle du mail du lien), `installlinks.date_mail` et `mail_error` (mail parti, ou pourquoi il ne
 l'est pas), `printerstates.service_since` (depuis quand l'imprimante demande une intervention). Dans `printerevents`, une

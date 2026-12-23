@@ -426,6 +426,7 @@ class PluginPrintgestionPurchaseorder extends CommonDBTM {
                 continue;
             }
             try {
+                PluginPrintgestionNotify::repairTemplates('purchaseorder_not_sent');
                 $raised = NotificationEvent::raiseEvent('purchaseorder_not_sent', $order);
             } catch (Throwable $e) {
                 $raised = false;

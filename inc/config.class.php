@@ -1081,6 +1081,13 @@ HTML;
             'id' => $config->getID(),
             'with_csrf' => true,
         ]);
+        // Modèles de mails : l'état de chacun, et de quoi reprendre le texte du plugin. Formulaire à part, sous celui de la
+        // page ; il suit l'onglet « Notifications », d'où le second appel (le premier est passé avant lui).
+        $card = $canedit ? PluginPrintgestionMailtemplate::card(PluginPrintgestionNotify::mailDefs(), $config->getFormURL()) : '';
+        if ($card !== '') {
+            echo "<div class='container-fluid pg-config-pane' data-pg-pane='notifications' hidden>{$card}</div>"
+                . "<script>if (window.pgConfigTabs) { window.pgConfigTabs(); }</script>";
+        }
         return true;
     }
 

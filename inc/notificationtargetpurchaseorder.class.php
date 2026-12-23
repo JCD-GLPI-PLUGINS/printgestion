@@ -191,7 +191,7 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
         return $this->tag_descriptions;
     }
 
-    /** Crée, s'ils manquent, le gabarit et la notification « commande non transmise » (active). Idempotent. */
+    /** Crée, s'ils manquent, le gabarit et la notification « commande non transmise » (active). Idempotent. Texte : hook.php. */
     public static function install(): void {
         global $DB;
 
@@ -199,24 +199,13 @@ class PluginPrintgestionNotificationTargetPurchaseorder extends NotificationTarg
         if (countElementsInTable('glpi_notifications', ['itemtype' => $itemtype, 'event' => 'purchaseorder_not_sent']) > 0) {
             return;
         }
-        $name    = 'Print Gestion - Commande non transmise aux Achats';
-        $subject = '[Print Gestion] Commande non transmise aux Achats depuis ##order.hours## h (##order.lines## ligne(s))';
-        $html    = '<p><strong>Une commande de cartouches est enregistrée dans GLPI mais n\'a pas été transmise aux Achats.</strong></p>'
-            . '<p>Les cartouches restent verrouillées : sans renvoi, elles ne seront ni commandées ni proposées à nouveau.</p>'
-            . '<p>Enregistrée le ##order.date## par ##order.author## (##order.source##, ##order.lines## ligne(s)) — ##order.attempts## tentative(s), dernière erreur : ##order.error##</p>'
-            . '<p><a href="##order.url##">Ouvrir l\'écran Expéditions et cliquer « Renvoyer aux Achats »</a></p>';
+        $def  = PluginPrintgestionNotify::mailDefs()['purchaseorder_not_sent'];
+        $name = $def['name'];
 
         $existing     = $DB->request(['SELECT' => ['id'], 'FROM' => 'glpi_notificationtemplates', 'WHERE' => ['itemtype' => $itemtype, 'name' => $name], 'LIMIT' => 1])->current();
         $templates_id = is_array($existing) ? (int) $existing['id'] : 0;
         if ($templates_id <= 0) {
-            $templates_id = (int) (new NotificationTemplate())->add(['name' => $name, 'itemtype' => $itemtype, 'comment' => PluginPrintgestionNotify::COMMENT, 'css' => '']);
-            (new NotificationTemplateTranslation())->add([
-                'notificationtemplates_id' => $templates_id,
-                'language'                 => '',
-                'subject'                  => $subject,
-                'content_text'             => trim(html_entity_decode(strip_tags(str_replace('</p>', "\n", $html)))),
-                'content_html'             => $html,
-            ]);
+            $templates_id = PluginPrintgestionMailtemplate::create($name, $itemtype, PluginPrintgestionNotify::COMMENT, $def);
         }
         $notifications_id = (int) (new Notification())->add([
             'name'         => $name,
