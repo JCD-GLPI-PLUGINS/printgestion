@@ -222,6 +222,12 @@ class PluginPrintgestionEntityscope {
 
     /** Hook item_update d'une imprimante : ses données techniques suivent sa nouvelle entité (fiche ou transfert). */
     public static function onPrinterUpdate(CommonDBTM $item): void {
+        global $DB;
+
+        // Changement de client : le message d'un transfert d'alerte, écrit pour l'ancien, ne se lit plus chez le nouveau.
+        if (in_array('entities_id', (array) ($item->updates ?? []), true) && $DB->tableExists('glpi_plugin_printgestion_alerttransfers')) {
+            $DB->update('glpi_plugin_printgestion_alerttransfers', ['comment' => null], ['printers_id' => (int) $item->getID()]);
+        }
         if (array_intersect(['entities_id', 'is_recursive'], (array) ($item->updates ?? []))) {
             $fixed = self::reconcile('glpi_printers', (int) $item->getID());
             if (!empty($fixed)) {

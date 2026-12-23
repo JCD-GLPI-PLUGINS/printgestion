@@ -48,6 +48,14 @@ class PluginPrintgestionSecurity {
     }
 
     /**
+     * Même règle que canAccessPrinter(), en critères : pour lire d'un coup les imprimantes de toutes les lignes d'une
+     * page. $table : glpi_printers, ou son alias dans la requête.
+     */
+    public static function getPrinterCriteria(string $table = 'glpi_printers'): array {
+        return array_merge(getEntitiesRestrictCriteria($table, '', '', true), Printer::getAssignableVisiblityCriteria($table));
+    }
+
+    /**
      * Ligne d'une donnée commerciale (expédition, alerte) dans le périmètre de l'utilisateur : son entité,
      * figée à la création, ou une entité parente si la ligne est récursive. Jamais l'entité actuelle de
      * l'imprimante : après un transfert, l'historique reste au client d'origine.

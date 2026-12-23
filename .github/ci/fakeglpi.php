@@ -174,9 +174,15 @@ class FakeDB {
                 $on              = $spec['ON'];
                 $new_key         = array_key_exists($alias, $on) ? $alias : $table;
                 $other           = array_values(array_diff(array_keys($on), [$new_key]))[0];
+                // Condition de plus : ['AND' => ['s.champ' => valeur, ou expression `a`.`champ`]].
+                $extra           = $on[0]['AND'] ?? [];
                 $next            = [];
                 foreach ($combined as $row) {
                     $hits = array_filter($this->tables[$table] ?? [], static fn(array $j) => ($j[$on[$new_key]] ?? null) == ($row[$other][$on[$other]] ?? null) && ($row[$other] ?? null) !== null);
+                    foreach ($extra as $key => $value) {
+                        $wanted = is_object($value) ? self::value($row, str_replace('`', '', $value->expression), $base) : $value;
+                        $hits   = array_filter($hits, static fn(array $j) => self::same($j[self::field($key)] ?? null, $wanted));
+                    }
                     foreach ($hits as $hit) {
                         $next[] = $row + [$alias => $hit];
                     }
@@ -284,6 +290,7 @@ class FakeDB {
         return true;
     }
     public int $last_id = 0;
+    public static function quoteName(string $name): string { return '`' . str_replace('.', '`.`', $name) . '`'; }
     public function insertId(): int { return $this->last_id; }
 
     public function update(string $table, array $data, array $where): bool {
@@ -407,7 +414,7 @@ class MassiveAction {
     public function getItems() { return $this->items; }
     public function getAction() { return $this->action; }
     public function getInput() { return $this->input; }
-    public function itemDone($itemtype, $id, $result) { $this->done[(int) $id] = $result; }
+    public function itemDone($itemtype, $id, $result) { foreach ((array) $id as $one) { $this->done[(int) $one] = $result; } }
     public function addMessage($message) { $this->messages[] = html_entity_decode($message, ENT_QUOTES, 'UTF-8'); }
 }
 class Session {
@@ -455,6 +462,7 @@ class PluginPrintgestionSchema {
     /** Faux : colonnes ajoutées depuis la version installée pas encore posées. */
     static bool $late = true;
     static function ensureLate(bool $force = false): bool { return self::$late; }
+    static function insertBulk(string $table, array $rows, int $chunk = 500): void { global $DB; foreach ($rows as $row) { $DB->insert($table, $row); } }
 }
 /**
  * Configuration : valeurs posées par le test dans $values, sinon les défauts du code — ceux de TONER_SETTINGS lus dans
@@ -483,7 +491,13 @@ class PluginPrintgestionConfig {
 }
 class NotificationEvent {
     public static array $raised = [];
-    static function raiseEvent($event, $item) { self::$raised[] = [$event, $item->getID()]; return true; }
+    /** Erreur de GLPI pendant l'émission. */
+    public static ?Throwable $error = null;
+    static function raiseEvent($event, $item) {
+        if (self::$error !== null) { throw self::$error; }
+        self::$raised[] = [$event, $item->getID()];
+        return true;
+    }
 }
 
 // ── Classes du plugin hors du sujet testé ────────────────────────────────────
@@ -509,13 +523,15 @@ class PluginPrintgestionLogger {
 }
 class PluginPrintgestionSecurity {
     static function canAccessRow(array $row): bool { return (int) ($row['entities_id'] ?? 0) !== 99; }
-    static function canAccessPrinter(int $id): bool { return true; }
+    static function canAccessPrinter(int $id): bool { global $DB; return (int) ($DB->row('glpi_printers', $id)['entities_id'] ?? 0) !== 99; }
     static function getAccessibleExpedition(int $id): ?array {
         global $DB;
         $row = $DB->row('glpi_plugin_printgestion_expeditions', $id);
         return is_array($row) && self::canAccessRow($row) ? $row : null;
     }
 }
+// Alertes, leur vue et les verrous simulés, sauf pour le test qui charge les vraies classes (test_remplacement.php).
+if (!defined('FAKE_REAL_ALERTS')) {
 class PluginPrintgestionAlert {
     const STATUS_OK = 'ok';
     const STATUS_WATCH = 'watch';
@@ -532,6 +548,7 @@ class PluginPrintgestionAlertview {
     public static array $rebuilt = [];
     static function getTable() { return 'glpi_plugin_printgestion_alertviews'; }
     static function rebuild(?array $printer_ids = null): int { self::$rebuilt = array_merge(self::$rebuilt, $printer_ids ?? []); return 0; }
+}
 }
 // Résolution des cartouches simulée (référence 900), sauf pour le test qui charge la vraie classe (test_resolution.php).
 if (!defined('FAKE_REAL_SNMP')) {
@@ -557,6 +574,7 @@ class PluginPrintgestionDeliverylocation {
     }
 }
 /** Verrous : envoi en cours et demande en cours lus dans les tables ; garde et ticket posés par le test. */
+if (!defined('FAKE_REAL_ALERTS')) {
 class PluginPrintgestionGuard {
     const REASON_IN_PROGRESS = 'in_progress';
     const REASON_GUARD       = 'guard';
@@ -585,6 +603,7 @@ class PluginPrintgestionGuard {
         return $out;
     }
     static function evaluateLive(array $slots, array $options = []): array { return self::evaluate($slots, $options); }
+}
 }
 
 function fake_load_plugin(string $inc): void {
@@ -619,13 +638,16 @@ function fake_reset(): void {
     Session::$inactive                    = [];
     PluginPrintgestionLogger::$locks      = [];
     PluginPrintgestionLogger::$foreign    = [];
-    PluginPrintgestionGuard::$manual      = [];
-    PluginPrintgestionAlertview::$rebuilt = [];
     PluginPrintgestionLogger::$errors     = [];
     PluginPrintgestionLogger::$lines      = [];
     NotificationEvent::$raised            = [];
+    NotificationEvent::$error             = null;
     PluginPrintgestionConfig::$values     = [];
-    PluginPrintgestionAlert::$installs    = [];
+    if (!defined('FAKE_REAL_ALERTS')) {
+        PluginPrintgestionGuard::$manual      = [];
+        PluginPrintgestionAlertview::$rebuilt = [];
+        PluginPrintgestionAlert::$installs    = [];
+    }
 }
 
 /** Expédition de test : valeurs par défaut d'une commande en attente. */

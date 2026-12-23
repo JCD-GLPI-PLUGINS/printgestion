@@ -64,14 +64,14 @@ $check('code « autre » sans technicien, critique : blocage, libellé = texte d
     $pick($S::classifyAlert(['sev' => 3, 'train' => 3, 'grp' => 5, 'code' => 2, 'desc' => 'Carte réseau absente']), ['category', 'label']),
     ['category' => 'blocking', 'label' => 'Carte réseau absente']);
 $check('panne (30) : intervention', $S::classifyAlert(['sev' => 3, 'grp' => 10, 'code' => 30])['category'], 'service');
-$check('plus de papier dans un bac (13, groupe 8) : blocage', $pick($S::classifyAlert(['sev' => 3, 'grp' => 8, 'grpi' => 2, 'code' => 13]), ['category', 'label']),
-    ['category' => 'blocking', 'label' => 'Plus de papier']);
+$check('plus de papier dans un bac (13, groupe 8) : information, même critique', $pick($S::classifyAlert(['sev' => 3, 'grp' => 8, 'grpi' => 2, 'code' => 13]), ['category', 'label']),
+    ['category' => 'info', 'label' => 'Plus de papier']);
 $check('papier bientôt fini (12, groupe 8) : information', $S::classifyAlert(['sev' => 4, 'grp' => 8, 'code' => 12])['category'], 'info');
 $seen2 = [];
 $check('bac de récupération presque plein (1107) : entretien', $S::classifyAlert(['sev' => 4, 'grp' => 11, 'code' => 1107])['category'], 'maintenance');
 $check('bac de récupération plein (15, groupe 11) : entretien', $S::classifyAlert(['sev' => 3, 'grp' => 11, 'code' => 15])['family'], 'waste');
 $check('toner vide (1101) : consommable, jamais une alerte de plus', $S::classifyAlert(['sev' => 3, 'grp' => 11, 'code' => 1101])['category'], 'supply');
-$check('bac de sortie plein (903) : blocage', $S::classifyAlert(['sev' => 3, 'grp' => 9, 'code' => 903])['category'], 'blocking');
+$check('bac de sortie plein (903) : information', $S::classifyAlert(['sev' => 3, 'grp' => 9, 'code' => 903])['category'], 'info');
 $check('capot refermé (4) : bruit, pas historisé', $S::classifyAlert(['sev' => 4, 'grp' => 6, 'code' => 4]), null);
 $check('préchauffage (24) : bruit', $S::classifyAlert(['sev' => 4, 'grp' => 5, 'code' => 24]), null);
 $check('sévérité « changement d\'état » (5) : bruit', $S::classifyAlert(['sev' => 5, 'grp' => 6, 'code' => 3]), null);
@@ -196,10 +196,10 @@ $check('bourrage dit deux fois : une seule ligne ; porte ouverte reprise de l\'�
 // Codes de la norme (RFC 3805, liste de l'IANA) : un changement de papier ou une feuille à glisser est un geste, un bac
 // mal placé ou qui ne monte plus est une panne.
 foreach ([
-    [809, 'blocking', 'Changement de papier demandé'], [810, 'blocking', 'Alimentation manuelle demandée'], [811, 'service', 'Défaut de positionnement du bac'],
-    [812, 'service', "Défaut d'élévation du bac"], [813, 'blocking', 'Format de papier indisponible'], [815, 'blocking', 'Bourrage papier'],
+    [809, 'info', 'Changement de papier demandé'], [810, 'info', 'Alimentation manuelle demandée'], [811, 'service', 'Défaut de positionnement du bac'],
+    [812, 'service', "Défaut d'élévation du bac"], [813, 'info', 'Format de papier indisponible'], [815, 'blocking', 'Bourrage papier'],
     [817, 'maintenance', "Rouleau d'entraînement : fin de vie proche"], [907, 'service', 'Panne du bac de sortie'], [1118, 'blocking', 'Unité de fusion absente'],
-    [1306, 'blocking', 'Bourrage papier'], [1323, 'blocking', 'Bac de sortie plein'],
+    [1306, 'blocking', 'Bourrage papier'], [1323, 'info', 'Bac de sortie plein'],
 ] as [$code, $category, $label]) {
     $check("code {$code} : {$label}", $pick($S::classifyAlert(['sev' => 4, 'train' => 3, 'grp' => 8, 'grpi' => 1, 'code' => $code]), ['category', 'label']), ['category' => $category, 'label' => $label]);
 }
@@ -221,22 +221,22 @@ $tray  = ['sev' => 4, 'train' => 3, 'grp' => 8, 'grpi' => 2, 'code' => 808, 'des
 $sleep = ['sev' => 4, 'train' => 3, 'grp' => 5, 'grpi' => -1, 'code' => 504, 'desc' => 'Sleep'];
 // Bac vide.
 $check('un bac vide, imprimante en marche : information', $lecture([$tray], '0000', 3), ['info Bac papier vide']);
-$check('le même, « plus de papier » dans l\'état : blocage, une seule ligne', $lecture([$tray], '4000', 5), ['blocking Plus de papier']);
-$check('… même si l\'état général dit seulement « en alerte »', $lecture([$tray], '4000', 3), ['blocking Plus de papier']);
-$check('… et le délai part de l\'arrêt, pas du jour où le bac s\'est vidé', $S::interpret(['alerts' => [$tray], 'hr' => ['errors' => '4000', 'device' => 5]])[0]['age'], null);
-$check('imprimante arrêtée, rien d\'autre ne l\'explique : blocage', $lecture([$tray], '0000', 5), ['blocking Plus de papier']);
+$check('le même, « plus de papier » dans l\'état : une information, une seule ligne', $lecture([$tray], '4000', 5), ['info Plus de papier']);
+$check('… même si l\'état général dit seulement « en alerte »', $lecture([$tray], '4000', 3), ['info Plus de papier']);
+$check('… avec l\'heure où le bac s\'est vidé', $S::interpret(['alerts' => [$tray], 'hr' => ['errors' => '4000', 'device' => 5]])[0]['age'], 9 * 86400);
+$check('imprimante arrêtée, rien d\'autre ne l\'explique : information', $lecture([$tray], '0000', 5), ['info Bac papier vide']);
 $check('arrêtée par un bourrage : le bac vide reste une information', $lecture([$tray, ['sev' => 3, 'grp' => 13, 'code' => 8]], '0400', 5), ['info Bac papier vide', 'blocking Bourrage papier']);
 $check('arrêtée faute de toner : le bac vide reste une information', $lecture([$tray], '1000', 5), ['info Bac papier vide', 'supply Toner vide']);
-$check('plus de papier, critique : blocage', $lecture([['sev' => 3] + $tray], '0000', 3), ['blocking Plus de papier']);
-$check('sévérité non dite, état inconnu : blocage, comme avant', $lecture([['sev' => 1] + $tray]), ['blocking Plus de papier']);
+$check('plus de papier, critique : information', $lecture([['sev' => 3] + $tray], '0000', 3), ['info Plus de papier']);
+$check('sévérité non dite, état inconnu : information', $lecture([['sev' => 1] + $tray]), ['info Plus de papier']);
 $check('sévérité non dite, imprimante en marche : information', $lecture([['sev' => 1] + $tray], '0000', 2), ['info Bac papier vide']);
 $check('état seul, un bac vide (0004), en marche : information', $lecture([], '0004', 3), ['info Bac papier vide']);
-$check('état seul, un bac vide (0004), arrêtée : blocage', $lecture([], '0004', 5), ['blocking Plus de papier']);
-$check('état seul, plus de papier et bac vide : une seule ligne', $lecture([], '4004', 5), ['blocking Plus de papier']);
-$check('état seul, un bac vide (0004), état général inconnu : blocage, comme avant', $lecture([], '0004'), ['blocking Bac papier vide']);
+$check('état seul, un bac vide (0004), arrêtée : information', $lecture([], '0004', 5), ['info Bac papier vide']);
+$check('état seul, plus de papier et bac vide : une seule ligne', $lecture([], '4004', 5), ['info Plus de papier']);
+$check('état seul, un bac vide (0004), état général inconnu : information', $lecture([], '0004'), ['info Bac papier vide']);
 $check('bac vide dit en avertissement, état général inconnu : information', $lecture([$tray]), ['info Bac papier vide']);
 $check('état général inconnu mais au repos (hrPrinterStatus 3) : en marche', array_column($S::interpret(['alerts' => [], 'hr' => ['errors' => '0104', 'printer' => 3]]), 'category'), ['info', 'info']);
-$check('arrêtée faute de papier, toner presque vide « critique » : blocage quand même', $lecture([$tray, ['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1104]], '0000', 5), ['blocking Plus de papier', 'supply Toner presque vide']);
+$check('arrêtée faute de papier, toner presque vide « critique » : rien à alerter', $lecture([$tray, ['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1104]], '0000', 5), ['info Bac papier vide', 'supply Toner presque vide']);
 $check('arrêtée, toner vide critique : le bac vide reste une information', $lecture([$tray, ['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1101]], '0000', 5), ['info Bac papier vide', 'supply Toner vide']);
 $check('état général pas lu cette fois, en marche au relevé précédent : information', array_column($S::interpret(['alerts' => [], 'hr' => ['errors' => '0100', 'device' => 1, 'before' => 3]]), 'category'), ['info']);
 $check('état général pas lu, arrêtée au relevé précédent : intervention', array_column($S::interpret(['alerts' => [], 'hr' => ['errors' => '0100', 'before' => 5]]), 'category'), ['service']);
@@ -259,14 +259,18 @@ $check('HP 66.80 : l\'alerte part tout de suite', $alerts($hp('66.80.27 Erreur')
 foreach (['13.80.27 Erreur', '66.10.27 Erreur', '10.66.80.27', '66.80.27.1', 'v66.80.271'] as $text) {
     $check("« {$text} » : pas ce code", $S::classifyAlert($hp($text))['category'], 'blocking');
 }
-$check('hors ligne seule : toujours un blocage', $lecture([], '0200', 5), ['blocking Hors ligne']);
+$check('hors ligne seule : en pause, une information', $lecture([], '0200', 5), ['info En pause, mais joignable']);
+$check('hors ligne dit par une alerte (22, 1016) : pareil', [$lecture([['sev' => 3, 'grp' => 5, 'code' => 22]], '0200', 5), $lecture([['sev' => 3, 'grp' => 10, 'code' => 1016]])],
+    [['info En pause, mais joignable'], ['info Moteur d\'impression : en pause']]);
 // Ricoh : chaque arrêt lève « hors ligne » et « intervention demandée ».
 $ricoh = static fn(string $text, int $sev = 4, int $train = 5, int $code = 1, int $grp = 5): array => ['sev' => $sev, 'train' => $train, 'grp' => $grp, 'grpi' => 1, 'code' => $code, 'desc' => $text];
-$check('Ricoh, bac de sortie plein : un blocage, rien d\'autre', $lecture([$ricoh('Full: Finisher Shift Tray {40341}', 3, 3, 903, 9)], '0300', 5), ['blocking Bac de sortie plein']);
+$check('Ricoh, bac de sortie plein : une information, rien d\'autre', $lecture([$ricoh('Full: Finisher Shift Tray {40341}', 3, 3, 903, 9)], '0300', 5), ['info Bac de sortie plein']);
 $check('Ricoh, agrafes épuisées : un blocage, rien d\'autre', $lecture([$ricoh('Need more Staples {40490}', 3, 4)], '0300', 5), ['blocking Need more Staples {40490}']);
 $check('Ricoh, appel au technicien : une intervention, rien d\'autre', $lecture([$ricoh('Call Service Center: SC542-0 {40800}', 3)], '0300', 5), ['service Call Service Center: SC542-0 {40800}']);
-$check('Ricoh, toner vide : « hors ligne » garde l\'alerte de l\'arrêt', $lecture([$ricoh('Empty: Black Toner {40010}', 3, 4, 1101, 11)], '0300', 5), ['supply Toner vide', 'blocking Hors ligne']);
-$check('Ricoh hors ligne : une seule ligne', $lecture([$ricoh('Offline {10002}', 1, 3)], '0200', 5), ['blocking Offline {10002}']);
+$check('Ricoh, toner vide : l\'arrêt garde son alerte', $lecture([$ricoh('Empty: Black Toner {40010}', 3, 4, 1101, 11)], '0300', 5), ['supply Toner vide', 'blocking Imprimante à l\'arrêt']);
+$check('autre marque, toner vide et hors ligne : pareil', $lecture([['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1101]], '0200', 5), ['supply Toner vide', 'blocking Imprimante à l\'arrêt']);
+$check('Ricoh hors ligne : une seule ligne, une information', $lecture([$ricoh('Offline {10002}', 1, 3)], '0200', 5), ['info En pause, mais joignable']);
+$check('… même au niveau technicien', $S::classifyAlert($ricoh('Offline {10002}', 3))['category'], 'info');
 $check('Ricoh, simple avertissement : « intervention demandée » de l\'état gardée si elle est arrêtée', $lecture([$ricoh('Nearly Full: Waste Toner {10032}', 4, 4, 1107, 11)], '0100', 5),
     ['maintenance Bac de récupération presque plein', 'service Intervention demandée']);
 foreach ([
@@ -377,80 +381,198 @@ $DB->insert('', ['signature' => 'A:11:5:13:0', 'category' => 'supply', 'label' =
 $store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, ['ok' => true, 'alerts' => [['sev' => 3, 'grp' => 11, 'grpi' => 5, 'code' => 13]], 'supplies' => [['i' => '1.5', 'class' => 4, 'type' => 4, 'desc' => 'Waste Toner']]], 4, ['id' => 1], ['A:11:5:13:0' => $DB->rows[1]], &$seen2, null]);
 $check('bac plein déjà ouvert avant la mise à jour : entretien, en alerte', $state(), ['Bac de récupération plein|maintenance|ouverte|alerte']);
 
-// Bac vide depuis neuf jours : information. L'imprimante s'arrête : une autre ligne, dont le délai part de l'arrêt.
-$last = null;
-$hr = static function (string $errors, int $device, array $alerts) use ($store, &$last): void {
+$last = $since = $answer = null;
+$gap  = 0;
+$hr = static function (string $errors, int $device, array $alerts, array $more = []) use ($S, $store, &$last, &$since, &$answer, &$gap): void {
     global $DB;
     $open = $seen = [];
     foreach ($DB->rows as $row) { if ($row['date_end'] === null) { $open[$row['signature']] = $row; } }
-    $store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, ['ok' => true, 'alerts' => $alerts, 'hr' => ['errors' => $errors, 'device' => $device]], 4, ['id' => 1, 'hr_device' => $last], $open, &$seen, null]);
+    $known   = ['id' => 1, 'hr_device' => $last, 'service_since' => $since, 'date_answer' => $answer ?? date('Y-m-d H:i:s', time() - 3600)];
+    $reading = $more + ['ok' => true, 'alerts' => $alerts, 'hr' => ['errors' => $errors, 'device' => $device]];
+    $since   = $reading['service_since'] = $S::serviceSince($reading, $known, time());
+    $store->invokeArgs(null, [['id' => 1, 'entities_id' => 0, 'is_recursive' => 0], 1, $reading, 4, $known, $open, &$seen, null, 24]);
     $last = $device;
 };
-$DB = new PgBase();
-$hr('0000', 3, [$tray]);
-$check('bac vide depuis neuf jours, imprimante en marche : pas d\'alerte', $state(), ['Bac papier vide|info|ouverte|-']);
-$DB->rows[1]['date_solved'] = date('Y-m-d H:i:s');
-$hr('4000', 5, [$tray]);
-$check('arrêtée faute de papier : une ligne de blocage, pas encore d\'alerte', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|ouverte|-']);
-$DB->rows[2]['date_begin'] = date('Y-m-d H:i:s', time() - 5 * 3600);
-$hr('4000', 5, [$tray]);
-$check('… depuis cinq heures : alerte, même si l\'information avait été solutionnée', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|ouverte|alerte']);
-$hr('0000', 3, [$tray]);
-$check('en marche depuis un seul relevé : l\'alerte attend', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|ouverte|alerte']);
-$hr('0000', 3, [$tray]);
-$check('papier remis dans un autre bac : l\'arrêt reste dans l\'historique, avec son alerte', $state(), ['Bac papier vide|info|fermée|-', 'Plus de papier|blocking|fermée|alerte', 'Bac papier vide|info|ouverte|-']);
+// Le temps passe : débuts des lignes et de la demande d'intervention reculés d'autant.
+$later = static function (int $hours) use (&$since): void {
+    foreach ($GLOBALS['DB']->rows as $id => $row) { $GLOBALS['DB']->rows[$id]['date_begin'] = date('Y-m-d H:i:s', strtotime($row['date_begin']) - $hours * 3600); }
+    $since = $since === null ? null : date('Y-m-d H:i:s', strtotime($since) - $hours * 3600);
+};
+$start = static function (?int $device = null) use (&$last, &$since, &$answer): void { $GLOBALS['DB'] = new PgBase(); $last = $device; $since = $answer = null; };
+// Papier : une information, une seule ligne, que l'imprimante tourne encore ou non, et quelle que soit la durée.
+$start();
+$hr('0000', 3, [$tray]); $hr('4000', 5, [$tray]); $later(300); $hr('4000', 5, [$tray]);
+$check('bac vide depuis des jours, puis plus de papier du tout : une ligne, jamais d\'alerte', $state(), ['Plus de papier|info|ouverte|-']);
+$hr('0000', 3, []);
+$check('papier remis : la ligne se ferme seule', $state(), ['Plus de papier|info|fermée|-']);
+// Une ligne de papier ouverte et en alerte avant la 1.0.6 perd son alerte et garde son début.
+foreach (['A:8:2:808:0' => 'blocking', 'A:8:2:808:0:info' => 'info'] as $signature => $category) {
+    $start(5); $begin = date('Y-m-d H:i:s', time() - 6 * 86400);
+    $DB->insert('', ['signature' => $signature, 'category' => $category, 'label' => 'Plus de papier', 'description' => 'No Paper Tray2', 'date_begin' => $begin, 'date_alert' => $category === 'blocking' ? $begin : null]);
+    $hr('0000', 5, [['sev' => 3] + $tray]);
+    $check("ligne « {$category} » d'avant la 1.0.6 : une information, même début", [$state(), $DB->rows[1]['date_begin'], $DB->rows[1]['signature']], [['Plus de papier|info|ouverte|-'], $begin, 'A:8:2:808:0']);
+}
+
+// Le relevé de décembre : cinq lignes pour un bac 2 vide. Il en reste deux, des informations, et rien ne s'alerte.
+$bac2   = ['sev' => 3, 'train' => 3, 'grp' => 8, 'grpi' => 2, 'loc' => 11205, 'code' => 13, 'desc' => 'Bac 2 vide', 'age' => 6 * 86400];
+$charge = ['sev' => 3, 'train' => 3, 'grp' => 5, 'grpi' => 1, 'loc' => 41226, 'code' => 1, 'desc' => 'Charger Bac 2', 'age' => 6 * 86400];
+$paused = ['sev' => 3, 'train' => 1, 'grp' => 5, 'grpi' => 1, 'loc' => 0, 'code' => 22, 'desc' => 'Paused', 'age' => 8 * 60];
+$cinq   = [$bac2, $charge, $paused];
+$start(5); $begin = date('Y-m-d H:i:s', time() - 6 * 86400);
+foreach ([['B:serviceRequested', 'service', 'Intervention demandée', null, 480, true], ['B:lowPaper', 'info', 'Papier bientôt épuisé', null, 480, false],
+    ['A:8:2:13:11205', 'blocking', 'Plus de papier', 'Bac 2 vide', 6 * 86400, false], ['A:5:1:22:0', 'blocking', 'Imprimante : hors ligne', 'Paused', 480, true],
+    [$S::classifyAlert($charge)['signature'], 'blocking', 'Charger Bac 2', 'Charger Bac 2', 6 * 86400, true]] as [$sig, $cat, $label, $desc, $ago, $alerted]) {
+    $DB->insert('', ['signature' => $sig, 'category' => $cat, 'label' => $label, 'description' => $desc, 'date_begin' => date('Y-m-d H:i:s', time() - $ago), 'date_alert' => $alerted ? date('Y-m-d H:i:s') : null]);
+}
+$hr('8300', 5, $cinq);
+$check('cinq lignes pour un bac vide : deux informations restent, aucune alerte', $state(), ['Intervention demandée|service|fermée|alerte', 'Papier bientôt épuisé|info|fermée|-',
+    'Plus de papier|info|ouverte|-', 'Imprimante : hors ligne|blocking|fermée|alerte', 'Charger Bac 2|info|ouverte|-']);
+$later(47); $hr('8300', 5, $cinq);
+$check('… 47 h plus tard : toujours rien', count($DB->rows), 5);
+$later(2); $hr('8300', 5, $cinq);
+$check('… au-delà de 48 h d\'« intervention demandée » : une seule alerte', array_slice($state(), 5), ['Intervention demandée depuis plus de 48 h|service|ouverte|alerte']);
+$hr('0000', 3, []);
+$check('… papier remis : tout se ferme', array_filter($state(), static fn(string $l): bool => str_contains($l, 'ouverte')), []);
+$start(); $hr('8300', 5, $cinq);
+$check('le même relevé sur une imprimante neuve : deux informations', $state(), ['Plus de papier|info|ouverte|-', 'Charger Bac 2|info|ouverte|-']);
+$hr('0100', 5, []);
+$check('papier remis, l\'intervention reste demandée : une vraie panne, alertée tout de suite', array_slice($state(), 2), ['Intervention demandée|service|ouverte|alerte']);
+$start(); $hr('4100', 5, []); $later(62); $answer = date('Y-m-d H:i:s', time() - 62 * 3600); $hr('4100', 5, []); $answer = null; $later(20); $hr('4100', 5, []);
+$check('éteinte tout le week-end : les 48 h repartent du lundi', $state(), ['Plus de papier|info|ouverte|-']);
+$later(30); $hr('4100', 5, []);
+$check('… puis l\'alerte vient', array_slice($state(), 1), ['Intervention demandée depuis plus de 48 h|service|ouverte|alerte']);
+
+// « Intervention demandée » : ce qui l'explique, et ce qui ne l'explique jamais.
+$check('hors ligne n\'explique rien : intervention', $lecture([$paused], '0300', 5), ['info En pause, mais joignable', 'service Intervention demandée']);
+$check('un bac vide en simple avertissement non plus', $lecture([$tray], '0100', 5), ['info Bac papier vide', 'service Intervention demandée']);
+$check('ni l\'état « un bac est vide »', $lecture([], '0104', 5), ['service Intervention demandée', 'info Bac papier vide']);
+$check('ni un toner vide', $lecture([['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1101]], '0300', 5), ['supply Toner vide', 'service Intervention demandée']);
+$check('ni un tambour en fin de vie', $lecture([['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1112]], '0100', 5), ['maintenance Tambour : fin de vie atteinte', 'service Intervention demandée']);
+$check('ni un message inconnu', $lecture([$hp('50.2F.00')], '0300', 5), ['blocking 50.2F.00', 'service Intervention demandée']);
+$check('un bourrage, oui : il a sa propre alerte', $lecture([$jamA = ['sev' => 3, 'grp' => 13, 'code' => 8]], '0700', 5), ['blocking Bourrage papier']);
+$check('une panne et un bac vide : la panne alerte', $lecture([$bac2, ['sev' => 3, 'grp' => 10, 'code' => 30]], '0300', 5), ['info Plus de papier', 'service Panne']);
+$check('« plein » n\'est du papier qu\'au bac de sortie', array_map(static fn(int $g): string => $S::classifyAlert(['sev' => 3, 'grp' => $g, 'code' => 15])['category'], [9, 5, 10, 12]), ['info', 'blocking', 'blocking', 'blocking']);
+
+// Une vraie demande d'intervention ne disparaît pas parce qu'on ouvre le capot ou qu'un bac se vide ensuite.
+$cover = ['sev' => 3, 'train' => 3, 'grp' => 6, 'grpi' => 1, 'code' => 3, 'desc' => 'Cover open', 'age' => null];
+$start(); $hr('0100', 5, []); $later(3); $hr('0900', 5, [$cover]); $hr('0100', 5, []);
+$check('capot ouvert pendant une panne : la même ligne continue', $state(), ['Intervention demandée|service|ouverte|alerte', 'Capot ouvert|blocking|fermée|-']);
+$later(3); $hr('4100', 5, [['sev' => 3, 'age' => 600] + $bac2]);
+$check('… un bac se vide ensuite : elle continue aussi', $state()[0], 'Intervention demandée|service|ouverte|alerte');
+$start(); $hr('4100', 5, []); $later(50); $hr('4100', 5, []); $DB->rows[2]['date_solved'] = date('Y-m-d H:i:s'); $hr('4100', 5, [$cover]);
+$check('« Solutionné » tient : pas de ligne neuve', [count(array_filter($DB->rows, static fn($r): bool => $r['label'] !== 'Capot ouvert')), $DB->rows[2]['date_end']], [2, null]);
+
+// Un bac déjà vide à côté d'une panne ne l'explique pas quand il devient critique ; il peut alterner, la ligne reste.
+$opened = static fn(string $label): array => array_values(array_filter($state(), static fn(string $l): bool => str_starts_with($l, $label)));
+$low = ['sev' => 4] + $bac2; $crit = ['sev' => 3] + $bac2;
+$start(3); $hr('0000', 3, [$low]); $later(144); $hr('0100', 5, [$low]);
+foreach ([$crit, $low, $crit, $low, $crit] as $alert) { $later(1); $hr('0100', 5, [$alert]); }
+$check('bac vide, puis panne, puis bac critique : une seule alerte, qui reste', $opened('Intervention'), ['Intervention demandée|service|ouverte|alerte']);
+$start(3); $hr('0004', 3, []); $later(5); $hr('0104', 5, []); $later(3); $hr('4100', 5, []); $later(1); $hr('4100', 5, []);
+$check('le même par l\'état seul', $opened('Intervention'), ['Intervention demandée|service|ouverte|alerte']);
+// L'alerte des 48 h ne se referme pas pour un week-end éteint ou un relevé en marche.
+foreach (['éteinte 62 h' => 62, 'un relevé en marche' => 0] as $what => $off) {
+    $start(5); $hr('4100', 5, []); $later(50); $hr('4100', 5, []);
+    if ($off) { $later($off); $answer = date('Y-m-d H:i:s', time() - $off * 3600); } else { $later(1); $hr('4100', 3, []); $later(1); }
+    $hr('4100', 5, []); $answer = null; $later(1); $hr('4100', 5, []);
+    $check("alerte des 48 h, puis {$what} : la même ligne", $opened('Intervention'), ['Intervention demandée depuis plus de 48 h|service|ouverte|alerte']);
+}
+// Relevé une fois par jour, un jour manqué ; et deux secondes plus tôt que la veille.
+$start(); $hr('4100', 5, []); $later(24); $hr('4100', 5, []); $later(48); $answer = date('Y-m-d H:i:s', time() - 48 * 3600); $hr('4100', 5, []); $answer = null;
+$check('relevé par jour, un manqué : l\'alerte des 48 h vient', $opened('Intervention'), ['Intervention demandée depuis plus de 48 h|service|ouverte|alerte']);
+$start(); $hr('0000', 5, [$jamA]); $DB->rows[1]['date_begin'] = date('Y-m-d H:i:s', time() - 86400 + 2); $hr('0000', 5, [$jamA]);
+$check('bourrage de la veille, relevé deux secondes plus tôt : alerte', $state(), ['Bourrage papier|blocking|ouverte|alerte']);
+// État non lu une fois : rien ne se ferme, rien ne repart de zéro.
+foreach ([['', 5], ['', 0]] as [$empty, $device]) {
+    $start(); $hr('0400', 5, []); $later(12); $hr($empty, $device, []); $last = 5; $later(12); $hr('0400', 5, []);
+    $check("bourrage par l'état, un relevé sans état (marche {$device}) : une ligne, alerte à 24 h", $state(), ['Bourrage papier|blocking|ouverte|alerte']);
+    $start(); $hr('4100', 5, []); $later(24); $hr($empty, $device, []); $last = 5; $later(25); $hr('4100', 5, []);
+    $check("papier et intervention, un relevé sans état (marche {$device}) : l'alerte vient à 48 h", $opened('Intervention'), ['Intervention demandée depuis plus de 48 h|service|ouverte|alerte']);
+}
+$start(); $hr('0400', 5, []); $later(3); $hr('', 3, []);
+$check('état vide, imprimante en marche : plus rien, la ligne se ferme', $state(), ['Bourrage papier|blocking|fermée|-']);
+// Base de la 1.0.5 : la fausse intervention se ferme, un bourrage « technicien » attend ses 24 h, l'arrêt sur un toner continue.
+$start(5); $ago = static fn(int $h): string => date('Y-m-d H:i:s', time() - $h * 3600);
+$DB->insert('', ['signature' => 'B:serviceRequested', 'category' => 'service', 'label' => 'Intervention demandée', 'description' => null, 'date_begin' => $ago(5), 'date_alert' => $ago(5)]);
+$DB->insert('', ['signature' => 'A:8:2:13:11205', 'category' => 'blocking', 'label' => 'Plus de papier', 'description' => 'Bac 2 vide', 'date_begin' => $ago(6), 'date_alert' => $ago(1)]);
+$hr('4100', 5, [['age' => 6 * 3600] + $low]);
+$check('1.0.5, bac vide en avertissement et « plus de papier » : l\'intervention se ferme', $state(), ['Intervention demandée|service|fermée|alerte', 'Plus de papier|info|ouverte|-']);
+$start(5); $DB->insert('', ['signature' => 'A:13:1:8:0', 'category' => 'service', 'label' => 'Bourrage papier', 'description' => null, 'date_begin' => $ago(1), 'date_alert' => $ago(1)]);
+$hr('0000', 5, [['train' => 5, 'grpi' => 1] + $jamA]);
+$check('1.0.5, bourrage « technicien » d\'une heure : plus d\'alerte avant 24 h', $state(), ['Bourrage papier|blocking|ouverte|-']);
+$empty = ['sev' => 3, 'grp' => 11, 'grpi' => 1, 'code' => 1101];
+$start(5); $DB->insert('', ['signature' => 'B:offline', 'category' => 'blocking', 'label' => 'Hors ligne', 'description' => null, 'date_begin' => $ago(6), 'date_alert' => $ago(2)]);
+$hr('0200', 5, [$empty]);
+$check('1.0.5, « hors ligne » sur un toner vide : la même alerte continue', $state()[0], 'Imprimante à l\'arrêt|blocking|ouverte|alerte');
+$start(5); $hr('0200', 5, []); $later(9); $hr('0200', 5, [$empty]);
+$check('une pause ne donne pas son début à l\'arrêt', [$opened('En pause'), $opened('Imprimante')], [['En pause, mais joignable|info|fermée|-'], ['Imprimante à l\'arrêt|blocking|ouverte|-']]);
+// Ricoh lève « intervention demandée » et « hors ligne » à chaque arrêt : son message décide seul.
+$check('Ricoh, « Offline » critique : en pause, rien d\'autre', $lecture([$ricoh('Offline {10002}', 3, 3, 1, 5)], '0300', 5), ['info En pause, mais joignable']);
+$check('Bourrage en sévérité « autre » ou avertissement : il explique la demande', [$lecture([['sev' => 1] + $jamA], '0100', 5), $lecture([['sev' => 4] + $jamA], '0100', 5)], [['blocking Bourrage papier'], ['blocking Bourrage papier']]);
+
+// Bourrage et capot : 24 h. Pièce absente et message inconnu : 4 h.
+foreach ([['Bourrage papier', ['sev' => 3, 'grp' => 13, 'grpi' => 1, 'code' => 8], 23, 2], ['Capot ouvert', $cover, 23, 2], ['Paper jam in tray 2', $msg('Paper jam in tray 2', 3), 23, 2],
+    ['Unité de fusion absente', ['sev' => 3, 'grp' => 10, 'grpi' => 1, 'code' => 1118], 3, 2], ['Carte réseau absente', $msg('Carte réseau absente', 3), 3, 2]] as [$label, $alert, $before, $after]) {
+    $start(); $hr('0000', 5, [$alert]); $later($before); $hr('0000', 5, [$alert]);
+    $first = $state(); $later($after); $hr('0000', 5, [$alert]);
+    $check("{$label} : rien à {$before} h, une alerte ensuite", [$first, $state()], [["{$label}|blocking|ouverte|-"], ["{$label}|blocking|ouverte|alerte"]]);
+}
+// Heure de l'alerte non donnée : la sonde rend le temps de marche entier, qui n'est pas la durée du bourrage.
+$start(); $hr('0000', 5, [['sev' => 3, 'grp' => 13, 'grpi' => 1, 'code' => 8, 'age' => 30 * 86400]], ['uptime' => 30 * 86400]);
+$check('bourrage sans heure de début : le délai part du relevé', $state(), ['Bourrage papier|blocking|ouverte|-']);
+$start(); $hr('0000', 5, [['sev' => 3, 'grp' => 13, 'grpi' => 1, 'code' => 8, 'age' => 2 * 86400]], ['uptime' => 30 * 86400]);
+$check('bourrage daté de deux jours : alerte', $state(), ['Bourrage papier|blocking|ouverte|alerte']);
+
+// Messages libres : un geste du client est reconnu ; une panne, jamais prise pour du papier.
+$gesture = new ReflectionMethod($S, 'gestureOf');
+foreach (['paper' => ['Charger Bac 2', 'Charger Bac 2 : Ordinaire, A4', 'Chargez du papier dans le magasin 3', 'Ajoutez du papier', 'Load Tray 2', 'Load Letter paper in Tray 1', 'Tray 2 empty', 'Drawer 1 empty', 'Tiroir 1 vide',
+        'Bac 2 vide', 'Plus de papier', 'Out of paper', 'Papier nachlegen', 'Fach 2 leer', 'Cassetto 2 vuoto', 'Bandeja 2 vacía', 'Cargue papel', 'Insert paper in tray 2', 'Insérez du papier dans le bac 1', 'Papier épuisé : magasin 1', 'Paper out', 'Manually feed: Plain, A4', 'Tray 2 empty: Plain, A4. To use another tray, press OK'],
+    'size' => ['41.03.B2 Format inattendu dans le bac 2', 'Unexpected size in tray 2', 'Tray 2 size mismatch'],
+    'outfull' => ['Bac de sortie plein', 'Output bin full', 'Ausgabefach voll', 'Bac supérieur plein'],
+    'jam' => ['Bourrage papier', '13.B2.D1 Paper jam', 'Papierstau', 'No Paper Fed T1', 'No paper feed from cassette 1', 'Incident papier : magasin 1', 'Papier coincé'],
+    'open' => ['Capot avant ouvert', 'Front door open', 'Close cover: open', 'Couvercle ouvert : avant', 'Fermez la porte A', 'Close front cover'],
+    '' => ['Replace Tray 2 feed roller', 'Tray 2 feed unit abnormal', 'Paper feed trouble: Tray 2', 'Paper feed unit 2 abnormality', 'Feed roller life: tray 2', 'Machine check: tray 2 feed clutch',
+        'Tray 2 cannot be used. Load paper in another tray', 'Tray 2 lifting error', 'Erreur de levage du bac 2', 'Moteur du bac 2 : charger', 'Load staples', 'Charger la cartouche noire', 'Residual paper', 'Jamais utilisé',
+        'Call service: tray 2 empty', 'SC542 : bac 3 vide', 'E000-0001 / Magasin 3 : plus de papier', 'Door sensor failure, door open', 'Carte réseau absente', '50.2 Fuser',
+        'Insert Tray 2', 'Insérez le tiroir 2', 'Insert or close tray 2', 'Fuser overheated. Open front door to cool', 'E000001-0000 Load paper', 'C-D010 Tray 2 empty', '042-325 Tray 2 empty', 'CF000 Add paper',
+        'Tray 3 communication lost, load tray 2', 'Bac 2 débranché : charger le bac 1']] as $family => $texts) {
+    foreach ($texts as $text) {
+        $check("message « {$text} » : " . ($family ?: 'pas un geste'), $gesture->invoke(null, $text), $family);
+    }
+}
+$check('« Charger Bac 2 » au niveau technicien : reste une information', $S::classifyAlert(['train' => 5] + $charge)['category'], 'info');
+$check('bourrage au niveau technicien : reste un blocage', $S::classifyAlert(['sev' => 3, 'train' => 5, 'grp' => 13, 'code' => 8])['category'], 'blocking');
+$check('« Paper jam » au niveau technicien, simple avertissement : un blocage aussi', $pick($S::classifyAlert(['train' => 5] + $msg('Paper jam in tray 2')), ['category', 'family']), ['category' => 'blocking', 'family' => 'jam']);
+$check('bac tiré par une panne (812) : intervention', $S::classifyAlert(['sev' => 3, 'train' => 5, 'grp' => 8, 'code' => 812])['category'], 'service');
+
 // Une imprimante qui alterne « arrêtée » et « en marche » : une seule alerte, pas une par relevé.
-$DB = new PgBase(); $last = null;
+$start();
 foreach ([5, 3, 5, 3, 5, 3] as $device) { $hr('0100', $device, []); }
 $check('alternance arrêtée / en marche : une seule alerte', $state(), ['Intervention demandée|service|ouverte|alerte']);
 // Le premier relevé en marche tient une ligne d'arrêt déjà ouverte ; il n'en crée jamais, et n'en met aucune en alerte.
-$later = static function (int $hours): void {
-    foreach ($GLOBALS['DB']->rows as $id => $row) { $GLOBALS['DB']->rows[$id]['date_begin'] = date('Y-m-d H:i:s', strtotime($row['date_begin']) - $hours * 3600); }
-};
 $jam  = ['sev' => 3, 'train' => 3, 'grp' => 13, 'grpi' => 1, 'code' => 8, 'desc' => 'Paper jam', 'age' => null];
-$door = ['sev' => 3, 'train' => 3, 'grp' => 6, 'grpi' => 1, 'code' => 3, 'desc' => 'Cover open', 'age' => null];
-$DB = new PgBase(); $last = null;
+$start();
 $hr('0400', 5, [$jam]); $hr('0100', 3, []);
 $check('bourrage dégagé, puis veille avec « intervention demandée » : une information, aucune alerte', $state(), ['Bourrage papier|blocking|fermée|-', 'Intervention demandée|info|ouverte|-']);
-$DB = new PgBase(); $last = null;
-$hr('0000', 3, [$tray]); $DB->rows[1]['date_solved'] = date('Y-m-d H:i:s');
-$hr('0400', 5, [$tray, $jam]); $hr('0000', 3, [$tray]);
-$check('bac vide solutionné, bourrage passager : pas de fausse ligne « Plus de papier »', [$state(), $DB->rows[1]['date_solved'] !== null], [['Bac papier vide|info|ouverte|-', 'Bourrage papier|blocking|fermée|-'], true]);
-$DB = new PgBase(); $last = null;
-$hr('4000', 5, [$tray]); $later(5); $hr('0000', 3, [$tray]);
-$check('elle remarche quand le délai est atteint : pas d\'alerte', $state(), ['Plus de papier|blocking|ouverte|-']);
-$hr('0000', 3, [$tray]);
-$check('… puis l\'arrêt se ferme', $state(), ['Plus de papier|blocking|fermée|-', 'Bac papier vide|info|ouverte|-']);
-$DB = new PgBase(); $last = null;
-$hr('0000', 5, [$tray]); $later(3); $hr('0800', 5, [$tray, $door]); $later(2); $hr('0000', 5, [$tray]);
-$check('arrêtée faute de papier, capot ouvert un moment : le délai continue, une seule alerte', $state(), ['Plus de papier|blocking|ouverte|alerte', 'Capot ouvert|blocking|fermée|-']);
-$DB->rows[1]['date_solved'] = date('Y-m-d H:i:s'); $hr('0800', 5, [$tray, $door]); $hr('0000', 5, [$tray]);
-$check('… et « Solutionné » tient aussi', [$DB->rows[1]['date_end'], count($DB->rows)], [null, 3]);
-$DB = new PgBase(); $last = null;
-$hr('0004', 5, []); $later(5); $hr('0004', 5, []); $hr('4004', 5, []);
-$check('état seul, « bac vide » devient « plus de papier » : la même ligne, en alerte', $state(), ['Plus de papier|blocking|ouverte|alerte']);
-$hr('0004', 3, []);
-$check('… et elle tient au premier relevé en marche', $state(), ['Plus de papier|blocking|ouverte|alerte']);
-$hr('0004', 3, []);
-$check('… avant de laisser la place à l\'information', $state(), ['Plus de papier|blocking|fermée|alerte', 'Bac papier vide|info|ouverte|-']);
-$DB = new PgBase(); $last = null;
-$hr('0004', 1, []); $DB->rows[1]['date_solved'] = date('Y-m-d H:i:s'); $hr('4004', 1, []); $later(5); $hr('4004', 1, []);
-$check('état seul, « bac vide » solutionné puis plus de papier : une ligne neuve, en alerte', $state(), ['Bac papier vide|blocking|fermée|-', 'Plus de papier|blocking|ouverte|alerte']);
-$DB->rows[2]['date_solved'] = date('Y-m-d H:i:s'); $hr('0004', 5, []); $hr('4004', 5, []);
-$check('… « Plus de papier » solutionné, encore arrêtée : pas de ligne neuve', count($DB->rows), 2);
+$start();
+$hr('0000', 3, [$tray]); $hr('0400', 5, [$tray, $jam]); $hr('0000', 3, [$tray]);
+$check('bac vide, bourrage passager : deux lignes, aucune alerte', $state(), ['Bac papier vide|info|ouverte|-', 'Bourrage papier|blocking|fermée|-']);
+$start();
+$hr('0004', 5, []); $later(5); $hr('4004', 5, []); $hr('0004', 3, []);
+$check('état seul, « bac vide » puis « plus de papier » : la même ligne', $state(), ['Bac papier vide|info|ouverte|-']);
 // Lignes ouvertes par la version d'avant : la mise à jour les corrige au relevé suivant.
-$DB = new PgBase(); $last = 3;
+$start(3);
 $DB->insert('', ['signature' => 'B:serviceRequested', 'category' => 'service', 'label' => 'Intervention demandée', 'description' => null, 'date_begin' => date('Y-m-d H:i:s', time() - 86400), 'date_alert' => date('Y-m-d H:i:s')]);
 $hr('0100', 3, [$sleep]);
 $check('fausse intervention d\'avant la mise à jour : fermée, une information la remplace', $state(), ['Intervention demandée|service|fermée|alerte', 'Intervention demandée|info|ouverte|-']);
 $hr('0100', 5, [$sleep]);
 $check('… et une vraie revient tout de suite si l\'imprimante s\'arrête', $state(), ['Intervention demandée|service|fermée|alerte', 'Intervention demandée|info|fermée|-', 'Intervention demandée|service|ouverte|alerte']);
-$DB = new PgBase(); $last = 5;
+$start(5);
 $size = ['sev' => 3, 'train' => 3, 'grp' => 8, 'grpi' => 1, 'code' => 813, 'desc' => 'Load A4'];
 $DB->insert('', ['signature' => 'A:8:1:813:0:' . substr(sha1('loada'), 0, 8), 'category' => 'blocking', 'label' => 'Load A4', 'description' => 'Load A4', 'date_begin' => date('Y-m-d H:i:s', time() - 6 * 3600), 'date_alert' => date('Y-m-d H:i:s')]);
 $hr('0000', 5, [$size]);
-$check('code appris depuis : la ligne ouverte garde son début et son alerte', $state(), ['Format de papier indisponible|blocking|ouverte|alerte']);
-$DB = new PgBase(); $last = 3;
+$check('code appris depuis : la ligne ouverte garde son début, et n\'est plus une alerte', $state(), ['Format de papier indisponible|info|ouverte|-']);
+$start(3);
 PluginPrintgestionSnmpadapter::$levels = ['drumblack' => ['usable' => true, 'value' => 40, 'type' => 'percent']];
 $pcu = $ricoh('Near Replacing: Black PCU {30426}');
 $DB->insert('', ['signature' => $S::classifyAlert($pcu)['signature'], 'category' => 'service', 'label' => $pcu['desc'], 'description' => $pcu['desc'], 'date_begin' => date('Y-m-d H:i:s', time() - 86400), 'date_alert' => date('Y-m-d H:i:s')]);

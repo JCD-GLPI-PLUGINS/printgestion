@@ -1,6 +1,6 @@
 <?php
 /**
- * Liens de téléchargement donnés aux clients : création et annulation, depuis l'onglet « Déploiement Agent » de
+ * Liens de téléchargement donnés aux clients : envoi, renvoi et annulation, depuis l'onglet « Déploiement Agent » de
  * l'entité. Même droit que le téléchargement du fichier (Déploiement, lecture) et accès à l'entité ; en POST seulement,
  * jeton CSRF validé par CheckCsrfListener avant ce fichier.
  */
@@ -25,6 +25,9 @@ if (isset($_POST['add'])) {
     $result = PluginPrintgestionInstalllink::createFor($entity, $text('email'), $text('ips'));
 } elseif (isset($_POST['cancel'])) {
     $result      = PluginPrintgestionInstalllink::cancel((int) ($_POST['id'] ?? 0));
+    $entities_id = $result['entities_id'];
+} elseif (isset($_POST['resend'])) {
+    $result      = PluginPrintgestionInstalllink::resend((int) ($_POST['id'] ?? 0));
     $entities_id = $result['entities_id'];
 } else {
     $entities_id = null;

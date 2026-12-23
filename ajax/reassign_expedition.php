@@ -57,5 +57,5 @@ if (PluginPrintgestionExpedition::reassignToPrinter($expedition_id, $new_printer
     );
 }
 
-// Retour sur l'onglet « Alertes », où sont listées les alertes prioritaires.
-Html::redirect(PLUGIN_PRINTGESTION_WEBDIR . '/front/alerts.php');
+// Retour sur l'onglet « Alertes », partie « Envois », où sont listées ces alertes.
+Html::redirect(PluginPrintgestionPriorityalert::getPartURL('envois'));

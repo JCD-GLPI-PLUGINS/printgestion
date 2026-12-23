@@ -28,7 +28,11 @@ if (!Session::haveRight('plugin_printgestion_validation', UPDATE)) {
 // Lignes relues et recloisonnées côté serveur : les ids postés ne donnent accès qu'à ce que l'utilisateur voit.
 $ids     = array_map('intval', (array) ($_POST['ids'] ?? []));
 $preview = PluginPrintgestionAlertview::renderOrderPreview(
-    PluginPrintgestionAlertview::getOrderItems($ids, array_map('intval', (array) ($_POST['pg_location'] ?? []))),
+    PluginPrintgestionAlertview::getOrderItems(
+        $ids,
+        array_map('intval', (array) ($_POST['pg_location'] ?? [])),
+        PluginPrintgestionAlertview::companionKeys($_POST['pg_also'] ?? [])
+    ),
     $_POST['pg_newcart'] ?? []
 );
 

@@ -164,3 +164,120 @@
 .copy_to_clipboard_wrapper.pg-copy.flex-fill::after {
     font-family: "Font Awesome 7 Free", "Font Awesome 6 Free", sans-serif;
 }
+
+/* ── Alertes toner (PluginPrintgestionTonercell) : barre du niveau et mini-jauges ── */
+/* Couleurs des toners : celles de l'historique des cartouches (PluginPrintgestionTonerchart::COLORS). */
+.pg-ink-black   { background: #1f2328; }
+.pg-ink-cyan    { background: #0ea5e9; }
+.pg-ink-magenta { background: #d6336c; }
+.pg-ink-yellow  { background: #f2b200; }
+.pg-ink-other   { background: #868e96; }
+html[data-glpi-theme-dark="1"] .pg-ink-black { background: #aeb6bf; }
+
+.pg-level {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    white-space: nowrap;
+    vertical-align: top;
+}
+.pg-level-track {
+    flex: none;
+    width: 56px;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--tblr-body-color) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tblr-body-color) 22%, transparent);
+}
+.pg-level-fill {
+    display: block;
+    height: 100%;
+    min-width: 3px;
+    border-radius: 4px;
+}
+.pg-level-value {
+    font-weight: 600;
+}
+button.pg-level:hover .pg-level-value {
+    text-decoration: underline;
+}
+button.pg-level:focus-visible {
+    outline: 2px solid var(--tblr-primary);
+    outline-offset: 3px;
+    border-radius: 2px;
+}
+/* Sans pourcentage (« Vide », « Presque vide ») : hachures, jamais une longueur inventée. */
+.pg-level-none {
+    background: repeating-linear-gradient(-45deg,
+        color-mix(in srgb, var(--tblr-body-color) 30%, transparent) 0 2px,
+        transparent 2px 5px);
+}
+
+.pg-gauges {
+    display: inline-flex;
+    gap: 6px;
+    vertical-align: middle;
+    cursor: help;
+}
+.pg-gauge {
+    position: relative;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    width: 12px;
+}
+.pg-gauge-tube {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: 10px;
+    height: 20px;
+    overflow: hidden;
+    border-radius: 3px;
+    background-color: color-mix(in srgb, var(--tblr-body-color) 10%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tblr-body-color) 22%, transparent);
+}
+.pg-gauge-fill {
+    display: block;
+    width: 100%;
+    min-height: 2px;
+}
+.pg-gauge-unknown {
+    align-items: center;
+    background: none;
+    box-shadow: none;
+    border: 1px dashed color-mix(in srgb, var(--tblr-body-color) 45%, transparent);
+    font-size: 9px;
+    line-height: 1;
+}
+.pg-gauge-letter {
+    margin-top: 4px;
+    font-size: 9px;
+    line-height: 1;
+    color: var(--tblr-secondary);
+}
+/* Toner de la ligne : contour net et lettre en gras. */
+.pg-gauge-on .pg-gauge-tube {
+    outline: 1.5px solid var(--tblr-body-color);
+    outline-offset: 1px;
+}
+.pg-gauge-on .pg-gauge-letter {
+    font-weight: 700;
+    color: var(--tblr-body-color);
+}
+/* Toner en alerte (à surveiller, critique) : un point orange dans l'angle ; le mot est dans la bulle. */
+.pg-gauge-dot {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tblr-orange);
+    box-shadow: 0 0 0 1.5px var(--tblr-bg-surface, var(--tblr-body-bg));
+}

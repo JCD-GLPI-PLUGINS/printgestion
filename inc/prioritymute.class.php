@@ -344,15 +344,14 @@ class PluginPrintgestionPrioritymute {
     }
 
     /**
-     * Imprimantes masquées qui ont encore une erreur en alerte (Printerstatus::listAlerts() : ouverte, signalée,
-     * imprimante présente et qui répond) : « printer_error|id » => date de la plus récente mise en alerte.
+     * Imprimantes masquées qui ont encore une erreur en alerte (ouverte, signalée, imprimante présente) : « printer_error|id »
+     * => date de la plus récente mise en alerte. Éteinte au moment de la tâche, son problème reste ouvert : le masquage tient.
      */
     private static function printerProblems(array $printer_ids): array {
         global $DB;
 
         $events = 'glpi_plugin_printgestion_printerevents';
-        $states = 'glpi_plugin_printgestion_printerstates';
-        if (empty($printer_ids) || !$DB->tableExists($events) || !$DB->tableExists($states)) {
+        if (empty($printer_ids) || !$DB->tableExists($events)) {
             return [];
         }
         $out = [];
@@ -361,14 +360,12 @@ class PluginPrintgestionPrioritymute {
             'FROM'       => $events . ' AS e',
             'INNER JOIN' => [
                 'glpi_printers AS p' => ['ON' => ['e' => 'printers_id', 'p' => 'id']],
-                $states . ' AS s'    => ['ON' => ['s' => 'printers_id', 'p' => 'id']],
             ],
             'WHERE'      => [
                 'e.printers_id' => $printer_ids,
                 'e.date_end'    => null,
                 'NOT'           => ['e.date_alert' => null],
                 'p.is_deleted'  => 0,
-                's.answered'    => 1,
             ] + PluginPrintgestionPrinterstatus::notSolved('e.'),
             'GROUPBY'    => ['e.printers_id'],
         ]) as $row) {
