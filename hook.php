@@ -279,11 +279,24 @@ function plugin_printgestion_email_html(string $accent, string $title, string $b
 }
 
 /**
+ * Habillage des mails du lien d'installation : celui des mails de signature des plugins Gestion et RP (bandeau aux couleurs
+ * du menu de GLPI, carte blanche, pied facultatif). Couleurs en dur : une messagerie ne lit pas les styles de GLPI.
+ */
+function plugin_printgestion_client_mail_html(string $title, string $inner, string $foot = ''): string {
+    return '<div style="background:#f5f7fb;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#1d273b">'
+        . '<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #dadfe5;border-radius:8px;overflow:hidden">'
+        . '<div style="background:#2f3f64;color:#ffffff;padding:16px 24px;font-size:16px;font-weight:bold">' . $title . '</div>'
+        . '<div style="padding:24px">' . $inner . '</div>'
+        . ($foot !== '' ? '<div style="padding:14px 24px;background:#f5f7fb;border-top:1px solid #dadfe5;color:#5b6270;font-size:12px">' . $foot . '</div>' : '')
+        . '</div></div>';
+}
+
+/**
  * Partie texte d'un gabarit, pour les messageries qui n'affichent pas le HTML : une ligne par paragraphe, sinon les
  * phrases se collent (« …téléchargement :558833Il est valable… »).
  */
 function plugin_printgestion_email_text(string $html): string {
-    $text = html_entity_decode(strip_tags(str_replace(['</p>', '</div>', '</tr>', '</li>', '</td>'], ["\n", "\n", "\n", "\n", ' '], $html)), ENT_QUOTES, 'UTF-8');
+    $text = html_entity_decode(strip_tags(str_replace(['</p>', '</div>', '</tr>', '</li>', '<br>', '</td>'], ["\n", "\n", "\n", "\n", "\n", ' '], $html)), ENT_QUOTES, 'UTF-8');
     return trim((string) preg_replace('/ *\n\s*/', "\n", $text));
 }
 
@@ -474,28 +487,25 @@ function plugin_printgestion_template_definitions(): array {
         'gabarit_lien_code' => [
             'name'    => 'Print Gestion - Code du lien d\'installation',
             'subject' => 'Votre code de téléchargement',
-            'html'    => plugin_printgestion_email_html('#2563eb', 'Votre code de téléchargement',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 6px;">Voici le code à saisir sur la page de téléchargement :</p>'
-                . '<p style="margin:0 0 14px;font-size:34px;font-weight:700;letter-spacing:8px;color:#1f2937;">##printgestion.code##</p>'
-                . '<p style="margin:0 0 14px;">Il est valable 15 minutes.</p>'
-                . '<p style="margin:0;color:#4b5563;">Si vous n\'avez rien demandé, ignorez ce message.</p>'
+            'html'    => plugin_printgestion_client_mail_html('Votre code de téléchargement',
+                '<p style="margin:0 0 12px">Voici le code à saisir sur la page d\'installation :</p>'
+                . '<p style="margin:0 0 18px;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#2f3f64">##printgestion.code##</p>'
+                . '<p style="margin:0;color:#5b6270;font-size:13px">Code valable 15 minutes. Si vous n\'avez rien demandé, ignorez ce message.</p>'
             ),
         ],
         // 1.0.6 : lien de téléchargement envoyé au client. Jamais dans le sujet, comme le code.
         'gabarit_lien' => [
             'name'    => 'Print Gestion - Lien d\'installation',
             'subject' => 'Installation du suivi de vos imprimantes',
-            'html'    => plugin_printgestion_email_html('#2563eb', 'Installation du suivi de vos imprimantes',
-                '<p style="margin:0 0 14px;">Bonjour,</p>'
-                . '<p style="margin:0 0 14px;">Ce lien installe le suivi de vos imprimantes (##printgestion.client##). '
-                . 'Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.</p>'
-                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#2563eb;color:#ffffff;'
-                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Ouvrir la page d\'installation</a></p>'
-                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
-                . '<p style="margin:0 0 14px;">Un code vous sera ensuite envoyé à cette adresse mail. Le mot de passe administrateur du PC peut être demandé.</p>'
-                . '<p style="margin:0 0 14px;">Valable jusqu\'au ##printgestion.expires##, pour un seul PC.</p>'
-                . '<p style="margin:0;color:#4b5563;">Vous n\'attendiez pas ce lien ? N\'installez rien.</p>'
+            'html'    => plugin_printgestion_client_mail_html('Installation du suivi de vos imprimantes',
+                '<p style="margin:0 0 12px">Bonjour,</p>'
+                . '<p style="margin:0 0 6px">Ce lien installe le suivi de vos imprimantes :</p>'
+                . '<p style="margin:0 0 12px;font-size:16px;font-weight:bold">##printgestion.client##</p>'
+                . '<p style="margin:0 0 22px">Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.</p>'
+                . '<p style="margin:0 0 22px;text-align:center"><a href="##printgestion.link##" style="display:inline-block;padding:14px 30px;background:#fec95c;color:#1d273b;font-weight:bold;text-decoration:none;border-radius:6px">Ouvrir la page d\'installation</a></p>'
+                . '<p style="margin:0;color:#5b6270;font-size:13px">Valable jusqu\'au ##printgestion.expires##, pour un seul PC. Un code vous sera ensuite envoyé à cette adresse. Le mot de passe administrateur du PC peut être demandé.</p>',
+                '<p style="margin:0 0 6px">Vous n\'attendiez pas ce lien ? N\'installez rien.</p>'
+                . '<p style="margin:0">Si le bouton ne fonctionne pas, copiez ce lien dans votre navigateur :<br>##printgestion.link##</p>'
             ),
         ],
     ];
@@ -529,6 +539,31 @@ function plugin_printgestion_template_previous_definitions(): array {
                 . 'Un appel au client permettra de le saisir (fiche de l\'imprimante → Saisir un relevé manuel) :</p>'
                 . '<div style="margin:0 0 14px;color:#374151;">##printgestion.printers_list##</div>'
                 . '<p style="margin:0;color:#4b5563;">Sans relevé, ni les alertes toner ni les compteurs de facturation ne sont à jour pour elles.</p>'
+            ),
+        ]],
+        // 1.0.5 et premiers jours de la 1.0.6 : bandeau bleu « Print Gestion ».
+        'gabarit_lien_code' => [[
+            'Votre code de téléchargement',
+            plugin_printgestion_email_html('#2563eb', 'Votre code de téléchargement',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 6px;">Voici le code à saisir sur la page de téléchargement :</p>'
+                . '<p style="margin:0 0 14px;font-size:34px;font-weight:700;letter-spacing:8px;color:#1f2937;">##printgestion.code##</p>'
+                . '<p style="margin:0 0 14px;">Il est valable 15 minutes.</p>'
+                . '<p style="margin:0;color:#4b5563;">Si vous n\'avez rien demandé, ignorez ce message.</p>'
+            ),
+        ]],
+        'gabarit_lien' => [[
+            'Installation du suivi de vos imprimantes',
+            plugin_printgestion_email_html('#2563eb', 'Installation du suivi de vos imprimantes',
+                '<p style="margin:0 0 14px;">Bonjour,</p>'
+                . '<p style="margin:0 0 14px;">Ce lien installe le suivi de vos imprimantes (##printgestion.client##). '
+                . 'Ouvrez-le sur le PC qui restera allumé, sur le réseau des imprimantes.</p>'
+                . '<p style="margin:0 0 18px;"><a href="##printgestion.link##" style="display:inline-block;background:#2563eb;color:#ffffff;'
+                . 'padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;">Ouvrir la page d\'installation</a></p>'
+                . '<p style="margin:0 0 14px;color:#4b5563;font-size:13px;">Si le bouton ne fonctionne pas, copiez cette adresse dans votre navigateur : ##printgestion.link##</p>'
+                . '<p style="margin:0 0 14px;">Un code vous sera ensuite envoyé à cette adresse mail. Le mot de passe administrateur du PC peut être demandé.</p>'
+                . '<p style="margin:0 0 14px;">Valable jusqu\'au ##printgestion.expires##, pour un seul PC.</p>'
+                . '<p style="margin:0;color:#4b5563;">Vous n\'attendiez pas ce lien ? N\'installez rien.</p>'
             ),
         ]],
     ];

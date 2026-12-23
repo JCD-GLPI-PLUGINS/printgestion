@@ -541,7 +541,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
 
         echo "<div class='alert alert-info py-2 mb-3'>"
             . "<i class='fa-solid fa-circle-info me-1'></i>"
-            . __("Les mails du plugin sont des notifications natives de GLPI : gabarit, activation et destinataires se règlent dans Configuration → Notifications, où les quatre rôles ci-dessous sont proposés comme destinataires « Rôle … (Print Gestion) ». L'accès aux dashboards reste réglé par les droits de profil (Administration → Profils → Print Gestion).", 'printgestion')
+            . __("Les mails du plugin sont des notifications natives de GLPI : modèle, activation et destinataires se règlent dans Configuration → Notifications, où les quatre rôles ci-dessous sont proposés comme destinataires « Rôle … (Print Gestion) ». L'accès aux dashboards reste réglé par les droits de profil (Administration → Profils → Print Gestion).", 'printgestion')
             . "</div>";
 
         // Les quatre rôles : qui les compose (groupe GLPI ou utilisateurs directs), adresses résolues
@@ -622,10 +622,12 @@ class PluginPrintgestionConfig extends CommonDBTM {
         }
 
         // Les circuits : la notification de chacun, son état, son gabarit, ses destinataires — lus dans GLPI.
+        $circuits = PluginPrintgestionNotify::describeCircuits();
+        echo self::renderTemplateChoices($circuits);
         echo "<h5 class='mb-2'>" . __('Notifications du plugin', 'printgestion') . "</h5>";
-        echo "<p class='text-muted small'>" . __('Chaque envoi du plugin est une notification native : cliquer sur son nom pour changer le gabarit ou les destinataires. L\'interrupteur l\'active ou la coupe, enregistré tout de suite. Le fichier Gesconso joint aux commandes est le document archivé de la commande.', 'printgestion') . "</p>";
+        echo "<p class='text-muted small'>" . __('Chaque envoi du plugin est une notification native : cliquer sur son nom pour changer le modèle ou les destinataires. L\'interrupteur l\'active ou la coupe, enregistré tout de suite. Le fichier Gesconso joint aux commandes est le document archivé de la commande.', 'printgestion') . "</p>";
         $entries = [];
-        foreach (PluginPrintgestionNotify::describeCircuits() as $event => $circuit) {
+        foreach ($circuits as $event => $circuit) {
             $n         = $circuit['notification'];
             $entries[] = [
                 'circuit'      => $circuit['label'],
@@ -645,7 +647,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
             'circuit'      => __('Circuit', 'printgestion'),
             'notification' => __('Notification', 'printgestion'),
             'state'        => __('État', 'printgestion'),
-            'template'     => __('Gabarit', 'printgestion'),
+            'template'     => __('Modèle', 'printgestion'),
             'targets'      => __('Destinataires', 'printgestion'),
         ], $entries, ['notification' => 'raw_html', 'state' => 'raw_html', 'template' => 'raw_html', 'targets' => 'raw_html']) . "</div>";
 
@@ -1138,6 +1140,50 @@ HTML;
             . " data-pg-on='" . $esc($labels[1]) . "' data-pg-off='" . $esc($labels[0]) . "'"
             . " data-pg-error='" . $esc(__('État non enregistré : recharger la page, puis réessayer.', 'printgestion')) . "'>"
             . "<span class='form-check-label'>" . $esc($labels[$on ? 1 : 0]) . '</span></label>';
+    }
+
+    /**
+     * Modèles des deux mails du lien d'installation (le lien, le code à 6 chiffres), choisis dans une liste et enregistrés
+     * avec le formulaire. Le choix vit sur la notification de GLPI (Notify::setTemplate()) : le champ caché dit ce que
+     * l'écran montrait, pour qu'une page restée ouverte ne défasse pas un choix fait ailleurs depuis. Rien sans le module
+     * des sondes. Sans droit de modifier la notification : le nom du modèle, et pourquoi.
+     */
+    private static function renderTemplateChoices(array $circuits): string {
+        if (!self::isFeatureEnabled('deploiement')) {
+            return '';
+        }
+        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $labels = [
+            'installlink_send' => __('Modèle du mail du lien', 'printgestion'),
+            'installlink_code' => __('Modèle du mail du code à 6 chiffres', 'printgestion'),
+        ];
+        $html = '';
+        foreach ($labels as $event => $label) {
+            $row = $circuits[$event]['notification'] ?? null;
+            if ($row === null) {
+                continue; // le tableau « Notifications du plugin » dit quoi faire
+            }
+            $current = (int) $row['templates_id'];
+            $html   .= "<div class='col-md-6'><label class='form-label mb-1'>" . $esc($label) . PluginPrintgestionUi::hint(sprintf(
+                __('Pour en créer un : Configuration → Notifications → Modèles de notifications, ouvrir le modèle d\'origine, Actions → « Clôner ». Puis changer le texte de la copie, onglet « Traductions de modèle », en y laissant la balise %s.', 'printgestion'),
+                PluginPrintgestionNotify::CHOSEN_TEMPLATES[$event]
+            )) . '</label>';
+            $lock = PluginPrintgestionNotify::getTemplateLock((int) $row['id']);
+            if ($lock === '') {
+                $html .= Dropdown::show(NotificationTemplate::class, [
+                    'name'                => 'template_' . $event,
+                    'value'               => $current,
+                    'condition'           => ['itemtype' => PluginPrintgestionInstalllink::class],
+                    'display_emptychoice' => $current === 0,
+                    'width'               => '100%',
+                    'display'             => false,
+                ]) . "<input type='hidden' name='template_shown_{$event}' value='{$current}'>";
+            } else {
+                $html .= '<div>' . $esc($row['template'] ?? '—') . PluginPrintgestionUi::hint($lock) . '</div>';
+            }
+            $html .= '</div>';
+        }
+        return $html === '' ? '' : "<h5 class='mb-2'>" . __('Mails du lien d\'installation', 'printgestion') . "</h5><div class='row g-3 mb-4 pb-3 border-bottom'>{$html}</div>";
     }
 
     /**

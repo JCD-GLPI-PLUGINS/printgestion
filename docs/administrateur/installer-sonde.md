@@ -71,7 +71,8 @@ Les messageries bloquent souvent ce fichier en pièce jointe. Le lien l'évite.
 **Renvoyer** ; le lien, lui, reste bon.
 
 **Le texte et le logo du mail** se changent dans GLPI, comme pour les autres mails du plugin :
-[Changer le texte ou le logo d'un mail](configuration.md#changer-le-texte-ou-le-logo-dun-mail).
+[Changer le texte ou le logo d'un mail](configuration.md#changer-le-texte-ou-le-logo-dun-mail). Pour employer **votre
+propre modèle** : [Choisir un autre modèle](configuration.md#choisir-un-autre-modèle-pour-les-mails-du-lien-dinstallation).
 
 La liste montre les dix derniers liens, sur 30 jours :
 
