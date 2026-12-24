@@ -427,7 +427,9 @@ class Session {
     static function getLoginUserID() { return 7; }
     /** Messages affichés à l'utilisateur, dans l'ordre. */
     public static array $messages = [];
-    static function addMessageAfterRedirect($message, $check = false, $type = 0) { self::$messages[] = $message; }
+    /** Gravité de chacun : INFO, WARNING ou ERROR. */
+    public static array $levels = [];
+    static function addMessageAfterRedirect($message, $check = false, $type = 0) { self::$messages[] = $message; self::$levels[] = $type; }
     // Même cloisonnement que getEntitiesRestrictCriteria() : entité 99 = hors périmètre.
     static function haveAccessToEntity($id, $is_recursive = false) { return (int) $id !== 99 && !in_array((int) $id, self::$inactive, true); }
     /** Entités du profil hors de l'entité active. */
@@ -618,6 +620,7 @@ function fake_reset(): void {
     global $DB;
     $DB = new FakeDB();
     $_SESSION['glpi_currenttime'] = '2026-11-07 10:00:00';
+    Session::$messages = Session::$levels = [];
     $DB->tables = [
         'glpi_locations' => [
             ['id' => 10, 'locations_id' => 0, 'level' => 1, 'name' => 'Site'],

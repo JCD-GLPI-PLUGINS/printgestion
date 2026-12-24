@@ -257,10 +257,11 @@ class PluginPrintgestionExpedition extends CommonDBTM {
             }
         }
         if (!empty($created)) {
-            $ma->addMessage(htmlspecialchars(sprintf(
+            // Pas addMessage() : GLPI l'afficherait en « Erreur ».
+            Session::addMessageAfterRedirect(htmlspecialchars(sprintf(
                 _n('Demande d\'envoi à valider créée : #%s.', 'Demandes d\'envoi à valider créées : #%s.', count($created), 'printgestion'),
                 implode(', #', $created)
-            ), ENT_QUOTES, 'UTF-8'));
+            ), ENT_QUOTES, 'UTF-8'), false, INFO);
         }
         // Lignes des alertes toner de ces imprimantes recalculées aussitôt (cartouche commandable, verrou, demande).
         if (!empty($printer_ids)) {

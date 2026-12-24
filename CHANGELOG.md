@@ -12,6 +12,24 @@ Nouvelle carte **Modèles de mails**, dans les réglages du plugin, onglet **Not
 
 Les objets des mails, les destinataires et les envois ne changent pas. Aucune table, colonne ni tâche nouvelle, script de sonde inchangé.
 
+### Alertes toner : une imprimante récente n'alerte plus à tort
+
+- **Jours restants** : rien avant 14 jours de relevés et une consommation connue. La colonne dit « — », sa bulle « En cours de mesure », et seul le pourcentage décide. Avant, deux relevés suffisaient, et un développeur ou un kit à 91 % pouvait passer « Critique » avec « 4 jours ».
+- **Rendement par défaut** (5 000 pages) : il ne donne plus jamais de jours restants, pour aucun consommable. Il aide seulement à repérer un niveau figé. Les pages par cartouche saisies sur une imprimante ne valent que pour ses toners.
+- **Niveau figé suspect** : seulement pour un toner, après 7 jours sans bouger pendant que l'imprimante imprime. Plus jamais pour un tambour, un développeur, un kit ou un bac, ni pour un toner à 5 % ou moins : presque vide, il doit être commandé. Les imprimantes qui comptent de 10 en 10 ne sont plus accusées.
+- Un toner figé dont les jours ne sont pas mesurés passe « À surveiller », à l'écran seulement, au lieu de « Bon ».
+- Imprimante qui ne donne plus de relevé : une horloge à côté des jours restants.
+
+### Commentaires d'une imprimante
+
+- La colonne « Dernière note » s'appelle **Commentaire**, et l'entrée du menu **Commentaires…** (Alertes toner et Facturation). Un clic dans la colonne ouvre la même fenêtre.
+- On peut en ajouter autant qu'on veut, **modifier** (crayon) et **supprimer** (corbeille). Un commentaire changé entre-temps par quelqu'un d'autre n'est jamais écrasé.
+- Ce sont toujours les notes de GLPI, avec leurs droits. Les notes existantes sont gardées.
+
+### Messages
+
+- Une action réussie (commentaire, alerte transférée, commande, mise en demande, envoi programmé) ne s'affiche plus dans une bulle rouge « Erreur ».
+
 Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
 
 ## 1.0.6 — 2026-12-23

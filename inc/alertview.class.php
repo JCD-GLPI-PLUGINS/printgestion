@@ -162,6 +162,8 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             'model'      => sprintf(_n('Rendement moyen du même modèle d\'imprimante (%d cartouche mesurée)', 'Rendement moyen du même modèle d\'imprimante (%d cartouches mesurées)', (int) $cycles, 'printgestion'), (int) $cycles),
             'capacity'   => __('Capacité annoncée de la cartouche (fichier fournisseur)', 'printgestion'),
             'state'      => __('Sans pourcentage : état signalé par l\'imprimante', 'printgestion'),
+            'printer'    => __('Pages par cartouche saisies sur l\'imprimante', 'printgestion'),
+            'pending'    => __('En cours de mesure : pas encore de jours restants', 'printgestion'),
             default      => __('Rendement par défaut de la configuration', 'printgestion'),
         };
         if ($age !== null) {
@@ -701,7 +703,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
 
             case 'pg_suspect':
                 // Forçage jusqu'au prochain changement de cartouche du toner ; « Automatique » rend la main au calcul.
-                echo "<div class='text-start'><p class='text-muted small'>" . $esc(__('Le calcul juge un niveau figé suspect quand l\'imprimante a imprimé l\'équivalent d\'au moins 3 % de sa cartouche sans que le niveau bouge. Un forçage passe avant ce calcul et tient jusqu\'au prochain changement de cartouche de ce toner.', 'printgestion')) . "</p>";
+                echo "<div class='text-start'><p class='text-muted small'>" . $esc(sprintf(__('Un toner est dit « figé » quand son niveau ne bouge plus depuis au moins %d jours alors que l\'imprimante a imprimé de quoi le faire baisser. Votre choix passe avant ce calcul, jusqu\'au prochain changement de cartouche de ce toner.', 'printgestion'), PluginPrintgestionAlert::FROZEN_DAYS)) . "</p>";
                 Dropdown::showFromArray('pg_suspect', [
                     '1'    => __('Oui : niveau figé suspect', 'printgestion'),
                     '0'    => __('Non : le niveau est fiable', 'printgestion'),
@@ -1394,10 +1396,11 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         }
         $demandes = array_values(array_unique($result['added']));
         if (!empty($demandes)) {
-            $ma->addMessage(htmlspecialchars(sprintf(
+            // Réussite : en message de session. GLPI affiche ceux de addMessage() en rouge, sous le titre « Erreur ».
+            Session::addMessageAfterRedirect(htmlspecialchars(sprintf(
                 _n('Mis en demande d\'envoi : demande #%s, à valider.', 'Mis en demande d\'envoi : demandes #%s, à valider.', count($demandes), 'printgestion'),
                 implode(', #', $demandes)
-            ), ENT_QUOTES, 'UTF-8'));
+            ), ENT_QUOTES, 'UTF-8'), false, INFO);
             self::rebuild(array_values(array_unique(array_map(static fn(array $i) => $i['printers_id'], $items))));
         }
         // En dernier : au-delà de 5 secondes, GLPI recharge la page dès itemDone().
@@ -1503,11 +1506,11 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
         }
         // La trace se lit tout de suite, sans attendre le recalcul horaire (qui la reprendra de la table).
         $DB->update(self::getTable(), ['transfer_info' => $info], ['id' => $done]);
-        $ma->addMessage($esc(sprintf(
+        Session::addMessageAfterRedirect($esc(sprintf(
             _n('%1$d alerte transférée %2$s.', '%1$d alertes transférées %2$s.', count($rows), 'printgestion'),
             count($rows),
             self::transferTargetsText($roles)
-        )));
+        )), false, INFO);
         if (!empty($empty)) {
             $ma->addMessage($esc(sprintf(
                 __('Rôle sans destinataire, non prévenu : %s. Choisissez son groupe dans Configuration → Print Gestion → Rôles & notifications.', 'printgestion'),
@@ -1571,7 +1574,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
     private static function processOrder(MassiveAction $ma, CommonDBTM $item, array $ids): void {
         $result = self::orderLines($ids, $ma->getInput());
         foreach ($result['messages'] as $message) {
-            $ma->addMessage(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'));
+            Session::addMessageAfterRedirect(htmlspecialchars($message, ENT_QUOTES, 'UTF-8'), false, $result['level']);
         }
         // Messages d'abord, puis un appel par résultat, lignes commandées en tête : au-delà de 5 secondes, GLPI recharge
         // la page dès le premier itemDone() et rejoue les lignes restantes, dont les identifiants viennent de changer.
@@ -1591,10 +1594,12 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
      *
      * @param array $input ce que le formulaire de renderOrderForm() envoie (pg_also, pg_exclude, pg_location, pg_newcart,
      *                     send_planif, send_courtesy, download_gesconso)
-     * @return array ['ok' => bool, 'done' => [id => MassiveAction::ACTION_*], 'messages' => string[] (texte brut)]
+     * @return array ['ok' => bool, 'level' => ERROR, WARNING (partie, mais à lire) ou INFO, 'done' => [id => MassiveAction::ACTION_*],
+     *                'messages' => string[] (texte brut)]
      */
     public static function orderLines(array $ids, array $input): array {
-        $out         = ['ok' => false, 'done' => [], 'messages' => []];
+        $out         = ['ok' => false, 'level' => ERROR, 'done' => [], 'messages' => []];
+        $attention   = false;
         $item        = new self();
         $items       = [];
         $ordered_ids = [];
@@ -1641,6 +1646,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $locks      = PluginPrintgestionGuard::evaluateLive(array_map($to_item, array_values($companions)));
             foreach ($companions as $key => $row) {
                 if (!empty($locks[$key]['blocking'])) {
+                    $attention         = true;
                     $out['messages'][] = sprintf(__('%1$s retiré de la commande : %2$s', 'printgestion'), $to_label($row), $locks[$key]['message']);
                 } elseif (isset($exclude[$key])) {
                     $excluded[] = $to_label($row);
@@ -1652,6 +1658,7 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             $gone = count($also) - count($companions);
             // Rien de commandé dans ce passage (reprise de GLPI après 5 secondes) : rien à dire des autres toners.
             if ($gone > 0 && $ordered_ids !== []) {
+                $attention         = true;
                 $out['messages'][] = self::companionsGoneMessage($gone);
             }
         }
@@ -1706,6 +1713,9 @@ class PluginPrintgestionAlertview extends CommonDBTM implements \Glpi\Search\Def
             !empty($input['send_courtesy'])
         );
         $out['ok'] = (bool) $result['ok'];
+        if ($out['ok']) {
+            $out['level'] = $attention || !empty($result['not_sent']) || !empty($result['warnings']) ? WARNING : INFO;
+        }
         $all($result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
 
         $messages = !$result['ok']
@@ -1959,7 +1969,7 @@ HTML;
     }
 
     /**
-     * Colonnes du tableau quand « Transférée » ou « Dernière note » a quelque chose à montrer à l'utilisateur : ses
+     * Colonnes du tableau quand « Transférée » ou « Commentaire » a quelque chose à montrer à l'utilisateur : ses
      * colonnes à lui (forcetoview les remplace, GLPI ne lit plus ses préférences), puis celles-là. Vide sinon : GLPI lit
      * les préférences lui-même.
      */
@@ -2114,7 +2124,8 @@ HTML;
                   'additionalfields' => ['toner_color', 'toner_property', 'printers_id', 'level_suspect'],
                   'toadd' => [self::LEVEL_LOW_STATE => __('Presque vide (sans %)', 'printgestion'), self::LEVEL_EMPTY_STATE => __('Vide (sans %)', 'printgestion')]];
         $tab[] = ['id' => '5', 'table' => $table, 'field' => 'days_remaining',
-                  'name' => __('Jours restants', 'printgestion'), 'datatype' => 'number', 'additionalfields' => ['level_percent'], 'massiveaction' => false];
+                  'name' => __('Jours restants', 'printgestion'), 'datatype' => 'number', 'massiveaction' => false,
+                  'additionalfields' => array_merge(['level_percent'], $DB->fieldExists($table, 'readings_age') ? ['readings_age'] : [])];
         $tab[] = ['id' => '6', 'table' => $table, 'field' => 'status',
                   'name' => __('Statut', 'printgestion'), 'datatype' => 'specific', 'searchtype' => ['equals', 'notequals'], 'massiveaction' => false];
         $tab[] = ['id' => '7', 'table' => $table, 'field' => 'toner_color',
@@ -2152,11 +2163,11 @@ HTML;
             $tab[] = ['id' => '20', 'table' => $table, 'field' => 'last_install',
                       'name' => __('Changé le', 'printgestion'), 'datatype' => 'date', 'massiveaction' => false];
         }
-        // Dernière note de l'imprimante (Notes natives de GLPI) : lue à part, en une requête pour tout le tableau, et
+        // Dernier commentaire de l'imprimante (Notes natives de GLPI) : lu à part, en une requête pour tout le tableau, et
         // montrée seulement s'il y en a (getShownColumns()).
         if (PluginPrintgestionPrinternote::canRead()) {
             $tab[] = ['id' => '21', 'table' => $table, 'field' => 'printers_id',
-                      'name' => __('Dernière note', 'printgestion'), 'datatype' => 'specific', 'nosearch' => true, 'nosort' => true, 'massiveaction' => false];
+                      'name' => __('Commentaire', 'printgestion'), 'datatype' => 'specific', 'nosearch' => true, 'nosort' => true, 'massiveaction' => false];
         }
         // Une mini-jauge par toner de l'imprimante, écrites par le calcul (buildRecords()).
         if ($DB->fieldExists($table, 'printer_levels')) {

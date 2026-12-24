@@ -91,7 +91,7 @@ La page de configuration charge le gabarit Twig `templates/config.html.twig`. Le
 | `Alert` | Calcul intelligent des alertes toner (vitesse de conso sur fenêtre 30 j) + **digest mail commercial** ; `listPriorityAlerts()` rend trois sortes de lignes : `wrong_printer`, `late_shipment` (partie, pose non constatée après `reminder_days`) et `late_delivery` (partie et **toujours pas livrée** au-delà du délai du transporteur, en jours ouvrés, `Delivery::delayThreshold()` ; pré-filtre SQL sur le plus court des seuils en jours calendaires, décompte exact ensuite en PHP) |
 | `Alertview` | Table **matérialisée** des alertes et écran natif (recherche, colonnes verrou / référence, actions de masse Commander, Ne plus alerter, Réactiver) ; autres toners proposés à la commande (1.0.6) |
 | `Tonercell` | Cellules du tableau « Alertes toner » (crochet `giveItem`) : niveau en barre, tous les toners, client court (1.0.6) |
-| `Printernote` | Notes natives de l'imprimante depuis Alertes toner et la Facturation : fenêtre, action, colonne « Dernière note » (1.0.6) |
+| `Printernote` | Commentaires de l'imprimante (notes natives de GLPI) depuis Alertes toner et la Facturation : fenêtre, ajout, modification, suppression, colonne « Commentaire » (1.0.6, 1.0.7) |
 | `Mailtemplate` | Mails du plugin (1.0.7) : présentation commune, neutre ; état d'un gabarit (actuel, livré avant, modifié), mise à jour sur place, carte « Modèles de mails » |
 | `Expedition` | Cycle d'expédition des cartouches, **tous les circuits mail** (planif/achats/courtoisie/rappels) |
 | `Demande` / `Demandeline` | Demande d'envoi (en-tête client + site, lignes) : statuts, contrôles avant validation, historique natif |
@@ -282,6 +282,7 @@ Tonerreading::snapshotAllPrinters() ──> toner_readings (horodaté)
 Alert : pages restantes = niveau fiable × rendement (mesuré sur le cycle, sinon historique, sinon rendement réglé
         sur l'imprimante, sinon capacité du consommable sur ce modèle (beta4), sinon défaut)
         − pages imprimées depuis ; jours restants = pages restantes / cadence (pages/jour lissées sur 28 j)
+        jours montrés et jugés seulement si isMeasured() (1.0.7) : 14 jours de relevés, rendement autre que le défaut
         (relevé « niveau figé » : niveau inchangé malgré l'impression → conservé, marqué is_suspect)
         │
         ├─> statuts : ok / watch / critical (seuils config + seuils par imprimante ; jours fiables : % général ramené à 5)
@@ -3037,7 +3038,7 @@ pour l'imprimante de la ligne et, depuis Alertes toner, met son toner en avant.
 - Cellules par le crochet `plugin_printgestion_giveItem()`, qui passe la main à `Tonercell::giveItem()` (`Alertview`, et
   option 80 de `Printerevent` pour le client court). Texte simple hors écran (`onScreen()`) : exports lisibles.
 - Options de recherche nouvelles : **19** « Tous les toners » (`printer_levels`, ni tri ni recherche), **20** « Changé le »
-  (`last_install`), **21** « Dernière note » (lue à l'affichage, une requête par page). `transfer_info` (18) a son propre
+  (`last_install`), **21** « Commentaire » (lue à l'affichage, une requête par page). `transfer_info` (18) a son propre
   type d'affichage : le message du transfert est dans la bulle.
 - `printer_levels` : tous les toners de l'imprimante, en JSON, sur chacune de ses lignes. `Tonercell::collect()` le
   compose pendant le recalcul, sans requête de plus. Vide jusqu'au premier recalcul : « — ».
@@ -3049,7 +3050,7 @@ pour l'imprimante de la ligne et, depuis Alertes toner, met son toner en avant.
   et restent au choix. Étape `alert_columns` de `lateData()`, une fois par base : une vue globale restée celle d'origine
   devient la nouvelle ; une vue globale réglée à la main reçoit 19 et 20 après le niveau ; une vue personnelle n'est jamais
   touchée. Un recalcul est demandé ensuite.
-- `getShownColumns()` : « Transférée » (18) et « Dernière note » (21) s'ajoutent d'elles-mêmes quand l'utilisateur a
+- `getShownColumns()` : « Transférée » (18) et « Commentaire » (21) s'ajoutent d'elles-mêmes quand l'utilisateur a
   quelque chose à y lire. `forcetoview` remplace les préférences de GLPI : on lui donne donc les colonnes de l'utilisateur,
   puis celles-là (avant, les siennes disparaissaient).
 
@@ -3088,6 +3089,17 @@ l'imprimante qui décide : statut « À surveiller », avec le marqueur `watch_l
   `pg_note`. Imprimantes de la page lues d'un coup (`Security::getPrinterCriteria()`, même règle que `canAccessPrinter()`).
 - `process()` : une note par imprimante, même avec plusieurs lignes cochées ; toutes écrites avant le compte rendu, sinon
   GLPI rejouerait les lignes au rechargement. 5 000 caractères au plus.
+- 1.0.7, `change()` : modifier et supprimer passent par la même action `pg_note`. Bouton `pg_note_do` =
+  `update:<id>` ou `delete:<id>`, texte dans `pg_note_edit[<id>]`, date lue à l'ouverture dans `pg_note_seen[<id>]` : si
+  la note a changé depuis, rien n'est écrit. Une seule imprimante à la fois, droits natifs `UPDATE` et `PURGE` de
+  `Notepad`. `plainText()` rend NULL pour une note mise en forme : elle se modifie dans l'onglet « Notes ».
+  `visible_from_ticket` est redonné à chaque enregistrement, GLPI l'éteint quand il manque.
+- Cellule cliquable : `data-pg-ctx-run='<clé du menu>'`, gérée par `Contextmenu` (`shared.run`), qui lance l'action
+  native du menu pour la ligne.
+
+**Messages d'une action réussie** (1.0.7) : `Session::addMessageAfterRedirect(…, INFO)`. Jamais
+`MassiveAction::addMessage()`, que GLPI affiche sous le titre « Erreur » : il est réservé aux refus. `orderLines()` rend
+la gravité dans `level` (ERROR, WARNING quand la commande est partie avec une réserve, INFO).
 - Facturation : vue par imprimante seulement, option **15** de `Billingview`, absente de l'export Excel et des envois
   programmés.
 
@@ -3422,16 +3434,24 @@ et les critères imbriqués sans nom.
   sous (%) » OU jours restants estimés <= « Critique sous (jours restants) » (`threshold_days_critical`, 7 par défaut,
   remplace les 7 jours figés dans le code) ; À surveiller si jours restants <= « À surveiller sous (jours restants) ».
 - **Jours fiables d'abord** (1.0.5, `Alert::isReliable()`, `levelThreshold()`) : estimation fiable = jours restants
-  connus, au moins `RELIABLE_DAYS` (14) jours de relevés derrière la cadence (`rate_days`), rendement `measured` ou
+  connus et mesurés (`isMeasured()`, ci-dessous), rendement `measured` ou
   `historical` (cette imprimante, pas la moyenne du modèle, ni la capacité, ni le défaut), niveau ni figé suspect ni
   arrêté. Le pourcentage général devient alors `min(réglage, SAFETY_LEVEL)` (5 %). `threshold_level` saisi sur
   l'imprimante : appliqué tel quel, fiable ou non.
   Valeurs globales dans la configuration ; valeurs propres à une imprimante dans `printer_thresholds` (onglet « Seuils
   d'alerte », action de masse « Seuils d'alerte de l'imprimante… »), enregistrées par une seule fonction
   (`PrinterThresholdsTab::saveFor()`, bornes dans `FIELDS`, vide = valeur globale, ligne retirée quand tout est global).
-- **Niveau figé suspect** (`Alert::computeRemainingPagesBased()`) : jugé au calcul, avec le rendement de la cartouche
-  (mesuré sur le cycle, sinon historique, sinon configuré) : pages imprimées depuis le premier relevé du niveau actuel
-  (`pages_last - pages_since`) >= `Tonerreading::FROZEN_PERCENT_STEPS` (3) points de cartouche. Compteur de départ
+- **Jours restants mesurés** (1.0.7, `Alert::isMeasured()`, `onlyMeasuredDays()`, appelé par `listAll()`) : au moins
+  `RELIABLE_DAYS` (14) jours de relevés derrière la cadence (`rate_days`) et un rendement `measured`, `historical`,
+  `model`, `capacity` ou `printer` (pages par cartouche saisies sur l'imprimante, toners seulement). Sinon les jours sont
+  retirés avant le classement (`days_remaining` NULL, source `pending`). Le rendement par défaut ne donne donc jamais de
+  jours : il ne sert plus qu'au niveau figé.
+- **Niveau figé suspect** (`Alert::computeRemainingPagesBased()`) : jugé au calcul, toners seulement (`is_toner`), niveau
+  au-dessus de `SAFETY_LEVEL` (5 %), inchangé depuis `FROZEN_DAYS` (7) jours, et pages imprimées depuis le premier relevé
+  du niveau actuel (`pages_last - pages_since`) >= points × rendement par point. Points :
+  `Tonerreading::FROZEN_PERCENT_STEPS` (3), plus 1,25 palier quand l'imprimante compte par paliers de 5, 10, 20 ou 25
+  (`levelStep()`). Rendement inconnu : au moins `FROZEN_UNKNOWN_YIELD` (300) pages par point. Figé, sans jours mesurés et
+  « Bon » : « À surveiller » à l'écran seulement (`watch_level`). Compteur de départ
   inconnu (0) ou revenu en arrière : jamais suspect. Le relevé quotidien (`Tonerreading::snapshotAllPrinters()`) a la
   même garde sur le compteur de départ. Testé par la CI (`.github/ci/test_alerts.php`).
 - **Forçage** (`inc/toneroverride.class.php`, table `toner_overrides`) : Oui / Non / Automatique par imprimante et

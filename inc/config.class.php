@@ -154,7 +154,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         $switch('state_install_detect', __('Pose d\'un toner sans pourcentage', 'printgestion'),
             __('Toner sans pourcentage, cartouche livrée : quand l\'imprimante ne le dit plus presque vide ni vide (inventaire ou relevé de la sonde après la livraison), la pose est constatée comme une hausse de niveau. Jamais avant la livraison.', 'printgestion'));
         $number('default_color_pages_per_cartridge', __('Rendement couleur par défaut', 'printgestion'),
-            __('Pages couleur par cartouche cyan, magenta ou jaune, quand rien d\'autre n\'est connu. 0 = le rendement par défaut ci-dessus.', 'printgestion'));
+            __('Pages couleur par cartouche cyan, magenta ou jaune, quand rien d\'autre n\'est connu. Comme le rendement par défaut : sert seulement à repérer un niveau figé. 0 = le rendement par défaut.', 'printgestion'));
         $number('model_yield_min_cycles', __('Rendement du modèle (cycles mini)', 'printgestion'),
             __('Imprimante neuve, sans mesure ni historique : rendement moyen des imprimantes du même modèle, dès ce nombre de cartouches mesurées. 0 = jamais.', 'printgestion'));
         $number('readings_stale_days', __('Relevés arrêtés après (jours)', 'printgestion'),
@@ -378,7 +378,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         echo "<div class='row'>";
 
         self::configField('number', 'threshold_days', (int)($config->fields['threshold_days'] ?? 30), __('À surveiller sous (jours restants)', 'printgestion'), [
-            'min' => 0, 'helper' => __("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « À surveiller ». Utilisé par le dashboard Alertes pour classer les cartouches qui vont bientôt devoir être remplacées.", 'printgestion'),
+            'min' => 0, 'helper' => sprintf(__("Nombre de jours restants estimés en-dessous duquel un toner passe en statut « À surveiller ». Les jours restants ne sont montrés, et ne comptent, qu'après %d jours de relevés : avant, seul le pourcentage décide.", 'printgestion'), PluginPrintgestionAlert::RELIABLE_DAYS),
         ]);
 
         self::configField('number', 'threshold_level', (int)($config->fields['threshold_level'] ?? 15), __('Critique sous (%)', 'printgestion'), [
@@ -411,7 +411,7 @@ class PluginPrintgestionConfig extends CommonDBTM {
         ]);
 
         self::configField('number', 'default_pages_per_cartridge', (int)($config->fields['default_pages_per_cartridge'] ?? 5000), __('Rendement par défaut (pages/cartouche)', 'printgestion'), [
-            'min' => 100, 'helper' => __("Pages imprimables avec une cartouche. Sert à estimer les jours restants tant que la vraie consommation du toner n'est pas mesurée ; elle l'est dès qu'une baisse d'au moins 3 points est observée.", 'printgestion'),
+            'min' => 100, 'helper' => __("Pages imprimables avec une cartouche, quand rien d'autre n'est connu. Ne donne jamais de jours restants : sert seulement à repérer un niveau figé. La vraie consommation est mesurée dès que le niveau a baissé de 3 points.", 'printgestion'),
         ]);
 
 

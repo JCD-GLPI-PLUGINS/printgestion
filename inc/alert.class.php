@@ -56,6 +56,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
      *     pas) ;
      *   - rendement : mesuré sur le cycle, sinon historique de CE toner, sinon moyenne des imprimantes du même modèle,
      *     sinon capacité de la cartouche, sinon défaut — mesurés sur le compteur de la cadence, jamais un autre ;
+     *   - ce défaut ne donne jamais de jours restants : il ne sert qu'à repérer un niveau figé (onlyMeasuredDays()) ;
      *   - l'estimation vieillit : niveau en direct s'il est plus bas et plus récent que le dernier relevé, jours écoulés
      *     depuis ce relevé retirés, dernier rythme connu gardé quand les relevés s'arrêtent (et signalé).
      *
@@ -72,7 +73,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
      *                                  'cycles']), 'default_color_yield' (int, 0 = $default_yield), 'live_date'
      *                                  (?string, date du niveau en direct), 'seen_at' (?string, dernier inventaire),
      *                                  'live_counters' (compteurs du dernier inventaire : total_pages, bw_pages,
-     *                                  color_pages), 'stale_days' (int, 0 = jamais signalé), 'now' (int, horodatage)
+     *                                  color_pages), 'stale_days' (int, 0 = jamais signalé), 'now' (int, horodatage),
+     *                                  'is_toner' (bool, false : tambour, développeur, kit, bac — jamais « figé »),
+     *                                  'own_yield' (bool, $default_yield est saisi sur l'imprimante)
      */
     public static function computeRemainingPagesBased(
         int $level_live_snmp,
@@ -221,7 +224,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
             $color_default     = (int) ($options['default_color_yield'] ?? 0);
             $base_yield        = $is_color_toner && $color_default > 0 ? $color_default : $default_yield;
             $yield_per_percent = max(1.0, $base_yield / 100.0);
-            $yield_source      = 'default';
+            $yield_source      = !empty($options['own_yield']) ? 'printer' : 'default';
         }
 
         // Niveau en direct plus bas et plus récent que le dernier relevé gardé : il fait foi (le relevé du jour n'est
@@ -308,14 +311,27 @@ class PluginPrintgestionAlert extends CommonDBTM {
         // cartouche. 1000 pages sans bouger : suspect ; 3 pages en un mois : non. Compteur de départ inconnu (0) ou
         // revenu en arrière (compteur remplacé) : jamais suspect, faute de savoir ce qui a été imprimé. Un niveau en
         // direct plus bas que le relevé : il bouge, il n'est pas figé.
+        //   - un toner seulement : un kit, un tambour ou un développeur à 91 % ne bouge pas pendant des semaines ;
+        //   - FROZEN_DAYS jours sans bouger : deux relevés ne disent rien ;
+        //   - au-dessus de SAFETY_LEVEL : une cartouche presque vide reste à 1 % jusqu'au bout, et doit être commandée ;
+        //   - une imprimante qui compte de 10 en 10 doit d'abord finir son palier (levelStep()) ;
+        //   - rendement inconnu : FROZEN_UNKNOWN_YIELD pages par point au moins, le défaut de 50 accusait les grosses
+        //     cartouches.
         $run_start = count($readings) - 1;
         while ($run_start > 0 && (int) $readings[$run_start - 1]['level_percent'] === (int) $latest_any['level_percent']) {
             $run_start--;
         }
         $pages_since   = $counter_of($readings[$run_start]);
         $frozen_pages  = ($pages_since > 0 && $pages_last > $pages_since) ? $pages_last - $pages_since : 0;
+        $frozen_days   = (strtotime((string) $latest_any['reading_date']) - strtotime((string) $readings[$run_start]['reading_date'])) / 86400;
+        $level_step    = self::levelStep($readings);
+        $frozen_points = PluginPrintgestionTonerreading::FROZEN_PERCENT_STEPS + ($level_step > 1 ? 1.25 * $level_step : 0);
+        $frozen_yield  = $yield_source === 'default' ? max((float) self::FROZEN_UNKNOWN_YIELD, $yield_per_percent) : $yield_per_percent;
         $level_suspect = !$live_used && $frozen_pages > 0
-            && $frozen_pages >= PluginPrintgestionTonerreading::FROZEN_PERCENT_STEPS * $yield_per_percent;
+            && ($options['is_toner'] ?? true)
+            && (int) $latest_any['level_percent'] > self::SAFETY_LEVEL
+            && $frozen_days >= self::FROZEN_DAYS
+            && $frozen_pages >= $frozen_points * $frozen_yield;
 
         $extra = [
             'counter'      => $counter,
@@ -362,8 +378,50 @@ class PluginPrintgestionAlert extends CommonDBTM {
     /** Estimation fiable : le pourcentage général n'est plus qu'un filet de sécurité, à ce niveau. */
     const SAFETY_LEVEL = 5;
 
-    /** Jours de relevés à partir desquels l'estimation peut être crue. */
+    /** Jours de relevés à partir desquels l'estimation peut être crue ; avant, aucun jour restant n'est montré. */
     const RELIABLE_DAYS = 14;
+
+    /** Jours sans bouger, l'imprimante imprimant, avant de dire un niveau « figé ». */
+    const FROZEN_DAYS = 7;
+
+    /** Pages par point supposées pour juger un niveau figé quand rien n'est connu : une cartouche de 30 000 pages. */
+    const FROZEN_UNKNOWN_YIELD = 300;
+
+    /**
+     * Palier des niveaux de l'imprimante : 1 (au point près), ou 5, 10, 20, 25 quand tous ses relevés tombent dessus
+     * (certaines marques comptent de 10 en 10). Un seul niveau vu jusqu'ici ne dit pas lequel : 10 au plus.
+     */
+    private static function levelStep(array $readings): int {
+        $single = count(array_unique(array_map('intval', array_column($readings, 'level_percent')))) < 2;
+        foreach ($single ? [10, 5] : [25, 20, 10, 5] as $step) {
+            if (array_filter($readings, static fn(array $r): bool => (int) $r['level_percent'] % $step !== 0) === []) {
+                return $step;
+            }
+        }
+        return 1;
+    }
+
+    /**
+     * Jours restants mesurés : au moins RELIABLE_DAYS jours de relevés, et un rendement connu pour ce consommable
+     * (mesuré, cartouches précédentes, même modèle, capacité, ou saisi sur l'imprimante) — jamais le défaut général,
+     * qui donnait « 4 jours » à un développeur à 91 %.
+     */
+    public static function isMeasured(array $computed): bool {
+        return (float) ($computed['rate_days'] ?? 0) >= self::RELIABLE_DAYS
+            && in_array((string) ($computed['yield_source'] ?? ''), ['measured', 'historical', 'model', 'capacity', 'printer'], true);
+    }
+
+    /** Avant d'être mesurés, les jours restants ne sont ni montrés ni jugés : le pourcentage décide seul. */
+    public static function onlyMeasuredDays(array $computed): array {
+        if (self::isMeasured($computed)) {
+            return $computed;
+        }
+        return [
+            'days_remaining' => null,
+            'is_estimate'    => !empty($computed['level_suspect']) || ($computed['readings_age'] ?? null) !== null,
+            'yield_source'   => 'pending',
+        ] + $computed;
+    }
 
     /**
      * Jours restants fiables : consommation mesurée sur CETTE imprimante (cartouche en cours, ou ses précédentes), sur
@@ -371,7 +429,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
      */
     public static function isReliable(array $computed): bool {
         return ($computed['days_remaining'] ?? null) !== null
-            && (float) ($computed['rate_days'] ?? 0) >= self::RELIABLE_DAYS
+            && self::isMeasured($computed)
             && in_array((string) ($computed['yield_source'] ?? ''), ['measured', 'historical'], true)
             && empty($computed['level_suspect'])
             && ($computed['readings_age'] ?? null) === null;
@@ -943,11 +1001,14 @@ class PluginPrintgestionAlert extends CommonDBTM {
                 $own_level           = ($pt && !empty($pt['threshold_level'])) ? (int)$pt['threshold_level'] : null;
                 $eff_threshold_days  = ($pt && !empty($pt['threshold_days']))  ? (int)$pt['threshold_days']  : $threshold_days_def;
                 $eff_days_critical   = ($pt && $pt['threshold_days_critical'] !== null) ? (int)$pt['threshold_days_critical'] : $days_critical_def;
-                $eff_yield           = ($pt && !empty($pt['pages_per_cartridge'])) ? (int)$pt['pages_per_cartridge'] : $default_yield_config;
+                // Rendement réglé sur l'imprimante : des pages par cartouche, pour ses toners seulement.
+                $is_toner            = self::isToner($property);
+                $own_yield           = $is_toner && $pt && !empty($pt['pages_per_cartridge']);
+                $eff_yield           = $own_yield ? (int)$pt['pages_per_cartridge'] : $default_yield_config;
                 // Capacité de la cartouche résolue pour ce toner, sur ce modèle : seulement sans rendement réglé sur
                 // l'imprimante (un réglage explicite l'emporte). Résolution déjà préchargée : aucune requête ici.
                 $capacity = null;
-                if ($level_state === null && !($pt && !empty($pt['pages_per_cartridge'])) && !empty($capacities)) {
+                if ($level_state === null && !$own_yield && !empty($capacities)) {
                     $cartridge_id = (int) PluginPrintgestionSnmpmapping::resolveCartridge($printers_id, $property)['cartridgeitems_id'];
                     $capacity     = $capacities[(int)($r['printermodels_id'] ?? 0) . '|' . $cartridge_id] ?? null;
                 }
@@ -1003,7 +1064,9 @@ class PluginPrintgestionAlert extends CommonDBTM {
                             'historical'          => $historical_yields[$k] ?? [],
                             'model'               => $model_yields[(int)($r['printermodels_id'] ?? 0)][$property] ?? [],
                             // Le rendement réglé sur l'imprimante vaut pour toutes ses couleurs.
-                            'default_color_yield' => ($pt && !empty($pt['pages_per_cartridge'])) ? 0 : $color_yield,
+                            'default_color_yield' => $own_yield ? 0 : $color_yield,
+                            'own_yield'           => $own_yield,
+                            'is_toner'            => $is_toner,
                             'live_date'           => $live_dates[$printers_id][$property] ?? null,
                             'live_counters'       => isset($live_counters[$printers_id]) ? [
                                 'total_pages' => $live_counters[$printers_id]['total'],
@@ -1020,6 +1083,7 @@ class PluginPrintgestionAlert extends CommonDBTM {
                         $computed['is_estimate']   = (($computed['yield_source'] ?? 'default') !== 'measured') || $suspect_overrides[$k]
                             || ($computed['readings_age'] ?? null) !== null;
                     }
+                    $computed = self::onlyMeasuredDays($computed);
                     $status = self::classify($computed, self::levelThreshold($computed, $threshold_level_def, $own_level), $eff_threshold_days, $eff_days_critical);
                     // Cartouche changée depuis la mise en veille : l'alerte vaut de nouveau, pour la suivante.
                     if ($snooze !== null && $snooze['judged'] && self::isReplaced($snooze, (int) $parsed['value'], $readings, $status !== self::STATUS_OK, $cycle_delta)) {
@@ -1028,7 +1092,13 @@ class PluginPrintgestionAlert extends CommonDBTM {
                     }
                     // « À surveiller » au pourcentage, à l'écran seulement. Un seuil propre à l'imprimante passe avant.
                     $own_decides = $own_level !== null || (!empty($pt['threshold_days']) && $computed['days_remaining'] !== null);
-                    if ($status === self::STATUS_OK && !$own_decides && self::isToner($property) && self::isLowWithoutDays($computed, $companion_level)) {
+                    if ($status === self::STATUS_OK && !$own_decides && $is_toner && self::isLowWithoutDays($computed, $companion_level)) {
+                        $status      = self::STATUS_WATCH;
+                        $watch_level = true;
+                    }
+                    // Niveau figé et aucun jour mesuré : ni le pourcentage ni les jours ne disent la vérité. À vérifier,
+                    // à l'écran seulement, au lieu de passer pour « Bon ».
+                    if ($status === self::STATUS_OK && !empty($computed['level_suspect']) && $computed['days_remaining'] === null) {
                         $status      = self::STATUS_WATCH;
                         $watch_level = true;
                     }

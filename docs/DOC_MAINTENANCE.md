@@ -313,6 +313,9 @@ concernent aucun client. Ne jamais supprimer une expédition ni une demande.
 - Un toner sous 15 % n'est plus « Critique » depuis la 1.0.5 : ses jours restants sont fiables (deux semaines de relevés,
   consommation mesurée sur l'imprimante) et dépassent le seuil en jours ; le pourcentage général ne joue plus que sous 5 %.
   Pour alerter plus tôt sur une imprimante : saisir un pourcentage ou plus de jours dans son onglet « Seuils d'alerte ».
+- Jours restants vides sur une imprimante récente, un développeur, un tambour ou un kit (1.0.7) : voulu. Il faut 14 jours
+  de relevés et un rendement connu ; d'ici là, le pourcentage décide seul. Les fausses alertes « Critique » et « niveau
+  figé » d'avant disparaissent au premier recalcul (tâche horaire ou **Recalculer maintenant**).
 - L'onglet
   « Coût à la page » de la fiche imprimante exige le droit Coût à la page : le droit sur les imprimantes ne suffit pas.
 

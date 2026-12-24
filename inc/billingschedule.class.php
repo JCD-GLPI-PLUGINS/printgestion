@@ -827,7 +827,12 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             }
             $result = self::send((int) $id, null, true);
             $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
-            $ma->addMessage(htmlspecialchars(Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']) . ' : ' . $result['message'], ENT_QUOTES, 'UTF-8'));
+            // Pas addMessage() : GLPI l'afficherait en « Erreur », même envoyé.
+            Session::addMessageAfterRedirect(
+                htmlspecialchars(Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']) . ' : ' . $result['message'], ENT_QUOTES, 'UTF-8'),
+                false,
+                $result['ok'] ? INFO : ERROR
+            );
         }
     }
 
