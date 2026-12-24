@@ -41,6 +41,7 @@ $check('tous les ans, en janvier : l\'année d\'avant', $S::periodFor(12, '2027-
 $check('passage d\'année et février', [$S::periodFor(1, '2027-01-01'), $S::periodFor(1, '2026-03-31')], [
     ['start' => '2026-12-01', 'end' => '2026-12-31'], ['start' => '2026-02-01', 'end' => '2026-02-28'],
 ]);
+$check('imprimantes d\'un rapport : une seule fois celle qui a deux lignes', [$S::countPrinters([['printers_id' => 5], ['printers_id' => '5'], ['printers_id' => 6]]), $S::countPrinters([])], [2, 0]);
 $check('cadence inconnue : un mois', [$S::normalizeMonths(7), $S::normalizeMonths('3'), $S::periodFor(7, '2026-12-01')], [1, 3, ['start' => '2026-11-01', 'end' => '2026-11-30']]);
 $check('trimestre civil reconnu, et lui seul', [
     $S::periodKey('2026-10-01', '2026-12-31'), $S::periodKey('2026-01-01', '2026-03-31'),
