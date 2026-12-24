@@ -777,6 +777,7 @@ class PluginPrintgestionSchema {
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
             `date_start` date NULL DEFAULT NULL,
+            `contracts_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `is_recursive` (`is_recursive`),
@@ -796,6 +797,7 @@ class PluginPrintgestionSchema {
             `date_creation` timestamp NULL DEFAULT NULL,
             `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `contracts_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `printers_id` (`printers_id`, `date_start`),
             KEY `entities_id` (`entities_id`)
@@ -1471,6 +1473,9 @@ class PluginPrintgestionSchema {
         // Tarif qui en a arrêté un autre : supprimer le nouveau rouvre celui-là, et lui seul.
         ['glpi_plugin_printgestion_contractrates', 'closed_by', 'int unsigned NOT NULL DEFAULT 0'],
         ['glpi_plugin_printgestion_printerrates', 'date_start', 'date NULL DEFAULT NULL'],
+        // 1.0.8 : contrat choisi pour le coût à la page d'une imprimante liée à plusieurs (0 : choix automatique).
+        ['glpi_plugin_printgestion_printerrates', 'contracts_id', 'int unsigned NOT NULL DEFAULT 0'],
+        ['glpi_plugin_printgestion_printerratehistories', 'contracts_id', 'int unsigned NOT NULL DEFAULT 0'],
         // Lignes à vérifier et dernier relevé, sur l'écran Facturation.
         ['glpi_plugin_printgestion_billing_view', 'flags', 'varchar(255) NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_billing_view', 'flags_text', 'text NULL DEFAULT NULL'],

@@ -240,7 +240,7 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $out   = ['printers' => [], 'without_contract' => 0];
         $found = [];
         foreach ($DB->request([
-            'SELECT'    => ['p.id', 'p.name', 'p.serial', 'e.completename AS entity'],
+            'SELECT'    => ['p.id', 'p.name', 'p.serial', 'p.entities_id', 'e.completename AS entity'],
             'FROM'      => 'glpi_printers AS p',
             'LEFT JOIN' => ['glpi_entities AS e' => ['ON' => ['p' => 'entities_id', 'e' => 'id']]],
             'WHERE'     => ['p.is_deleted' => 0, 'p.is_template' => 0, 'p.entities_id' => self::entitiesOf($entities_id)],
@@ -254,7 +254,7 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         PluginPrintgestionContractrate::preloadLinkedContracts(array_keys($found));
         try {
             foreach ($found as $id => $row) {
-                $contracts_id = PluginPrintgestionContractrate::getContractIdForPrinter($id);
+                $contracts_id = PluginPrintgestionContractrate::getContractIdForPrinter($id, null, null, (int) $row['entities_id']);
                 if ($contracts_id <= 0) {
                     $out['without_contract']++;
                     continue;

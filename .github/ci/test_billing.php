@@ -307,6 +307,33 @@ $check('renouvelée le 16/10 : l\'ancien prix jusqu\'au 15, le nouveau ensuite',
 ]);
 unset($GLOBALS['DB']->tables['glpi_logs']);
 
+// 703 : deux contrats en cours avec tarif, CX (0,01 €) et CY (0,02 €), plus récent. Le contrat choisi (1.0.8), daté.
+$cx = $contract(11, 'CX', '2025-01-01', 36) + ['entities_id' => 1, 'is_recursive' => 0];
+$cy = $contract(12, 'CY', '2026-02-01', 9) + ['entities_id' => 1, 'is_recursive' => 0];   // dernier jour : 31/10/2026
+array_push($GLOBALS['DB']->tables['glpi_contracts'], ['id' => 11, 'name' => 'CX'], ['id' => 12, 'name' => 'CY']);
+array_push($GLOBALS['DB']->tables['glpi_plugin_printgestion_contractrates'],
+    ['id' => 34, 'contracts_id' => 11, 'type_cout' => 'both', 'rate' => '0.01', 'actif' => 1], ['id' => 35, 'contracts_id' => 12, 'type_cout' => 'both', 'rate' => '0.02', 'actif' => 1]);
+$GLOBALS['DB']->tables['glpi_printers'][] = ['printers_id' => 703, 'printer_name' => 'P703', 'entities_id' => 1, 'entity_name' => 'MAIRIE', 'is_deleted' => 0];
+array_push($GLOBALS['DB']->tables['glpi_contracts_items'], $link(703, $cy), $link(703, $cx));
+PluginPrintgestionPrinterCostsTab::$readings[703] = [['2026-08-31', 0, 0], ['2026-09-30', 1000, 0], ['2026-10-15', 2000, 0], ['2026-10-31', 4000, 0], ['2026-11-30', 5000, 0]];
+$chosen = static function (int $contracts_id, ?string $from, string $start = '2026-10-01', string $end = '2026-10-31') use ($lines, $B, $R): array {
+    $kept = $GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates'];
+    if ($contracts_id > 0) {
+        $GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates'][] = ['printers_id' => 703, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => null, 'contracts_id' => $contracts_id, 'date_start' => $from];
+    }
+    $R::resetCache();
+    $out = array_map(static fn(array $l): array => array_slice($l, 1), $lines(703, $B::computeForPeriod($start, $end)));
+    $GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates'] = $kept;
+    $R::resetCache();
+    return $out;
+};
+$check('deux contrats en cours, rien de choisi : le plus récent', $chosen(0, null), [['CY', 0.02, 3000, 60.0]]);
+$check('contrat choisi au 16/10 : l\'automatique jusqu\'au 15, le contrat choisi ensuite', $chosen(11, '2026-10-16'), [['CY', 0.02, 1000, 20.0], ['CX', 0.01, 2000, 20.0]]);
+$check('choisir celui que l\'automatique prenait déjà : une seule ligne, mêmes montants', $chosen(12, '2026-10-16'), [['CY', 0.02, 3000, 60.0]]);
+$check('contrat choisi terminé le 31/10 : novembre à l\'automatique', $chosen(12, null, '2026-10-01', '2026-11-30'), [['CY', 0.02, 3000, 60.0], ['CX', 0.01, 1000, 10.0]]);
+$check('contrat choisi qui n\'est plus lié : l\'automatique', $chosen(99, null), [['CY', 0.02, 3000, 60.0]]);
+$check('septembre, déjà facturé : inchangé par un choix d\'octobre', $chosen(11, '2026-10-01', '2026-09-01', '2026-09-30'), [['CY', 0.02, 1000, 20.0]]);
+
 // Prix du contrat sans prorata (réglage coupé) sur une période coupée : le mois compté une fois, pas une par partie.
 $GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates'][] = ['printers_id' => 702, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => '15.00'];
 $R::resetCache();

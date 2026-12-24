@@ -13,7 +13,7 @@
 
 Le plugin porte deux numéros :
 
-- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.7`, le même sur GLPI 11
+- la **version du plugin** (`PLUGIN_PRINTGESTION_VERSION` dans `setup.php`) : `1.0.8`, le même sur GLPI 11
   et GLPI 12 ;
 - la **version du schéma** (`PluginPrintgestionSchema::VERSION`), `1.0.0`, inchangée pendant toute la bêta et depuis
   (la 1.0.2 ajoute un réglage et une règle d'import de GLPI ; la 1.0.3 dix tables — `probekeys`, `printerstates`,
@@ -22,14 +22,15 @@ Le plugin porte deux numéros :
   `installlinks`, `tagrenames` —, trois colonnes de `probekeys` et `configs.gabarit_lien_code` ; la 1.0.6 douze
   colonnes : `configs.printer_jam_hours`, `gabarit_lien`, `snooze_replaced_max_days` et `companion_level`,
   `installlinks.date_mail` et `mail_error`, `printerstates.service_since`, `alert_snoozes.until_replaced`, `level_ref` et
-  `cleared_since`, `alertview.last_install` et `printer_levels` : tout est posé par
+  `cleared_since`, `alertview.last_install` et `printer_levels` ; la 1.0.8 `contracts_id` de `printerrates` et de
+  `printerratehistories` : tout est posé par
   « Mettre à jour », et, sur une base déjà installée, à la première requête par `Schema::ensureLate()`, §2).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →
 **Installer**, puis **Activer**. Vérifier ensuite la carte « Santé de la configuration » (§6) et le tableau
 **« Notifications du plugin »** (Rôles & notifications).
 
-**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.6) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
+**Base en schéma 1.0.0** (toute version bêta, de la 1.0.1 à la 1.0.7) : remplacer les fichiers, puis **Mettre à jour**. L'installation est
 idempotente : tables absentes créées, colonnes et index ajoutés pendant la bêta posés (`ensureColumn()`,
 `ensureIndexes()`), tâches réenregistrées, gabarits encore dans un texte livré avant mis au texte actuel, gabarits modifiés gardés (§3).
 Aucune donnée n'est perdue.
