@@ -29,6 +29,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_tonerchart.php` | Historique des cartouches, le graphique ; 1.0.6 : niveau actuel ajouté comme dernier point |
 | `test_historique.php` | 1.0.6 : liste des changements de cartouche (une ligne par cartouche, même sans courbe), envois et poses des entités de l'utilisateur seulement, colonne « Changé le » |
 | `test_alerts.php` | Alertes toner : seuils, jours restants fiables avant le pourcentage, niveau figé suspect, actions, capacité importée du consommable avant le rendement par défaut |
+| `test_premiers_jours.php` | 1.0.7 : une sonde posée hier — aucun jour restant avant 14 jours et une consommation mesurée, jamais le rendement par défaut pour un développeur ou un kit, niveau figé seulement après 7 jours et pour un toner, imprimantes qui comptent de 10 en 10 |
 | `test_ecran_toner.php` | 1.0.6 : cellules du tableau (niveau, tous les toners, client court, jours restants vides), exports en texte simple, tri, colonnes par défaut et leur mise à jour |
 | `test_cancel.php` | Annulation d'un envoi |
 | `test_retours.php` | Retours en arrière d'un envoi |
@@ -61,7 +62,7 @@ fusion, et à la demande (*workflow_dispatch*, sur une autre branche aussi).
 | `test_doublons.php` | 1.0.4, base simulée : doublons de numéro de série — « Remonter à nouveau », restauration native et « Restaurer » ; imprimantes que la sonde relève déjà ; fiche active prise avant celle de la corbeille |
 | `test_ecritures.php` | 1.0.4, base simulée : « Ramener ici » et « Restaurer » refusés sans rien toucher, même par un formulaire fabriqué ; purges par paquets bornées aux lignes lues |
 | `test_textes.php` | 1.0.4 : version de GLPI Inventory (bloquante, note, validée), vérification d'un raccordement, « Découverte lancée » terminée, « Ramener ici » et ses refus (doublon de numéro de série compris), bandeau du raccordement, « Déplacer la sonde » jamais proposé si elle y perdait des imprimantes |
-| `test_notes.php` | 1.0.6 : notes de l'imprimante — droits, fenêtre, une note par imprimante, autre client refusé, colonne « Dernière note », colonnes de l'utilisateur gardées |
+| `test_notes.php` | 1.0.6 : commentaires de l'imprimante — droits, fenêtre, un par imprimante, autre client refusé, colonne « Commentaire », colonnes de l'utilisateur gardées ; 1.0.7 : modifier, supprimer, changé entre-temps, mise en forme gardée, réussite jamais affichée en erreur |
 | `test_grosparc.php` | 1.0.4 : couverture servie ou recalculée, contrôle du schéma, journal résumé, tâches sans cible repoussées, quota d'installeurs ; 1.0.5 : relance à la main gardée jusqu'au retour de la sonde |
 | `test_parcpages.php` | 1.0.4 : purge par paquets, listes rangées dans la configuration bornées en taille, pages Sondes et Imprimantes collectées (calcul à refaire, relais de l'écran) |
 | `test_sonde_script.pl` | 1.0.4, en Perl : le script de sonde joué avec une horloge simulée (attente d'étalement, pose pendant l'attente, bilan de la veille, fin du relevé) ; 1.0.5 : TAG écrit à la place de l'ancien, jamais d'un autre, une seule relance de l'agent, nouvelle version refusée si elle rate son premier passage |

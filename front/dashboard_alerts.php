@@ -205,7 +205,7 @@ $itemtype = PluginPrintgestionAlertview::class;
 $params   = Search::manageParams($itemtype, $_GET);
 $params['target'] = $page;
 // Colonnes : préférences d'affichage natives (vue globale posée à l'installation, Schema::DISPLAY_PREFERENCES), gardées au tri et au filtre.
-// « Transférée » et « Dernière note » : ajoutées aux colonnes de l'utilisateur seulement quand elles ont quelque chose à
+// « Transférée » et « Commentaire » : ajoutées aux colonnes de l'utilisateur seulement quand elles ont quelque chose à
 // montrer (forcetoview : gardées au rechargement).
 $columns = PluginPrintgestionAlertview::getShownColumns();
 if ($columns !== []) {

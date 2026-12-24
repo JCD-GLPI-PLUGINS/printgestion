@@ -14,6 +14,8 @@
  */
 define('PLUGIN_PRINTGESTION_WEBDIR', '/plugins/printgestion');
 define('INFO', 0);
+define('ERROR', 1);
+define('WARNING', 2);
 define('FAKE_REAL_SNMP', true);
 require __DIR__ . '/fakeglpi.php';
 $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
@@ -72,7 +74,7 @@ class TestAction extends MassiveAction {
     const ACTION_KO = 2;
     const ACTION_NORIGHT = 3;
     public array $calls = [];
-    public function itemDone($itemtype, $id, $result) { $this->calls[] = [$result, (array) $id, count($this->messages)]; }
+    public function itemDone($itemtype, $id, $result) { $this->calls[] = [$result, (array) $id, count(Session::$messages)]; }
 }
 
 $FAILURES = 0;
@@ -199,14 +201,16 @@ $scene();
 $done = $order([1], ['pg_also' => ['100|toneryellow']]);
 $check('noir et jaune dans la même commande', TestOrder::$items, ['100|tonerblack 13', '100|toneryellow 17']);
 $check('GLPI ne reçoit que la ligne cochée, après les messages', $done->calls, [[TestAction::ACTION_OK, [1], 1]]);
+$check('commande partie : une information, jamais une « Erreur »', [Session::$levels, $done->messages], [[INFO], []]);
 $scene();
 PluginPrintgestionGuard::$manual['100|toneryellow'] = ['reason' => 'ticket', 'blocking' => true, 'message' => 'ticket ouvert à l\'instant'];
 $done = $order([1], ['pg_also' => ['100|toneryellow', '100|tonercyan']]);
-$check('jaune verrouillé entre-temps : retiré avec son motif, le noir et le cyan partent', [TestOrder::$items, $done->messages[0]],
+$check('jaune verrouillé entre-temps : retiré avec son motif, le noir et le cyan partent', [TestOrder::$items, html_entity_decode(Session::$messages[0], ENT_QUOTES)],
     [['100|tonerblack 13', '100|tonercyan 24'], 'glpi_printers#100 — Toner jaune retiré de la commande : ticket ouvert à l\'instant']);
 $scene();
 $done = $order([1], ['pg_also' => ['100|tonermagenta', '900|toneryellow', '200|toneryellow', ['x']]]);
-$check('clés jamais proposées (61 jours, autre client, autre imprimante) : écartées et dites', [TestOrder::$items, $done->messages[0]],
+$check('partie, mais un toner en moins : un avertissement', array_unique(Session::$levels), [WARNING]);
+$check('clés jamais proposées (61 jours, autre client, autre imprimante) : écartées et dites', [TestOrder::$items, Session::$messages[0]],
     [['100|tonerblack 13'], '3 autres toners retirés de la commande : ils ne sont plus à commander (pris en charge, alerte coupée ou changés).']);
 $scene();
 $done = $order([1, 6], ['pg_also' => ['100|toneryellow'], 'pg_exclude' => ['200|tonerblack', '100|toneryellow']]);

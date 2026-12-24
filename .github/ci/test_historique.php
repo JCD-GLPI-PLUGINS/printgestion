@@ -94,6 +94,8 @@ $alerts = static function (int $install_resets) use ($day): array {
         $readings[] = ['printers_id' => 1, 'property_name' => 'tonerblack', 'level_percent' => 80, 'reading_date' => $day($ago) . ' 00:00:00', 'total_pages' => $pages, 'bw_pages' => $pages, 'color_pages' => 0, 'is_suspect' => (int) ($ago < 60)];
     }
     $DB->tables['glpi_plugin_printgestion_toner_readings'] = $readings;
+    // Pages par cartouche saisies sur l'imprimante : le rendement par défaut ne donne jamais de jours restants.
+    $DB->tables['glpi_plugin_printgestion_printer_thresholds'] = [['printers_id' => 1, 'threshold_level' => null, 'threshold_days' => null, 'threshold_days_critical' => null, 'pages_per_cartridge' => 5000]];
     return array_column(PluginPrintgestionAlert::listAll(null, false), null, 'property');
 };
 $on  = $alerts(1);

@@ -8,6 +8,7 @@
  *
  * Usage : php test_retours.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
  */
+define('INFO', 0);
 require __DIR__ . '/fakeglpi.php';
 class PluginPrintgestionNotify { static function repairTemplates(string $event = ''): void {} }
 fake_load_plugin(rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\'));
@@ -91,7 +92,7 @@ $check('dans une nouvelle demande proposée du client et du site, contact prére
     [$field($DEM, $nd, 'statut'), $field($DEM, $nd, 'entities_id'), $field($DEM, $nd, 'locations_id'), $field($DEM, $nd, 'contact')],
     ['proposed', 1, 10, 'Accueil — 0102']);
 $check('notification « demande proposée » émise une fois', NotificationEvent::$raised, [['demande_proposed', $nd]]);
-$check('message : demande créée', end($ma->messages), "Demande d'envoi à valider créée : #$nd.");
+$check('message : demande créée, et ce n\'est pas une erreur', [html_entity_decode((string) end(Session::$messages), ENT_QUOTES), end(Session::$levels), $ma->messages], ["Demande d'envoi à valider créée : #$nd.", INFO, []]);
 
 // Demande proposée déjà là : complétée, pas de nouvelle demande ni de notification.
 $e2 = fake_expedition(['printers_id' => 200, 'toner_property' => 'tonercyan', 'statut' => 'pending']);

@@ -1,11 +1,11 @@
 <?php
 /**
- * PluginPrintgestionPrinternote — les Notes natives de GLPI d'une imprimante (Notepad, onglet « Notes » de sa fiche),
- * lues et complétées depuis Alertes toner et la Facturation.
+ * PluginPrintgestionPrinternote — « Commentaires » d'une imprimante : ses Notes natives de GLPI (Notepad, onglet
+ * « Notes » de sa fiche), lues, ajoutées, modifiées et supprimées depuis Alertes toner et la Facturation.
  *
- * Rien n'est gardé dans le plugin : la note écrite ici est une note de l'imprimante comme les autres, avec les droits de
- * GLPI (Imprimantes : « Lire les notes », « Mise à jour des notes »). La dernière note est la première de l'onglet :
- * la plus récemment écrite ou modifiée.
+ * Rien n'est gardé dans le plugin : le commentaire écrit ici est une note de l'imprimante comme les autres, avec les
+ * droits de GLPI (Imprimantes : « Lire les notes », « Mise à jour des notes »). Le dernier est le premier de l'onglet :
+ * le plus récemment écrit ou modifié.
  */
 
 if (!defined('GLPI_ROOT')) {
@@ -22,7 +22,7 @@ class PluginPrintgestionPrinternote {
 
     const TEXT_MAX = 5000;
 
-    /** Colonne « Dernière note » : caractères lus en base (balises comprises), et début montré dans la cellule. */
+    /** Colonne « Commentaire » : caractères lus en base (balises comprises), et début montré dans la cellule. */
     const READ_MAX    = 4000;
     const PREVIEW_MAX = 60;
 
@@ -35,7 +35,7 @@ class PluginPrintgestionPrinternote {
     }
 
     public static function getActionLabel(): string {
-        return "<i class='ti ti-notes me-1'></i>" . __('Notes de l\'imprimante…', 'printgestion');
+        return "<i class='ti ti-message me-1'></i>" . __('Commentaires…', 'printgestion');
     }
 
     /** Onglet « Notes » de la fiche ; vide sans le droit de les lire. */
@@ -53,21 +53,21 @@ class PluginPrintgestionPrinternote {
         if (!self::canRead()) {
             return null;
         }
-        $item = ['key' => 'notes', 'icon' => 'ti ti-notes', 'require' => 'notes_url'];
+        $item = ['key' => 'notes', 'icon' => 'ti ti-message', 'require' => 'notes_url'];
         return self::canWrite()
-            ? $item + ['label' => __('Notes de l\'imprimante…', 'printgestion'), 'kind' => 'native',
+            ? $item + ['label' => __('Commentaires…', 'printgestion'), 'kind' => 'native',
                 'action' => $itemtype . MassiveAction::CLASS_ACTION_SEPARATOR . self::ACTION]
-            : $item + ['label' => __('Notes de l\'imprimante', 'printgestion'), 'kind' => 'link', 'field' => 'notes_url'];
+            : $item + ['label' => __('Commentaires', 'printgestion'), 'kind' => 'link', 'field' => 'notes_url'];
     }
 
-    // ── Colonne « Dernière note » ─────────────────────────────────────────────
+    // ── Colonne « Commentaire » ───────────────────────────────────────────────
 
     /** Dernières notes par tableau, lues une fois par affichage. */
     private static array $last = [];
 
     /**
      * Dernière note de chaque imprimante d'un tableau (Alertes toner, Facturation), parmi celles que l'utilisateur voit :
-     * imprimante => ['date', 'author', 'content'] (contenu en HTML, coupé à READ_MAX caractères).
+     * imprimante => ['date', 'author', 'content', 'count'] (contenu en HTML, coupé à READ_MAX caractères ; nombre de notes).
      */
     public static function lastNotes(string $itemtype): array {
         global $DB;
@@ -85,6 +85,7 @@ class PluginPrintgestionPrinternote {
             'SELECT'     => [
                 'n.items_id AS printers_id', 'n.date_mod AS date', 'u.id AS users_id', 'u.name AS login', 'u.realname AS realname',
                 'u.firstname AS firstname', new \Glpi\DBAL\QueryExpression('SUBSTRING(`n`.`content`, 1, ' . self::READ_MAX . ') AS `content`'),
+                new \Glpi\DBAL\QueryExpression("(SELECT COUNT(*) FROM `glpi_notepads` AS `every` WHERE `every`.`itemtype` = 'Printer' AND `every`.`items_id` = `n`.`items_id`) AS `nb`"),
             ],
             'FROM'       => 'glpi_notepads AS n',
             'INNER JOIN' => ['glpi_printers AS p' => ['ON' => ['n' => 'items_id', 'p' => 'id']]],
@@ -108,18 +109,27 @@ class PluginPrintgestionPrinternote {
                 'date'    => (string) $row['date'],
                 'author'  => self::authorOf($row),
                 'content' => (string) $row['content'],
+                'count'   => (int) $row['nb'],
             ];
         }
         return self::$last[$itemtype];
     }
 
-    /** Cellule « Dernière note » : date, auteur et début du texte, le texte complet en bulle ; tout en clair à l'export. */
+    /**
+     * Cellule « Commentaire » : le dernier (date, auteur, début du texte, le reste en bulle) et leur nombre ; tout en clair
+     * à l'export. Pour qui peut écrire, un clic ouvre la fenêtre du clic droit (data-pg-ctx-run, PluginPrintgestionContextmenu).
+     */
     public static function renderCell(string $itemtype, int $printers_id): string {
         $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $note = self::lastNotes($itemtype)[$printers_id] ?? null;
         $html = (int) Search::$output_type === Search::HTML_OUTPUT;
+        $edit = $html && $printers_id > 0 && self::canWrite();
         if ($note === null) {
             // Jamais vide : GLPI écrirait à la place la valeur brute, le numéro de l'imprimante.
+            if ($edit) {
+                $add = $esc(__('Ajouter un commentaire', 'printgestion'));
+                return "<button type='button' class='btn btn-sm btn-icon btn-ghost-secondary' data-pg-ctx-run='notes' title='{$add}' aria-label='{$add}'><i class='ti ti-message-plus'></i></button>";
+            }
             return $html ? "<span class='text-muted'>—</span>" : '—';
         }
         $head = Html::convDate(substr($note['date'], 0, 10)) . ' — ' . $note['author'];
@@ -131,8 +141,14 @@ class PluginPrintgestionPrinternote {
             return $esc($head . ' : ' . $line);
         }
         $start = mb_strlen($line) > self::PREVIEW_MAX ? rtrim(mb_substr($line, 0, self::PREVIEW_MAX)) . '…' : $line;
-        return "<span class='d-inline-block' style='cursor:help;min-width:11rem' data-bs-toggle='tooltip' data-bs-placement='left' title='" . $esc($text) . "'>"
-            . "<i class='ti ti-notes me-1'></i>" . $esc($head) . "<br><span class='text-muted small'>" . $esc($start) . '</span></span>';
+        $count = $note['count'] > 1
+            ? " <span class='badge bg-secondary-lt' title='" . $esc(sprintf(__('%d commentaires', 'printgestion'), $note['count'])) . "'>" . $note['count'] . '</span>'
+            : '';
+        $body  = "<i class='ti ti-message me-1'></i>" . $esc($head) . $count . "<br><span class='text-muted small'>" . $esc($start) . '</span>';
+        $tip   = " data-bs-toggle='tooltip' data-bs-trigger='hover' data-bs-placement='left' title='" . $esc($text) . "'";
+        return $edit
+            ? "<button type='button' class='pg-comment' data-pg-ctx-run='notes'{$tip}>{$body}</button>"
+            : "<span class='pg-comment'{$tip}>{$body}</span>";
     }
 
     private static function authorOf(array $row): string {
@@ -141,7 +157,7 @@ class PluginPrintgestionPrinternote {
             : __('Auteur inconnu', 'printgestion');
     }
 
-    // ── Fenêtre « Notes de l'imprimante… » ────────────────────────────────────
+    // ── Fenêtre « Commentaires… » ─────────────────────────────────────────────
 
     /** Lignes choisies d'un tableau, par imprimante : imprimante => [ligne => toner] ; en Facturation, les siennes seulement. */
     private static function linesByPrinter(string $itemtype, array $ids): array {
@@ -167,8 +183,8 @@ class PluginPrintgestionPrinternote {
     }
 
     /**
-     * Contenu de la fenêtre : où en sont les toners choisis, les dernières notes, un champ et un bouton. Plusieurs
-     * imprimantes : le champ seul, la même note sera ajoutée à chacune.
+     * Contenu de la fenêtre : où en sont les toners choisis, les derniers commentaires (chacun à modifier ou à supprimer),
+     * un champ et un bouton pour en ajouter un. Plusieurs imprimantes : le champ seul, le même pour chacune.
      */
     public static function showForm(MassiveAction $ma, string $itemtype): bool {
         $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
@@ -191,13 +207,13 @@ class PluginPrintgestionPrinternote {
                 . self::renderNotes($printers_id);
         } else {
             echo "<p class='text-muted small'>" . $esc(sprintf(
-                __('La même note sera ajoutée à chacune des %d imprimantes choisies.', 'printgestion'),
+                __('Le même commentaire sera ajouté à chacune des %d imprimantes choisies.', 'printgestion'),
                 count($lines)
             )) . '</p>';
         }
         echo "<textarea class='form-control mb-2' name='pg_note' rows='3' required maxlength='" . self::TEXT_MAX . "' aria-label='"
-            . $esc(__('Nouvelle note', 'printgestion')) . "' placeholder='" . $esc(__('Nouvelle note : client rappelé, cartouche en stock chez lui…', 'printgestion')) . "'></textarea></div>";
-        echo Html::submit(__('Ajouter la note', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+            . $esc(__('Nouveau commentaire', 'printgestion')) . "' placeholder='" . $esc(__('Nouveau commentaire : client rappelé, cartouche en stock chez lui…', 'printgestion')) . "'></textarea></div>";
+        echo Html::submit(__('Ajouter le commentaire', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
         return true;
     }
 
@@ -253,13 +269,58 @@ class PluginPrintgestionPrinternote {
         return $html . "<hr class='my-2'>";
     }
 
-    /** Les dernières notes, avec leur mise en forme ; au-delà, le lien vers l'onglet de la fiche. */
+    /**
+     * Texte d'une note faite de simples paragraphes, tel qu'il se retape dans un champ ; null si elle a une mise en forme
+     * (gras, image, liste, écrite dans l'éditeur de GLPI) ou dépasse TEXT_MAX : un champ simple la lui ferait perdre.
+     */
+    public static function plainText(string $html): ?string {
+        $text = (string) preg_replace(['~</p>\s*<p>~i', '~</?p>~i', '~<br\s*/?>\r?\n?~i'], ["\n\n", '', "\n"], trim($html));
+        if (str_contains($text, '<')) {
+            return null;
+        }
+        $text = trim(html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        return mb_strlen($text) <= self::TEXT_MAX ? $text : null;
+    }
+
+    /** Une note telle que l'éditeur de GLPI l'enregistre : du HTML, le texte saisi y entre échappé. */
+    private static function toHtml(string $text): string {
+        return '<p>' . nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), false) . '</p>';
+    }
+
+    /** Boutons « Modifier » et « Supprimer » d'un commentaire, et ce qu'ils ouvrent sous lui. */
+    private static function renderNoteActions(array $note, int $printers_id): array {
+        $esc    = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $id     = (int) $note['id'];
+        $button = static fn(string $target, string $icon, string $label): string => "<button type='button' class='btn btn-sm btn-icon btn-ghost-secondary' data-bs-toggle='collapse' data-bs-target='{$target}' aria-expanded='false' title='"
+            . $esc($label) . "' aria-label='" . $esc($label) . "'><i class='ti {$icon}'></i></button>";
+        $submit = static fn(string $action, string $label, string $class): string => "<button type='submit' name='pg_note_do' value='{$action}:{$id}' formnovalidate class='btn btn-sm {$class}'>" . $esc($label) . '</button>';
+        $text   = self::plainText((string) $note['content']);
+        $edit   = __('Modifier', 'printgestion');
+
+        $buttons = $text !== null
+            ? $button(".pg-note-{$id}", 'ti-pencil', $edit)
+            : "<a class='btn btn-sm btn-icon btn-ghost-secondary' href='" . $esc(self::getTabURL($printers_id)) . "' title='" . $esc(__('Commentaire avec une mise en forme : à modifier dans l\'onglet Notes de la fiche', 'printgestion'))
+                . "' aria-label='" . $esc($edit) . "'><i class='ti ti-external-link'></i></a>";
+        $buttons .= $button("#pg-note-delete-{$id}", 'ti-trash', __('Supprimer', 'printgestion'));
+
+        // Lu avec le commentaire : s'il change entre-temps, rien n'est écrasé.
+        $panels = "<input type='hidden' name='pg_note_seen[{$id}]' value='" . $esc($note['date']) . "'>";
+        if ($text !== null) {
+            $panels .= "<div class='collapse pg-note-{$id}'><textarea class='form-control my-2' name='pg_note_edit[{$id}]' rows='3' maxlength='" . self::TEXT_MAX . "' aria-label='" . $esc($edit) . "'>"
+                . $esc($text) . '</textarea>' . $submit('update', __('Enregistrer', 'printgestion'), 'btn-primary') . '</div>';
+        }
+        $panels .= "<div class='collapse' id='pg-note-delete-{$id}'><div class='d-flex align-items-center gap-2 mt-2'><span class='small'>" . $esc(__('Supprimer ce commentaire ?', 'printgestion')) . '</span>'
+            . $submit('delete', __('Supprimer', 'printgestion'), 'btn-outline-danger') . '</div></div>';
+        return [$buttons, $panels];
+    }
+
+    /** Les derniers commentaires, avec leur mise en forme ; au-delà, le lien vers l'onglet de la fiche. */
     private static function renderNotes(int $printers_id): string {
         global $DB;
 
         $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $notes = iterator_to_array($DB->request([
-            'SELECT'    => ['n.date_mod AS date', 'n.content AS content', 'u.id AS users_id', 'u.name AS login', 'u.realname AS realname', 'u.firstname AS firstname'],
+            'SELECT'    => ['n.id AS id', 'n.date_mod AS date', 'n.content AS content', 'u.id AS users_id', 'u.name AS login', 'u.realname AS realname', 'u.firstname AS firstname'],
             'FROM'      => 'glpi_notepads AS n',
             'LEFT JOIN' => ['glpi_users AS u' => ['ON' => ['n' => 'users_id_lastupdater', 'u' => 'id']]],
             'WHERE'     => ['n.itemtype' => Printer::class, 'n.items_id' => $printers_id],
@@ -267,22 +328,24 @@ class PluginPrintgestionPrinternote {
             'LIMIT'     => self::SHOWN + 1,
         ]), false);
         if ($notes === []) {
-            return "<p class='text-muted small'>" . $esc(__('Aucune note pour cette imprimante.', 'printgestion')) . '</p>';
+            return "<p class='text-muted small'>" . $esc(__('Aucun commentaire pour cette imprimante.', 'printgestion')) . '</p>';
         }
         $html = "<div class='mb-2' style='max-height:40vh;overflow:auto'>";
         foreach (array_slice($notes, 0, self::SHOWN) as $note) {
-            $html .= "<div class='border rounded p-2 mb-2'><div class='text-muted small'><i class='ti ti-notes me-1'></i>"
-                . $esc(Html::convDateTime($note['date']) . ' — ' . self::authorOf($note)) . '</div>'
-                . "<div class='rich_text_container'>" . \Glpi\RichText\RichText::getSafeHtml((string) $note['content']) . '</div></div>';
+            [$buttons, $panels] = self::renderNoteActions($note, $printers_id);
+            $html .= "<div class='border rounded p-2 mb-2'><div class='d-flex align-items-center text-muted small'><span class='me-auto'><i class='ti ti-message me-1'></i>"
+                . $esc(Html::convDateTime($note['date']) . ' — ' . self::authorOf($note)) . '</span>' . $buttons . '</div>'
+                . "<div class='collapse show pg-note-" . (int) $note['id'] . "'><div class='rich_text_container'>" . \Glpi\RichText\RichText::getSafeHtml((string) $note['content']) . '</div></div>'
+                . $panels . '</div>';
         }
         $html .= '</div>';
         return count($notes) > self::SHOWN
-            ? $html . "<p class='small'><a href='" . $esc(self::getTabURL($printers_id)) . "'>" . $esc(__('Toutes les notes de l\'imprimante', 'printgestion')) . '</a></p>'
+            ? $html . "<p class='small'><a href='" . $esc(self::getTabURL($printers_id)) . "'>" . $esc(__('Tous les commentaires de l\'imprimante (onglet Notes de sa fiche)', 'printgestion')) . '</a></p>'
             : $html;
     }
 
     /**
-     * « Ajouter la note » : une seule note par imprimante, même si plusieurs de ses lignes sont choisies. Droits et accès
+     * « Ajouter le commentaire » : une seule note par imprimante, même si plusieurs de ses lignes sont choisies. Droits et accès
      * à chaque imprimante revérifiés, puis ceux de GLPI sur la note.
      *
      * Toutes les notes sont écrites avant le compte rendu : au bout de 5 s, itemDone() recharge la page et GLPI rejoue
@@ -291,9 +354,13 @@ class PluginPrintgestionPrinternote {
     public static function process(MassiveAction $ma, string $itemtype, array $ids): void {
         $esc  = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
         $ids  = array_values(array_map('intval', $ids));
+        if (preg_match('/^(update|delete):(\d+)$/D', (string) ($ma->getInput()['pg_note_do'] ?? ''), $wanted) === 1) {
+            self::change($ma, $itemtype, $ids, $wanted[1], (int) $wanted[2]);
+            return;
+        }
         $text = mb_substr(trim((string) ($ma->getInput()['pg_note'] ?? '')), 0, self::TEXT_MAX);
         if ($text === '') {
-            $ma->addMessage($esc(__('Note vide : rien n\'a été ajouté.', 'printgestion')));
+            $ma->addMessage($esc(__('Commentaire vide : rien n\'a été ajouté.', 'printgestion')));
             $ma->itemDone($itemtype, $ids, MassiveAction::ACTION_KO);
             return;
         }
@@ -304,8 +371,7 @@ class PluginPrintgestionPrinternote {
             $input = [
                 'itemtype' => Printer::class,
                 'items_id' => $printers_id,
-                // Une note est du HTML : le texte saisi y entre échappé.
-                'content'  => '<p>' . nl2br($esc($text), false) . '</p>',
+                'content'  => self::toHtml($text),
             ];
             if (!self::canWrite() || !PluginPrintgestionSecurity::canAccessPrinter($printers_id) || !$note->can(-1, CREATE, $input)) {
                 continue;
@@ -316,8 +382,10 @@ class PluginPrintgestionPrinternote {
                 $done[$id] = $ok ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO;
             }
         }
-        if ($added > 0) {
-            $ma->addMessage($esc(sprintf(_n('Note ajoutée à %d imprimante.', 'Note ajoutée à %d imprimantes.', $added, 'printgestion'), $added)));
+        // Une seule imprimante : le « Opération réalisée avec succès » de GLPI suffit. Jamais addMessage() pour une réussite :
+        // GLPI l'afficherait en « Erreur ».
+        if ($added > 1) {
+            Session::addMessageAfterRedirect($esc(sprintf(__('Commentaire ajouté à %d imprimantes.', 'printgestion'), $added)), false, INFO);
         }
         foreach ([MassiveAction::ACTION_OK, MassiveAction::ACTION_KO, MassiveAction::ACTION_NORIGHT] as $result) {
             // Ligne absente de $done : autre client, ligne de client sans imprimante, ou droit manquant.
@@ -326,5 +394,47 @@ class PluginPrintgestionPrinternote {
                 $ma->itemDone($itemtype, $lines, $result);
             }
         }
+    }
+
+    /**
+     * « Enregistrer » ou « Supprimer » un commentaire de l'imprimante choisie. Refusé s'il est à une autre imprimante, s'il a
+     * changé depuis l'ouverture de la fenêtre, ou si l'enregistrer ferait perdre sa mise en forme.
+     */
+    private static function change(MassiveAction $ma, string $itemtype, array $ids, string $action, int $notes_id): void {
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $input = $ma->getInput();
+        $lines = self::linesByPrinter($itemtype, $ids);
+        $note  = new Notepad();
+        $printers_id = count($lines) === 1 ? (int) array_key_first($lines) : 0;
+        if ($printers_id <= 0 || !self::canWrite() || !PluginPrintgestionSecurity::canAccessPrinter($printers_id)) {
+            $ma->itemDone($itemtype, $ids, MassiveAction::ACTION_NORIGHT);
+            return;
+        }
+        $text  = mb_substr(trim((string) ($input['pg_note_edit'][$notes_id] ?? '')), 0, self::TEXT_MAX);
+        $error = match (true) {
+            !$note->getFromDB($notes_id) || $note->fields['itemtype'] !== Printer::class || (int) $note->fields['items_id'] !== $printers_id
+                => __('Ce commentaire n\'existe plus sur cette imprimante.', 'printgestion'),
+            (string) ($input['pg_note_seen'][$notes_id] ?? '') !== (string) $note->fields['date_mod']
+                => __('Ce commentaire a été modifié entre-temps par quelqu\'un d\'autre : rien n\'a été changé, relisez-le d\'abord.', 'printgestion'),
+            $action === 'update' && self::plainText((string) $note->fields['content']) === null
+                => __('Ce commentaire a une mise en forme : modifiez-le dans l\'onglet Notes de la fiche.', 'printgestion'),
+            $action === 'update' && $text === ''
+                => __('Commentaire vide : rien n\'a été changé. Pour l\'enlever, utilisez « Supprimer ».', 'printgestion'),
+            default => '',
+        };
+        if ($error !== '') {
+            $ma->addMessage($esc($error));
+            $ma->itemDone($itemtype, $ids, MassiveAction::ACTION_KO);
+            return;
+        }
+        if (!$note->can($notes_id, $action === 'update' ? UPDATE : PURGE)) {
+            $ma->itemDone($itemtype, $ids, MassiveAction::ACTION_NORIGHT);
+            return;
+        }
+        // « Visible depuis un ticket » : redonné, GLPI l'éteint quand il manque.
+        $done = $action === 'update'
+            ? $note->update(['id' => $notes_id, 'content' => self::toHtml($text), 'visible_from_ticket' => (int) ($note->fields['visible_from_ticket'] ?? 0)])
+            : $note->delete(['id' => $notes_id], true);
+        $ma->itemDone($itemtype, $ids, $done ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
     }
 }

@@ -150,7 +150,7 @@ class PluginPrintgestionPrinterThresholdsTab extends CommonGLPI {
 
         echo "<div class='col-md-3'><label class='form-label mb-1'>"
             . __('Pages par cartouche', 'printgestion')
-            . PluginPrintgestionUi::hint(__('Sert à estimer les jours restants tant que la vraie consommation n\'est pas mesurée.', 'printgestion')) . "</label>";
+            . PluginPrintgestionUi::hint(sprintf(__('Pour les toners. Sert à estimer les jours restants après %d jours de relevés, tant que la vraie consommation n\'est pas mesurée.', 'printgestion'), PluginPrintgestionAlert::RELIABLE_DAYS)) . "</label>";
         echo "<input type='number' min='100' class='form-control' name='pages_per_cartridge' "
             . "value='" . htmlspecialchars((string)($cur_yield ?? ''), ENT_QUOTES, 'UTF-8') . "' "
             . "placeholder='" . $def_yield . "'{$disabled}>";

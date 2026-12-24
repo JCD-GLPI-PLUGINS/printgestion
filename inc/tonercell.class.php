@@ -71,15 +71,19 @@ class PluginPrintgestionTonercell {
                     'property'     => (string) ($cell['toner_property'] ?? ''),
                 ] : [];
                 return self::level((int) $value, (string) ($cell['toner_color'] ?? ''), $chart)
-                    . (empty($cell['level_suspect']) ? '' : self::icon('ti ti-snowflake text-azure', __('Niveau figé suspect : l\'imprimante imprime, mais ce niveau ne bouge pas.', 'printgestion')));
+                    . (empty($cell['level_suspect']) ? '' : self::icon('ti ti-snowflake text-azure', sprintf(__('Niveau figé suspect : l\'imprimante imprime, mais ce niveau ne bouge plus depuis au moins %d jours.', 'printgestion'), PluginPrintgestionAlert::FROZEN_DAYS)));
 
             case 5:
+                // Imprimante muette : les jours baissent tout seuls, l'horloge dit pourquoi.
+                $age = (string) ($cell['readings_age'] ?? '') !== ''
+                    ? self::icon('ti ti-clock-pause text-warning', sprintf(_n('Relevés arrêtés depuis %d jour : les jours restants suivent le dernier rythme connu.', 'Relevés arrêtés depuis %d jours : les jours restants suivent le dernier rythme connu.', (int) $cell['readings_age'], 'printgestion'), (int) $cell['readings_age']))
+                    : '';
                 if ($value !== null) {
-                    return '';
+                    return $age === '' ? '' : self::esc($value) . $age;
                 }
                 return "<span class='text-muted' style='cursor:help'" . self::tip((int) ($cell['level_percent'] ?? 0) < 0
                     ? __('L\'imprimante ne donne pas de pourcentage : pas de calcul possible.', 'printgestion')
-                    : __('Pas encore calculable : il faut deux relevés différents, avec des pages imprimées entre les deux.', 'printgestion')) . '>—</span>';
+                    : sprintf(__('En cours de mesure : il faut %d jours de relevés et une consommation mesurée. En attendant, c\'est le pourcentage qui décide.', 'printgestion'), PluginPrintgestionAlert::RELIABLE_DAYS)) . '>—</span>';
 
             case 20:
                 // Jamais vu : dit pourquoi, au lieu d'une case blanche.

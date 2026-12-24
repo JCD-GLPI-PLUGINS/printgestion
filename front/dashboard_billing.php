@@ -223,7 +223,7 @@ if ($view !== 'client') {
     $forced[] = 14;
 }
 $forced[] = 13;
-// « Dernière note » : seulement quand une imprimante de la liste en a une.
+// « Commentaire » : seulement quand une imprimante de la liste en a une.
 if ($view !== 'client' && PluginPrintgestionPrinternote::lastNotes($itemtype) !== []) {
     $forced[] = 15;
 }

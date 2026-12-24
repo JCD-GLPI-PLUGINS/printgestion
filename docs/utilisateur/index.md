@@ -31,7 +31,7 @@ c'est qu'il ne vous a pas été ouvert : demandez-le à votre administrateur.
 | Voir les toners qui baissent | [Alertes toner](alertes-toner.md) | Alertes toner → Lecture |
 | Saisir un relevé à la main, faire taire une alerte | [Relevé manuel](releve-manuel.md), Alertes toner | Alertes toner → Mettre à jour |
 | Voir les demandes d'envoi | [Demandes d'envoi](demandes.md) | Alertes toner → Lecture, ou Demandes d'envoi → Lecture |
-| Lire ou ajouter une note sur une imprimante | [Alertes toner](alertes-toner.md#noter-quelque-chose-sur-une-imprimante), [Coût à la page](cout-page.md#noter-quelque-chose-sur-une-imprimante) | Celui de l'écran, et les droits de GLPI sur les notes des imprimantes |
+| Commenter une imprimante | [Alertes toner](alertes-toner.md#commenter-une-imprimante), [Coût à la page](cout-page.md#commenter-une-imprimante) | Celui de l'écran, et les droits de GLPI sur les notes des imprimantes |
 | Modifier, valider, annuler une demande ; commander | [Demandes d'envoi](demandes.md) | Demandes d'envoi → Mettre à jour |
 | Suivre les colis | [Expéditions](expeditions.md) | Expéditions → Lecture |
 | Changer le statut d'un colis (livré, posé, annulé…) | [Expéditions](expeditions.md) | Expéditions → Mettre à jour |

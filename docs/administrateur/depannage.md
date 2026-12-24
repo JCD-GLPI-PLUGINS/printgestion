@@ -20,6 +20,7 @@ nav_order: 9
 |---|---|---|
 | Aucun mail ne part | Notifications GLPI désactivées, notification du plugin inactive, rôle sans destinataire | Configuration → Notifications (suivi activé) ; tableau *Notifications du plugin* (état, destinataires) |
 | Le mail de courtoisie ne part pas | Aucune adresse dans le commentaire du lieu, ni utilisateur sur l'imprimante, ni adresse de l'entité | Ajouter l'adresse dans le lieu : [Clients, lieux et cartouches](referentiel.md#les-lieux) |
+| Pas de jours restants (« — ») sur une imprimante récente, ou sur un développeur, un tambour, un kit | Voulu : il faut 14 jours de relevés et une consommation mesurée | Rien. En attendant, le pourcentage décide : [Pourcentage ou jours restants ?](configuration.md#pourcentage-ou-jours-restants-) |
 | Alertes toner vides | Pas de relevé (sondes muettes), tâches automatiques arrêtées | Compteur *Sans relevé* ; Configuration → Actions automatiques ; cron système |
 | « Premier calcul des alertes en cours » qui ne finit jamais | 1.0.1, ou 1.0.2 d'avant le 24/11/2026, sur un parc où aucun niveau de toner n'est encore lu : chaque calcul finissait vide et l'écran en redemandait un | Mettre à jour en 1.0.2 : l'écran affiche « Aucune alerte pour l'instant » et la date du calcul |
 | Une tâche ou un écran paraît lent | Tâches en mode « GLPI » (elles ne passent qu'à la navigation), ou calcul en cours | Carte *Santé de la configuration* : « Passer les tâches en mode CLI » ; durée de chaque passage : onglet **Journaux** de l'action automatique ; [Tâches automatiques](taches.md) |

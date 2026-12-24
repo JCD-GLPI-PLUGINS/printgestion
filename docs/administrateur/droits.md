@@ -46,8 +46,8 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 | **Ne plus alerter jusqu'au remplacement**, **Ne plus alerter pendant…**, **Réactiver les alertes** | Alertes toner → Mettre à jour | — |
 | **Commander…**, et les autres toners proposés avec | Demandes d'envoi → Mettre à jour | — |
 | **Historique des cartouches…** | Aucun (module *Toner* allumé) | Imprimantes → Lecture |
-| Lire les notes d'une imprimante (colonne **Dernière note**, onglet **Notes**) | Celui de l'écran (Alertes toner ou Coût à la page → Lecture) | Imprimantes → Lecture et **Lire les notes** |
-| **Notes de l'imprimante…** : en ajouter une | Le même | Les deux précédents, et **Mise à jour des notes** |
+| Lire les commentaires d'une imprimante (colonne **Commentaire**, onglet **Notes**) | Celui de l'écran (Alertes toner ou Coût à la page → Lecture) | Imprimantes → Lecture et **Lire les notes** |
+| **Commentaires…** : en ajouter, en modifier, en supprimer | Le même | Les deux précédents, et **Mise à jour des notes** |
 
 Avec le seul droit de lire les notes, l'entrée du menu ouvre l'onglet **Notes** de l'imprimante. Sans ce droit, ni
 l'entrée ni la colonne n'apparaissent.
@@ -57,7 +57,7 @@ l'entrée ni la colonne n'apparaissent.
 Le plugin s'appuie sur les objets de GLPI ; leurs droits natifs s'appliquent :
 
 - **Imprimantes** (lecture) pour ouvrir les fiches et leurs onglets, et l'historique des cartouches ; **Lire les notes**
-  et **Mise à jour des notes** pour les notes d'une imprimante (1.0.6) ;
+  et **Mise à jour des notes** pour les commentaires d'une imprimante (1.0.6) ;
 - **Lieux** (modification) pour qui doit renseigner les **contacts du mail de courtoisie** dans les lieux ;
 - **Contrats** et **Imprimantes** (création) pour la *Mise en service* ;
 - **Cartouches** (modification) pour qui tient le référentiel des cartouches ; (création) en plus pour importer les

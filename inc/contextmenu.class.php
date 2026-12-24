@@ -166,7 +166,7 @@ class PluginPrintgestionContextmenu {
                     $add(['key' => 'open-demande', 'icon' => 'ti ti-clipboard-text', 'label' => __('Ouvrir la demande d\'envoi en cours', 'printgestion'),
                           'kind' => 'link', 'field' => 'demande_url', 'require' => 'has_demande']);
                 }
-                // Notes natives de l'imprimante : fenêtre pour qui peut écrire, onglet de la fiche pour qui peut lire.
+                // Commentaires (notes natives de l'imprimante) : fenêtre pour qui peut écrire, onglet de la fiche pour qui peut lire.
                 $notes = PluginPrintgestionPrinternote::getMenuItem($itemtype);
                 if ($notes !== null) {
                     $add($notes);
@@ -656,6 +656,11 @@ class PluginPrintgestionContextmenu {
   // dernière instance (menu et configuration du contenu affiché).
   shared.onContext = onContext;
   shared.hide      = hide;
+  shared.run       = function (b) {
+    var tr = b.closest('.pg-ctx-row'), key = b.getAttribute('data-pg-ctx-run');
+    var item = cfg.items.filter(function (entry) { return entry.key === key && entry.kind === 'native'; })[0];
+    if (tr && item) { nativeAction(tr, item.action); }
+  };
   if (!shared.bound) {
     shared.bound = true;
     document.addEventListener('contextmenu', function (e) { shared.onContext(e); });
@@ -668,6 +673,11 @@ class PluginPrintgestionContextmenu {
       shared.onContext({ target: b, clientX: r.left, clientY: r.bottom, preventDefault: function () {} });
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { shared.hide(); } });
+    // Cellule cliquable d'une ligne (« Commentaire ») : la même fenêtre que l'entrée du clic droit.
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pg-ctx-run]');
+      if (b) { e.preventDefault(); shared.run(b); }
+    });
   }
 
   // Action native : cette ligne seule cochée, fenêtre « Actions » de GLPI ouverte, action déjà choisie.

@@ -24,7 +24,7 @@ $ids = static fn($raw): array => array_values(array_unique(array_filter(array_ma
 if (isset($_POST['send_order'])) {
     $result = PluginPrintgestionAlertview::orderLines(array_slice($ids($_POST['ids'] ?? []), 0, PluginPrintgestionAlertview::TODAY_MAX), $_POST);
     foreach ($result['messages'] as $message) {
-        Session::addMessageAfterRedirect($esc($message), false, $result['ok'] ? INFO : ERROR);
+        Session::addMessageAfterRedirect($esc($message), false, $result['level']);
     }
     // Commande partie : retour aux alertes (le téléchargement du fichier Gesconso y part s'il a été demandé).
     Html::redirect($result['ok'] ? PluginPrintgestionAlertview::getSearchURL() : PluginPrintgestionAlertview::getTodayURL());

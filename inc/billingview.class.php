@@ -647,13 +647,13 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'datatype'      => 'date',
             'massiveaction' => false,
         ];
-        // Dernière note de l'imprimante (Notes natives de GLPI) : lue à part, en une requête pour tout le tableau.
+        // Dernier commentaire de l'imprimante (Notes natives de GLPI) : lu à part, en une requête pour tout le tableau.
         if (PluginPrintgestionPrinternote::canRead()) {
             $tab[] = [
                 'id'            => '15',
                 'table'         => self::getTable(),
                 'field'         => 'printers_id',
-                'name'          => __('Dernière note', 'printgestion'),
+                'name'          => __('Commentaire', 'printgestion'),
                 'datatype'      => 'specific',
                 'nosearch'      => true,
                 'nosort'        => true,

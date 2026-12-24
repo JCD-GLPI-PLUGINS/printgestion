@@ -34,7 +34,7 @@ nombre (en gras s'il y a quelque chose ; survolez une icône pour voir son nom) 
 |---|---|
 | **Verrouillés** | Les toners dont l'alerte est coupée, jusqu'au remplacement de la cartouche ou jusqu'à la date choisie : voir [Une alerte qui n'a pas lieu d'être](#une-alerte-qui-na-pas-lieu-dêtre-). |
 | **Sans référence** | Le plugin ne sait pas quelle cartouche commander pour ce toner : à signaler à l'administrateur. |
-| **Niveaux figés suspects** | Le niveau ne bouge plus alors que l'imprimante imprime : l'estimation est approximative. |
+| **Niveaux figés suspects** | Un toner qui ne bouge plus depuis au moins 7 jours, alors que l'imprimante imprime : l'estimation est approximative. |
 | **Sans relevé** | Imprimante qui ne donne plus de nouvelles : sans relevé, pas d'alerte possible. Une imprimante suivie à la main n'y entre qu'après 35 jours sans relevé. |
 
 Dans le tableau, une ligne par toner en alerte. Les colonnes, de gauche à droite :
@@ -46,21 +46,24 @@ Dans le tableau, une ligne par toner en alerte. Les colonnes, de gauche à droit
   [l'historique des cartouches](#voir-lhistorique-des-cartouches). Certaines imprimantes ne chiffrent pas leur toner :
   elles disent seulement qu'il est bas ou vide. La barre est alors hachurée, avec **Presque vide** (le toner est
   *À surveiller*) ou **Vide** (*Critique*), sans jours restants : le plugin n'invente aucun chiffre. Ces toners se
-  commandent comme les autres. Un petit flocon signale un niveau figé suspect.
+  commandent comme les autres. Un petit flocon signale un niveau figé suspect : au moins 7 jours sans bouger, alors que
+  l'imprimante imprime. Seulement pour un toner : un tambour, un développeur ou un kit garde le même niveau des semaines.
 - **Tous les toners** : une petite jauge par toner de l'imprimante, **N**, **C**, **M**, **J** (noir, cyan, magenta,
   jaune). Celle de la ligne est entourée ; un point orange signale un toner *À surveiller* ou *Critique* ; un « ? »,
   un toner que l'imprimante ne chiffre pas. La bulle écrit tout en clair : « Noir 13 % (critique) · Cyan 60 % ·
   Magenta 45 % · Jaune 17 % (à surveiller) ».
 - **Jours restants** : l'estimation du plugin, d'après ce que l'imprimante consomme d'habitude. **« — »** : pas
-  d'estimation, et la bulle dit pourquoi. Soit il manque encore deux relevés différents, avec des pages imprimées entre
-  les deux (les premiers jours d'une sonde) ; soit l'imprimante ne donne pas de pourcentage.
+  d'estimation, et la bulle dit pourquoi. Soit la consommation est [en cours de mesure](#les-premières-semaines-dune-imprimante),
+  soit l'imprimante ne donne pas de pourcentage. Une horloge à côté du chiffre : l'imprimante ne donne plus de relevé, et
+  l'estimation suit le dernier rythme connu.
 - **Changé le** : le jour du dernier changement de cartouche vu pour ce toner. « — » : aucun changement vu depuis que
   l'imprimante est suivie. Un changement vu par la sonde y apparaît après le passage de la nuit.
 - **Cartouche** : la cartouche qui sera commandée, avec sa référence. Une icône violette : la référence n'est pas
   trouvée, et la bulle dit pourquoi.
 - **Statut** : *Critique* (rouge) ou *À surveiller* (orange). Quand les jours restants sont fiables, ce sont eux qui
   décident : un toner à 15 % qui tient encore un mois est *À surveiller*, un toner à 22 % qui finit dans la semaine est
-  *Critique*. Sous 5 %, il est toujours *Critique*. Sur une imprimante récente, le pourcentage (15 %) décide encore.
+  *Critique*. À 5 % ou moins, il est toujours *Critique*. Tant que les jours restants ne sont pas fiables, le pourcentage
+  (15 %) décide.
 - **Pris en charge** : qui s'en occupe déjà, une couleur par cas : *Envoi en cours* en bleu (une cartouche est
   partie), *Demande en cours* en violet (elle est déjà dans une demande d'envoi), *Garde après pose* en turquoise (une
   cartouche vient d'être posée), *Ticket récent* en indigo. La bulle donne le détail. « — » : personne, c'est à vous.
@@ -69,8 +72,8 @@ Les toners qui finissent le plus tôt sont en haut. Ceux qui n'ont pas de jours 
 plus bas d'abord.
 
 Deux colonnes s'ajoutent d'elles-mêmes à droite quand elles ont quelque chose à montrer : **Transférée** (voir
-[Transférer une alerte](#transférer-une-alerte)) et **Dernière note** (voir
-[Noter quelque chose sur une imprimante](#noter-quelque-chose-sur-une-imprimante)).
+[Transférer une alerte](#transférer-une-alerte)) et **Commentaire** (voir
+[Commenter une imprimante](#commenter-une-imprimante)).
 
 Le tableau est un tableau GLPI classique : tri en cliquant sur un titre de colonne, recherche, export. Le bouton
 **Sélectionner les colonnes à afficher par défaut**, au-dessus du tableau, en ajoute d'autres, si votre profil le
@@ -87,9 +90,17 @@ permet :
 > **Vous aviez choisi vos propres colonnes ?**
 > La mise à jour ne les change pas : ajoutez vous-même **Tous les toners** et **Changé le** avec ce même bouton.
 
+### Les premières semaines d'une imprimante
+
+Deux relevés ne disent rien de la consommation. Pendant les **14 premiers jours**, la colonne **Jours restants** montre
+donc « — », et c'est le pourcentage qui décide : *Critique* à 15 % ou moins. Il n'y a rien à régler.
+
+Les jours apparaissent ensuite, dès que la consommation est connue. Cela peut prendre plus longtemps pour un
+développeur, un tambour ou un kit : leur niveau baisse très lentement.
+
 ### « À surveiller » sous 25 %
 
-Les premières semaines d'une sonde, les jours restants ne sont pas encore fiables. Un toner à **25 % ou moins**, mais
+Tant que les jours restants ne sont pas fiables, un toner à **25 % ou moins**, mais
 au-dessus du seuil *Critique*, passe quand même *À surveiller* : vous le voyez venir.
 
 **C'est à l'écran seulement.** Pour cette seule raison, aucun mail ne part et aucune demande d'envoi n'est créée. Dès que
@@ -98,9 +109,9 @@ peut changer ce pourcentage, ou le couper ([Seuils d'alerte](../administrateur/c
 
 > **Ce qui se passe en coulisses**
 > Chaque jour, les sondes relèvent le niveau des toners et les compteurs de pages. Le plugin compare ces relevés,
-> calcule la consommation de chaque imprimante et en déduit les jours restants : d'après ce que la cartouche en place
-> a déjà imprimé, sinon les cartouches précédentes du même toner, sinon les imprimantes du même modèle, sinon la
-> capacité de la cartouche, sinon un rendement par défaut. Les alertes sont recalculées toutes les heures. Le bouton **Recalculer maintenant** force ce calcul tout de suite, par exemple juste après un relevé.
+> calcule la consommation de chaque imprimante et en déduit les jours restants, à partir de 14 jours de relevés : d'après
+> ce que la cartouche en place a déjà imprimé, sinon les cartouches précédentes du même toner, sinon les imprimantes du
+> même modèle, sinon la capacité de la cartouche. Rien de tout cela n'est connu : pas de jours restants. Les alertes sont recalculées toutes les heures. Le bouton **Recalculer maintenant** force ce calcul tout de suite, par exemple juste après un relevé.
 > Il tourne en arrière-plan : l'écran se met à jour tout seul quand il est fini. Passez la souris sur « Alertes
 > calculées le … » : la bulle donne la durée du dernier calcul et le nombre de toners.
 
@@ -114,7 +125,7 @@ Faites un **clic droit** sur la ligne (sur une case de texte, pas sur le nom de 
 |---|---|
 | **Commander…** | Pas de demande, pas de validation : la commande part directement aux Achats. La fenêtre propose aussi [les autres toners de l'imprimante](#un-seul-envoi-pour-plusieurs-toners). |
 | **Mettre en demande d'envoi…** | Vous préparez une demande, qu'il faut ensuite valider : pour regrouper plusieurs toners d'un client avant d'envoyer. Voir [Demander l'envoi d'une cartouche](demandes.md). *Affichée seulement si votre administrateur a activé les demandes d'envoi.* |
-| **Notes de l'imprimante…** | Lire les dernières notes, en ajouter une. Voir [Noter quelque chose sur une imprimante](#noter-quelque-chose-sur-une-imprimante). |
+| **Commentaires…** | Lire les commentaires de l'imprimante, en ajouter, les modifier, les supprimer. Voir [Commenter une imprimante](#commenter-une-imprimante). |
 | **Transférer ›** | Envoyer l'alerte par mail à la planification, au technicien, ou aux deux, avec un message. Voir [Transférer une alerte](#transférer-une-alerte). |
 | **Alerte ›** | Ne plus alerter jusqu'au remplacement, ou pendant quelques jours ; réactiver ; régler les seuils de cette imprimante. |
 | **Historique des cartouches…** | Les niveaux dans le temps et les cartouches changées, [sans quitter le tableau](#voir-lhistorique-des-cartouches). |
@@ -176,31 +187,38 @@ l'imprimante, son lieu, le consommable, son niveau et les jours restants.
 La ligne garde la trace pendant 30 jours (« à la planification le 12/11 par … », colonne **Transférée**), avec votre
 message dans la bulle. Rien d'autre ne change : la cartouche reste à commander normalement.
 
-## Noter quelque chose sur une imprimante
+## Commenter une imprimante
 
 « Client rappelé », « cartouche en stock chez lui », « ne pas livrer le mercredi » : écrivez-le sur l'imprimante, tout le
 monde le retrouvera.
 
-![La fenêtre des notes d'une imprimante](../images/alertes_notes.png)
+![La fenêtre des commentaires d'une imprimante](../images/alertes_notes.png)
 
-1. Clic droit sur la ligne → **Notes de l'imprimante…**. En haut, la dernière commande et le dernier changement de
-   cartouche de ce toner ; en dessous, les cinq dernières notes, avec leur auteur et leur date.
-2. Écrivez votre note.
-3. Cliquez **Ajouter la note**.
+1. Clic droit sur la ligne → **Commentaires…**, ou un clic dans la colonne **Commentaire**. En haut, la dernière commande
+   et le dernier changement de cartouche de ce toner ; en dessous, les cinq derniers commentaires, avec leur auteur et
+   leur date.
+2. Écrivez dans le champ du bas, puis cliquez **Ajouter le commentaire**. Il s'ajoute aux autres, sans rien remplacer.
+
+Sur un commentaire déjà écrit :
+
+- **le crayon** le modifie : changez le texte, puis **Enregistrer** ;
+- **la corbeille** le supprime, après confirmation.
 
 À savoir :
 
 - **Qui les voit ?** Ce sont les notes de GLPI, celles de l'onglet **Notes** de la fiche de l'imprimante. Toute personne
   qui voit l'imprimante et a le droit de lire les notes les voit. Elles suivent l'imprimante si elle change de client.
-- **Une note ne prévient personne** : aucun mail ne part. Pour prévenir quelqu'un,
+- **Un commentaire ne prévient personne** : aucun mail ne part. Pour prévenir quelqu'un,
   [transférez l'alerte](#transférer-une-alerte).
-- Dès qu'une imprimante a une note, la colonne **Dernière note** apparaît dans le tableau : la date, l'auteur et le début
-  du texte. Le texte complet est dans la bulle.
-- Plusieurs lignes cochées, puis **Actions** : la même note va à chaque imprimante, une seule fois chacune.
+- Dès qu'une imprimante a un commentaire, la colonne **Commentaire** apparaît dans le tableau : la date, l'auteur et le
+  début du dernier. Le texte complet est dans la bulle, et un chiffre dit combien il y en a s'ils sont plusieurs.
+- Plusieurs lignes cochées, puis **Actions** : le même commentaire va à chaque imprimante, une seule fois chacune.
+- Un commentaire mis en forme dans la fiche (gras, liste, image) se modifie dans l'onglet **Notes**, pour ne rien perdre.
+- Quelqu'un d'autre l'a changé pendant que vous écriviez ? Rien n'est écrasé : un message vous demande de le relire.
 - Vous pouvez lire les notes, mais pas en écrire ? L'entrée du menu ouvre alors l'onglet **Notes** de la fiche. Sans le
   droit de les lire, elle n'apparaît pas ([les droits](../administrateur/droits.md#les-gestes-sur-un-toner-ou-une-imprimante)).
 
-Les mêmes notes se lisent et s'écrivent depuis la [Facturation](cout-page.md#noter-quelque-chose-sur-une-imprimante).
+Les mêmes commentaires se lisent et s'écrivent depuis la [Facturation](cout-page.md#commenter-une-imprimante).
 
 ## Voir l'historique des cartouches
 

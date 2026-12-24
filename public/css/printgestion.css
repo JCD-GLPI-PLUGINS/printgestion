@@ -203,6 +203,23 @@ html[data-glpi-theme-dark="1"] .pg-ink-black { background: #aeb6bf; }
 .pg-level-value {
     font-weight: 600;
 }
+/* Colonne « Commentaire » : du texte, qui ouvre la fenêtre des commentaires pour qui peut écrire. */
+.pg-comment {
+    display: inline-block;
+    min-width: 11rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    text-align: left;
+    cursor: help;
+}
+button.pg-comment {
+    cursor: pointer;
+}
+button.pg-comment:hover {
+    text-decoration: underline;
+}
 button.pg-level:hover .pg-level-value {
     text-decoration: underline;
 }

@@ -38,7 +38,7 @@ Quelqu'un a coupé l'alerte de ce toner **jusqu'au remplacement** : la cartouche
 Vérifiez avec cette personne ; pour commander quand même, **Alerte › Réactiver les alertes**.
 
 **Les jours restants d'un toner sont vides.**
-Passez la souris sur le tiret : soit la sonde n'a pas encore deux relevés différents, soit l'imprimante ne donne pas de
+Passez la souris sur le tiret : soit la consommation est encore en cours de mesure (14 jours de relevés au moins), soit l'imprimante ne donne pas de
 pourcentage. Voir [Alertes toner](alertes-toner.md).
 
 **« Réf. non résolue » ou « Sans référence ».**

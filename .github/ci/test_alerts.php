@@ -78,17 +78,23 @@ $check('baisse de 2 points seulement : rendement non mesuré, pas fiable', $A::i
 $check('aucun relevé : pas fiable', $A::isReliable($A::computeRemainingPagesBased(15, [], 'black', 5000)), false);
 
 echo "── Niveau figé suspect ──\n";
-// Rendement mesuré : 100 % → 50 % pour 5000 pages = 100 pages par point ; seuil = 3 points = 300 pages.
+// Rendement mesuré : 97 % → 47 % pour 5000 pages = 100 pages par point ; seuil = 3 points = 300 pages, 7 jours au moins.
 $reading = static fn(string $date, int $level, int $pages, int $suspect = 0) => [
     'reading_date' => $date, 'level_percent' => $level, 'total_pages' => $pages, 'bw_pages' => $pages, 'color_pages' => 0, 'is_suspect' => $suspect,
 ];
-$base = [$reading('2026-09-01 00:00:00', 100, 1000), $reading('2026-10-01 00:00:00', 50, 6000)];
-$frozen = static fn(array $readings) => $A::computeRemainingPagesBased(50, $readings, 'black', 5000)['level_suspect'];
-$check('1000 pages imprimées, niveau inchangé : suspect', $frozen(array_merge($base, [$reading('2026-10-20 00:00:00', 50, 7000, 1)])), true);
-$check('3 pages imprimées en un mois, niveau inchangé : pas suspect', $frozen(array_merge($base, [$reading('2026-10-31 00:00:00', 50, 6003)])), false);
-$check('250 pages (sous les 3 points de cette cartouche) : pas suspect', $frozen(array_merge($base, [$reading('2026-10-20 00:00:00', 50, 6250, 1)])), false);
+$base = [$reading('2026-09-01 00:00:00', 97, 1000), $reading('2026-10-01 00:00:00', 47, 6000)];
+$frozen = static fn(array $readings, array $options = []) => $A::computeRemainingPagesBased((int) end($readings)['level_percent'], $readings, 'black', 5000, null, null, $options)['level_suspect'];
+$stuck = array_merge($base, [$reading('2026-10-20 00:00:00', 47, 7000, 1)]);
+$check('1000 pages imprimées, niveau inchangé : suspect', $frozen($stuck), true);
+$check('les mêmes sur un kit ou un développeur : jamais suspect', $frozen($stuck, ['is_toner' => false]), false);
+$check('1000 pages en 6 jours : pas encore suspect', $frozen(array_merge($base, [$reading('2026-10-07 00:00:00', 47, 7000, 1)])), false);
+$check('cartouche presque vide (1 %) qui finit : jamais suspect, elle doit être commandée', $frozen([$reading('2026-09-01 00:00:00', 97, 1000), $reading('2026-10-01 00:00:00', 1, 10600), $reading('2026-10-20 00:00:00', 1, 12600, 1)]), false);
+$tens = [$reading('2026-09-01 00:00:00', 90, 1000), $reading('2026-09-20 00:00:00', 80, 2000), $reading('2026-10-01 00:00:00', 70, 3000)];
+$check('imprimante qui compte de 10 en 10 : un palier de 1000 pages, pas suspect ; 1600 pages, suspect', [$frozen(array_merge($tens, [$reading('2026-10-20 00:00:00', 70, 4000, 1)])), $frozen(array_merge($tens, [$reading('2026-10-20 00:00:00', 70, 4600, 1)]))], [false, true]);
+$check('3 pages imprimées en un mois, niveau inchangé : pas suspect', $frozen(array_merge($base, [$reading('2026-10-31 00:00:00', 47, 6003)])), false);
+$check('250 pages (sous les 3 points de cette cartouche) : pas suspect', $frozen(array_merge($base, [$reading('2026-10-20 00:00:00', 47, 6250, 1)])), false);
 $check('compteur de départ inconnu (0) : jamais suspect', $frozen([$reading('2026-09-01 00:00:00', 50, 0), $reading('2026-10-01 00:00:00', 50, 9000, 1)]), false);
-$check('le niveau a bougé au dernier relevé : pas suspect', $frozen(array_merge($base, [$reading('2026-10-20 00:00:00', 45, 6500)])), false);
+$check('le niveau a bougé au dernier relevé : pas suspect', $frozen(array_merge($base, [$reading('2026-10-20 00:00:00', 42, 6500)])), false);
 
 echo "── Capacité importée (consommables compatibles) ──\n";
 // Cycle trop court pour mesurer (1 point en 28 jours) : capacité de la cartouche, sinon rendement par défaut.

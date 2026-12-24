@@ -3,8 +3,8 @@
  * PluginPrintgestionToneroverride — « Niveau figé suspect » forcé à la main, par imprimante et toner (action du tableau
  * des alertes toner : Oui, Non ou Automatique).
  *
- * Le calcul (PluginPrintgestionAlert::computeRemainingPagesBased()) juge un niveau figé suspect quand l'imprimante a
- * imprimé l'équivalent d'au moins Tonerreading::FROZEN_PERCENT_STEPS points de cartouche sans que le niveau bouge.
+ * Le calcul (PluginPrintgestionAlert::computeRemainingPagesBased()) juge un niveau figé suspect quand un toner ne bouge
+ * plus depuis Alert::FROZEN_DAYS jours alors que l'imprimante a imprimé de quoi le faire baisser.
  * Un forçage passe avant ce calcul et tient jusqu'au prochain changement de cartouche de ce toner
  * (PluginPrintgestionCartridgehistory::detectChanges() l'efface), ou jusqu'à « Automatique ».
  */

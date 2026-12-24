@@ -73,13 +73,16 @@ N'allumez que ce que vous utilisez : un module éteint n'a ni menu, ni onglet, n
 | Délai rappel (jours) | Une cartouche expédiée depuis ce délai et toujours pas posée est signalée (onglet Alertes, mail de rappel). Une commande toujours « En attente » après ce délai est signalée « Commande sans nouvelles » (onglet Alertes, toujours actif) | 7 jours |
 | Alerte « toujours pas changée » | Active ou coupe ce signalement | Activée |
 | Delta détection cartouche (%) | Hausse de niveau qui signifie « cartouche changée » ; l'estimation des jours restants repart de cette hausse | 20 % |
-| Rendement par défaut (pages/cartouche) | Utilisé tant que le rendement réel n'est pas mesuré, tel quel pour un toner couleur (sauf *Rendement couleur par défaut*, plus bas) | 5 000 |
+| Rendement par défaut (pages/cartouche) | Quand rien d'autre n'est connu. Ne donne jamais de jours restants : il aide seulement à repérer un niveau figé | 5 000 |
 
 ### Pourcentage ou jours restants ?
 
 15 % de toner durent un mois chez un client, et un jour chez un autre. Les **jours restants** décident donc dès qu'ils
 sont fiables : au moins deux semaines de relevés, et une consommation mesurée sur cette imprimante (la cartouche en
 place ou ses précédentes). Le pourcentage n'est plus alors qu'un filet de sécurité, à 5 %.
+
+**Avant 14 jours de relevés, aucun jour restant n'est montré** : la colonne dit « — », et seul le pourcentage décide.
+Même chose, plus longtemps, tant que rien ne dit combien de pages fait ce consommable (développeur, tambour, kit).
 
 | Toner | Jours restants | Statut |
 |---|---|---|
@@ -98,7 +101,8 @@ saisi ici est **toujours respecté**, même quand les jours restants sont fiable
 ![L'onglet Seuils d'alerte d'une imprimante](../images/imprimante_seuils.png)
 
 - **Critique sous (jours)** : à augmenter si la livraison chez ce client prend plus de temps.
-- **Pages par cartouche** : sert à estimer les jours restants tant que la vraie consommation n'est pas mesurée.
+- **Pages par cartouche** : pour ses toners. Sert à estimer les jours restants après 14 jours de relevés, tant que la vraie
+  consommation n'est pas mesurée.
 
 ## Anti-double-envoi
 
@@ -131,8 +135,8 @@ l'ancien comportement. Chaque champ a sa bulle **i**.
 | **Une pose remet le toner à zéro** | Une pose détectée ou confirmée (« Marquer posée ») fait repartir le cycle de la cartouche, même sans hausse de niveau, et lève son « Ne plus alerter pendant… » (« Ne plus alerter jusqu'au remplacement » est levé dans tous les cas). Confirmée le jour même d'une pose détectée, c'est la même cartouche : le cycle part de la plus ancienne des deux. | Activé |
 | **Estimation douteuse : ni mail ni proposition** | Un toner au niveau figé suspect, ou dont les relevés sont arrêtés, reste dans les alertes avec son marqueur, mais ne part ni dans le mail « toner bas » ni dans les demandes proposées : quelqu'un vérifie d'abord. | Activé |
 | **Pose d'un toner sans pourcentage** | Toner que l'imprimante ne chiffre pas, cartouche livrée : quand l'imprimante ne le dit plus presque vide ni vide (inventaire ou relevé de la sonde fait après la livraison), la pose est constatée comme une hausse de niveau. Jamais avant la livraison. Sans effet si *Toner sans pourcentage* est coupé. | Activé |
-| **Rendement couleur par défaut** | Pages par cartouche cyan, magenta ou jaune, quand rien d'autre n'est connu. | 0 (= le rendement par défaut) |
-| **Rendement du modèle (cycles mini)** | Imprimante neuve, sans mesure ni historique : rendement moyen des imprimantes du même modèle, dès ce nombre de cartouches mesurées. 0 = jamais. | 2 |
+| **Rendement couleur par défaut** | La même chose que *Rendement par défaut*, pour une cartouche cyan, magenta ou jaune : aide seulement à repérer un niveau figé. | 0 (= le rendement par défaut) |
+| **Rendement du modèle (cycles mini)** | Imprimante sans mesure ni historique : rendement moyen des imprimantes du même modèle, dès ce nombre de cartouches mesurées. Donne des jours restants après 14 jours de relevés. 0 = jamais. | 2 |
 | **Relevés arrêtés après (jours)** | Sans inventaire depuis ce délai, l'alerte le dit (« relevés arrêtés depuis N j ») et l'estimation continue au dernier rythme connu, en retirant les jours écoulés. Tant qu'un inventaire passe, ce sont les pages imprimées depuis le relevé qui comptent. 0 = jamais signalé. | 7 |
 
 **Envois et suivi**
