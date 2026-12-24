@@ -72,6 +72,9 @@ d'installation**, active d'origine. À savoir :
 d'eux-mêmes ; ceux que vous avez modifiés sont gardés. La carte **Modèles de mails** dit lesquels : voir
 [Garder votre texte, ou reprendre celui du plugin](configuration.md#garder-votre-texte-ou-reprendre-celui-du-plugin).
 
+**Passage en 1.0.8.** « Mettre à jour » ajoute une colonne à deux tables. Rien à régler : le contrat du coût à la page se
+choisit tout seul, comme avant, tant que personne n'en [choisit un autre](../utilisateur/cout-page.md#plusieurs-contrats-en-cours).
+
 La 1.0.3 crée inactifs les réglages qui envoient quelque chose de nouveau : **tickets automatiques** (carte coupée) et
 mail des **sondes en erreur** (réglage à Non, notification inactive). Les réglages de la carte *Fiabilité des alertes
 et des envois* et de la carte *Facturation à la page* sont, eux, allumés d'origine : ils corrigent des comportements

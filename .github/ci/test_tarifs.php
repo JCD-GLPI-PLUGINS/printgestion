@@ -13,7 +13,9 @@
  *   - fiche du contrat : chaque imprimante à tarif propre, au montant d'aujourd'hui, avec ses dates ;
  *   - tarif du contrat d'une imprimante et, sinon, la raison : terminé (dernier jour couvert, comme GLPI), pas commencé,
  *     sans tarif, aucun contrat ; même choix de contrat que la Facturation ;
- *   - phrase de l'onglet « Coût à la page » dans chaque cas.
+ *   - phrase de l'onglet « Coût à la page » dans chaque cas ;
+ *   - plusieurs contrats en cours (1.0.8) : lesquels se choisissent, le contrat choisi daté comme le reste, et le choix
+ *     automatique dès qu'il n'est plus en cours, n'a plus de tarif ou n'est plus lié.
  *
  * Usage : php test_tarifs.php <dossier inc/ du plugin> — code de sortie 1 au moindre échec.
  */
@@ -217,13 +219,13 @@ $window = static function (string $method, array $args) use ($T): array {
 };
 $month = date('Y-m-01');
 $none  = ['state' => 'none', 'contracts' => [], 'nb' => 0.0, 'color' => 0.0];
-$check('« Utiliser un autre tarif » : champs vides, 1er du mois', $window('rateButton', [5, null, $none]), ['Utiliser un autre tarif', ['', ''], $month, '']);
+$check('« Définir un tarif pour cette imprimante » : champs vides, 1er du mois', $window('rateButton', [5, null, $none]), ['Définir un tarif pour cette imprimante', ['', ''], $month, '']);
 $check('« Modifier », retour prévu : le montant du jour au 1er du mois, le retour annoncé', $window('rateButton', [5, $propose([['0,005', '', null, '2026-01-01'], ['', '', null, $soon]], $rates), $none]), ['Modifier', ['0,005', ''], $month, Html::convDate($soon)]);
 $check('« Revenir au tarif du contrat », retour déjà prévu : annoncé', $window('resetButton', [5, $none, $soon]), ['Revenir au tarif du contrat', [], $month, Html::convDate($soon)]);
 $check('« Modifier » un tarif temporaire à venir : à sa date', $window('rateButton', [5, $propose([['0,005', '', null, $soon], ['', '', null, $later]], $rates), $none]), ['Modifier', ['0,005', ''], $soon, Html::convDate($later)]);
 $check('forfait : « Ajouter », puis « Modifier » avec son arrêt annoncé', [$window('priceButton', [5, null]), $window('priceButton', [5, $propose([[null, null, '15', '2026-02-01'], [null, null, '', $soon]], ['price'])])],
     [['Ajouter un forfait', [''], $month, ''], ['Modifier', ['15,00'], $month, Html::convDate($soon)]]);
-$history = static fn(array $versions): string => strip_tags((new ReflectionMethod($T, 'renderVersions'))->invoke(null, $versions));
+$history = static fn(array $versions): string => strip_tags((new ReflectionMethod($T, 'renderVersions'))->invoke(null, $versions, null));
 $always  = ['nb' => 0.01, 'color' => null, 'price' => null, 'from' => null, 'to' => null];
 $check('historique : rien pour un tarif « toujours » en cours, affiché une fois retiré', [$history([]), $history([$always]), str_contains($history([['to' => '2026-11-30'] + $always]), 'Historique du tarif (1)')], ['', '', true]);
 
@@ -254,27 +256,39 @@ mt_srand(20261224);
 $days   = array_map(static fn(int $i): string => date('Y-m-d', strtotime(($i - 30) . ' days')), range(0, 60));
 $amount = static fn(array $list): ?float => $list[mt_rand(0, count($list) - 1)];
 $raw    = static fn(?float $v): string => $v === null ? '' : rtrim(rtrim(number_format($v, 4, ',', ''), '0'), ',');
+$at4    = static function (string $day) use ($R): array { $v = $R::overrideAt(5, $day); return [$v['nb'], $v['color'], $v['price'], $v['contract']]; };
+$fields = ['tarif' => [0, 1], 'forfait' => [2], 'contrat' => [3]];
+$signed = static fn(int $id): array => ['items_id' => 5, 'itemtype' => 'Printer', 'id' => $id, 'name' => 'C' . $id, 'contracttypes_id' => 0, 'begin_date' => '2020-01-0' . $id, 'duration' => 12, 'renewal' => 1, 'entities_id' => 1, 'is_recursive' => 0];
 $wrong  = $overlap = $cuts = $kept = $saves = $misread = $delayed = $silent = 0;
 for ($run = 0; $run < 300; $run++) {
     $reset();
-    $model = array_fill_keys($days, [null, null, null]);
+    $GLOBALS['DB']->tables['glpi_contracts_items'] = [$signed(3), $signed(2), $signed(1)];
+    $GLOBALS['DB']->tables['glpi_plugin_printgestion_contractrates'] = array_map(static fn(int $id): array => ['id' => $id, 'contracts_id' => $id, 'type_cout' => 'both', 'rate' => '0.0' . $id, 'actif' => 1], [1, 2, 3]);
+    $model = array_fill_keys($days, [null, null, null, null]);
     // Une imprimante sur trois a déjà un tarif d'avant les dates (« toujours »).
     if ($run % 3 === 0) {
         $GLOBALS['DB']->tables[$NOW] = [['id' => 1, 'printers_id' => 5, 'rate_nb' => '0.010000', 'rate_color' => null, 'contract_price' => '15.00', 'date_start' => null]];
-        $model = array_fill_keys($days, [0.01, null, 15.0]);
+        $model = array_fill_keys($days, [0.01, null, 15.0, null]);
     }
     $latest = end($model);
     for ($op = 0; $op < 6; $op++) {
         $from  = $days[mt_rand(1, 58)];
-        $rates = mt_rand(0, 2) > 0;
+        $what  = ['tarif', 'tarif', 'forfait', 'contrat'][mt_rand(0, 3)];
         $new   = $latest;
-        if ($rates) { [$new[0], $new[1]] = [$amount([null, 0.0, 0.01, 0.02]), $amount([null, 0.0, 0.1])]; }
-        else { $new[2] = $amount([null, 0.0, 15.0, 20.0]); }
+        if ($what === 'tarif') { [$new[0], $new[1]] = [$amount([null, 0.0, 0.01, 0.02]), $amount([null, 0.0, 0.1])]; }
+        elseif ($what === 'forfait') { $new[2] = $amount([null, 0.0, 15.0, 20.0]); }
+        else { $new[3] = [null, 1, 2, 3][mt_rand(0, 3)]; }
+        // Les champs changés prennent la valeur d'un autre jour (ou la nouvelle), les autres gardent la leur.
+        $mix   = static function (array $kept, array $taken) use ($fields, $what): array { foreach ($fields[$what] as $i) { $kept[$i] = $taken[$i]; } return $kept; };
         $state = $GLOBALS['DB']->tables;
         // Une fois sur cinq, la base coupe pendant l'enregistrement.
         $GLOBALS['DB']->writes = 0;
         $GLOBALS['DB']->cut    = mt_rand(0, 4) === 0 ? mt_rand(1, 3) : 0;
-        $errors = $R::saveFor($printer, $rates ? $raw($new[0]) : null, $rates ? $raw($new[1]) : null, $rates ? null : $raw($new[2]), $from, $same);
+        $errors = match ($what) {
+            'tarif'   => $R::saveFor($printer, $raw($new[0]), $raw($new[1]), null, $from, $same),
+            'forfait' => $R::saveFor($printer, null, null, $raw($new[2]), $from, $same),
+            'contrat' => $R::saveContractFor($printer, (int) $new[3], $from, $same),
+        };
         $GLOBALS['DB']->cut = 0;
         if ($errors !== []) {
             $cuts++;
@@ -284,14 +298,14 @@ for ($run = 0; $run < 300; $run++) {
             $next = $model;
             foreach ($days as $day) {
                 if ($day >= $from) {
-                    $next[$day] = $rates ? [$new[0], $new[1], $model[$day][2]] : [$model[$day][0], $model[$day][1], $new[2]];
+                    $next[$day] = $mix($model[$day], $new);
                 }
             }
             // « Inchangé » : aucun jour ne change à partir d'aujourd'hui.
             $moved = array_filter($days, static fn(string $day): bool => $day >= $today && $next[$day] !== $model[$day]) !== [];
             if (!$moved && $from > $today) {
                 // Sauf si ces montants étaient prévus entre-temps : repoussés, ceux d'avant valent jusqu'à la veille.
-                $part  = static fn(array $v): array => $rates ? [$v[0], $v[1]] : [$v[2]];
+                $part  = static fn(array $v): array => array_intersect_key($v, array_flip($fields[$what]));
                 $first = array_search($from, $days, true);
                 while ($first > 0 && $part($model[$days[$first - 1]]) === $part($model[$from])) { $first--; }
                 if ($first > 0 && $days[$first] > $today && $days[$first] < $from) {
@@ -300,7 +314,7 @@ for ($run = 0; $run < 300; $run++) {
                     $old   = $model[$days[$first - 1]];
                     $next  = $model;
                     for ($i = $first; $days[$i] < $from; $i++) {
-                        $next[$days[$i]] = $rates ? [$old[0], $old[1], $model[$days[$i]][2]] : [$model[$days[$i]][0], $model[$days[$i]][1], $old[2]];
+                        $next[$days[$i]] = $mix($model[$days[$i]], $old);
                     }
                 }
             }
@@ -312,17 +326,21 @@ for ($run = 0; $run < 300; $run++) {
             }
         }
         // Une fenêtre renvoyée telle quelle ne change rien, ou elle a prévenu.
-        foreach ([['nb', 'color'], ['price']] as $keys) {
-            $offer = $R::proposal($R::getOverrideVersions(5), $keys, $today);
-            if ($offer !== null && $offer['next'] === null) {
+        foreach ([['nb', 'color'], ['price'], ['contract']] as $keys) {
+            $offer = $keys === ['contract'] ? $R::contractProposal($R::getOverrideVersions(5), $today) : $R::proposal($R::getOverrideVersions(5), $keys, $today);
+            if ($offer !== null && ($offer['next'] ?? null) === null) {
                 $before = $GLOBALS['DB']->tables;
                 $date   = $offer['from'] !== null && $offer['from'] > $today ? $offer['from'] : date('Y-m-01');
-                $keys === ['price'] ? $R::saveFor($printer, null, null, $raw($offer['price']), $date, $same) : $R::saveFor($printer, $raw($offer['nb']), $raw($offer['color']), null, $date, $same);
+                match ($keys[0]) {
+                    'price'    => $R::saveFor($printer, null, null, $raw($offer['price']), $date, $same),
+                    'contract' => $R::saveContractFor($printer, (int) $offer['contract'], $date, $same),
+                    default    => $R::saveFor($printer, $raw($offer['nb']), $raw($offer['color']), null, $date, $same),
+                };
                 $silent += $same && $GLOBALS['DB']->tables === $before ? 0 : 1;
             }
         }
         foreach ($days as $day) {
-            $wrong += $at($day) === $model[$day] ? 0 : 1;
+            $wrong += $at4($day) === $model[$day] ? 0 : 1;
             $overlap += count(array_filter($R::getOverrideVersions(5), static fn(array $v): bool => ($v['from'] === null || $v['from'] <= $day) && ($v['to'] === null || $v['to'] >= $day))) > 1 ? 1 : 0;
         }
     }
@@ -392,6 +410,103 @@ $check('contrat qu\'aucun client de l\'imprimante ne voit : le contrat lié, com
     ['ok', true, ['warning', 'Tarif du contrat « contrat d\'une autre entité » : N&B 0,02 €/page, couleur 0,02 €/page — contrat d\'une autre entité, à vérifier']]);
 $e = $explain([$contract(8, 'AUTRE CLIENT', '2026-01-01', 24, 0, 2), ['entities_id' => 1, 'is_recursive' => 1] + $ended], [$rate(8, 'both', '0.02')], 11);
 $check('contrat visible mais terminé : pas celui d\'un autre client', [$e['state'], array_keys($e['contracts'])], ['not_in_force', [1]]);
+
+// ── Plusieurs contrats en cours : lequel sert ─────────────────────────────────
+$RECENT  = $contract(21, 'RECENT', '2026-06-01', 0, 1);
+$ANCIEN  = $contract(22, 'ANCIEN', '2025-01-01', 0, 1);
+$SANS    = $contract(23, 'ASSISTANCE', '2026-09-01', 0, 1);
+$FINI    = $contract(24, 'FINI', '2018-09-03', 60);
+$AILLEURS = $contract(25, 'AUTRE CLIENT', '2026-01-01', 0, 1, 2);
+$tariffs = [$rate(21, 'both', '0.01'), $rate(22, 'nb', '0.02'), $rate(24, 'both', '0.09'), $rate(25, 'both', '0.08')];
+$several = [$SANS, $RECENT, $AILLEURS, $ANCIEN, $FINI];
+$pose    = static function (array $contracts) use ($reset, $tariffs): void {
+    $reset();
+    $GLOBALS['DB']->tables = ['glpi_contracts_items' => $contracts, 'glpi_plugin_printgestion_contractrates' => $tariffs];
+};
+$today_is = static fn(int $chosen = 0): array => $T::describeRate(['nb' => null, 'color' => null], $C::explainForPrinter(5, 1, $today, $chosen));
+$pose($several);
+$check('à choisir : en cours et visibles seulement, avec tarif d\'abord, sans tarif non sélectionnable', $C::choicesFor(5, 1, $today), [
+    21 => ['name' => 'RECENT', 'rated' => true, 'missing' => [], 'nb' => 0.01, 'color' => 0.01],
+    22 => ['name' => 'ANCIEN', 'rated' => true, 'missing' => ['color'], 'nb' => 0.02, 'color' => 0.0],
+    23 => ['name' => 'ASSISTANCE', 'rated' => false, 'missing' => [], 'nb' => 0.0, 'color' => 0.0],
+]);
+$check('automatique : le premier de la liste, et la phrase dit qu\'il y en a d\'autres', [$C::getContractIdForPrinter(5), $today_is()],
+    [21, ['ok', 'Tarif du contrat « RECENT » : N&B 0,01 €/page, couleur 0,01 €/page — choix automatique parmi 3 contrats en cours']]);
+$check('refusés : terminé, sans tarif, d\'un autre client, pas lié, date fausse ; rien d\'écrit', [
+    array_map(static fn(int $id): int => count($R::saveContractFor($printer, $id, '2026-12-01')), [24, 23, 25, 99]), count($R::saveContractFor($printer, 21, '2026-02-30')), isset($GLOBALS['DB']->tables[$NOW]),
+], [[1, 1, 1, 1], 1, false]);
+$check('choisi : c\'est lui partout, à partir de sa date', [$R::saveContractFor($printer, 22, $today, $same), $same, $C::getContractIdForPrinter(5), $C::getContractIdForPrinter(5, $eve($today), $eve($today)), $today_is(22)],
+    [[], false, 22, 21, ['warning', 'Tarif du contrat choisi « ANCIEN » : N&B 0,02 €/page, couleur 0 € (pas de tarif au contrat)']]);
+$check('même choix : inchangé', [$R::saveContractFor($printer, 22, $today, $same), $same], [[], true]);
+$R::saveFor($printer, '0,005', '', '15', '2026-01-01');
+$check('tarif propre et forfait antidatés : le choix garde sa date, le tarif propre passe devant', [$at4($eve($today)), $at4($today), $R::getRatesForPrinter(5)], [
+    [0.005, null, 15.0, null], [0.005, null, 15.0, 22], ['nb' => 0.005, 'color' => 0.0, 'nb_own' => true, 'color_own' => false, 'price' => 15.0]]);
+$check('choix repoussé, puis automatique : le tarif et le forfait ne bougent pas', [$R::saveContractFor($printer, 0, $soon), $R::saveContractFor($printer, 0, $later, $same), $same, $at4($soon), $at4($later)],
+    [[], [], false, [0.005, null, 15.0, 22], [0.005, null, 15.0, null]]);
+$check('prévu : un contrat qui ne sera plus en cours à la date est refusé', (static function () use ($pose, $R, $printer, $soon, $today, $contract, $rate): array {
+    $pose([$contract(21, 'BIENTOT FINI', date('Y-m-d', strtotime($today . ' -355 days')), 12), $contract(22, 'ANCIEN', '2025-01-01', 0, 1)]);
+    return [count($R::saveContractFor($printer, 21, $today)), count($R::saveContractFor($printer, 21, $soon))];
+})(), [0, 1]);
+$lost = static function (array $contracts, int $chosen) use ($pose, $today_is): array { $pose($contracts); return $today_is($chosen); };
+$auto = 'Tarif du contrat « RECENT » : N&B 0,01 €/page, couleur 0,01 €/page — contrat choisi « %s » non appliqué (%s) : choix automatique';
+$check('contrat choisi terminé, sans tarif, chez un autre client, délié : l\'automatique reprend, et c\'est dit', [
+    $lost($several, 24), $lost($several, 23), $lost($several, 25), $lost([$RECENT], 22),
+], [
+    ['warning', sprintf($auto, 'FINI', 'terminé le 02/09/2023')], ['warning', sprintf($auto, 'ASSISTANCE', 'pas de tarif en vigueur')],
+    ['warning', sprintf($auto, 'contrat d\'une autre entité', 'contrat d\'une autre entité')], ['warning', sprintf($auto, '#22', 'plus lié à cette imprimante')],
+]);
+$check('contrat choisi, plus aucun contrat lié ou en cours : la phrase d\'avant suffit', [$lost([], 22), $lost([$FINI], 24)], [
+    ['info', 'Pages comptées à 0 € aujourd\'hui : aucun contrat lié'], ['warning', 'Pages comptées à 0 € aujourd\'hui : aucun contrat en cours, « FINI » (terminé le 02/09/2023)'],
+]);
+$check('un seul type propre, contrat choisi pour l\'autre', (static function () use ($pose, $several, $T, $C, $today): array { $pose($several); return $T::describeRate(['nb' => null, 'color' => 0.04], $C::explainForPrinter(5, 1, $today, 22)); })(),
+    ['ok', 'Tarif propre à l\'imprimante en couleur : 0,04 €/page ; N&B, tarif du contrat choisi « ANCIEN » : 0,02 €/page']);
+$check('règle seule : choisi en cours et avec tarif ; sinon l\'automatique', [
+    $C::chooseContract([$RECENT, $ANCIEN], [21 => true, 22 => true], $today, $today, 22), $C::chooseContract([$RECENT, $ANCIEN], [21 => true], $today, $today, 22),
+    $C::chooseContract([$RECENT, $FINI], [21 => true, 24 => true], $today, $today, 24), $C::chooseContract([$RECENT], [21 => true, 22 => true], $today, $today, 22), $C::chooseContract([], [], $today, $today, 22),
+], [22, 21, 21, 21, 0]);
+
+// La fenêtre « Changer de contrat » : [valeur, cochée, désactivée] de chaque ligne, la date, puis la remarque s'il y en a une.
+$pick = static function (array $choices, ?array $proposal, bool $own = false) use ($T): array {
+    $html = (new ReflectionMethod($T, 'contractButton'))->invoke(null, 5, $choices, $proposal, [24 => 'FINI'], $own);
+    preg_match_all("/type='radio' name='contracts_id' required value='(\d+)'( disabled)?( checked)?>/", $html, $lines, PREG_SET_ORDER);
+    preg_match("/name='date_start' value='([^']*)'/", $html, $date);
+    preg_match("/alert-info[^>]*>([^<]*)</", $html, $note);
+    return array_merge([array_map(static fn(array $l): array => [(int) $l[1], ($l[3] ?? '') !== '', ($l[2] ?? '') !== ''], $lines), $date[1] ?? ''], isset($note[1]) ? [html_entity_decode($note[1], ENT_QUOTES)] : []);
+};
+$pose($several);
+$list3 = $C::choicesFor(5, 1, $today);
+$check('fenêtre : automatique coché, sans tarif désactivé', $pick($list3, null), [[[0, true, false], [21, false, false], [22, false, false], [23, false, true]], $month]);
+$plans = [[['contract' => 22, 'from' => '2026-01-01'] + $always], [['contract' => 22, 'from' => '2026-01-01', 'to' => date('Y-m-d', strtotime($soon . ' -1 day'))] + $always],
+    [['contract' => 22, 'from' => '2026-01-01', 'to' => '2026-01-31'] + $always], [['contract' => 22, 'from' => $soon] + $always]];
+$check('fenêtre : le dernier choix, avec sa date ; retour prévu à l\'automatique compris', array_map(static fn(array $v): array => $pick($list3, $R::contractProposal($v, $today)), $plans), [
+    [[[0, false, false], [21, false, false], [22, true, false], [23, false, true]], $month], [[[0, true, false], [21, false, false], [22, false, false], [23, false, true]], $soon],
+    [[[0, true, false], [21, false, false], [22, false, false], [23, false, true]], $month], [[[0, false, false], [21, false, false], [22, true, false], [23, false, true]], $soon],
+]);
+$check('pas de bouton : un seul contrat en cours, ou aucun avec tarif', [$pick([21 => $list3[21]], null)[0], $pick([23 => $list3[23], 26 => $list3[23]], null)[0], $pick([], null)[0]], [[], [], []]);
+$check('plus aucun contrat en cours : pas de bouton, même avec un choix enregistré', $pick([], ['contract' => 24, 'from' => null])[0], []);
+$check('choix qui ne s\'applique plus : rien de coché, date du jour, et la fenêtre le dit ; prévu plus tard, sa date', [$pick([21 => $list3[21]], ['contract' => 24, 'from' => null]), $pick([21 => $list3[21]], ['contract' => 99, 'from' => $soon])[1]], [
+    [[[0, false, false], [21, false, false]], $today, 'Contrat choisi : « FINI ». Il ne s\'applique pas aujourd\'hui. Pour le garder, fermez cette fenêtre.'], $soon,
+]);
+$check('tarif propre complet : le bouton reste, la fenêtre dit qu\'il passe avant', $pick($list3, null, true)[2] ?? '', 'Cette imprimante a son propre tarif, en N&B et en couleur : il passe avant celui du contrat.');
+$check('un seul type propre, l\'autre sans tarif au contrat : contrat choisi, ou automatique parmi plusieurs', array_map(static function (int $chosen) use ($pose, $contract, $rate, $T, $C, $today, $ANCIEN, $several): string {
+    $pose($chosen > 0 ? $several : [$ANCIEN, $contract(26, 'VIEUX', '2024-01-01', 0, 1)]);
+    return $T::describeRate(['nb' => 0.005, 'color' => null], $C::explainForPrinter(5, 1, $today, $chosen))[1];
+}, [22, 0]), ['Tarif propre à l\'imprimante en N&B : 0,005 €/page ; couleur à 0 € : pas de tarif au contrat choisi « ANCIEN »',
+    'Tarif propre à l\'imprimante en N&B : 0,005 €/page ; couleur à 0 € : pas de tarif au contrat « ANCIEN » — choix automatique parmi 2 contrats en cours']);
+$pose([['begin_date' => '2026-09-15'] + $AILLEURS, $RECENT]);
+$check('contrat d\'un autre client, plus récent ou choisi : jamais pris tant que le client en a un ; sinon oui', [
+    $C::getContractIdForPrinter(5, null, null, 1), (static function () use ($C, $R, $printer, $today, $NOW): int {
+        $GLOBALS['DB']->tables[$NOW] = [['id' => 1, 'printers_id' => 5, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => null, 'contracts_id' => 25, 'date_start' => '2026-01-01', 'users_id' => 7, 'entities_id' => 1]];
+        $R::resetCache();
+        return $C::getContractIdForPrinter(5, null, null, 1);
+    })(), $C::getContractIdForPrinter(5, null, null, 2), (static function () use ($C, $R): int { unset($GLOBALS['DB']->tables['glpi_plugin_printgestion_printerrates']); $R::resetCache(); $GLOBALS['DB']->tables['glpi_printers'] = [['id' => 5, 'entities_id' => 1]]; return $C::getContractIdForPrinter(5); })(),
+], [21, 21, 25, 21]);
+$pose([$RECENT, ['name' => 'RECENT'] + $ANCIEN]);
+$check('deux contrats du même nom : leur numéro les distingue', array_column($C::choicesFor(5, 1, $today), 'name'), ['RECENT (#21)', 'RECENT (#22)']);
+$check('historique : le contrat choisi est nommé, sinon rien de plus', [
+    str_contains(strip_tags((new ReflectionMethod($T, 'renderVersions'))->invoke(null, [['contract' => 22, 'nb' => null, 'to' => '2026-11-30'] + $always, ['contract' => null, 'from' => '2026-12-01'] + $always], [22 => 'ANCIEN'])), 'contrat choisi « ANCIEN »'),
+    str_contains($history([['to' => '2026-11-30'] + $always]), 'contrat choisi'),
+], [true, false]);
 
 echo $failures === 0 ? "\nTout est bon.\n" : "\n$failures échec(s).\n";
 exit($failures === 0 ? 0 : 1);

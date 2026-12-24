@@ -1,5 +1,27 @@
 # Journal des changements
 
+## 1.0.8 — 2026-12-24
+
+Coût à la page : quand une imprimante est liée à plusieurs contrats en cours, vous choisissez celui dont le tarif s'applique.
+
+- Onglet **Coût à la page** de l'imprimante, nouveau bouton **Changer de contrat**. Il apparaît à partir de deux contrats en cours, dont un avec un tarif. Un contrat terminé n'est pas proposé ; un contrat sans tarif est montré, mais ne peut pas être choisi.
+- Sans choix de votre part, rien ne change : le plugin prend un contrat en cours qui a un tarif, le plus récent. La ligne dit maintenant qu'il y en a d'autres.
+- Le choix s'applique à partir du 1er du mois en cours, d'office : les mois d'avant gardent leur contrat. Une date passée recalcule les périodes depuis cette date.
+- Il vaut pour l'onglet, la Facturation, l'export Excel et les envois programmés.
+- Le contrat choisi se termine, perd son tarif ou n'est plus lié à l'imprimante : le choix automatique reprend, et la ligne le dit.
+- Un tarif défini sur l'imprimante passe toujours avant celui du contrat.
+- Le bouton « Utiliser un autre tarif » s'appelle **Définir un tarif pour cette imprimante**. Les champs restent vides, le tarif du contrat est écrit dessous.
+
+Corrections :
+
+- Envois programmés et mail de commande : le contrat nommé est celui de la Facturation, même quand l'imprimante est encore liée au contrat d'un autre client.
+- Facturation : recalculée tout de suite quand un contrat s'ouvre ou non aux sous-entités (jusqu'à 10 minutes d'attente avant).
+- Imprimante supprimée définitivement : son tarif est effacé aussi, plus seulement l'historique.
+
+Ajout en base : colonne `contracts_id` de `glpi_plugin_printgestion_printerrates` et de `glpi_plugin_printgestion_printerratehistories`, posée par « Mettre à jour ». Aucune table, aucun droit ni aucune tâche nouvelle, script de sonde inchangé.
+
+Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
+
 ## 1.0.7 — 2026-12-23
 
 Mails du plugin : les 20 modèles ont la même présentation, claire et neutre, sans logo ni nom de société. Les textes sont plus courts, et une information absente ne laisse plus de ligne vide.

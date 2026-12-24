@@ -182,7 +182,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_billing_view` | **Matérialisée par utilisateur** : coût à la page pour le Search natif ; `contract_price` = prix du contrat de la période (beta3) |
 | `glpi_plugin_printgestion_historical_yields` | Rendements historiques (pages/cartouche) |
 | `glpi_plugin_printgestion_printer_thresholds` | Seuils d'alerte personnalisés par imprimante |
-| `glpi_plugin_printgestion_printerrates` | Tarif à la page propre à une imprimante (N&B, couleur ; vide = tarif du contrat) et son prix du contrat (`contract_price`, forfait en € par mois, vide = aucun ; beta3), créée par la mise à jour 1.0.2 |
+| `glpi_plugin_printgestion_printerrates` | Tarif à la page propre à une imprimante (N&B, couleur ; vide = tarif du contrat) et son prix du contrat (`contract_price`, forfait en € par mois, vide = aucun ; beta3), contrat choisi (`contracts_id`, 0 = choix automatique ; 1.0.8), créée par la mise à jour 1.0.2 |
 | `glpi_plugin_printgestion_toner_overrides` | « Niveau figé suspect » forcé à la main par imprimante et toner (1 / 0), effacé au changement de cartouche |
 | `glpi_plugin_printgestion_raccordements` | Raccordements d'imprimantes : entité, sonde, statut, identifiants SNMP, plages et tâches GLPI Inventory utilisées, objets créés, dates des étapes |
 | `glpi_plugin_printgestion_raccordementips` | Adresses déclarées d'un raccordement et leur résultat (équipement trouvé, son entité) ; lieu, commentaire et contrat en attente, imprimante et date de leur application |
@@ -200,7 +200,7 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_errorfrequencies` | 1.0.3 : rythme du relevé des erreurs des imprimantes par entité — entité (unique), heures (1, 2, 3, 4, 6, 12, 24), auteur, dates ; sans ligne, héritée de la parente, sinon toutes les heures |
 | `glpi_plugin_printgestion_probecommands` | 1.0.3 : commandes à distance — entité, clé et agent de la sonde, commande, imprimante, état (`pending`, `sent`, `done`, `failed`, `expired`), auteur, résultat (2 Mo au plus), erreur, dates de demande, de remise et de fin ; 30 jours |
 | `glpi_plugin_printgestion_autotickets` | 1.0.3 : épisodes des tickets automatiques — entité, sujet (`printer:<id>`, `probe:<agent>`, `probekey:<clé>`), objet, ticket, problèmes (JSON), début, fin et ce qui a été fait à la fin ; un seul ouvert par sujet (colonne générée `open_lock`) |
-| `glpi_plugin_printgestion_printerratehistories` | 1.0.3 : versions passées du tarif propre d'une imprimante — N&B, couleur, prix du contrat, du … au …, auteur, entité |
+| `glpi_plugin_printgestion_printerratehistories` | 1.0.3 : versions passées du tarif propre d'une imprimante — N&B, couleur, prix du contrat, contrat choisi (`contracts_id`, 1.0.8), du … au …, auteur, entité |
 | `glpi_plugin_printgestion_installkeys` | 1.0.5 : clés des fichiers d'installation — empreinte SHA-256 (unique), lot (`bundle`), usage (`pull`, `report`, `enroll`, `progress`), système, lien d'origine, entité, données (JSON : TAG, fichiers promis), PC qui a réservé le lot, utilisations et maximum, fin, dates de récupération, de fermeture et d'annulation, auteur ; 90 jours après la fin |
 | `glpi_plugin_printgestion_installlinks` | 1.0.5 : liens d'installation partagés — entité, TAG, empreinte du lien (unique), adresse du client, adresses d'imprimantes, fin ; empreinte du code, sa fin, ses essais, ses envois ; empreinte du déblocage ; téléchargements, dates (premier téléchargement, installation, annulation), système, PC, auteurs ; 90 jours après la fin |
 | `glpi_plugin_printgestion_tagrenames` | 1.0.5 : TAG à porter aux sondes — entité, ancien, nouveau, auteur, dates ; `agents_id` : 0 = toutes les sondes de l'entité (TAG renommé), sinon cette sonde seule (« Changer de TAG » d'un déplacement) ; `date_end` : le jour où cette sonde a pris le TAG, vide tant qu'elle l'attend |
@@ -2692,7 +2692,7 @@ fois, dans la partie qui contient sa fin. `flags`, `flags_text` (8 000 caractèr
 des exports donnent ses dates), chaque ligne arrondie une fois ; vue par client : motif limité aux
 `CLIENT_FLAGS_MAX` (20) premières imprimantes, « … et N autres » ; filtre client = `getSonsOf()` dans les entités
 actives ; imprimante à la corbeille comptée si elle a été relevée. Cache invalidé par les crochets `Contract_Item`
-(ajout, purge), `Contract` (`pre_item_update` des dates et de la reconduction, corbeille, restauration), `Printer`
+(ajout, purge), `Contract` (`pre_item_update` des dates, de la reconduction, de l'entité et des sous-entités, corbeille, restauration), `Printer`
 (corbeille, restauration), transfert, `Entityscope` (changement d'entité), et par l'enregistrement de la
 configuration, d'un tarif ou d'un relevé manuel. `Contractrate` : `date_start`, `date_end`, `closed_by` ;
 `planAdd()` : un ajout termine la veille ce qui est en vigueur ce jour-là pour son type (« Les deux » : les trois) et
@@ -2703,7 +2703,8 @@ rouvre que les tarifs dont `closed_by` est le sien. `Printerrate` : `date_start`
 partir de max(date, aujourd'hui) : rien n'est écrit, historique intact (`saveFor()`, `$unchanged`, « Tarif
 inchangé »), sauf si ces montants sont ceux d'un changement encore à venir et que la date est plus tardive : il est
 repoussé (`planDelay()`). Un enregistrement remplace les changements prévus après sa date ; `proposal()` donne les
-montants et la date proposés par la fenêtre, et le changement d'après, qu'elle annonce. Tarif et prix du contrat s'enregistrent séparément (un champ à null n'est pas
+montants et la date proposés par la fenêtre, et le changement d'après, qu'elle annonce (contrat choisi :
+`contractProposal()`, le dernier choix, automatique compris). Tarif et prix du contrat s'enregistrent séparément (un champ à null n'est pas
 touché) : `stretch()` donne les dates d'un montant, pas celles de la version entière ; `planChange()` rejoue les versions à partir de la date, jour par jour, donc un tarif antidaté n'avance pas le
 forfait ; écriture en une transaction, en SQL direct (`CommonDBTM::update()` prend 0 pour null). `Billingexport` (vue par imprimante) : total de chaque client et total des clients
 en SOUS.TOTAL, chacun sur une seule plage. `Billingview` : lignes cochées gardées par imprimante et début de partie
@@ -3384,12 +3385,21 @@ et les critères imbriqués sans nom.
   139 (nombre de contrats) > 0. Une vignette avec `tooltip` affiche une icône ⓘ (bulle Bootstrap native).
 - **Tarif propre à une imprimante** (`inc/printerrate.class.php`, table `printerrates`, `front/printerrate.form.php`,
   carte « Tarif de cette imprimante » de l'onglet « Coût à la page », `PrinterCostsTab::showRateCard()`, une fenêtre
-  par action : `save_rate`, `reset_rate`, `save_price`) : `Contractrate::explainForPrinter()` donne le tarif du contrat
+  par action : `save_rate`, `reset_rate`, `save_price`, `save_contract`) : `Contractrate::explainForPrinter()` donne le tarif du contrat
   du jour, choisi comme dans la Facturation, ou la raison (`not_in_force`, `no_rate`, `none`) ;
   `Printerrate::getRatesForPrinter()` est le seul calcul du tarif facturé
   (facturation, export Excel, tableau de l'onglet, AJAX) ; la carte dit d'où il vient avec la même règle
   (`describeRate()`) : les deux se changent ensemble — tarif de l'imprimante type par type, sinon celui du contrat. Droit :
   modifier les tarifs (module Contrats, UPDATE) et l'imprimante. Table créée par la mise à jour 1.0.2.
+- **Contrat choisi** (1.0.8, `contracts_id` de `printerrates` et `printerratehistories`) : une valeur datée de plus dans
+  les versions de `Printerrate` (`contract`), avec les mêmes règles de dates (`applyChange()`). `chooseContract()` le
+  prend s'il est parmi les contrats visibles, en cours le dernier jour et avec un tarif ; sinon le choix automatique.
+  Lu par `computeForPeriod()` (partie par partie), `getContractIdForPrinter()` (envois programmés, mails, relevés
+  demandés) et `explainForPrinter()` (carte : `chosen`, et `running`, le nombre de contrats en cours). Les deux derniers
+  partent des contrats visibles depuis l'entité actuelle de l'imprimante, à défaut des contrats liés (`candidates()`) ;
+  `computeForPeriod()` applique la même règle avec l'entité de chaque partie (`visibleFrom()`).
+  `Contractrate::choicesFor()` donne la liste de la fenêtre et contrôle l'enregistrement (`saveContractFor()`) : un
+  contrat sans tarif est refusé. Choisir celui que l'automatique prenait ne coupe pas la période.
 - **Facturation** : « Exporter Excel » dans la barre d'onglets (`showTabBar(..., $actions)`), à droite.
 - **Périodes** (`inc/period.class.php`, `PluginPrintgestionPeriod`, commun à l'écran Facturation, à son export et à
   l'onglet « Coût à la page ») : `current`, `previous`, les `QUARTERS_SHOWN` (4) derniers trimestres `qAAAA-N`

@@ -20,6 +20,8 @@ En tête, **Tarif de cette imprimante** : le tarif appliqué aujourd'hui, et d'o
 
 - **Le tarif du contrat s'applique d'office.** Il se saisit une seule fois, sur le
   [contrat](contrats.md#les-tarifs-à-la-page-dun-contrat) : rien à remplir ici.
+- **Plusieurs contrats en cours** : le plugin en prend un tout seul, et vous pouvez en
+  [choisir un autre](#plusieurs-contrats-en-cours).
 - **Pages comptées à 0 €** : la ligne dit pourquoi ; s'il y a un contrat, un bouton l'ouvre.
 
 | Ce qui s'affiche | Que faire |
@@ -39,8 +41,8 @@ coût. Rien de compté : « Rien à facturer sur la période pour cette impriman
 
 ### Donner un autre tarif à une imprimante
 
-1. **Utiliser un autre tarif** : une petite fenêtre s'ouvre.
-2. Saisissez le tarif **N&B**, le tarif **couleur**, ou les deux. Un champ vide garde celui du contrat.
+1. **Définir un tarif pour cette imprimante** : une petite fenêtre s'ouvre.
+2. Saisissez le tarif **N&B**, le tarif **couleur**, ou les deux. Un champ vide garde celui du contrat, rappelé dessous.
 3. **Applicable à partir du** : le 1er du mois en cours, d'office. Les jours d'avant gardent leur tarif ; une date passée
    recalcule les périodes depuis cette date.
 4. **Enregistrer**.
@@ -61,6 +63,26 @@ change rien : « Tarif inchangé ».
 ![Une imprimante avec son propre tarif, son forfait et son historique](../images/tarif_imprimante_date.png)
 
 Il faut le droit *Contrats → Mettre à jour*, et pouvoir modifier l'imprimante. Sans lui, la carte se lit seulement.
+
+### Plusieurs contrats en cours
+
+Une imprimante peut être liée à plusieurs contrats. Sans rien faire, le plugin prend un contrat **en cours** qui a **un
+tarif**, le plus récent. La ligne le dit : « choix automatique parmi 3 contrats en cours ».
+
+Pour en prendre un autre : **Changer de contrat**.
+
+![La fenêtre Changer de contrat](../images/cout_changer_contrat.png)
+
+- Seuls les contrats en cours sont proposés. Un contrat **sans tarif** est affiché, mais ne peut pas être choisi.
+- **Applicable à partir du** : le 1er du mois en cours, d'office. Les mois d'avant gardent leur contrat. Une date passée
+  recalcule les périodes depuis cette date. Le contrat choisi ne s'applique plus : la fenêtre propose la date du jour.
+- **Automatique** annule votre choix.
+- Le contrat choisi se termine, perd son tarif ou n'est plus lié : le choix automatique reprend, et la ligne le dit.
+
+Le choix vaut partout : cet onglet, la Facturation, l'export Excel et les envois programmés. Un
+[tarif défini sur l'imprimante](#donner-un-autre-tarif-à-une-imprimante) passe toujours avant.
+
+![Un contrat choisi parmi plusieurs](../images/cout_contrat_choisi.png)
 
 ### Le prix du contrat (forfait Easy Print)
 
@@ -163,8 +185,9 @@ compte ce qui est sûr et vous le dit.
   d'après l'historique de l'imprimante. L'ancien client voit encore sa partie, même si l'imprimante est partie.
 - **Changement de contrat** : le contrat se choisit partie par partie, parmi ceux de l'imprimante que voit le client
   de ces jours-là (son entité, ou une entité parente pour un contrat récursif). La période se coupe au début et à la
-  fin d'un contrat : une imprimante passée d'un contrat à l'autre, ou un contrat renouvelé en cours de mois, est
-  facturée à chaque contrat pour ses jours, à son prix. Une période recalculée plus tard garde ses contrats.
+  fin d'un contrat, et à la date d'un [contrat choisi](#plusieurs-contrats-en-cours) : une imprimante passée d'un
+  contrat à l'autre, ou un contrat renouvelé en cours de mois, est facturée à chaque contrat pour ses jours, à son
+  prix. Une période recalculée plus tard garde ses contrats, sauf si vous en choisissez un à une date passée.
 - **Changement de tarif** (contrat ou tarif propre) : une ligne par tarif, chacune à son tarif.
 - Deux parties voisines qui ont le même client, le même contrat et les mêmes tarifs ne font qu'une ligne : une ligne
   de plus seulement quand quelque chose change vraiment.

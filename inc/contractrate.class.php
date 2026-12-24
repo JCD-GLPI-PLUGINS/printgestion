@@ -545,12 +545,19 @@ class PluginPrintgestionContractrate extends CommonDBTM {
     /**
      * Contrat d'une imprimante pour une période (règle sans base, testée seule) : celui en cours le dernier jour, sinon
      * le dernier à avoir été en cours pendant la période. Entre plusieurs, un contrat qui a des tarifs sur la période
-     * l'emporte sur un contrat plus récent qui n'en a pas ; à égalité, le plus récemment commencé.
+     * l'emporte sur un contrat plus récent qui n'en a pas ; à égalité, le plus récemment commencé. Un contrat choisi pour
+     * l'imprimante passe avant, s'il est parmi eux, en cours le dernier jour et a un tarif ; sinon, le choix automatique.
      *
      * @param array $linked contrats liés, du plus récemment commencé au plus ancien (getLinkedContracts())
      * @param array $rated  contracts_id => true : contrats qui ont un tarif actif sur la période
+     * @param int   $chosen contrat choisi pour l'imprimante (PluginPrintgestionPrinterrate), 0 : aucun
      */
-    public static function chooseContract(array $linked, array $rated, string $start, string $end): int {
+    public static function chooseContract(array $linked, array $rated, string $start, string $end, int $chosen = 0): int {
+        foreach ($chosen > 0 && isset($rated[$chosen]) ? $linked : [] as $contract) {
+            if ((int) $contract['id'] === $chosen && self::isInForce($contract, $end)) {
+                return $chosen;
+            }
+        }
         $pick = static function (array $candidates) use ($rated): int {
             foreach ($candidates as $contract) {
                 if (isset($rated[(int) $contract['id']])) {
@@ -578,11 +585,17 @@ class PluginPrintgestionContractrate extends CommonDBTM {
     /**
      * ID du contrat lié à une imprimante pour une période (par défaut : aujourd'hui) — voir chooseContract(). 0 si
      * aucun contrat n'est en cours sur la période : un contrat terminé avant n'est plus retenu (voir notInForceReason()).
+     * Parmi les mêmes contrats que la Facturation (candidates()) : jamais celui d'un autre client tant qu'il y en a un visible.
+     *
+     * @param ?int $entities_id entité de l'imprimante ; null : lue ici, à donner dans une boucle
      */
-    public static function getContractIdForPrinter(int $printers_id, ?string $start = null, ?string $end = null): int {
-        $end    = $end ?? date('Y-m-d');
-        $start  = $start ?? $end;
-        $linked = self::getLinkedContracts($printers_id);
+    public static function getContractIdForPrinter(int $printers_id, ?string $start = null, ?string $end = null, ?int $entities_id = null): int {
+        global $DB;
+
+        $end           = $end ?? date('Y-m-d');
+        $start         = $start ?? $end;
+        $entities_id ??= $DB->request(['SELECT' => ['entities_id'], 'FROM' => 'glpi_printers', 'WHERE' => ['id' => $printers_id]])->current()['entities_id'] ?? null;
+        $linked        = $entities_id === null ? self::getLinkedContracts($printers_id) : self::candidates($printers_id, (int) $entities_id)['contracts'];
         if ($linked === []) {
             return 0;
         }
@@ -597,7 +610,75 @@ class PluginPrintgestionContractrate extends CommonDBTM {
                 }
             }
         }
-        return self::chooseContract($linked, $rated, $start, $end);
+        return self::chooseContract($linked, $rated, $start, $end, (int) PluginPrintgestionPrinterrate::overrideAt($printers_id, $end)['contract']);
+    }
+
+    /**
+     * Contrats que la Facturation peut prendre pour une imprimante : ceux visibles depuis son entité. Aucun : les contrats
+     * liés quand même, et 'other' vrai (imprimante transférée avec son contrat), que la Facturation signale.
+     *
+     * @return array ['contracts' => array, 'other' => bool]
+     */
+    private static function candidates(int $printers_id, int $entities_id): array {
+        $linked = self::getLinkedContracts($printers_id);
+        if ($linked === []) {
+            return ['contracts' => [], 'other' => false];
+        }
+        $parents = self::$parents_preload[$entities_id] ?? array_map('intval', getAncestorsOf('glpi_entities', $entities_id));
+        if (self::$linked_preload !== []) {
+            self::$parents_preload[$entities_id] = $parents;
+        }
+        $visible = self::visibleFrom($linked, $entities_id, $parents);
+        return $visible !== [] ? ['contracts' => $visible, 'other' => false] : ['contracts' => $linked, 'other' => true];
+    }
+
+    /** Type (nb ou color) que le contrat n'a pas ce jour-là, alors qu'il a l'autre ; vide s'il a les deux, ou aucun. */
+    private static function missingType(array $rows, string $date): array {
+        $types   = array_column(array_filter($rows, static fn(array $row): bool => self::rowInForce($row, $date)), 'type_cout');
+        $missing = in_array('both', $types, true) ? [] : array_values(array_diff(['nb', 'color'], $types));
+        return count($missing) === 1 ? $missing : [];
+    }
+
+    /**
+     * Contrats en cours un jour donné, parmi lesquels choisir celui du coût à la page ; le premier est celui du choix
+     * automatique. Un contrat sans tarif ('rated' faux) est montré, mais ne se choisit pas : il mettrait les pages à 0 €.
+     *
+     * @return array id => ['name' => string, 'rated' => bool, 'nb' => float, 'color' => float, 'missing' => string[]]
+     */
+    public static function choicesFor(int $printers_id, int $entities_id, string $date): array {
+        ['contracts' => $contracts, 'other' => $other] = self::candidates($printers_id, $entities_id);
+        $contracts = array_filter($contracts, static fn(array $contract): bool => self::isInForce($contract, $date));
+        $rows      = $contracts === [] ? [] : self::getRateRows(array_column($contracts, 'id'));
+        $rated     = self::ratedOn($rows, $date);
+        $out       = [];
+        foreach ([true, false] as $with_rate) {
+            foreach ($contracts as $contract) {
+                $id = (int) $contract['id'];
+                if (isset($rated[$id]) === $with_rate) {
+                    $out[$id] = ['name' => $other ? self::shownName($contract) : self::nameOf($contract), 'rated' => $with_rate, 'missing' => self::missingType($rows[$id] ?? [], $date)]
+                        + self::ratesAt($rows[$id] ?? [], $date);
+                }
+            }
+        }
+        // Deux contrats du même nom : leur numéro les distingue.
+        $same = array_count_values(array_column($out, 'name'));
+        foreach ($out as $id => $choice) {
+            $out[$id]['name'] .= $same[$choice['name']] > 1 ? ' (#' . $id . ')' : '';
+        }
+        return $out;
+    }
+
+    /** Noms des contrats liés à une imprimante (id => nom) ; un contrat d'une autre entité, seulement si l'utilisateur la voit. */
+    public static function linkedNames(int $printers_id, int $entities_id): array {
+        ['contracts' => $contracts, 'other' => $other] = self::candidates($printers_id, $entities_id);
+        $out = [];
+        foreach (self::getLinkedContracts($printers_id) as $contract) {
+            $out[(int) $contract['id']] = self::shownName($contract);
+        }
+        foreach ($other ? [] : $contracts as $contract) {
+            $out[(int) $contract['id']] = self::nameOf($contract);
+        }
+        return $out;
     }
 
     /**
@@ -609,25 +690,41 @@ class PluginPrintgestionContractrate extends CommonDBTM {
      *               contracts : id => ['name', 'reason'], le contrat retenu, ou ceux qui ne sont pas en cours et pourquoi ;
      *               nb, color : tarifs du contrat (0 sans tarif) ;
      *               missing   : seulement si le contrat a un tarif pour un seul type : celui qui n'en a pas (['color']) ;
-     *               other     : true, seulement quand aucun contrat n'est visible depuis l'entité de l'imprimante
+     *               other     : true, seulement quand aucun contrat n'est visible depuis l'entité de l'imprimante ;
+     *               running   : nombre de contrats en cours, seulement s'il y en a plusieurs ;
+     *               chosen    : seulement si un contrat est choisi : ['name', 'reason'], reason vide quand il s'applique, sinon
+     *                          pourquoi le choix automatique le remplace
      */
-    public static function explainForPrinter(int $printers_id, int $entities_id, ?string $date = null): array {
-        $date   = $date ?? date('Y-m-d');
-        $out    = ['state' => 'none', 'contracts' => [], 'nb' => 0.0, 'color' => 0.0];
-        $linked = self::getLinkedContracts($printers_id);
-        if ($linked === []) {
+    public static function explainForPrinter(int $printers_id, int $entities_id, ?string $date = null, int $chosen = 0): array {
+        $date = $date ?? date('Y-m-d');
+        $out  = ['state' => 'none', 'contracts' => [], 'nb' => 0.0, 'color' => 0.0];
+        ['contracts' => $visible, 'other' => $other] = self::candidates($printers_id, $entities_id);
+        if ($visible === []) {
             return $out;
         }
-        $visible = self::visibleFrom($linked, $entities_id, array_map('intval', getAncestorsOf('glpi_entities', $entities_id)));
-        if ($visible === []) {
-            // Imprimante transférée avec son contrat : la Facturation prend quand même le contrat lié, et le signale.
+        if ($other) {
             $out['other'] = true;
-            $visible      = $linked;
         }
         $rows    = self::getRateRows(array_column($visible, 'id'));
         $rated   = self::ratedOn($rows, $date);
-        $id      = self::chooseContract($visible, $rated, $date, $date);
-        $name    = static fn(array $contract): string => isset($out['other']) ? self::shownName($contract) : self::nameOf($contract);
+        $id      = self::chooseContract($visible, $rated, $date, $date, $chosen);
+        $running = count(array_filter($visible, static fn(array $contract): bool => self::isInForce($contract, $date)));
+        if ($running > 1) {
+            $out['running'] = $running;
+        }
+        $name    = static fn(array $contract): string => $other ? self::shownName($contract) : self::nameOf($contract);
+        if ($chosen > 0) {
+            $out['chosen'] = ['name' => self::linkedNames($printers_id, $entities_id)[$chosen] ?? '#' . $chosen, 'reason' => ''];
+            if ($id !== $chosen) {
+                $found                   = array_column($visible, null, 'id')[$chosen] ?? null;
+                $linked                  = in_array($chosen, array_map('intval', array_column(self::getLinkedContracts($printers_id), 'id')), true);
+                $out['chosen']['reason'] = match (true) {
+                    $found !== null => self::notInForceReason($found, $date) ?: __('pas de tarif en vigueur', 'printgestion'),
+                    $linked         => __('contrat d\'une autre entité', 'printgestion'),
+                    default         => __('plus lié à cette imprimante', 'printgestion'),
+                };
+            }
+        }
         foreach ($visible as $contract) {
             if ($id === 0) {
                 $out['contracts'][(int) $contract['id']] = ['name' => $name($contract), 'reason' => self::notInForceReason($contract, $date)];
@@ -640,9 +737,8 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             return $out;
         }
         $out['state'] = isset($rated[$id]) ? 'ok' : 'no_rate';
-        $types        = array_column(array_filter($rows[$id] ?? [], static fn(array $row): bool => self::rowInForce($row, $date)), 'type_cout');
-        $missing      = in_array('both', $types, true) ? [] : array_values(array_diff(['nb', 'color'], $types));
-        if (count($missing) === 1) {
+        $missing      = self::missingType($rows[$id] ?? [], $date);
+        if ($missing !== []) {
             $out['missing'] = $missing;
         }
         return self::ratesAt($rows[$id] ?? [], $date) + $out;
@@ -808,6 +904,9 @@ class PluginPrintgestionContractrate extends CommonDBTM {
     /** Contrats liés lus d'avance pour un lot d'imprimantes (preloadLinkedContracts) : printers_id => lignes. */
     private static array $linked_preload = [];
 
+    /** Entités parentes déjà lues pendant ce lot : entities_id => ids. */
+    private static array $parents_preload = [];
+
     /**
      * Lit d'avance les contrats liés d'un lot d'imprimantes, une requête par paquet de 500 au lieu d'une par
      * imprimante (écran Facturation), et les tarifs de ces contrats. Mêmes lignes, même ordre que
@@ -857,8 +956,9 @@ class PluginPrintgestionContractrate extends CommonDBTM {
 
     /** Oublie les contrats et les tarifs lus d'avance (fin du calcul qui les a demandés). */
     public static function clearLinkedContracts(): void {
-        self::$linked_preload = [];
-        self::$rates_preload  = [];
+        self::$linked_preload  = [];
+        self::$parents_preload = [];
+        self::$rates_preload   = [];
     }
 
     private static function getLinkedContracts(int $printers_id): array {

@@ -23,7 +23,9 @@ L'onglet **Liste contrats** donne la liste complète, avec la recherche et l'exp
 ## Les tarifs à la page d'un contrat
 
 Fiche du contrat → onglet **Tarifs Print Gestion**. Un tarif **N&B** et un tarif **Couleur**, en euros par page. Ils
-s'appliquent d'office à toutes les imprimantes liées au contrat : voir le [coût à la page](cout-page.md).
+s'appliquent d'office à toutes les imprimantes liées au contrat : voir le [coût à la page](cout-page.md). Une imprimante
+liée à plusieurs contrats en cours n'en utilise qu'un :
+[lequel, et comment en changer](cout-page.md#plusieurs-contrats-en-cours).
 
 ![Les tarifs d'un contrat](../images/contrat_tarifs.png)
 

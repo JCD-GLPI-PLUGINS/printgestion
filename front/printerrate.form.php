@@ -1,7 +1,8 @@
 <?php
 /**
  * Onglet « Coût à la page » de la fiche imprimante, un bouton par action : save_rate (tarif propre à l'imprimante),
- * reset_rate (retour au tarif du contrat), save_price (prix du contrat, forfait mensuel) ; puis retour à la fiche.
+ * reset_rate (retour au tarif du contrat), save_price (prix du contrat, forfait mensuel), save_contract (contrat utilisé
+ * quand plusieurs sont en cours) ; puis retour à la fiche.
  * Jeton CSRF vérifié par GLPI avant ce fichier.
  */
 include('../../../inc/includes.php');
@@ -12,7 +13,7 @@ if (!PluginPrintgestionConfig::isFeatureEnabled('cout')) {
     throw new \Glpi\Exception\Http\NotFoundHttpException();
 }
 
-$action  = current(array_filter(['save_rate', 'reset_rate', 'save_price'], static fn(string $name): bool => isset($_POST[$name])));
+$action  = current(array_filter(['save_rate', 'reset_rate', 'save_price', 'save_contract'], static fn(string $name): bool => isset($_POST[$name])));
 $printer = new Printer();
 if ($action === false || !$printer->getFromDB((int) ($_POST['printers_id'] ?? 0))
     || !PluginPrintgestionPrinterrate::canEditFor($printer)) {
@@ -25,19 +26,27 @@ $posted = static fn(string $name): ?string => isset($_POST[$name]) ? (string) $_
     'save_rate'  => [$posted('rate_nb'), $posted('rate_color'), $posted('contract_price')],
     'reset_rate' => ['', '', null],
     'save_price' => [null, null, $posted('contract_price')],
+    'save_contract' => [null, null, null],
 };
 $from      = (string) ($_POST['date_start'] ?? '');
 $unchanged = false;
-$errors    = PluginPrintgestionPrinterrate::saveFor($printer, $nb, $color, $price, $from, $unchanged);
+$chosen    = $posted('contracts_id');
+$errors    = match (true) {
+    $action !== 'save_contract'               => PluginPrintgestionPrinterrate::saveFor($printer, $nb, $color, $price, $from, $unchanged),
+    $chosen === null || !ctype_digit($chosen) => [__('Choisissez un contrat, ou « Automatique ».', 'printgestion')],
+    default                                   => PluginPrintgestionPrinterrate::saveContractFor($printer, (int) $chosen, $from, $unchanged),
+};
 $say       = static fn(string $text, int $level = INFO) => Session::addMessageAfterRedirect(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), false, $level);
 if (!empty($errors)) {
     foreach ($errors as $error) {
         $say($error, ERROR);
     }
 } elseif ($unchanged) {
-    $say($action === 'save_price'
-        ? __('Prix du contrat inchangé : rien n\'a été enregistré.', 'printgestion')
-        : __('Tarif inchangé : il est déjà enregistré ainsi (la date seule ne change pas un tarif en cours).', 'printgestion'));
+    $say(match ($action) {
+        'save_price'    => __('Prix du contrat inchangé : rien n\'a été enregistré.', 'printgestion'),
+        'save_contract' => __('Contrat inchangé : ce choix est déjà enregistré (la date seule ne change pas un choix en cours).', 'printgestion'),
+        default         => __('Tarif inchangé : il est déjà enregistré ainsi (la date seule ne change pas un tarif en cours).', 'printgestion'),
+    });
 } else {
     // Champs vidés : c'est un retrait, le message le dit.
     $emptied = static fn(?string $value): bool => trim((string) $value) === '';
@@ -48,6 +57,9 @@ if (!empty($errors)) {
         'save_price' => $emptied($price)
             ? __('Prix du contrat retiré à partir du %s.', 'printgestion')
             : __('Prix du contrat enregistré, à partir du %s.', 'printgestion'),
+        'save_contract' => (int) $chosen > 0
+            ? __('Contrat choisi enregistré, à partir du %s.', 'printgestion')
+            : __('Choix automatique du contrat, à partir du %s.', 'printgestion'),
     }, Html::convDate(PluginPrintgestionPrinterrate::parseFrom($from))));
 }
 Html::back();

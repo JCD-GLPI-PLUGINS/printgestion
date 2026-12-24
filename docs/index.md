@@ -46,8 +46,8 @@ Pour installer une sonde, un fichier à lancer sur place, ou un lien à donner a
 
 | GLPI | Version du plugin | Branche |
 |---|---|---|
-| GLPI 11.0.x | 1.0.7 | `GLPI_11` |
-| GLPI 12.0.x | 1.0.7 | `GLPI_12` |
+| GLPI 11.0.x | 1.0.8 | `GLPI_11` |
+| GLPI 12.0.x | 1.0.8 | `GLPI_12` |
 
 Les écrans sont les mêmes dans les deux versions. Les captures de cette documentation viennent d'une instance de
 test : **toutes les données sont fictives** (clients, adresses, mails).

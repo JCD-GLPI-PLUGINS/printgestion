@@ -7,16 +7,20 @@
  * champ laissé vide garde celui du contrat. getRatesForPrinter() est le seul endroit qui décide du tarif facturé :
  * facturation, export Excel et tableau de l'onglet « Coût à la page » passent tous par lui ; la carte de l'onglet
  * (PrinterCostsTab::describeRate()) dit d'où il vient, avec la même règle. L'écran ne propose un tarif propre que sur
- * demande (« Utiliser un autre tarif ») : sans lui, le tarif du contrat vaut d'office.
+ * demande (« Définir un tarif pour cette imprimante ») : sans lui, le tarif du contrat vaut d'office.
  *
  * Prix du contrat (contract_price, beta3) : forfait mensuel facturé en plus des pages (forfait Easy Print, rare), saisi
  * sur l'imprimante seulement. Vide : aucun, et rien n'est ajouté nulle part. Sur une période, prix × mois au prorata
  * des jours couverts (PluginPrintgestionPeriod::monthsInForce()).
  *
+ * Contrat choisi (contracts_id, 1.0.8) : pour une imprimante liée à plusieurs contrats en cours, celui dont le tarif
+ * s'applique. Vide : choix automatique. Il ne sert que les jours où ce contrat est en cours et a un tarif ; les autres
+ * jours, le choix automatique reprend (PluginPrintgestionContractrate::chooseContract()).
+ *
  * Tarifs datés : un changement s'applique à partir d'une date (le 1er du mois en cours par défaut). Le tarif d'avant
  * part dans printerratehistories avec ses dates : une période passée se refacture aux tarifs de l'époque, et l'export
- * d'un mois déjà facturé redonne les chiffres envoyés. Le tarif et le prix du contrat s'enregistrent chacun de leur
- * côté : changer l'un ne déplace jamais les dates de l'autre (planChange()).
+ * d'un mois déjà facturé redonne les chiffres envoyés. Le tarif, le prix du contrat et le contrat choisi s'enregistrent
+ * chacun de leur côté : changer l'un ne déplace jamais les dates des autres (planChange()).
  *
  * Table créée à l'installation et par « Mettre à jour » (PluginPrintgestionSchema::install()).
  */
@@ -32,10 +36,10 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
     /** Tarifs d'avant (du … au …) : ceux qui ne sont plus en vigueur. */
     const HISTORY_TABLE = 'glpi_plugin_printgestion_printerratehistories';
 
-    /** Tarifs propres en vigueur déjà lus : printers_id => ['nb', 'color', 'price', 'from', 'to']. */
+    /** Tarifs propres en vigueur déjà lus : printers_id => ['nb', 'color', 'price', 'contract', 'from', 'to']. */
     private static ?array $overrides = null;
 
-    /** Tarifs propres d'avant déjà lus : printers_id => [['nb', 'color', 'price', 'from', 'to'], …], du plus ancien au plus récent. */
+    /** Tarifs propres d'avant déjà lus : printers_id => [['nb', 'color', 'price', 'contract', 'from', 'to'], …], du plus ancien au plus récent. */
     private static ?array $history = null;
 
     public static function getTable($classname = null) {
@@ -49,13 +53,14 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         return _n('Tarif d\'imprimante', 'Tarifs d\'imprimante', $nb, 'printgestion');
     }
 
-    /** Une ligne de tarif (en vigueur ou d'avant) : tarifs, prix du contrat, dates (vides : sans borne). */
+    /** Une ligne de tarif (en vigueur ou d'avant) : tarifs, prix du contrat, contrat choisi, dates (vides : sans borne). */
     private static function versionOf(array $row): array {
         $date = static fn($value): ?string => ($value === null || $value === '') ? null : substr((string) $value, 0, 10);
         return [
             'nb'    => ($row['rate_nb'] ?? null) === null ? null : (float) $row['rate_nb'],
             'color' => ($row['rate_color'] ?? null) === null ? null : (float) $row['rate_color'],
             'price' => ($row['contract_price'] ?? null) === null ? null : (float) $row['contract_price'],
+            'contract' => (int) ($row['contracts_id'] ?? 0) ?: null,
             'from'  => $date($row['date_start'] ?? null),
             'to'    => $date($row['date_end'] ?? null),
         ];
@@ -63,7 +68,8 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
 
     /**
      * Tarifs propres de toutes les imprimantes, lus en une requête (printers_id => ['nb' => ?float, 'color' => ?float,
-     * 'price' => ?float, 'from' => ?date]). price : prix du contrat, forfait mensuel facturé en plus des pages (Easy Print).
+     * 'price' => ?float, 'contract' => ?int, 'from' => ?date]). price : prix du contrat, forfait mensuel facturé en plus des
+     * pages (Easy Print) ; contract : contrat choisi.
      */
     private static function getOverrides(): array {
         global $DB;
@@ -102,9 +108,9 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         self::$history   = null;
     }
 
-    /** Tarif propre d'une imprimante, type par type (null : celui du contrat), et son prix du contrat (null : aucun). */
+    /** Tarif propre d'une imprimante, type par type (null : celui du contrat), son prix du contrat (null : aucun), son contrat choisi. */
     public static function getOverride(int $printers_id): array {
-        return self::getOverrides()[$printers_id] ?? ['nb' => null, 'color' => null, 'price' => null, 'from' => null, 'to' => null];
+        return self::getOverrides()[$printers_id] ?? ['nb' => null, 'color' => null, 'price' => null, 'contract' => null, 'from' => null, 'to' => null];
     }
 
     /** Toutes les versions du tarif propre d'une imprimante, de la plus ancienne à celle en vigueur. */
@@ -123,10 +129,10 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
 
     /** Même règle, sur des versions déjà lues (de la plus ancienne à celle en vigueur). */
     public static function versionAt(array $versions, string $date): array {
-        $found = ['nb' => null, 'color' => null, 'price' => null];
+        $found = ['nb' => null, 'color' => null, 'price' => null, 'contract' => null];
         foreach ($versions as $version) {
             if (($version['from'] === null || $version['from'] <= $date) && ($version['to'] === null || $version['to'] >= $date)) {
-                $found = ['nb' => $version['nb'], 'color' => $version['color'], 'price' => $version['price']];
+                $found = ['nb' => $version['nb'], 'color' => $version['color'], 'price' => $version['price'], 'contract' => $version['contract'] ?? null];
             }
         }
         return $found;
@@ -151,7 +157,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         return $days;
     }
 
-    /** Montants $keys (nb, color, price) appliqués un jour donné. */
+    /** Valeurs $keys (nb, color, price, contract) appliquées un jour donné. */
     private static function amountsAt(array $versions, array $keys, string $day): array {
         return array_intersect_key(self::versionAt($versions, $day), array_flip($keys));
     }
@@ -162,7 +168,8 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
      * touche donc pas le prix du contrat ni ses dates, et inversement.
      *
      * @param array $versions versions du tarif propre, de la plus ancienne à celle en vigueur
-     * @param array $change   champs changés seulement, parmi nb, color, price (null : tarif du contrat, ou aucun prix)
+     * @param array $change   champs changés seulement, parmi nb, color, price, contract (null : tarif du contrat, aucun prix, choix
+     *                        automatique)
      * @return array versions à partir de $from ; la dernière n'a pas de fin (to null) sauf si plus rien n'est propre ensuite
      */
     public static function planChange(array $versions, string $from, array $change): array {
@@ -178,7 +185,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
             }
             $out[] = $values + ['from' => $day, 'to' => $to];
         }
-        return array_values(array_filter($out, static fn(array $v): bool => $v['nb'] !== null || $v['color'] !== null || $v['price'] !== null));
+        return array_values(array_filter($out, static fn(array $v): bool => $v['nb'] !== null || $v['color'] !== null || $v['price'] !== null || $v['contract'] !== null));
     }
 
     /**
@@ -202,7 +209,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
      * Ce que la fenêtre d'un montant propose (règle sans base) : le dernier montant saisi ; s'il est retiré ensuite, celui
      * d'aujourd'hui ; sinon le premier à venir. Toujours avec son propre premier jour, jamais celui de son retrait.
      *
-     * @param string[] $keys nb et color, ou price
+     * @param string[] $keys nb et color, ou price (contrat choisi : contractProposal())
      * @return ?array les montants, 'from' (premier jour, null : depuis toujours) et 'next' (jour du changement d'après, null :
      *                aucun) ; null quand l'imprimante n'en a pas
      */
@@ -210,11 +217,22 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         $later = array_filter(self::changeDays($versions), static fn(string $day): bool => $day > $today);
         foreach (array_merge(['9999-12-31', $today], $later) as $day) {
             $amounts = self::amountsAt($versions, $keys, $day);
-            if (array_filter($amounts, static fn(?float $amount): bool => $amount !== null) !== []) {
+            if (array_filter($amounts, static fn($amount): bool => $amount !== null) !== []) {
                 return $amounts + ['from' => self::stretch($versions, $keys, $day)['from'], 'next' => self::nextChange($versions, $keys, $day)];
             }
         }
         return null;
+    }
+
+    /**
+     * Ce que la fenêtre « Changer de contrat » propose (règle sans base) : le dernier choix enregistré, « Automatique » compris,
+     * avec son premier jour. Un retour prévu à l'automatique s'y voit donc, et se repousse en changeant sa date.
+     *
+     * @return ?array 'contract' (null : automatique) et 'from' ; null quand aucun contrat n'est choisi, ni aujourd'hui ni ensuite
+     */
+    public static function contractProposal(array $versions, string $today): ?array {
+        return self::proposal($versions, ['contract'], $today) === null ? null
+            : self::amountsAt($versions, ['contract'], '9999-12-31') + ['from' => self::stretch($versions, ['contract'], '9999-12-31')['from']];
     }
 
     /** Premier jour, après celui donné, où les montants $keys changent (null : jamais). */
@@ -224,7 +242,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
     }
 
     /**
-     * Du … au … autour d'un jour : la suite de jours où les champs $keys (nb, color, price) gardent les mêmes montants (règle
+     * Du … au … autour d'un jour : la suite de jours où les champs $keys (nb, color, price, contract) gardent les mêmes montants (règle
      * sans base). Les dates d'une version sont celles de son dernier changement, quel qu'il soit : un forfait ajouté en
      * décembre ne fait pas commencer en décembre un tarif de juin.
      *
@@ -246,9 +264,9 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         return $out;
     }
 
-    /** Deux versions aux mêmes montants (un tarif à 0 € n'est pas un tarif absent). */
+    /** Deux versions aux mêmes montants, avec le même contrat choisi (un tarif à 0 € n'est pas un tarif absent). */
     private static function sameValues(array $a, array $b): bool {
-        return $a['nb'] === $b['nb'] && $a['color'] === $b['color'] && $a['price'] === $b['price'];
+        return $a['nb'] === $b['nb'] && $a['color'] === $b['color'] && $a['price'] === $b['price'] && $a['contract'] === $b['contract'];
     }
 
     /** Jours de ]début, fin] où le tarif propre change : une période se coupe là pour être facturée aux bons tarifs. */
@@ -327,18 +345,12 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
     /**
      * Enregistre le tarif propre d'une imprimante, son prix du contrat, ou les deux, applicables à partir d'une date. Un
      * champ à null n'est pas touché ; un champ vide revient au tarif du contrat (ou retire le prix du contrat) à partir de
-     * cette date. Le tarif d'avant reste dans l'historique jusqu'à la veille : une période déjà facturée garde ses
-     * chiffres. Une date antérieure au début du tarif en vigueur est une correction : il est remplacé à partir d'elle, et
-     * l'historique raccourci d'autant. Aucun montant changé à partir d'aujourd'hui (ou de la date, si elle est à venir) :
-     * rien n'est touché, la date seule ne fait pas un nouveau tarif, et un tarif déjà retiré garde ses derniers jours. Un
-     * changement encore à venir, lui, s'avance ou se repousse (planDelay()).
+     * cette date. Règles des dates : applyChange().
      *
      * @param ?bool $unchanged rendu vrai quand rien n'a été enregistré parce que rien ne changeait
      * @return string[] erreurs (vide : enregistré, ou inchangé)
      */
     public static function saveFor(Printer $printer, ?string $raw_nb, ?string $raw_color, ?string $raw_price = null, string $raw_from = '', ?bool &$unchanged = null): array {
-        global $DB;
-
         $unchanged = false;
         $change    = [];
         $errors    = [];
@@ -364,6 +376,44 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         if (!empty($errors)) {
             return $errors;
         }
+        return self::applyChange($printer, $change, $from, $unchanged);
+    }
+
+    /**
+     * Contrat dont le tarif s'applique à une imprimante liée à plusieurs, à partir d'une date (0 : choix automatique). Refusé
+     * si ce contrat n'est pas proposé ce jour-là : lié, visible depuis le client de l'imprimante, en cours, avec un tarif.
+     *
+     * @param ?bool $unchanged rendu vrai quand ce choix était déjà enregistré
+     * @return string[] erreurs (vide : enregistré, ou inchangé)
+     */
+    public static function saveContractFor(Printer $printer, int $contracts_id, string $raw_from = '', ?bool &$unchanged = null): array {
+        $unchanged = false;
+        $from      = self::parseFrom($raw_from);
+        if ($from === false) {
+            return [__('Applicable à partir du : une date valide.', 'printgestion')];
+        }
+        if ($contracts_id > 0) {
+            $day     = max($from, date('Y-m-d'));
+            $choices = PluginPrintgestionContractrate::choicesFor((int) $printer->getID(), (int) $printer->fields['entities_id'], $day);
+            if (empty($choices[$contracts_id]['rated'])) {
+                return [sprintf(__('Contrat non enregistré : le %s, il n\'est pas en cours, n\'a pas de tarif ou n\'est plus lié à cette imprimante.', 'printgestion'), Html::convDate($day))];
+            }
+        }
+        return self::applyChange($printer, ['contract' => $contracts_id > 0 ? $contracts_id : null], $from, $unchanged);
+    }
+
+    /**
+     * Écrit un changement déjà contrôlé, à partir de sa date. Le tarif d'avant reste dans l'historique jusqu'à la veille : une
+     * période déjà facturée garde ses chiffres. Une date antérieure au début du tarif en vigueur est une correction : il est
+     * remplacé à partir d'elle, et l'historique raccourci d'autant. Rien de changé à partir d'aujourd'hui (ou de la date, si
+     * elle est à venir) : rien n'est touché, la date seule ne fait pas un nouveau tarif, et un tarif déjà retiré garde ses
+     * derniers jours. Un changement encore à venir, lui, s'avance ou se repousse (planDelay()).
+     *
+     * @param array $change champs changés seulement (planChange())
+     * @return string[] erreurs
+     */
+    private static function applyChange(Printer $printer, array $change, string $from, ?bool &$unchanged): array {
+        global $DB;
 
         $printers_id = (int) $printer->getID();
         $base        = [
@@ -372,7 +422,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
             'entities_id' => (int) $printer->fields['entities_id'],
         ];
         $archive     = $base + ['date_creation' => date('Y-m-d H:i:s'), 'is_recursive' => (int) ($printer->fields['is_recursive'] ?? 0)];
-        $columns     = static fn(array $version): array => ['rate_nb' => $version['nb'], 'rate_color' => $version['color'], 'contract_price' => $version['price'], 'date_start' => $version['from']];
+        $columns     = static fn(array $version): array => ['rate_nb' => $version['nb'], 'rate_color' => $version['color'], 'contract_price' => $version['price'], 'contracts_id' => (int) $version['contract'], 'date_start' => $version['from']];
 
         // Relu en base, pas dans le cache : c'est ce qu'on réécrit.
         try {

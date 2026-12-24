@@ -280,15 +280,18 @@ class PluginPrintgestionBilling extends CommonDBTM {
                 if ($other) {
                     $visible = $linked[$printers_id];
                 }
+                $own          = PluginPrintgestionPrinterrate::overrideAt($printers_id, $from);
                 $contracts_id = PluginPrintgestionContractrate::chooseContract(
                     $visible,
                     PluginPrintgestionContractrate::ratedOn(array_intersect_key($rate_rows, array_flip(array_map(static fn(array $c) => (int) $c['id'], $visible))), $from),
                     $from,
-                    $to
+                    $to,
+                    (int) $own['contract']
                 );
                 $in_force = array_values(array_filter($rate_rows[$contracts_id] ?? [], static fn(array $row) => PluginPrintgestionContractrate::rowInForce($row, $from)));
+                // Le contrat retenu compte, pas la façon dont il l'a été : choisir celui que l'automatique prenait ne coupe rien.
                 $key      = json_encode([$entity, $contracts_id, $other && $contracts_id > 0, PluginPrintgestionContractrate::foldRates($in_force), $in_force === [],
-                    PluginPrintgestionPrinterrate::overrideAt($printers_id, $from)]);
+                    $own['nb'], $own['color'], $own['price']]);
                 $last = count($parts) - 1;
                 if ($last >= 0 && $parts[$last]['key'] === $key) {
                     $parts[$last]['to'] = $to;
@@ -690,7 +693,7 @@ class PluginPrintgestionBilling extends CommonDBTM {
 
     /** Contrat modifié (dates, durée, reconduction, corbeille) : la période d'un contrat change ce qui est facturé. */
     public static function onContractPreUpdate(CommonDBTM $item): void {
-        foreach (['begin_date', 'duration', 'renewal', 'is_deleted'] as $field) {
+        foreach (['begin_date', 'duration', 'renewal', 'is_deleted', 'entities_id', 'is_recursive'] as $field) {
             if (array_key_exists($field, (array) $item->input) && (string) $item->input[$field] !== (string) ($item->fields[$field] ?? '')) {
                 self::invalidateCache();
                 return;

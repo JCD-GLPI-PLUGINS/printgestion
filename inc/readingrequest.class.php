@@ -155,8 +155,8 @@ class PluginPrintgestionReadingrequest extends CommonDBTM {
         }
         PluginPrintgestionContractrate::preloadLinkedContracts(array_keys($found));
         try {
-            foreach (array_keys($found) as $printers_id) {
-                if (PluginPrintgestionContractrate::getContractIdForPrinter($printers_id) <= 0) {
+            foreach ($found as $printers_id => $row) {
+                if (PluginPrintgestionContractrate::getContractIdForPrinter($printers_id, null, null, (int) $row['entities_id']) <= 0) {
                     unset($found[$printers_id]);
                 }
             }
