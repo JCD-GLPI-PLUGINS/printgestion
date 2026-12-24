@@ -15,6 +15,7 @@ Coût à la page : quand une imprimante est liée à plusieurs contrats en cours
 Corrections :
 
 - Envois programmés et mail de commande : le contrat nommé est celui de la Facturation, même quand l'imprimante est encore liée au contrat d'un autre client.
+- Envoi programmé : une imprimante qui a deux lignes dans le fichier (contrat, tarif ou client changé en cours de mois) compte pour une dans « Envoyé à… ».
 - Facturation : recalculée tout de suite quand un contrat s'ouvre ou non aux sous-entités (jusqu'à 10 minutes d'attente avant).
 - Imprimante supprimée définitivement : son tarif est effacé aussi, plus seulement l'historique.
 

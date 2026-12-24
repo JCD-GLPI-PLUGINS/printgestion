@@ -462,6 +462,11 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         }
     }
 
+    /** Imprimantes d'un rapport : une seule fois celle qui a plusieurs lignes (client, contrat ou tarif changé en cours de période). */
+    public static function countPrinters(array $rows): int {
+        return count(array_unique(array_map('intval', array_column($rows, 'printers_id'))));
+    }
+
     /** Écrit le classeur, l'archive en Document natif dans l'entité du client et le rattache à l'envoi. */
     private static function attachWorkbook(self $schedule, \PhpOffice\PhpSpreadsheet\Spreadsheet $spreadsheet, string $filename): int {
         if (!Document::isValidDoc($filename)) {
@@ -571,14 +576,14 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             $id,
             $client,
             $label,
-            count($rows),
+            self::countPrinters($rows),
             $result['sent'],
             $manual ? ' — envoi à la demande' : ''
         ));
         return $done(true, (int) $result['sent'], sprintf(
             __('Envoyé à %1$d destinataire(s) : %2$d imprimante(s), %3$s.', 'printgestion'),
             $result['sent'],
-            count($rows),
+            self::countPrinters($rows),
             $label
         ), true);
     }
