@@ -113,6 +113,10 @@ jobs:
       # période, prix du contrat au prorata.
       - name: Pages, tarifs et contrat de la période (tests sans base)
         run: php .github/ci/test_billing_counters.php inc
+      # Tarif d'une imprimante : celui du contrat d'office ou la raison pour laquelle il n'y en a pas ; tarif propre et
+      # prix du contrat enregistrés chacun de leur côté, comparés à un modèle au jour près.
+      - name: Tarif du contrat ou de l'imprimante (tests sans base)
+        run: php .github/ci/test_tarifs.php inc
       # Consommables compatibles (fichier fournisseur) : familles de modèles (E77822 = E778, Flow = MFP), emplacement
       # déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs
       # gardés quand l'inventaire reprend une imprimante saisie à la main.

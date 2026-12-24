@@ -4,8 +4,10 @@
  *
  * Le tarif N&B / couleur se règle d'abord par contrat (PluginPrintgestionContractrate, fiche du contrat). Une
  * imprimante peut avoir le sien, type par type : un tarif N&B saisi sur l'imprimante remplace celui du contrat, un
- * champ laissé vide garde celui du contrat. getRatesForPrinter() est le seul endroit qui décide du tarif d'une
- * imprimante : facturation, export Excel et onglet « Coût à la page » passent tous par lui.
+ * champ laissé vide garde celui du contrat. getRatesForPrinter() est le seul endroit qui décide du tarif facturé :
+ * facturation, export Excel et tableau de l'onglet « Coût à la page » passent tous par lui ; la carte de l'onglet
+ * (PrinterCostsTab::describeRate()) dit d'où il vient, avec la même règle. L'écran ne propose un tarif propre que sur
+ * demande (« Utiliser un autre tarif ») : sans lui, le tarif du contrat vaut d'office.
  *
  * Prix du contrat (contract_price, beta3) : forfait mensuel facturé en plus des pages (forfait Easy Print, rare), saisi
  * sur l'imprimante seulement. Vide : aucun, et rien n'est ajouté nulle part. Sur une période, prix × mois au prorata
@@ -13,7 +15,8 @@
  *
  * Tarifs datés : un changement s'applique à partir d'une date (le 1er du mois en cours par défaut). Le tarif d'avant
  * part dans printerratehistories avec ses dates : une période passée se refacture aux tarifs de l'époque, et l'export
- * d'un mois déjà facturé redonne les chiffres envoyés.
+ * d'un mois déjà facturé redonne les chiffres envoyés. Le tarif et le prix du contrat s'enregistrent chacun de leur
+ * côté : changer l'un ne déplace jamais les dates de l'autre (planChange()).
  *
  * Table créée à l'installation et par « Mettre à jour » (PluginPrintgestionSchema::install()).
  */
@@ -115,8 +118,13 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
 
     /** Tarif propre en vigueur le jour donné (la version la plus récente qui le couvre), null partout s'il n'y en a pas. */
     public static function overrideAt(int $printers_id, string $date): array {
+        return self::versionAt(self::getOverrideVersions($printers_id), $date);
+    }
+
+    /** Même règle, sur des versions déjà lues (de la plus ancienne à celle en vigueur). */
+    public static function versionAt(array $versions, string $date): array {
         $found = ['nb' => null, 'color' => null, 'price' => null];
-        foreach (self::getOverrideVersions($printers_id) as $version) {
+        foreach ($versions as $version) {
             if (($version['from'] === null || $version['from'] <= $date) && ($version['to'] === null || $version['to'] >= $date)) {
                 $found = ['nb' => $version['nb'], 'color' => $version['color'], 'price' => $version['price']];
             }
@@ -124,18 +132,128 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         return $found;
     }
 
-    /** Jours de ]début, fin] où le tarif propre change : une période se coupe là pour être facturée aux bons tarifs. */
-    public static function boundaries(int $printers_id, string $start, string $end): array {
-        $out = [];
-        foreach (self::getOverrideVersions($printers_id) as $version) {
-            foreach ([$version['from'], $version['to'] !== null ? date('Y-m-d', strtotime($version['to'] . ' +1 day')) : null] as $day) {
-                if ($day !== null && $day > $start && $day <= $end) {
-                    $out[$day] = $day;
+    /** Le jour d'avant, le jour d'après. */
+    private static function shift(string $day, string $step): string {
+        return date('Y-m-d', strtotime($day . ' ' . $step));
+    }
+
+    /** Jours où une version commence, ou suit la fin d'une autre : du plus ancien au plus récent, sans doublon. */
+    private static function changeDays(array $versions): array {
+        $days = [];
+        foreach ($versions as $version) {
+            foreach ([$version['from'], $version['to'] !== null ? self::shift($version['to'], '+1 day') : null] as $day) {
+                if ($day !== null) {
+                    $days[$day] = $day;
                 }
             }
         }
-        sort($out);
-        return array_values($out);
+        sort($days);
+        return $days;
+    }
+
+    /** Montants $keys (nb, color, price) appliqués un jour donné. */
+    private static function amountsAt(array $versions, array $keys, string $day): array {
+        return array_intersect_key(self::versionAt($versions, $day), array_flip($keys));
+    }
+
+    /**
+     * Ce qu'un changement donne à partir de sa date (règle sans base, testée seule) : les champs de $change prennent leur
+     * nouvelle valeur pour tous les jours qui suivent, les autres gardent la leur, jour par jour. Changer le tarif ne
+     * touche donc pas le prix du contrat ni ses dates, et inversement.
+     *
+     * @param array $versions versions du tarif propre, de la plus ancienne à celle en vigueur
+     * @param array $change   champs changés seulement, parmi nb, color, price (null : tarif du contrat, ou aucun prix)
+     * @return array versions à partir de $from ; la dernière n'a pas de fin (to null) sauf si plus rien n'est propre ensuite
+     */
+    public static function planChange(array $versions, string $from, array $change): array {
+        $days = array_merge([$from], array_values(array_filter(self::changeDays($versions), static fn(string $day): bool => $day > $from)));
+        $out  = [];
+        foreach ($days as $i => $day) {
+            $values = array_merge(self::versionAt($versions, $day), $change);
+            $to     = isset($days[$i + 1]) ? self::shift($days[$i + 1], '-1 day') : null;
+            $last   = count($out) - 1;
+            if ($last >= 0 && self::sameValues($out[$last], $values)) {
+                $out[$last]['to'] = $to;
+                continue;
+            }
+            $out[] = $values + ['from' => $day, 'to' => $to];
+        }
+        return array_values(array_filter($out, static fn(array $v): bool => $v['nb'] !== null || $v['color'] !== null || $v['price'] !== null));
+    }
+
+    /**
+     * Un changement prévu est repoussé (règle sans base) : les montants $keys d'avant valent jusqu'à la veille de $to, ceux
+     * qui étaient prévus ensuite. Les autres montants ne bougent pas.
+     *
+     * @return array versions à partir de $planned, comme planChange()
+     */
+    public static function planDelay(array $versions, string $planned, string $to, array $keys): array {
+        $eve = self::shift($to, '-1 day');
+        $out = [];
+        foreach (self::planChange($versions, $planned, self::amountsAt($versions, $keys, self::shift($planned, '-1 day'))) as $version) {
+            if ($version['from'] <= $eve) {
+                $out[] = ['to' => $version['to'] === null || $version['to'] > $eve ? $eve : $version['to']] + $version;
+            }
+        }
+        return array_merge($out, self::planChange($versions, $to, []));
+    }
+
+    /**
+     * Ce que la fenêtre d'un montant propose (règle sans base) : le dernier montant saisi ; s'il est retiré ensuite, celui
+     * d'aujourd'hui ; sinon le premier à venir. Toujours avec son propre premier jour, jamais celui de son retrait.
+     *
+     * @param string[] $keys nb et color, ou price
+     * @return ?array les montants, 'from' (premier jour, null : depuis toujours) et 'next' (jour du changement d'après, null :
+     *                aucun) ; null quand l'imprimante n'en a pas
+     */
+    public static function proposal(array $versions, array $keys, string $today): ?array {
+        $later = array_filter(self::changeDays($versions), static fn(string $day): bool => $day > $today);
+        foreach (array_merge(['9999-12-31', $today], $later) as $day) {
+            $amounts = self::amountsAt($versions, $keys, $day);
+            if (array_filter($amounts, static fn(?float $amount): bool => $amount !== null) !== []) {
+                return $amounts + ['from' => self::stretch($versions, $keys, $day)['from'], 'next' => self::nextChange($versions, $keys, $day)];
+            }
+        }
+        return null;
+    }
+
+    /** Premier jour, après celui donné, où les montants $keys changent (null : jamais). */
+    public static function nextChange(array $versions, array $keys, string $day): ?string {
+        $to = self::stretch($versions, $keys, $day)['to'];
+        return $to === null ? null : self::shift($to, '+1 day');
+    }
+
+    /**
+     * Du … au … autour d'un jour : la suite de jours où les champs $keys (nb, color, price) gardent les mêmes montants (règle
+     * sans base). Les dates d'une version sont celles de son dernier changement, quel qu'il soit : un forfait ajouté en
+     * décembre ne fait pas commencer en décembre un tarif de juin.
+     *
+     * @return array ['from' => ?Y-m-d (null : depuis toujours), 'to' => ?Y-m-d (null : sans fin)]
+     */
+    public static function stretch(array $versions, array $keys, string $day): array {
+        $out = ['from' => null, 'to' => null];
+        foreach (self::changeDays($versions) as $change) {
+            $eve = self::shift($change, '-1 day');
+            if (self::amountsAt($versions, $keys, $change) === self::amountsAt($versions, $keys, $eve)) {
+                continue;
+            }
+            if ($change > $day) {
+                $out['to'] = $eve;
+                break;
+            }
+            $out['from'] = $change;
+        }
+        return $out;
+    }
+
+    /** Deux versions aux mêmes montants (un tarif à 0 € n'est pas un tarif absent). */
+    private static function sameValues(array $a, array $b): bool {
+        return $a['nb'] === $b['nb'] && $a['color'] === $b['color'] && $a['price'] === $b['price'];
+    }
+
+    /** Jours de ]début, fin] où le tarif propre change : une période se coupe là pour être facturée aux bons tarifs. */
+    public static function boundaries(int $printers_id, string $start, string $end): array {
+        return array_values(array_filter(self::changeDays(self::getOverrideVersions($printers_id)), static fn(string $day): bool => $day > $start && $day <= $end));
     }
 
     /**
@@ -207,33 +325,39 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
     }
 
     /**
-     * Enregistre le tarif propre d'une imprimante et son prix du contrat, applicables à partir d'une date (les trois
-     * champs vides : retour au tarif du contrat, sans prix du contrat, à partir de cette date). Le tarif d'avant reste
-     * dans l'historique jusqu'à la veille : une période déjà facturée garde ses chiffres. Une date antérieure au début
-     * du tarif en vigueur est une correction : il est remplacé, et l'historique raccourci d'autant. Mêmes montants que
-     * le tarif en vigueur (ou trois champs vides sans tarif propre) : rien n'est touché, la date seule ne fait pas un
-     * nouveau tarif — le formulaire propose toujours le 1er du mois.
+     * Enregistre le tarif propre d'une imprimante, son prix du contrat, ou les deux, applicables à partir d'une date. Un
+     * champ à null n'est pas touché ; un champ vide revient au tarif du contrat (ou retire le prix du contrat) à partir de
+     * cette date. Le tarif d'avant reste dans l'historique jusqu'à la veille : une période déjà facturée garde ses
+     * chiffres. Une date antérieure au début du tarif en vigueur est une correction : il est remplacé à partir d'elle, et
+     * l'historique raccourci d'autant. Aucun montant changé à partir d'aujourd'hui (ou de la date, si elle est à venir) :
+     * rien n'est touché, la date seule ne fait pas un nouveau tarif, et un tarif déjà retiré garde ses derniers jours. Un
+     * changement encore à venir, lui, s'avance ou se repousse (planDelay()).
      *
      * @param ?bool $unchanged rendu vrai quand rien n'a été enregistré parce que rien ne changeait
      * @return string[] erreurs (vide : enregistré, ou inchangé)
      */
-    public static function saveFor(Printer $printer, string $raw_nb, string $raw_color, string $raw_price = '', string $raw_from = '', ?bool &$unchanged = null): array {
-        $unchanged = false;
+    public static function saveFor(Printer $printer, ?string $raw_nb, ?string $raw_color, ?string $raw_price = null, string $raw_from = '', ?bool &$unchanged = null): array {
         global $DB;
 
-        $nb    = self::parseRate($raw_nb);
-        $color = self::parseRate($raw_color);
-        $price = self::parsePrice($raw_price);
-        $from  = self::parseFrom($raw_from);
-        $errors = [];
-        foreach ([[$nb, __('Tarif N&B', 'printgestion')], [$color, __('Tarif Couleur', 'printgestion')]] as [$value, $label]) {
-            if ($value === false) {
+        $unchanged = false;
+        $change    = [];
+        $errors    = [];
+        foreach (['nb' => [$raw_nb, __('Tarif N&B', 'printgestion')], 'color' => [$raw_color, __('Tarif Couleur', 'printgestion')]] as $key => [$raw, $label]) {
+            if ($raw === null) {
+                continue;
+            }
+            $change[$key] = self::parseRate($raw);
+            if ($change[$key] === false) {
                 $errors[] = sprintf(__('%s : nombre positif attendu (6 décimales au plus), ou vide pour le tarif du contrat.', 'printgestion'), $label);
             }
         }
-        if ($price === false) {
-            $errors[] = __('Prix du contrat : montant positif attendu (2 décimales au plus), ou vide s\'il n\'y en a pas.', 'printgestion');
+        if ($raw_price !== null) {
+            $change['price'] = self::parsePrice($raw_price);
+            if ($change['price'] === false) {
+                $errors[] = __('Prix du contrat : montant positif attendu (2 décimales au plus), ou vide s\'il n\'y en a pas.', 'printgestion');
+            }
         }
+        $from = self::parseFrom($raw_from);
         if ($from === false) {
             $errors[] = __('Applicable à partir du : une date valide.', 'printgestion');
         }
@@ -242,63 +366,82 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         }
 
         $printers_id = (int) $printer->getID();
-        $existing    = new self();
-        $found       = $existing->getFromDBByCrit(['printers_id' => $printers_id]);
-        $current     = $found ? self::versionOf($existing->fields) : null;
-        if ($current === null
-            ? ($nb === null && $color === null && $price === null)
-            : ($current['nb'] === $nb && $current['color'] === $color && $current['price'] === $price)) {
-            // Rien ne change : ni nouvelle version, ni historique (raccourcir l'historique d'une imprimante sans tarif
-            // propre ferait perdre ses derniers jours à un tarif retiré).
-            $unchanged = true;
-            return [];
-        }
-        $users_id = (int) Session::getLoginUserID();
-        $now      = date('Y-m-d H:i:s');
-        $eve      = date('Y-m-d', strtotime($from . ' -1 day'));
+        $base        = [
+            'printers_id' => $printers_id,
+            'users_id'    => (int) Session::getLoginUserID(),
+            'entities_id' => (int) $printer->fields['entities_id'],
+        ];
+        $archive     = $base + ['date_creation' => date('Y-m-d H:i:s'), 'is_recursive' => (int) ($printer->fields['is_recursive'] ?? 0)];
+        $columns     = static fn(array $version): array => ['rate_nb' => $version['nb'], 'rate_color' => $version['color'], 'contract_price' => $version['price'], 'date_start' => $version['from']];
 
-        // Historique au-delà de la date : une correction antidatée le raccourcit (rien ne doit couvrir deux fois un jour).
+        // Relu en base, pas dans le cache : c'est ce qu'on réécrit.
         try {
-            $DB->delete(self::HISTORY_TABLE, ['printers_id' => $printers_id, 'date_start' => ['>=', $from]]);
-            $DB->update(self::HISTORY_TABLE, ['date_end' => $eve], ['printers_id' => $printers_id, 'date_end' => ['>=', $from]]);
-            if ($current !== null && ($current['from'] === null || $current['from'] < $from)) {
-                // L'ancien tarif reste celui des jours d'avant.
-                $DB->insert(self::HISTORY_TABLE, [
-                    'printers_id'    => $printers_id,
-                    'rate_nb'        => $current['nb'],
-                    'rate_color'     => $current['color'],
-                    'contract_price' => $current['price'],
-                    'date_start'     => $current['from'],
-                    'date_end'       => $eve,
-                    'users_id'       => $users_id,
-                    'date_creation'  => $now,
-                    'entities_id'    => (int) $printer->fields['entities_id'],
-                    'is_recursive'   => (int) ($printer->fields['is_recursive'] ?? 0),
-                ]);
-            }
+            $history = iterator_to_array($DB->request(['FROM' => self::HISTORY_TABLE, 'WHERE' => ['printers_id' => $printers_id], 'ORDER' => ['date_start', 'id']]), false);
         } catch (Throwable $e) {
-            PluginPrintgestionLogger::error('facturation', sprintf('Imprimante %d : historique des tarifs non écrit.', $printers_id), $e);
+            PluginPrintgestionLogger::error('facturation', sprintf('Imprimante %d : historique des tarifs illisible.', $printers_id), $e);
             return [__('Historique des tarifs indisponible : rien n\'a été enregistré (détail dans le journal printgestion).', 'printgestion')];
         }
-
-        if ($nb === null && $color === null && $price === null) {
-            if ($found) {
-                $existing->delete(['id' => $existing->getID()], true);
+        $row      = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['printers_id' => $printers_id]])->current();
+        $current  = is_array($row) ? ['to' => null] + self::versionOf($row) : null;
+        $versions = array_map([self::class, 'versionOf'], $history);
+        $all      = $current === null ? $versions : array_merge($versions, [$current]);
+        $today    = date('Y-m-d');
+        $since    = max($from, $today);
+        if (self::planChange($all, $since, $change) === self::planChange($all, $since, [])) {
+            $planned = self::stretch($all, array_keys($change), $since)['from'];
+            if ($planned === null || $planned <= $today || $planned >= $from) {
+                // Rien ne change : ni nouvelle version, ni historique (raccourcir l'historique d'une imprimante sans tarif
+                // propre ferait perdre ses derniers jours à un tarif retiré).
+                $unchanged = true;
+                return [];
             }
+            // Ces montants étaient prévus plus tôt : le changement est repoussé à la date demandée.
+            $plan = self::planDelay($all, $planned, $from, array_keys($change));
+            $from = $planned;
         } else {
-            $fields = [
-                'printers_id' => $printers_id,
-                'rate_nb'     => $nb,
-                'rate_color'     => $color,
-                'contract_price' => $price,
-                'date_start'     => $from,
-                'users_id'       => $users_id,
-                'entities_id'    => (int) $printer->fields['entities_id'],
-            ];
-            $ok = $found ? $existing->update(['id' => $existing->getID()] + $fields) : (bool) $existing->add($fields);
-            if (!$ok) {
-                return [__('Enregistrement refusé par GLPI.', 'printgestion')];
+            $plan = self::planChange($all, $from, $change);
+        }
+        $eve = self::shift($from, '-1 day');
+
+        // Un seul bloc : jamais un historique raccourci sans le tarif qui le remplace.
+        $DB->beginTransaction();
+        try {
+            foreach ($history as $i => $old) {
+                [$start, $end] = [$versions[$i]['from'], $versions[$i]['to']];
+                if ($start !== null && $start >= $from) {
+                    // Remplacé par le plan : rien ne doit couvrir deux fois un jour.
+                    $DB->delete(self::HISTORY_TABLE, ['id' => (int) $old['id']]);
+                } elseif ($end === null || $end >= $eve) {
+                    if ($plan !== [] && $plan[0]['from'] === $from && self::sameValues($plan[0], $versions[$i])) {
+                        // Retour aux montants de juste avant (saisie annulée) : la même version continue.
+                        $plan[0]['from'] = $start;
+                        $DB->delete(self::HISTORY_TABLE, ['id' => (int) $old['id']]);
+                    } elseif ($end !== $eve) {
+                        $DB->update(self::HISTORY_TABLE, ['date_end' => $eve], ['id' => (int) $old['id']]);
+                    }
+                }
             }
+            if ($current !== null && ($current['from'] === null || $current['from'] < $from)) {
+                // L'ancien tarif reste celui des jours d'avant.
+                $DB->insert(self::HISTORY_TABLE, $archive + $columns($current) + ['date_end' => $eve]);
+            }
+            $open = $plan !== [] && $plan[count($plan) - 1]['to'] === null ? array_pop($plan) : null;
+            foreach ($plan as $version) {
+                $DB->insert(self::HISTORY_TABLE, $archive + $columns($version) + ['date_end' => $version['to']]);
+            }
+            // Écrit en direct : CommonDBTM::update() prend « 0 € » pour « vide » et n'enregistrerait pas ce tarif.
+            if ($open === null) {
+                $DB->delete(self::getTable(), ['printers_id' => $printers_id]);
+            } elseif ($current !== null) {
+                $DB->update(self::getTable(), $base + $columns($open) + ['date_mod' => date('Y-m-d H:i:s')], ['printers_id' => $printers_id]);
+            } else {
+                $DB->insert(self::getTable(), $base + $columns($open) + ['date_creation' => date('Y-m-d H:i:s'), 'date_mod' => date('Y-m-d H:i:s')]);
+            }
+            $DB->commit();
+        } catch (Throwable $e) {
+            $DB->rollBack();
+            PluginPrintgestionLogger::error('facturation', sprintf('Imprimante %d : tarif non enregistré.', $printers_id), $e);
+            return [__('Tarif non enregistré : rien n\'a changé (détail dans le journal printgestion).', 'printgestion')];
         }
         self::resetCache();
         // Facturation et export : recalcul au prochain affichage, sans attendre la fin du cache de 10 minutes.

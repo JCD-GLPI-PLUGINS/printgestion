@@ -2692,9 +2692,13 @@ configuration, d'un tarif ou d'un relevé manuel. `Contractrate` : `date_start`,
 s'arrête lui-même la veille d'un tarif déjà prévu qui le remplacera (« Les deux » seulement par un « Les deux » à
 venir, N&B ou couleur par un tarif à venir du même type ou « Les deux ») ; `planDelete()` : une suppression ne
 rouvre que les tarifs dont `closed_by` est le sien. `Printerrate` : `date_start` ; la version précédente part dans
-`printerratehistories` jusqu'à la veille ; une date antérieure à la version en cours la corrige ; mêmes montants que
-la version en vigueur (ou trois champs vides sans tarif propre) : rien n'est écrit, historique intact (`saveFor()`,
-`$unchanged`, « Tarif inchangé »). `Billingexport` (vue par imprimante) : total de chaque client et total des clients
+`printerratehistories` jusqu'à la veille ; une date antérieure à la version en cours la corrige ; aucun jour changé à
+partir de max(date, aujourd'hui) : rien n'est écrit, historique intact (`saveFor()`, `$unchanged`, « Tarif
+inchangé »), sauf si ces montants sont ceux d'un changement encore à venir et que la date est plus tardive : il est
+repoussé (`planDelay()`). Un enregistrement remplace les changements prévus après sa date ; `proposal()` donne les
+montants et la date proposés par la fenêtre, et le changement d'après, qu'elle annonce. Tarif et prix du contrat s'enregistrent séparément (un champ à null n'est pas
+touché) : `stretch()` donne les dates d'un montant, pas celles de la version entière ; `planChange()` rejoue les versions à partir de la date, jour par jour, donc un tarif antidaté n'avance pas le
+forfait ; écriture en une transaction, en SQL direct (`CommonDBTM::update()` prend 0 pour null). `Billingexport` (vue par imprimante) : total de chaque client et total des clients
 en SOUS.TOTAL, chacun sur une seule plage. `Billingview` : lignes cochées gardées par imprimante et début de partie
 (`lineKey()`, `filterSelection()`). `Billingschedule` : `missedDates()`, `billing_catchup_max` périodes par passage,
 la plus ancienne d'abord, arrêt au premier échec ; pendant ce rattrapage, chaque envoi range comme `date_next`
@@ -3372,8 +3376,12 @@ et les critères imbriqués sans nom.
   1 ; expéditions : statut « contient » `^statut$` ; imprimantes sous contrat : liste native des imprimantes, option
   139 (nombre de contrats) > 0. Une vignette avec `tooltip` affiche une icône ⓘ (bulle Bootstrap native).
 - **Tarif propre à une imprimante** (`inc/printerrate.class.php`, table `printerrates`, `front/printerrate.form.php`,
-  formulaire dans l'onglet « Coût à la page ») : `Printerrate::getRatesForPrinter()` est le seul calcul du tarif
-  (facturation, export Excel, onglet, AJAX) — tarif de l'imprimante type par type, sinon celui du contrat. Droit :
+  carte « Tarif de cette imprimante » de l'onglet « Coût à la page », `PrinterCostsTab::showRateCard()`, une fenêtre
+  par action : `save_rate`, `reset_rate`, `save_price`) : `Contractrate::explainForPrinter()` donne le tarif du contrat
+  du jour, choisi comme dans la Facturation, ou la raison (`not_in_force`, `no_rate`, `none`) ;
+  `Printerrate::getRatesForPrinter()` est le seul calcul du tarif facturé
+  (facturation, export Excel, tableau de l'onglet, AJAX) ; la carte dit d'où il vient avec la même règle
+  (`describeRate()`) : les deux se changent ensemble — tarif de l'imprimante type par type, sinon celui du contrat. Droit :
   modifier les tarifs (module Contrats, UPDATE) et l'imprimante. Table créée par la mise à jour 1.1.2.
 - **Facturation** : « Exporter Excel » dans la barre d'onglets (`showTabBar(..., $actions)`), à droite.
 - **Périodes** (`inc/period.class.php`, `PluginPrintgestionPeriod`, commun à l'écran Facturation, à son export et à
