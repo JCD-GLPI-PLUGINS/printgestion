@@ -22,14 +22,14 @@ L'onglet **Liste contrats** donne la liste complète, avec la recherche et l'exp
 
 ## Les tarifs à la page d'un contrat
 
-Fiche du contrat → onglet **Tarifs Print Gestion**. Un tarif **N&B** et un tarif **Couleur**, en euros par page. Ce
-sont eux qui servent au [coût à la page](cout-page.md).
+Fiche du contrat → onglet **Tarifs Print Gestion**. Un tarif **N&B** et un tarif **Couleur**, en euros par page. Ils
+s'appliquent d'office à toutes les imprimantes liées au contrat : voir le [coût à la page](cout-page.md).
 
 ![Les tarifs d'un contrat](../images/contrat_tarifs.png)
 
 Pour ajouter un tarif : choisissez le type (*N&B*, *Couleur* ou *Les deux*), saisissez le prix par page (par exemple
 `0,008`), la date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Ajouter**. Il faut le droit
-*Contrats → Éditer les tarifs*.
+*Contrats → Mettre à jour*.
 
 Un tarif a donc ses dates : la colonne **Applicable** dit « toujours », « depuis le … », « du … au … » (ou
 « remplacé avant d'avoir servi »), et le tarif en vigueur est en tête. Un nouveau tarif termine la veille de sa date
@@ -44,6 +44,21 @@ début, même en cours de mois, dès qu'il a ses tarifs. L'ancien terminé et le
 signale (« contrat sans tarif »), elle ne compte jamais 0 € en silence.
 
 ![Les tarifs datés d'un contrat et la date du formulaire d'ajout](../images/contrat_tarifs_dates.png)
+
+**Contrat pas en cours** : ses tarifs ne s'appliquent pas aujourd'hui, et l'onglet le dit en orange, avec la raison. Les
+périodes où il était en cours gardent ses tarifs.
+
+- *Terminé*, mais il court toujours : prolongez sa durée ou choisissez la reconduction tacite, dans sa fiche.
+- *Sans durée ni reconduction tacite* : renseignez la durée, ou choisissez la reconduction tacite.
+- *Sans date de début* : renseignez-la.
+- *Pas encore commencé* : rien à faire, ses tarifs s'appliqueront à sa date de début.
+
+**Imprimantes avec leur propre tarif** : sous les tarifs, une ligne à déplier les liste, avec leurs montants. Un clic
+sur l'une d'elles ouvre son onglet *Coût à la page*, où l'on peut
+[revenir au tarif du contrat](cout-page.md#donner-un-autre-tarif-à-une-imprimante). Il faut aussi le droit *Coût à la
+page → Lecture*.
+
+![Un contrat terminé, et une imprimante liée qui a son propre tarif](../images/contrat_termine.png)
 
 > **À savoir**
 > Le **type** du contrat compte aussi pour les cartouches. Si votre administrateur l'a déclaré « consommables

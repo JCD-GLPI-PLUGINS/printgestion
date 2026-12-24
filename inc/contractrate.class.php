@@ -17,6 +17,9 @@ class PluginPrintgestionContractrate extends CommonDBTM {
 
     static $rightname = 'contract';
 
+    /** Fiche contrat : imprimantes à tarif propre listées au plus. */
+    const OWN_RATES_SHOWN = 100;
+
     static function getTypeName($nb = 0) {
         return _n('Tarif Print Gestion', 'Tarifs Print Gestion', $nb, 'printgestion');
     }
@@ -110,6 +113,12 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             . "</h3></div>";
         echo "<div class='card-body'>";
 
+        // Contrat terminé, pas commencé ou sans dates : ses tarifs ne servent à rien tant qu'il n'est pas en cours.
+        $reason = (int) ($contract->fields['is_template'] ?? 0) === 1 ? '' : self::notInForceReason($contract->fields, $today);
+        if ($reason !== '' && ($rates !== [] || self::getLinkedPrinters($contracts_id) !== [])) {
+            echo "<div class='mb-2'>" . PluginPrintgestionUi::statusLine('warning', sprintf(__('Contrat pas en cours (%s) : ses tarifs ne s\'appliquent pas aujourd\'hui.', 'printgestion'), $reason), '', false, self::inForceHint()) . '</div>';
+        }
+
         if ($canedit) {
             echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/front/contractrate.form.php'>";
             // CSRF auto-injecté par Html::closeForm() en fin de form.
@@ -187,7 +196,93 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         if ($canedit) {
             Html::closeForm();
         }
+        echo self::renderOwnRates($contracts_id);
         echo "</div></div>";
+    }
+
+    /** Ce qui met un contrat en cours, quelle que soit la raison (bulle de la fiche contrat et de l'onglet de l'imprimante). */
+    public static function inForceHint(): string {
+        return __('Pour l\'appliquer : vérifiez la date de début, la durée et la reconduction dans la fiche du contrat. Les périodes où il était en cours gardent ses tarifs.', 'printgestion');
+    }
+
+    /**
+     * Imprimantes liées à un contrat, dans le périmètre de l'utilisateur : id => ['name', 'own' (null, ou son tarif propre du
+     * jour, sinon le prochain prévu, avec ses propres dates)]. $own_only : celles qui en ont un ; un prix du contrat seul
+     * n'en est pas un.
+     */
+    private static function getLinkedPrinters(int $contracts_id, bool $own_only = false): array {
+        global $DB;
+
+        $out   = [];
+        $today = date('Y-m-d');
+        foreach ($DB->request([
+            'SELECT'     => ['glpi_printers.id', 'glpi_printers.name'],
+            'DISTINCT'   => true,
+            'FROM'       => 'glpi_contracts_items',
+            'INNER JOIN' => [
+                'glpi_printers' => [
+                    'ON' => ['glpi_contracts_items' => 'items_id', 'glpi_printers' => 'id'],
+                ],
+            ],
+            'WHERE'      => [
+                'glpi_contracts_items.itemtype'     => 'Printer',
+                'glpi_contracts_items.contracts_id' => $contracts_id,
+                'glpi_printers.is_deleted'          => 0,
+                'glpi_printers.is_template'         => 0,
+            ] + PluginPrintgestionSecurity::getPrinterCriteria(),
+            'ORDER'      => ['glpi_printers.name', 'glpi_printers.id'],
+        ]) as $row) {
+            $own      = null;
+            $versions = PluginPrintgestionPrinterrate::getOverrideVersions((int) $row['id']);
+            foreach ($versions === [] ? [] : array_merge([$today], PluginPrintgestionPrinterrate::boundaries((int) $row['id'], $today, '9999-12-31')) as $day) {
+                $version = PluginPrintgestionPrinterrate::versionAt($versions, $day);
+                if ($version['nb'] !== null || $version['color'] !== null) {
+                    $own = array_merge($version, PluginPrintgestionPrinterrate::stretch($versions, ['nb', 'color'], $day));
+                    break;
+                }
+            }
+            if (!$own_only || $own !== null) {
+                $out[(int) $row['id']] = ['name' => (string) $row['name'], 'own' => $own];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Imprimantes liées qui n'utilisent pas le tarif du contrat (repliées), chacune avec un lien vers son onglet « Coût à
+     * la page ». Mêmes conditions que cet onglet : module Coût à la page, droit Facturation, droit sur les imprimantes.
+     */
+    private static function renderOwnRates(int $contracts_id): string {
+        if (!PluginPrintgestionConfig::isFeatureEnabled('cout') || !Session::haveRight('plugin_printgestion_billing', READ) || !Printer::canView()) {
+            return '';
+        }
+        $printers = self::getLinkedPrinters($contracts_id, true);
+        if ($printers === []) {
+            return '';
+        }
+        $esc     = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $rate    = static fn(?float $value): string => $value === null ? __('contrat', 'printgestion') : PluginPrintgestionBilling::formatRate($value);
+        $entries = [];
+        foreach (array_slice($printers, 0, self::OWN_RATES_SHOWN, true) as $id => $printer) {
+            $url       = Printer::getFormURLWithID($id) . '&forcetab=' . urlencode('PluginPrintgestionPrinterCostsTab$1');
+            $entries[] = [
+                'name'  => "<a href='" . $esc($url) . "'>" . $esc($printer['name'] !== '' ? $printer['name'] : '#' . $id) . '</a>',
+                'nb'    => $esc($rate($printer['own']['nb'])),
+                'color' => $esc($rate($printer['own']['color'])),
+                'dates' => $esc(self::describeDates($printer['own']['from'], $printer['own']['to'])),
+            ];
+        }
+        $count = count($printers);
+        $label = sprintf(_n('%d imprimante liée a son propre tarif', '%d imprimantes liées ont leur propre tarif', $count, 'printgestion'), $count);
+        if ($count > self::OWN_RATES_SHOWN) {
+            $label .= ' ' . sprintf(__('(les %d premières)', 'printgestion'), self::OWN_RATES_SHOWN);
+        }
+        return PluginPrintgestionUi::foldedNote($label, PluginPrintgestionUi::datatable([
+            'name'  => __('Imprimante', 'printgestion'),
+            'nb'    => __('N&B', 'printgestion'),
+            'color' => __('Couleur', 'printgestion'),
+            'dates' => __('Applicable', 'printgestion'),
+        ], $entries, ['name' => 'raw_html', 'nb' => 'raw_html', 'color' => 'raw_html', 'dates' => 'raw_html']));
     }
 
     // ── Tarifs datés ──────────────────────────────────────────────────────────
@@ -505,6 +600,66 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         return self::chooseContract($linked, $rated, $start, $end);
     }
 
+    /**
+     * Tarif du contrat d'une imprimante un jour donné, choisi comme dans la Facturation (contrats visibles depuis son
+     * entité, en cours ce jour-là, un contrat avec tarif d'abord), et sinon la raison pour laquelle il n'y en a pas.
+     *
+     * @return array state    : 'ok', 'no_rate' (contrat en cours, aucun tarif), 'not_in_force' (contrats liés, aucun en
+     *                          cours) ou 'none' (aucun contrat lié) ;
+     *               contracts : id => ['name', 'reason'], le contrat retenu, ou ceux qui ne sont pas en cours et pourquoi ;
+     *               nb, color : tarifs du contrat (0 sans tarif) ;
+     *               missing   : seulement si le contrat a un tarif pour un seul type : celui qui n'en a pas (['color']) ;
+     *               other     : true, seulement quand aucun contrat n'est visible depuis l'entité de l'imprimante
+     */
+    public static function explainForPrinter(int $printers_id, int $entities_id, ?string $date = null): array {
+        $date   = $date ?? date('Y-m-d');
+        $out    = ['state' => 'none', 'contracts' => [], 'nb' => 0.0, 'color' => 0.0];
+        $linked = self::getLinkedContracts($printers_id);
+        if ($linked === []) {
+            return $out;
+        }
+        $visible = self::visibleFrom($linked, $entities_id, array_map('intval', getAncestorsOf('glpi_entities', $entities_id)));
+        if ($visible === []) {
+            // Imprimante transférée avec son contrat : la Facturation prend quand même le contrat lié, et le signale.
+            $out['other'] = true;
+            $visible      = $linked;
+        }
+        $rows    = self::getRateRows(array_column($visible, 'id'));
+        $rated   = self::ratedOn($rows, $date);
+        $id      = self::chooseContract($visible, $rated, $date, $date);
+        $name    = static fn(array $contract): string => isset($out['other']) ? self::shownName($contract) : self::nameOf($contract);
+        foreach ($visible as $contract) {
+            if ($id === 0) {
+                $out['contracts'][(int) $contract['id']] = ['name' => $name($contract), 'reason' => self::notInForceReason($contract, $date)];
+            } elseif ((int) $contract['id'] === $id) {
+                $out['contracts'][$id] = ['name' => $name($contract), 'reason' => ''];
+            }
+        }
+        if ($id === 0) {
+            $out['state'] = 'not_in_force';
+            return $out;
+        }
+        $out['state'] = isset($rated[$id]) ? 'ok' : 'no_rate';
+        $types        = array_column(array_filter($rows[$id] ?? [], static fn(array $row): bool => self::rowInForce($row, $date)), 'type_cout');
+        $missing      = in_array('both', $types, true) ? [] : array_values(array_diff(['nb', 'color'], $types));
+        if (count($missing) === 1) {
+            $out['missing'] = $missing;
+        }
+        return self::ratesAt($rows[$id] ?? [], $date) + $out;
+    }
+
+    /** Nom d'un contrat, son numéro s'il n'en a pas. */
+    private static function nameOf(array $contract): string {
+        return trim((string) $contract['name']) !== '' ? (string) $contract['name'] : '#' . (int) $contract['id'];
+    }
+
+    /** Nom d'un contrat d'une autre entité que l'imprimante : jamais celui d'un client que l'utilisateur ne voit pas. */
+    public static function shownName(array $contract): string {
+        return Session::haveAccessToEntity((int) $contract['entities_id'], !empty($contract['is_recursive']))
+            ? self::nameOf($contract)
+            : __('contrat d\'une autre entité', 'printgestion');
+    }
+
     /** Contrats (ni supprimés ni modèles) liés à une imprimante, du plus récemment commencé au plus ancien. */
     public static function getLinked(int $printers_id): array {
         return self::getLinkedContracts($printers_id);
@@ -762,7 +917,8 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         }
         $end = self::contractEndDate($begin, $duration);
         if ($end <= $today) {
-            return sprintf(__('terminé le %s', 'printgestion'), Html::convDate($end));
+            // Dernier jour couvert, la veille : la date de fin que GLPI affiche (Infocom::getWarrantyExpir()).
+            return sprintf(__('terminé le %s', 'printgestion'), Html::convDate(date('Y-m-d', strtotime($end . ' -1 day'))));
         }
         return '';
     }

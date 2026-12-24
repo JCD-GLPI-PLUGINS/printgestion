@@ -20,7 +20,7 @@ définitivement**. Ce que chaque case ouvre est rappelé sur la ligne elle-même
 
 | Droit | Lecture | Mettre à jour | Créer / Supprimer définitivement |
 |---|---|---|---|
-| **Contrats** | Tableau de bord et liste des contrats | Onglet *Tarifs Print Gestion* du contrat | — |
+| **Contrats** | Tableau de bord et liste des contrats | Onglet *Tarifs Print Gestion* du contrat ; tarif propre et forfait d'une imprimante, avec le droit de la modifier et *Coût à la page → Lecture* | — |
 | **Mise en service** | — | — | Créer : mettre une imprimante sous contrat (droits GLPI de création sur contrats et imprimantes contrôlés en plus) |
 | **Alertes toner** | Écran Alertes toner, onglet *Seuils d'alerte* ; onglet *Erreurs et alertes* de l'imprimante et tableau **Imprimantes** de l'onglet Alertes | Ne plus alerter (toners et imprimantes), *Solutionné* et *Remettre en cours*, réactiver, recalculer, seuils par imprimante, **saisir un relevé manuel** | — |
 | **Expéditions** | Écran Expéditions et onglet Alertes (envois) | Statut, transporteur, n° de suivi, annuler, réexpédier | Créer |

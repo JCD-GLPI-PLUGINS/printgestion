@@ -26,6 +26,18 @@ Les objets des mails, les destinataires et les envois ne changent pas. Aucune ta
 - On peut en ajouter autant qu'on veut, **modifier** (crayon) et **supprimer** (corbeille). Un commentaire changé entre-temps par quelqu'un d'autre n'est jamais écrasé.
 - Ce sont toujours les notes de GLPI, avec leurs droits. Les notes existantes sont gardées.
 
+### Coût à la page : le tarif du contrat, d'office
+
+- Onglet **Coût à la page** de l'imprimante : le tarif appliqué est écrit en tête, avec sa provenance. C'est celui du contrat lié ; il n'y a plus de champs vides à remplir.
+- **Utiliser un autre tarif** : pour cette imprimante seulement, en N&B, en couleur ou les deux. **Revenir au tarif du contrat** l'enlève.
+- Pages comptées à 0 € : l'onglet dit pourquoi (contrat terminé et sa date, contrat sans tarif, tarif couleur manquant, aucun contrat lié). Un bouton ouvre le contrat quand il y en a un.
+- **Prix du contrat (forfait mensuel)** : à part, avec son bouton. Changer le tarif ne touche plus le forfait ni ses dates, et inversement.
+- Fiche du contrat, onglet **Tarifs Print Gestion** : un avertissement quand le contrat n'est pas en cours, et la liste des imprimantes qui ont leur propre tarif.
+- Le calcul ne change pas : un contrat terminé, sans reconduction tacite, ne donne toujours aucun tarif.
+- Corrigé : un tarif propre à 0 € n'était pas enregistré quand l'imprimante avait déjà un forfait sans tarif.
+- Un changement prévu pour plus tard (tarif, retour au contrat, forfait) peut être avancé ou repoussé ; le plugin répondait « Tarif inchangé ». La fenêtre prévient quand un changement déjà prévu sera remplacé.
+- « Terminé le … » donne le dernier jour couvert, comme la fiche du contrat dans GLPI ; c'était le lendemain.
+
 ### Messages
 
 - Une action réussie (commentaire, alerte transférée, commande, mise en demande, envoi programmé) ne s'affiche plus dans une bulle rouge « Erreur ».

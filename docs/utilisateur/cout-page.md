@@ -16,26 +16,58 @@ Fiche de l'imprimante → onglet **Coût à la page**. Choisissez la période, p
 
 ![L'onglet Coût à la page d'une imprimante](../images/cout_onglet_imprimante.png)
 
-Vous voyez exactement ce que l'écran Facturation compte pour elle : le contrat utilisé, ses tarifs, les compteurs **au
-début et à la fin** de la période (avec le nombre de pages imprimées entre les deux), la date du **dernier relevé**,
-ce qui est **à vérifier** et le **coût**. Une imprimante qui a changé de client, de contrat ou de tarif pendant la
-période a une ligne par partie (« Partie de la période : du … au … »), chacune avec son contrat et son coût. Rien de
-compté : « Rien à facturer sur la période pour cette imprimante. »
+En tête, **Tarif de cette imprimante** : le tarif appliqué aujourd'hui, et d'où il vient.
 
-**Tarif propre à cette imprimante** : si une imprimante a un prix différent de son contrat, saisissez-le ici, avec la
-date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Enregistrer**. Il passe avant le tarif du
-contrat à partir de cette date ; les périodes d'avant gardent le tarif d'avant. Laissez vide pour garder celui du
-contrat. **Historique du tarif** (replié) liste toutes ses versions, celle en vigueur comprise, avec leurs dates. Une date plus ancienne que
-celle du tarif en cours corrige celui-ci au lieu d'en ajouter un. Les mêmes montants que le tarif en vigueur ne
-changent rien : « Tarif inchangé », la date seule ne crée pas de nouveau tarif.
+- **Le tarif du contrat s'applique d'office.** Il se saisit une seule fois, sur le
+  [contrat](contrats.md#les-tarifs-à-la-page-dun-contrat) : rien à remplir ici.
+- **Pages comptées à 0 €** : la ligne dit pourquoi ; s'il y a un contrat, un bouton l'ouvre.
 
-![L'onglet Coût à la page d'une imprimante : tarif propre daté et son historique](../images/tarif_imprimante_date.png)
+| Ce qui s'affiche | Que faire |
+|---|---|
+| **aucun contrat en cours**, « … » (terminé le …) | Le contrat est fini : ses tarifs ne s'appliquent plus. S'il court toujours, prolongez sa durée ou choisissez la reconduction tacite dans sa fiche. Les autres raisons sont [ici](contrats.md#les-tarifs-à-la-page-dun-contrat). |
+| **le contrat n'a pas de tarif en vigueur** | **Saisir le tarif du contrat**. |
+| couleur (ou N&B) **0 € (pas de tarif au contrat)** | Le contrat n'a de tarif que pour l'autre type : ajoutez celui qui manque. |
+| **aucun contrat lié** | Reliez l'imprimante à un contrat, ou donnez-lui son propre tarif. |
+
+![Contrat terminé : l'onglet dit pourquoi les pages sont à 0 €](../images/cout_contrat_termine.png)
+
+Dessous, **Coût à la page** montre exactement ce que l'écran Facturation compte pour elle : le contrat utilisé, ses
+tarifs, les compteurs **au début et à la fin** de la période (avec le nombre de pages imprimées entre les deux), la date
+du **dernier relevé**, ce qui est **à vérifier** et le **coût**. Une imprimante qui a changé de client, de contrat ou de
+tarif pendant la période a une ligne par partie (« Partie de la période : du … au … »), chacune avec son contrat et son
+coût. Rien de compté : « Rien à facturer sur la période pour cette imprimante. »
+
+### Donner un autre tarif à une imprimante
+
+1. **Utiliser un autre tarif** : une petite fenêtre s'ouvre.
+2. Saisissez le tarif **N&B**, le tarif **couleur**, ou les deux. Un champ vide garde celui du contrat.
+3. **Applicable à partir du** : le 1er du mois en cours, d'office. Les jours d'avant gardent leur tarif ; une date passée
+   recalcule les périodes depuis cette date.
+4. **Enregistrer**.
+
+![La fenêtre du tarif propre à une imprimante](../images/cout_autre_tarif.png)
+
+La ligne dit alors « Tarif propre à l'imprimante ». **Modifier** le change, **Revenir au tarif du contrat** l'enlève à
+partir de la date choisie. **Historique du tarif** (replié) liste toutes ses versions, avec leurs dates. Une date plus
+ancienne que celle du tarif en cours corrige celui-ci au lieu d'en ajouter un. Sur un tarif en cours, la date seule ne
+change rien : « Tarif inchangé ».
+
+**Un changement prévu pour plus tard** s'annonce sur sa propre ligne (« À partir du … »).
+
+- **L'avancer ou le repousser** : même bouton, mêmes montants, autre date.
+- **L'annuler** : enregistrez le tarif d'aujourd'hui à une date antérieure. Un enregistrement remplace tout ce qui était
+  prévu après sa date ; la fenêtre le rappelle.
+
+![Une imprimante avec son propre tarif, son forfait et son historique](../images/tarif_imprimante_date.png)
+
+Il faut le droit *Contrats → Mettre à jour*, et pouvoir modifier l'imprimante. Sans lui, la carte se lit seulement.
 
 ### Le prix du contrat (forfait Easy Print)
 
 Le forfait Easy Print est en général compris dans la vente ou la location. Sur les quelques contrats qui le facturent
-encore chaque mois, saisissez-le dans **Prix du contrat (€/mois)**, à côté des tarifs, puis **Enregistrer**. Sans
-forfait, laissez le champ vide : rien ne change, ni dans l'onglet, ni dans la Facturation, ni dans l'Excel.
+encore chaque mois : ligne **Prix du contrat (forfait mensuel)**, bouton **Ajouter un forfait**. Il s'ajoute au coût des
+pages et ne change pas le tarif à la page. Sans forfait, laissez « aucun » : rien ne change, ni dans la Facturation, ni
+dans l'Excel. Pour l'arrêter : **Modifier**, videz le champ, choisissez la date.
 
 C'est un prix **par mois**, compté au **prorata des jours** de la période où un contrat est en cours sur l'imprimante :
 un mois entier compte 1, un mois entamé compte ses jours sur les jours du mois.
