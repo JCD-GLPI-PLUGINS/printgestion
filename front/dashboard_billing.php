@@ -193,9 +193,9 @@ if ($m['nb_flagged'] > 0) {
 PluginPrintgestionUi::statsBar($cards, 'printgestionBillingStatsBar');
 
 // Rien à montrer : dire d'où vient le coût, pas un tableau vide.
-if ((int) $m['nb_printers'] === 0) {
+if ((int) $m['nb_rows'] === 0) {
     echo PluginPrintgestionUi::emptyState(
-        __('Aucun coût calculé sur la période. Le coût à la page se calcule à partir des compteurs de pages relevés par les sondes (un relevé par jour et par imprimante) et des tarifs du contrat (fiche du contrat, onglet Print Gestion). Si les relevés existent, élargir la période ou décocher un critère.', 'printgestion'),
+        __('Aucun coût calculé sur la période. Le coût à la page se calcule à partir des compteurs de pages relevés par les sondes (un relevé par jour et par imprimante) et des tarifs du contrat (fiche du contrat, onglet « Coûts »). Si les relevés existent, élargir la période ou décocher un critère.', 'printgestion'),
         [
             __('Contrôle de la remontée', 'printgestion') => PLUGIN_PRINTGESTION_WEBDIR . '/front/collect.php',
             __('Liste contrats', 'printgestion')          => PLUGIN_PRINTGESTION_WEBDIR . '/front/list.php',
@@ -214,7 +214,7 @@ if (!isset($_GET['sort'])) {
 $forced = ($view === 'client')
     ? [80, 3, 4, 5, 8]              // Client, Imprimantes, Pages N&B, Pages Couleur, Coût
     : [1, 80, 2, 4, 5, 6, 7, 8];    // Imprimante, Client, Contrat, N&B, Couleur, Tarif N&B, Tarif Couleur, Coût
-// Prix du contrat (forfait mensuel, rare) : colonne avant le coût seulement si la liste en contient un.
+// Forfaits mensuels (contrats, imprimantes) : colonne avant le coût seulement si la liste en contient un.
 if ($m['total_price'] > 0) {
     array_splice($forced, count($forced) - 1, 0, [12]);
 }

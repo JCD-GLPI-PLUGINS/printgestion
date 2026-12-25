@@ -59,6 +59,7 @@ function plugin_init_printgestion() {
         $PLUGIN_HOOKS['item_purge']['printgestion'] = [
             'Agent'         => [PluginPrintgestionCleanup::class, 'forAgent'],
             'Printer'       => [PluginPrintgestionCleanup::class, 'forPrinter'],
+            'Contract'      => [PluginPrintgestionContractfee::class, 'forContract'],
             'User'          => [PluginPrintgestionCleanup::class, 'forUser'],
             'CartridgeItem' => [PluginPrintgestionCleanup::class, 'forCartridgeItem'],
             'PrinterModel'  => [PluginPrintgestionCleanup::class, 'forPrinterModel'],
@@ -198,9 +199,7 @@ function plugin_init_printgestion() {
             Plugin::registerClass('PluginPrintgestionUserpref', ['addtabon' => 'Preference']);
 
             // Onglets natifs gated par interrupteur de module (désactivé = non chargé).
-            if (PluginPrintgestionConfig::isFeatureEnabled('contrats')) {
-                Plugin::registerClass('PluginPrintgestionContractrate', ['addtabon' => 'Contract']); // tarifs €/page
-            }
+            // Contrats : pas d'onglet à lui, les tarifs et les forfaits sont dans l'onglet natif « Coûts » (PRE_SHOW_TAB plus bas).
             if (PluginPrintgestionConfig::isFeatureEnabled('cout')) {
                 Plugin::registerClass('PluginPrintgestionPrinterCostsTab', ['addtabon' => 'Printer']); // coûts imprimante
             }
@@ -228,6 +227,7 @@ function plugin_init_printgestion() {
             // imprimante, par le hook officiel autour du contenu d'un onglet (droits revérifiés à l'affichage).
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::POST_SHOW_TAB]['printgestion'] = 'plugin_printgestion_post_show_tab';
             // Historique des cartouches (graphique) : bouton en haut de l'onglet natif « Cartouches » d'une imprimante.
+            // Coût à la page et forfaits : en haut de l'onglet natif « Coûts » d'un contrat.
             $PLUGIN_HOOKS[\Glpi\Plugin\Hooks::PRE_SHOW_TAB]['printgestion'] = 'plugin_printgestion_pre_show_tab';
 
             // Jeton anti-cache (beta) : à incrémenter à chaque modif de public/css|js.

@@ -131,7 +131,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $selection = ['view' => 'printer', 'printers' => [], 'lines' => [], 'entities' => [], 'pending' => true];
         if (Session::haveRight(self::$rightname, CREATE)) {
             foreach ($DB->request([
-                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id', 'period_start'],
+                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id', 'period_start', 'contractfees_id'],
                 'FROM'   => self::getTable(),
                 'WHERE'  => ['id' => array_map('intval', $ids), 'users_id' => (int) Session::getLoginUserID()],
             ]) as $row) {
@@ -142,7 +142,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                 } else {
                     $selection['printers'][] = (int) $row['printers_id'];
                     // Une imprimante coupée en deux parties (deux clients) : seule la partie cochée part.
-                    $selection['lines'][]    = self::lineKey((int) $row['printers_id'], (string) $row['period_start']);
+                    $selection['lines'][]    = self::lineKey((int) $row['printers_id'], (string) $row['period_start'], (int) $row['contractfees_id']);
                 }
             }
         }
@@ -154,9 +154,9 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         }
     }
 
-    /** Clé d'une ligne de la vue par imprimante : l'imprimante et le début de sa partie de période. */
-    public static function lineKey(int $printers_id, string $period_start): string {
-        return $printers_id . '|' . substr($period_start, 0, 10);
+    /** Clé d'une ligne de la vue par imprimante : l'imprimante (ou le forfait) et le début de sa partie de période. */
+    public static function lineKey(int $printers_id, string $period_start, int $contractfees_id = 0): string {
+        return ($contractfees_id > 0 ? 'f' . $contractfees_id : $printers_id) . '|' . substr($period_start, 0, 10);
     }
 
     /**
@@ -167,7 +167,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $keep_lines    = array_flip(array_map('strval', $selection['lines'] ?? []));
         $keep_printers = isset($selection['lines']) ? [] : array_flip(array_map('intval', $selection['printers'] ?? []));
         $keep_entities = array_flip(array_map('intval', $selection['entities'] ?? []));
-        return array_values(array_filter($rows, static fn(array $row) => isset($keep_lines[self::lineKey((int) $row['printers_id'], (string) ($row['period_start'] ?? ''))])
+        return array_values(array_filter($rows, static fn(array $row) => isset($keep_lines[self::lineKey((int) $row['printers_id'], (string) ($row['period_start'] ?? ''), (int) ($row['contractfees_id'] ?? 0))])
             || isset($keep_printers[(int) $row['printers_id']])
             || isset($keep_entities[(int) $row['entities_id']])));
     }
@@ -354,6 +354,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'flags'          => !empty($r['to_check']) ? '!to_check' : null,
                     'flags_text'     => ($r['flags_text'] ?? '') !== '' ? mb_substr((string) $r['flags_text'], 0, self::FLAGS_TEXT_MAX) : null,
                     'last_reading'   => null,
+                    'contractfees_id' => 0,
                 ];
             }
         } else {
@@ -366,7 +367,9 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'printer_name'   => $r['printer_name'] ?? '',
                     'entity_name'    => $r['entity_name'] ?? '',
                     'contracts_id'   => (int) ($r['contracts_id'] ?? 0),
-                    'contract_name'  => ($r['contract_name'] ?? '') === '—' ? null : ($r['contract_name'] ?? null),
+                    // Forfait d'un contrat : pas d'imprimante, son nom est écrit après celui du contrat.
+                    'contract_name'  => ($r['contract_name'] ?? '') === '—' ? null : (PluginPrintgestionContractfee::isLine($r)
+                        ? mb_substr($r['contract_name'] . ' — ' . PluginPrintgestionContractfee::label((string) $r['fee_name']) . ($r['segment_label'] !== '' ? ' (' . $r['segment_label'] . ')' : ''), 0, 255) : ($r['contract_name'] ?? null)),
                     'printers_count' => null,
                     'pages_nb'       => (int) ($r['pages_nb'] ?? 0),
                     'pages_color'    => (int) ($r['pages_color'] ?? 0),
@@ -381,6 +384,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                     'flags'          => ($r['flags_codes'] ?? '') !== '' ? mb_substr((!empty($r['to_check']) ? '!' : '') . $r['flags_codes'], 0, 255) : null,
                     'flags_text'     => ($r['flags_text'] ?? '') !== '' ? mb_substr((string) $r['flags_text'], 0, self::FLAGS_TEXT_MAX) : null,
                     'last_reading'   => $r['last_reading'] ?? null,
+                    'contractfees_id' => (int) ($r['contractfees_id'] ?? 0),
                 ];
             }
         }
@@ -404,7 +408,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                 new \QueryExpression('COALESCE(SUM(`contract_price`),0) AS total_price'),
                 new \QueryExpression('COALESCE(SUM(`printers_count`),0) AS sum_printers'),
                 new \QueryExpression('COUNT(DISTINCT `entities_id`) AS nb_entities'),
-                new \QueryExpression('COUNT(DISTINCT `printers_id`) AS nb_distinct_printers'),
+                new \QueryExpression('COUNT(DISTINCT NULLIF(`printers_id`, 0)) AS nb_distinct_printers'),
                 new \QueryExpression("COALESCE(SUM(CASE WHEN `flags` LIKE '!%' THEN 1 ELSE 0 END),0) AS nb_flagged"),
             ],
             'FROM'  => $table,
@@ -427,12 +431,13 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         }
 
         return [
+            'nb_rows'     => (int) ($row['nb_rows'] ?? 0),
             'nb_printers' => $nb_printers,
             'nb_clients'  => $nb_clients,
             'total_nb'    => (int) ($row['total_nb'] ?? 0),
             'total_color' => (int) ($row['total_color'] ?? 0),
             'total_cost'  => (float) ($row['total_cost'] ?? 0),
-            // Prix du contrat de la période, compris dans total_cost (colonne affichée seulement s'il y en a un).
+            // Forfaits de la période (contrats et imprimantes), compris dans total_cost (colonne affichée seulement s'il y en a un).
             'total_price' => (float) ($row['total_price'] ?? 0),
             // Lignes à regarder avant de facturer (relevé partiel, remise à zéro, saut, relevé douteux, aucun relevé).
             'nb_flagged'  => (int) ($row['nb_flagged'] ?? 0),
@@ -599,8 +604,8 @@ class PluginPrintgestionBillingview extends CommonDBTM {
             'id'            => '12',
             'table'         => self::getTable(),
             'field'         => 'contract_price',
-            // Prix du contrat de la période (forfait mensuel × mois), déjà compris dans le coût total.
-            'name'          => __('Prix du contrat', 'printgestion'),
+            // Forfait de la période (prix mensuel × mois), déjà compris dans le coût total.
+            'name'          => __('Forfait', 'printgestion'),
             'datatype'      => 'specific',
             'searchtype'    => ['contains', 'equals'],
             'massiveaction' => false,

@@ -22,12 +22,12 @@ L'onglet **Liste contrats** donne la liste complète, avec la recherche et l'exp
 
 ## Les tarifs à la page d'un contrat
 
-Fiche du contrat → onglet **Tarifs Print Gestion**. Un tarif **N&B** et un tarif **Couleur**, en euros par page. Ils
+Fiche du contrat → onglet **Coûts**, tableau **Coût à la page**. Un tarif **N&B** et un tarif **Couleur**, en euros par page. Ils
 s'appliquent d'office à toutes les imprimantes liées au contrat : voir le [coût à la page](cout-page.md). Une imprimante
 liée à plusieurs contrats en cours n'en utilise qu'un :
 [lequel, et comment en changer](cout-page.md#plusieurs-contrats-en-cours).
 
-![Les tarifs d'un contrat](../images/contrat_tarifs.png)
+![L'onglet Coûts d'un contrat : tarifs à la page et forfaits mensuels](../images/contrat_couts.png)
 
 Pour ajouter un tarif : choisissez le type (*N&B*, *Couleur* ou *Les deux*), saisissez le prix par page (par exemple
 `0,008`), la date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Ajouter**. Il faut le droit
@@ -47,7 +47,7 @@ signale (« contrat sans tarif »), elle ne compte jamais 0 € en silence.
 
 ![Les tarifs datés d'un contrat et la date du formulaire d'ajout](../images/contrat_tarifs_dates.png)
 
-**Contrat pas en cours** : ses tarifs ne s'appliquent pas aujourd'hui, et l'onglet le dit en orange, avec la raison. Les
+**Contrat pas en cours** : ses tarifs et ses forfaits ne s'appliquent pas aujourd'hui, et l'onglet le dit en orange, avec la raison. Les
 périodes où il était en cours gardent ses tarifs.
 
 - *Terminé*, mais il court toujours : prolongez sa durée ou choisissez la reconduction tacite, dans sa fiche.
@@ -61,6 +61,45 @@ sur l'une d'elles ouvre son onglet *Coût à la page*, où l'on peut
 page → Lecture*.
 
 ![Un contrat terminé, et une imprimante liée qui a son propre tarif](../images/contrat_termine.png)
+
+## Les forfaits mensuels d'un contrat
+
+Maintenance, Easy Print, location : un montant fixe par mois, en plus des pages. Fiche du contrat → onglet **Coûts**,
+tableau **Forfaits mensuels**.
+
+- Un forfait est compté **une seule fois pour tout le contrat**, qu'il ait une imprimante ou vingt.
+- Plusieurs forfaits **s'additionnent** : le total par mois est écrit en haut du tableau.
+- Il est dû tant que le contrat est en cours, même si rien n'est imprimé.
+- Il est facturé au client écrit sous le tableau (« Facturé à : … »). Contrat transféré à un autre client, imprimante
+  ajoutée ou remplacée : les mois d'avant gardent leur client.
+
+![La fenêtre Ajouter un forfait](../images/contrat_forfait_ajout.png)
+
+| Bouton | Ce qu'il fait |
+|---|---|
+| **Ajouter un forfait** | Un forfait **de plus** : nom, montant par mois, début, et fin si vous la connaissez. |
+| **Modifier** | Le nouveau montant **remplace** l'ancien à partir de la date choisie. Les jours d'avant gardent le leur. Une date passée remplace aussi les changements faits depuis ; un changement prévu plus tard reste prévu. |
+| **Arrêter** | Choisir le **dernier jour facturé**. Vider la date le fait continuer sans fin. |
+| **Supprimer** | L'enlève comme s'il n'avait jamais existé : les périodes passées sont recalculées. Pour qu'il cesse à une date, c'est **Arrêter**. |
+
+**Historique des montants** (replié) liste les changements. **Annuler ce changement** rend le montant d'avant.
+
+**Mauvaise date de début ?** Bouton **Modifier** : une date plus tôt avance le forfait ; un forfait pas encore commencé se
+repousse en changeant seulement la date. Déjà commencé et à faire commencer plus tard : **Supprimer**, puis **Ajouter** à la
+bonne date.
+
+**Un forfait est déjà saisi sur une imprimante du contrat ?** Il serait compté deux fois : l'onglet le dit, nomme
+l'imprimante et ne propose pas d'en ajouter. Retirez-le d'abord de
+[l'imprimante](cout-page.md#les-forfaits-mensuels).
+
+**Contrat créé depuis un modèle, ou copié** : ni ses tarifs ni ses forfaits ne sont recopiés, saisissez-les sur le nouveau
+contrat.
+
+**Contrat tout compris**, sans prix à la page : saisissez `0` en tarif N&B et couleur. Sans tarif du tout, la Facturation
+signale « contrat sans tarif ».
+
+**Autres coûts**, en bas de l'onglet : la liste de GLPI, pour votre suivi (budgets). Elle n'entre **pas** dans la
+Facturation de Print Gestion.
 
 > **À savoir**
 > Le **type** du contrat compte aussi pour les cartouches. Si votre administrateur l'a déclaré « consommables

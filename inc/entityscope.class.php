@@ -48,6 +48,7 @@ class PluginPrintgestionEntityscope {
     /** Données rattachées à un contrat : suivent le contrat. table => [table parente, colonne de liaison]. */
     const CONTRACT_TABLES = [
         'glpi_plugin_printgestion_contractrates' => ['glpi_contracts', 'contracts_id'],
+        'glpi_plugin_printgestion_contractfees'  => ['glpi_contracts', 'contracts_id'],
     ];
 
     /** Données commerciales : entité figée à la création. table => [table de rattachement, colonne]. */

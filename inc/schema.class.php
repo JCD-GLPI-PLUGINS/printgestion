@@ -405,6 +405,7 @@ class PluginPrintgestionSchema {
             `flags` varchar(255) NULL DEFAULT NULL,
             `flags_text` text NULL DEFAULT NULL,
             `last_reading` date NULL DEFAULT NULL,
+            `contractfees_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `entities_id` (`entities_id`),
             KEY `printers_id` (`printers_id`),
@@ -587,6 +588,26 @@ class PluginPrintgestionSchema {
             `closed_by` int __KEY_SIGN__ NOT NULL DEFAULT 0,
             PRIMARY KEY (`id`),
             KEY `contracts_id` (`contracts_id`),
+            KEY `entities_id` (`entities_id`),
+            KEY `is_recursive` (`is_recursive`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
+        // 1.0.8 : forfaits mensuels d'un contrat ; version_of : le forfait dont la ligne est un changement de montant (0 : le forfait).
+        'glpi_plugin_printgestion_contractfees' => 'CREATE TABLE `glpi_plugin_printgestion_contractfees` (
+            `id` int __KEY_SIGN__ NOT NULL AUTO_INCREMENT,
+            `contracts_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `version_of` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `name` varchar(255) NOT NULL DEFAULT \'\',
+            `amount` decimal(10,2) NOT NULL DEFAULT 0.00,
+            `date_start` date NOT NULL,
+            `date_end` date NULL DEFAULT NULL,
+            `users_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `entities_id` int __KEY_SIGN__ NOT NULL DEFAULT 0,
+            `is_recursive` tinyint NOT NULL DEFAULT 0,
+            `date_creation` timestamp NULL DEFAULT NULL,
+            PRIMARY KEY (`id`),
+            KEY `contracts_id` (`contracts_id`),
+            KEY `version_of` (`version_of`),
+            KEY `users_id` (`users_id`),
             KEY `entities_id` (`entities_id`),
             KEY `is_recursive` (`is_recursive`)
         ) ENGINE=InnoDB DEFAULT CHARSET=__CHARSET__ COLLATE=__COLLATION__ ROW_FORMAT=DYNAMIC',
@@ -1373,6 +1394,8 @@ class PluginPrintgestionSchema {
 
         // — facturation —
         'glpi_plugin_printgestion_printerratehistories',
+        // 1.0.8 : forfaits mensuels d'un contrat.
+        'glpi_plugin_printgestion_contractfees',
 
     ];
 
@@ -1480,6 +1503,8 @@ class PluginPrintgestionSchema {
         ['glpi_plugin_printgestion_billing_view', 'flags', 'varchar(255) NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_billing_view', 'flags_text', 'text NULL DEFAULT NULL'],
         ['glpi_plugin_printgestion_billing_view', 'last_reading', 'date NULL DEFAULT NULL'],
+        // 1.0.8 : ligne d'un forfait de contrat (0 : ligne d'une imprimante ou d'un client).
+        ['glpi_plugin_printgestion_billing_view', 'contractfees_id', 'int unsigned NOT NULL DEFAULT 0'],
         // Relevés manuels : origine (technicien, client) et anomalies signalées à la saisie.
         ['glpi_plugin_printgestion_manualreadings', 'source', "varchar(10) NOT NULL DEFAULT 'technician'"],
         ['glpi_plugin_printgestion_manualreadings', 'warnings', 'text NULL DEFAULT NULL'],

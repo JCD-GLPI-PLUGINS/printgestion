@@ -97,7 +97,7 @@ class RatesDB {
 }
 
 $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
-foreach (['period', 'printerrate', 'contractrate', 'billingcounters', 'billing', 'printercoststab'] as $file) {
+foreach (['period', 'printerrate', 'contractrate', 'contractfee', 'billingcounters', 'billing', 'printercoststab'] as $file) {
     require $inc . '/' . $file . '.class.php';
 }
 PluginPrintgestionBilling::setSettings([]);

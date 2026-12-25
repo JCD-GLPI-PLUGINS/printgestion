@@ -7,8 +7,8 @@ nav_order: 9
 # Le coût à la page et l'export Excel
 
 Le plugin calcule ce que chaque imprimante a coûté sur une période : **pages imprimées × tarif à la page** du contrat.
-Ce sont les impressions et les copies, en noir et en couleur ; les scans ne sont jamais comptés. S'y ajoute, rarement,
-un **prix du contrat** (le forfait Easy Print) : voir plus bas.
+Ce sont les impressions et les copies, en noir et en couleur ; les scans ne sont jamais comptés. S'y ajoutent, s'il y en a,
+les [forfaits mensuels](#les-forfaits-mensuels).
 
 ## Pour une imprimante
 
@@ -84,12 +84,21 @@ Le choix vaut partout : cet onglet, la Facturation, l'export Excel et les envois
 
 ![Un contrat choisi parmi plusieurs](../images/cout_contrat_choisi.png)
 
-### Le prix du contrat (forfait Easy Print)
+### Les forfaits mensuels
 
-Le forfait Easy Print est en général compris dans la vente ou la location. Sur les quelques contrats qui le facturent
-encore chaque mois : ligne **Prix du contrat (forfait mensuel)**, bouton **Ajouter un forfait**. Il s'ajoute au coût des
-pages et ne change pas le tarif à la page. Sans forfait, laissez « aucun » : rien ne change, ni dans la Facturation, ni
-dans l'Excel. Pour l'arrêter : **Modifier**, videz le champ, choisissez la date.
+Un forfait s'ajoute au coût des pages, sans changer le tarif à la page. Il se met à **un seul** endroit :
+
+- **sur le contrat**, le cas habituel : compté une fois pour tout le contrat, quel que soit le nombre d'imprimantes. Voir
+  [les forfaits mensuels d'un contrat](contrats.md#les-forfaits-mensuels-dun-contrat). L'onglet de l'imprimante le
+  rappelle, avec un bouton qui ouvre le contrat ;
+- **sur l'imprimante**, pour elle seule : ligne **Forfait mensuel de cette imprimante**, bouton **Ajouter un forfait**.
+  Pour l'arrêter : **Modifier**, videz le champ, choisissez la date.
+
+![L'onglet d'une imprimante dont le contrat a un forfait](../images/cout_forfait_contrat.png)
+
+Jamais les deux : le second est refusé. Le contrat a un forfait à partir d'une date ? Celui de l'imprimante s'arrête de
+lui-même la veille, et reprend après si celui du contrat a une fin. Une imprimante qui a déjà son forfait et que l'on relie ensuite à un contrat qui en
+a un : seul celui du contrat est compté, et la Facturation le signale (« forfait de l'imprimante non compté »).
 
 C'est un prix **par mois**, compté au **prorata des jours** de la période où un contrat est en cours sur l'imprimante :
 un mois entier compte 1, un mois entamé compte ses jours sur les jours du mois.
@@ -102,15 +111,15 @@ un mois entier compte 1, un mois entamé compte ses jours sur les jours du mois.
 | Période libre du 15/01 au 14/02 | 15 € × 1,0484 = 15,73 € (17 jours sur 31, puis 14 sur 28) |
 | Juin, contrat commencé le 16 juin | 15 € × 0,5 = 7,50 € (15 jours en contrat sur 30) |
 
-L'onglet affiche alors une ligne **Prix du contrat** (« 15,00 €/mois × 0,5 mois = 7,50 € ») et le **coût total** la
-comprend. Votre administrateur peut revenir au calcul d'avant, où chaque mois entamé compte pour un mois entier — une
+Un forfait saisi sur l'imprimante a sa ligne dans l'onglet, **Forfait de l'imprimante** (« 15,00 €/mois × 0,5 mois =
+7,50 € »), et le **coût total** la comprend. Votre administrateur peut revenir au calcul d'avant, où chaque mois entamé compte pour un mois entier — une
 seule fois, même quand la période est coupée en parties.
 
 ## Pour tout le parc : l'écran Facturation
 
 **Print Gestion → Coût à la page → Facturation.**
 
-![L'écran Facturation](../images/facturation.png)
+![L'écran Facturation : des imprimantes, et les deux forfaits de leur contrat](../images/facturation.png)
 
 1. **Période** : mois en cours, mois précédent, un **trimestre** (T1 = janvier à mars, T2 = avril à juin,
    T3 = juillet à septembre, T4 = octobre à décembre), ou **période libre** (vous choisissez les dates).
@@ -129,9 +138,9 @@ liste même sans page imprimée (aucun relevé, relevé écarté) : c'est justem
 En haut, le résumé : nombre d'imprimantes, de clients, de pages et le **coût total**. Une vignette orange **À
 vérifier** apparaît dès qu'une ligne l'est ; un clic dessus ne garde que ces lignes.
 
-Dès qu'une imprimante de la liste a un prix du contrat, une colonne **Prix du contrat** apparaît (montant de la
-période) et le coût total le comprend. Une imprimante avec un forfait reste dans la liste même si elle n'a rien
-imprimé : le forfait est dû.
+Chaque **forfait d'un contrat** a sa propre ligne, sans imprimante : la colonne *Contrat* donne son nom. Une colonne
+**Forfait** apparaît (montant de la période), et le coût total le comprend. Il reste dans la liste même si rien n'a été
+imprimé : il est dû. Une imprimante qui a son propre forfait le porte sur sa ligne.
 
 Deux colonnes aident à contrôler : **Dernier relevé** (date du dernier compteur connu) et **À vérifier** (ce qui
 cloche, en clair). Chaque ligne est arrondie au centime ; les totaux additionnent ces lignes arrondies.
@@ -206,9 +215,9 @@ Bouton vert **Exporter Excel**, en haut à droite. Le fichier reprend exactement
 - **par client** : une ligne par client, avec la période, et une dernière colonne **À vérifier** (imprimante : ce qui
   cloche ; les 20 premières imprimantes à vérifier sont nommées, les autres comptées : « … et 12 autres »).
 
-Une imprimante qui a un prix du contrat a **une ligne de plus, juste en dessous** : « Prix du contrat : 15,00 €/mois ×
-3 mois », avec son montant dans *Coût total*. Elle compte dans le total du client. En vue par client, une colonne
-**Prix du contrat (€)** s'ajoute, seulement si un client en a un.
+Les forfaits d'un contrat suivent les imprimantes du client, **une ligne chacun** : « Forfait Maintenance : 110,00 €/mois ×
+1 mois », avec le montant dans *Coût total*. Le forfait d'une imprimante a sa ligne juste sous elle. Tous comptent dans
+le total du client. En vue par client, une colonne **Forfaits (€)** s'ajoute, seulement si un client en a un.
 
 Les coûts et les totaux sont des formules Excel : si vous corrigez une valeur dans le fichier, les totaux suivent. Ce
 sont des SOUS.TOTAL : la ligne **TOTAL DES CLIENTS** additionne les imprimantes une fois, sans recompter les totaux des
@@ -238,6 +247,8 @@ Facturation. C'est un tableau GLPI comme les autres (recherche, tri, colonnes).
    messagerie, autant de fois que nécessaire.
 4. Les **imprimantes** du client sous contrat sont toutes cochées. Décochez celles qui ne doivent pas figurer. Une
    imprimante ajoutée plus tard au client entre d'elle-même dans le rapport.
+   Les forfaits de leurs contrats y sont aussi, chacun en entier ; décocher toutes les imprimantes d'un contrat retire ses
+   forfaits. Deux envois pour le même client peuvent compter le même forfait : l'écran prévient à l'enregistrement.
 5. **Enregistrer**.
 
 À la date prévue, chaque destinataire reçoit un mail avec le fichier Excel : le même que le bouton vert *Exporter
@@ -268,8 +279,8 @@ de votre part : l'envoi compterait des imprimantes hors de votre périmètre (le
 > Les compteurs viennent des relevés quotidiens des sondes (ou de vos [relevés manuels](releve-manuel.md)). Le plugin
 > prend le dernier compteur connu avant la période et le dernier de la période : la différence donne les pages
 > imprimées, en noir et en couleur, après les contrôles décrits plus haut. Il multiplie par les tarifs en vigueur ces
-> jours-là — ceux du contrat de ces jours-là, sauf si l'imprimante a son propre tarif —, puis ajoute le prix du contrat
-> s'il y en a un (prix mensuel au prorata des jours).
+> jours-là — ceux du contrat de ces jours-là, sauf si l'imprimante a son propre tarif —, puis ajoute les forfaits
+> (prix mensuel au prorata des jours).
 
 > **Une imprimante manque ?**
 > Elle n'a peut-être pas de contrat en cours, pas de compteur, ou n'a rien imprimé sur la période : décochez

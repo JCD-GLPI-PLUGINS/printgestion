@@ -32,7 +32,7 @@ class PluginPrintgestionProfile extends Profile {
         return [
             [
                 'itemtype' => 'PluginPrintgestionMenu',
-                'label'    => __('Contrats — tableau de bord et liste (Mettre à jour : tarifs à la page)', 'printgestion'),
+                'label'    => __('Contrats — tableau de bord et liste (Mettre à jour : tarifs à la page et forfaits mensuels)', 'printgestion'),
                 'field'    => 'plugin_printgestion_contrats',
                 'rights'   => [READ => __('Read'), UPDATE => __('Update')],
             ],

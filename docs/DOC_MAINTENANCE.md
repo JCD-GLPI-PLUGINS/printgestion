@@ -28,8 +28,8 @@ Le plugin porte deux numéros :
   `installlinks`, `tagrenames` —, trois colonnes de `probekeys` et `configs.gabarit_lien_code` ; la 1.0.6 douze
   colonnes : `configs.printer_jam_hours`, `gabarit_lien`, `snooze_replaced_max_days` et `companion_level`,
   `installlinks.date_mail` et `mail_error`, `printerstates.service_since`, `alert_snoozes.until_replaced`, `level_ref` et
-  `cleared_since`, `alertview.last_install` et `printer_levels` ; la 1.0.8 `contracts_id` de `printerrates` et de
-  `printerratehistories` : tout est posé par
+  `cleared_since`, `alertview.last_install` et `printer_levels` ; la 1.0.8 la table `contractfees`, `contracts_id` de
+  `printerrates` et de `printerratehistories`, `contractfees_id` de `billing_view` : tout est posé par
   « Mettre à jour », et, sur une base déjà installée, à la première requête par `Schema::ensureLate()`, §2).
 
 **Base vierge** : déployer les fichiers dans `plugins/printgestion/`, puis Configuration → Plugins → Print Gestion →

@@ -57,4 +57,4 @@ if (isset($_POST['delete_rate'])) {
 // Tarifs changés : la Facturation et ses exports recalculent au prochain affichage, sans attendre la fin du cache.
 PluginPrintgestionBilling::invalidateCache();
 
-Html::redirect(Contract::getFormURLWithID($contracts_id) . '&forcetab=' . urlencode('PluginPrintgestionContractrate$1'));
+Html::redirect(Contract::getFormURLWithID($contracts_id) . '&forcetab=' . urlencode('ContractCost$1'));

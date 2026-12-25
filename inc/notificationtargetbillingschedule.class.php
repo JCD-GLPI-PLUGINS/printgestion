@@ -47,6 +47,12 @@ class PluginPrintgestionNotificationTargetBillingschedule extends NotificationTa
 
         $lines = [];
         foreach (array_slice($rows, 0, $max) as $row) {
+            if (PluginPrintgestionContractfee::isLine($row)) {
+                $lines[] = '<strong>' . $esc(PluginPrintgestionContractfee::label((string) $row['fee_name'])) . '</strong>'
+                    . ((string) $row['segment_label'] !== '' ? ' (' . $esc($row['segment_label']) . ')' : '') . ' — '
+                    . $esc(PluginPrintgestionPrinterrate::describeContractPrice((float) $row['contract_price'], (float) $row['months']));
+                continue;
+            }
             // Une imprimante facturée en deux parties (changement de tarif, de client) : chaque partie avec ses dates ;
             // une ligne à vérifier le dit (le détail est dans le fichier, colonne « À vérifier »).
             $lines[] = '<strong>' . $esc($row['printer_name']) . '</strong>'

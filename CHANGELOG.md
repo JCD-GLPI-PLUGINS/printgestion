@@ -2,7 +2,19 @@
 
 ## 1.0.8 — 2026-12-24
 
-Coût à la page : quand une imprimante est liée à plusieurs contrats en cours, vous choisissez celui dont le tarif s'applique.
+Le contrat a maintenant ses forfaits mensuels, et tout se règle dans son onglet **Coûts**. Quand une imprimante est liée à plusieurs contrats en cours, vous choisissez celui dont le tarif s'applique.
+
+### Contrat : tarifs et forfaits dans l'onglet « Coûts »
+
+- L'onglet **Tarifs Print Gestion** disparaît. L'onglet **Coûts** de GLPI montre en haut **Coût à la page** (les tarifs déjà saisis sont gardés) et **Forfaits mensuels**. Les coûts de GLPI restent dessous, sans changement : ils ne sont pas facturés par Print Gestion.
+- **Plusieurs forfaits** par contrat (maintenance, Easy Print…) : ils s'additionnent, et le total est affiché. Chacun a un nom, un montant par mois, une date de début et, si besoin, une date de fin.
+- Un bouton par action : **Ajouter un forfait**, **Modifier** (nouveau montant à partir d'une date, il remplace l'ancien), **Arrêter** (dernier jour facturé), **Supprimer**. Un changement de montant peut s'annuler.
+- Un forfait est compté **une seule fois pour tout le contrat**, quel que soit le nombre d'imprimantes, tant que le contrat est en cours, même sans page imprimée. Il a sa ligne dans la Facturation, l'Excel et les envois programmés.
+- Il est facturé au client écrit sous le tableau. Contrat transféré, imprimante ajoutée ou remplacée : les mois d'avant gardent leur client. L'historique du contrat note chaque geste, sans les montants.
+- Un forfait se met **sur le contrat ou sur l'imprimante, jamais les deux** : la saisie le refuse. Si les deux existent quand même (imprimante liée après coup), celui de l'imprimante n'est pas compté, et la Facturation le signale.
+- Onglet **Coût à la page** de l'imprimante : le forfait de son contrat est affiché, avec sa fin s'il en a une. Celui de l'imprimante s'appelle **Forfait mensuel de cette imprimante**.
+
+### Plusieurs contrats en cours
 
 - Onglet **Coût à la page** de l'imprimante, nouveau bouton **Changer de contrat**. Il apparaît à partir de deux contrats en cours, dont un avec un tarif. Un contrat terminé n'est pas proposé ; un contrat sans tarif est montré, mais ne peut pas être choisi.
 - Sans choix de votre part, rien ne change : le plugin prend un contrat en cours qui a un tarif, le plus récent. La ligne dit maintenant qu'il y en a d'autres.
@@ -12,14 +24,14 @@ Coût à la page : quand une imprimante est liée à plusieurs contrats en cours
 - Un tarif défini sur l'imprimante passe toujours avant celui du contrat.
 - Le bouton « Utiliser un autre tarif » s'appelle **Définir un tarif pour cette imprimante**. Les champs restent vides, le tarif du contrat est écrit dessous.
 
-Corrections :
+### Corrections
 
 - Envois programmés et mail de commande : le contrat nommé est celui de la Facturation, même quand l'imprimante est encore liée au contrat d'un autre client.
 - Envoi programmé : une imprimante qui a deux lignes dans le fichier (contrat, tarif ou client changé en cours de mois) compte pour une dans « Envoyé à… ».
 - Facturation : recalculée tout de suite quand un contrat s'ouvre ou non aux sous-entités (jusqu'à 10 minutes d'attente avant).
 - Imprimante supprimée définitivement : son tarif est effacé aussi, plus seulement l'historique.
 
-Ajout en base : colonne `contracts_id` de `glpi_plugin_printgestion_printerrates` et de `glpi_plugin_printgestion_printerratehistories`, posée par « Mettre à jour ». Aucune table, aucun droit ni aucune tâche nouvelle, script de sonde inchangé.
+Ajout en base : table `glpi_plugin_printgestion_contractfees`, colonne `contracts_id` de `glpi_plugin_printgestion_printerrates` et de `glpi_plugin_printgestion_printerratehistories`, colonne `contractfees_id` de `glpi_plugin_printgestion_billing_view`. « Mettre à jour » les pose ; sur un GLPI déjà en 1.0.8, le plugin le fait seul. Aucun droit ni aucune tâche nouvelle, script de sonde inchangé.
 
 Copier le dossier de la version prévue pour votre GLPI, puis choisir « Mettre à jour » et « Activer » dans **Configuration → Plugins**.
 

@@ -25,7 +25,7 @@ désinstallation.
 | SNMP et cartouches | `snmp_mapping`, `cartridge_snmp`, `snmprules`, `cartridgecapacities` (capacité d'un consommable par modèle d'imprimante, importée ou corrigée à la main, `is_manual` ; beta4) |
 | Demandes et envois | `demandes`, `demandelines`, `expeditions` (statuts, transporteur, suivi, `group_id`, `active_lock`), `expedition_bls` (liaison aux BL du plugin Gestion), `purchaseorders` (transmission aux Achats) |
 | Sage | `sagedeliveries`, `sagearticles`, `sageimports` (type `compat` : import des consommables compatibles ; beta4) |
-| Contrats et coût | `contractrates` (dates d'application `date_start`, `date_end`, et `closed_by`, le tarif qui l'a terminé ; 1.0.3), `printerrates` (tarif propre et `contract_price`, prix du contrat mensuel ; beta3 ; `date_start`, 1.0.3 ; `contracts_id`, contrat choisi, 0 = automatique ; 1.0.8), `printerratehistories` (versions passées, du … au … ; 1.0.3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période ; `flags`, `flags_text`, `last_reading` : lignes à vérifier, 1.0.3) |
+| Contrats et coût | `contractrates` (dates d'application `date_start`, `date_end`, et `closed_by`, le tarif qui l'a terminé ; 1.0.3), `contractfees` (forfaits mensuels d'un contrat, une ligne par version ; 1.0.8), `printerrates` (tarif propre et `contract_price`, forfait mensuel de l'imprimante ; beta3 ; `date_start`, 1.0.3 ; `contracts_id`, contrat choisi, 0 = automatique ; 1.0.8), `printerratehistories` (versions passées, du … au … ; 1.0.3), `billing`, `billing_view` (**matérialisée par utilisateur**, `contract_price` = montant de la période ; `flags`, `flags_text`, `last_reading` : lignes à vérifier, 1.0.3 ; `contractfees_id`, ligne d'un forfait de contrat, 1.0.8) |
 | Déploiement | `raccordements`, `raccordementips`, `raccordementlogs`, `agentsettings`, `agentversions`, `agentalerts`, `collectfrequencies` |
 | Installation et TAG (1.0.5) | `installkeys` (une ligne par clé d'un fichier d'installation : empreinte, jamais la clé ; `bundle` réunit les trois clés d'un fichier ; usage, système, entité, PC qui l'a réservé, utilisations, fin), `installlinks` (liens partagés : empreinte du lien et du code, adresse du client, essais et envois, téléchargement, installation, annulation), `tagrenames` (TAG à porter aux sondes : ancien, nouveau, auteur, dates ; `agents_id` 0 = toute l'entité, sinon cette sonde seule ; `date_end` = TAG reçu par cette sonde) |
 | Sondes et état des imprimantes (1.0.3) | `probekeys` (une par sonde : empreinte de sa clé, jamais la clé, version de l'agent, dernière vérification et son résultat, demande « maintenant », dernier relevé d'état ; 1.0.5 : `sonde_sha`, `sonde_due_sha`, `sonde_old_since`, le script du PC comparé à celui du serveur), `printerstates` (une ligne par imprimante : dernier relevé, état, écran, empreinte des consommables lus), `printerevents` (situations signalées par l'imprimante : nature, code, début, fin, alerte ; une seule ouverte par imprimante et par situation, 12 mois), `cartridgefills` (lignes de l'onglet Cartouches ajoutées par le plugin, que l'inventaire ne doit pas effacer), `probeevents` (erreurs des sondes : où, code, message, détail, occurrences, début, fin ; 12 mois), `printerexclusions` (imprimantes que les sondes ne remontent plus : numéro de série ou MAC, règle d'import), `errorfrequencies` (rythme du relevé des erreurs par entité), `probecommands` (commandes à distance : douze mois, leur résultat 30 jours ; 1.0.4), `autotickets` (épisodes des tickets automatiques : sujet, ticket, problèmes, fin) |
@@ -37,7 +37,8 @@ sonde refusées, 40 au plus, 30 jours), `glpiinventory_seen_version` et `glpiinv
 GLPI Inventory vue, puis confirmée par un relevé), `cron_outage` (dernière panne du cron système). Les cibles de
 « Relever quand même » sont dans les jobs de GLPI Inventory eux-mêmes (`targets`).
 
-La 1.0.8 ajoute `contracts_id` à `printerrates` et à `printerratehistories`.
+La 1.0.8 ajoute la table `contractfees`, `contracts_id` à `printerrates` et à `printerratehistories`, et `contractfees_id` à
+`billing_view`.
 
 La 1.0.7 n'ajoute ni table ni colonne : l'état d'un modèle de mail se lit en comparant son texte à ceux du plugin, rien n'est
 rangé en base (sauf l'étape `mail_style` de `late_data_done`).
@@ -72,7 +73,7 @@ GLPI restreint alors de lui-même droits, listes et actions de masse, et les con
 
 | Nature | Tables | Quand l'imprimante change d'entité |
 |---|---|---|
-| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes`, `printerstates`, `printerevents` ; `contractrates` (suit le contrat) | Suit l'imprimante (ou le contrat) aussitôt |
+| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes`, `printerstates`, `printerevents` ; `contractrates`, `contractfees` (suivent le contrat) | Suit l'imprimante (ou le contrat) aussitôt |
 | Commerciale | `expeditions`, `alerts`, `expedition_bls`, `demandes`, `demandelines` | Ne suit jamais : entité figée à la création |
 
 Après un transfert d'une entité A vers B, un compte de B ne voit rien de l'historique commercial de A. La tâche

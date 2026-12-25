@@ -402,7 +402,9 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             $DB->insert(self::getTable(), $row + ['users_id' => (int) Session::getLoginUserID(), 'date_creation' => $now]);
             $id = (int) $DB->insertId();
         }
-        $without = self::addressesWithoutAttachment($fields);
+        $warnings = array_merge($warnings, PluginPrintgestionContractfee::scheduleNotes(array_values(array_diff($offered, $excluded)), $excluded, self::entitiesOf($entities_id),
+            countElementsInTable(self::getTable(), ['entities_id' => $entities_id, 'id' => ['<>', $id]]) > 0));
+        $without  = self::addressesWithoutAttachment($fields);
         if ($without !== []) {
             $warnings[] = sprintf(
                 __('%s : cette adresse n\'est pas celle d\'un utilisateur GLPI. GLPI ne lui joindra le fichier Excel que si « Joindre les documents aux notifications pour les utilisateurs anonymes » est activé (Configuration → Notifications → Configuration des notifications) ; sinon, la choisir parmi les utilisateurs.', 'printgestion'),
@@ -464,7 +466,18 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
 
     /** Imprimantes d'un rapport : une seule fois celle qui a plusieurs lignes (client, contrat ou tarif changé en cours de période). */
     public static function countPrinters(array $rows): int {
-        return count(array_unique(array_map('intval', array_column($rows, 'printers_id'))));
+        return count(array_unique(array_filter(array_map('intval', array_column($rows, 'printers_id')))));
+    }
+
+    /** « 2 imprimante(s) », « 2 imprimante(s) et 1 forfait(s) » : ce que le rapport contient. */
+    public static function describeContent(array $rows): string {
+        $printers = sprintf(__('%d imprimante(s)', 'printgestion'), self::countPrinters($rows));
+        $fees     = [];
+        foreach (array_filter($rows, [PluginPrintgestionContractfee::class, 'isLine']) as $row) {
+            // Un montant changé en cours de période fait deux lignes : un seul forfait.
+            $fees[$row['contracts_id'] . '|' . ($row['fee_root'] ?? $row['contractfees_id'])] = true;
+        }
+        return $fees === [] ? $printers : sprintf(__('%1$s et %2$d forfait(s)', 'printgestion'), $printers, count($fees));
     }
 
     /** Écrit le classeur, l'archive en Document natif dans l'entité du client et le rattache à l'envoi. */
@@ -541,11 +554,10 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         if ($recipients === []) {
             return $done(false, 0, __('Non envoyé : aucun destinataire n\'a d\'adresse de messagerie.', 'printgestion'), false);
         }
-        $excluded = array_flip(self::parseIds($fields['printers_excluded'] ?? ''));
-        $rows     = array_values(array_filter(
+        $rows = PluginPrintgestionContractfee::withoutPrinters(
             PluginPrintgestionBilling::computeForPeriod($period['start'], $period['end'], null, self::FILTERS, self::entitiesOf((int) $fields['entities_id'])),
-            static fn(array $row) => !isset($excluded[(int) $row['printers_id']])
-        ));
+            self::parseIds($fields['printers_excluded'] ?? '')
+        );
         if ($rows === []) {
             // Rien à compter (plus de contrat en cours, tout décoché) : pas de mail vide, la période est passée.
             return $done(true, 0, sprintf(__('Rien envoyé : aucune imprimante sous contrat à compter (%s).', 'printgestion'), $label), true);
@@ -572,18 +584,18 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             return $done(false, 0, sprintf(__('Non envoyé : %s.', 'printgestion'), $result['error']), false);
         }
         PluginPrintgestionLogger::info('compteurs', sprintf(
-            'Envoi programmé #%1$d : compteurs de %2$s (%3$s, %4$d imprimante(s)) envoyés à %5$d destinataire(s)%6$s.',
+            'Envoi programmé #%1$d : compteurs de %2$s (%3$s, %4$s) envoyés à %5$d destinataire(s)%6$s.',
             $id,
             $client,
             $label,
-            self::countPrinters($rows),
+            self::describeContent($rows),
             $result['sent'],
             $manual ? ' — envoi à la demande' : ''
         ));
         return $done(true, (int) $result['sent'], sprintf(
-            __('Envoyé à %1$d destinataire(s) : %2$d imprimante(s), %3$s.', 'printgestion'),
+            __('Envoyé à %1$d destinataire(s) : %2$s, %3$s.', 'printgestion'),
             $result['sent'],
-            self::countPrinters($rows),
+            self::describeContent($rows),
             $label
         ), true);
     }

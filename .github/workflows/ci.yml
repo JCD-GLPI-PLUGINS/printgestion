@@ -117,6 +117,10 @@ jobs:
       # prix du contrat enregistrés chacun de leur côté, comparés à un modèle au jour près.
       - name: Tarif du contrat ou de l'imprimante (tests sans base)
         run: php .github/ci/test_tarifs.php inc
+      # Forfaits mensuels d'un contrat : ils s'additionnent, chacun compté une fois pour tout le contrat ; montant changé,
+      # forfait arrêté ou annulé, comparés à un modèle au jour près ; client facturé ; jamais avec celui d'une imprimante.
+      - name: Forfaits mensuels des contrats (tests sans base)
+        run: php .github/ci/test_contractfees.php inc
       # Consommables compatibles (fichier fournisseur) : familles de modèles (E77822 = E778, Flow = MFP), emplacement
       # déduit du nom, capacité, nom de la cartouche, suite recopiée par Excel, plan d'import selon les choix ; champs
       # gardés quand l'inventaire reprend une imprimante saisie à la main.
