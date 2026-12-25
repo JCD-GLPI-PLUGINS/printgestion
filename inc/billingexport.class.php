@@ -4,7 +4,7 @@
  *
  * Un seul endroit le fabrique : l'export de l'écran Facturation (ajax/export_excel.php, tout ou lignes cochées) et
  * l'envoi programmé des compteurs au commercial (PluginPrintgestionBillingschedule) produisent le même fichier, cellule
- * pour cellule. Vue par imprimante : un tableau regroupé par client, prix du contrat sur sa ligne, coût de chaque ligne
+ * pour cellule. Vue par imprimante : un tableau regroupé par client, chaque forfait sur sa ligne, coût de chaque ligne
  * et totaux en formules (SOUS.TOTAL) ; vue par client : une ligne par client.
  *
  * Tout texte libre (nom d'imprimante, de client, de contrat, période) est écrit comme du texte : un nom qui commence
@@ -129,7 +129,7 @@ class PluginPrintgestionBillingexport {
             $sheet = $spreadsheet->getActiveSheet();
             $sheet->setTitle(__('Par client', 'printgestion'));
 
-            // Colonne « Prix du contrat » seulement si au moins un client en a un (forfait rare) : sinon le fichier ne change pas.
+            // Colonne « Forfaits » seulement si au moins un client en a un : sinon le fichier ne change pas.
             $with_price = false;
             foreach ($rows_by_client as $c) {
                 $with_price = $with_price || (float) ($c['contract_price_total'] ?? 0) > 0;
@@ -139,7 +139,7 @@ class PluginPrintgestionBillingexport {
 
             self::header($sheet, array_merge(
                 [__('Client', 'printgestion'), __('Période', 'printgestion'), __('Imprimantes', 'printgestion'), __('Pages N&B', 'printgestion'), __('Pages Couleur', 'printgestion')],
-                $with_price ? [__('Prix du contrat (€)', 'printgestion')] : [],
+                $with_price ? [__('Forfaits (€)', 'printgestion')] : [],
                 [__('Coût total (€)', 'printgestion'), __('À vérifier', 'printgestion')]
             ));
             $sheet->getStyle("A1:{$check_col}1")->applyFromArray($headerStyle);
@@ -236,8 +236,18 @@ class PluginPrintgestionBillingexport {
 
                     $first = $r;
                     foreach ($printers as $p) {
+                        if (PluginPrintgestionContractfee::isLine($p)) {
+                            // Forfait d'un contrat, après les imprimantes du client : compté une fois, dans la même SOMME de la colonne G.
+                            self::text($sheet, "A{$r}", PluginPrintgestionContractfee::label((string) $p['fee_name'])
+                                . ((string) $p['segment_label'] !== '' ? ' (' . $p['segment_label'] . ')' : '') . ' : '
+                                . PluginPrintgestionPrinterrate::describeContractPrice((float) $p['contract_price'], (float) $p['months'], false));
+                            self::text($sheet, "B{$r}", (string) $p['contract_name']);
+                            self::number($sheet, "G{$r}", round((float) $p['contract_price_total'], 2), 2, ' €');
+                            $r++;
+                            continue;
+                        }
                         // Coût de l'imprimante : ses pages seules, en formule (pages × tarifs, arrondi au centime comme le
-                        // calcul) ; le prix du contrat a sa propre ligne juste dessous.
+                        // calcul) ; son forfait a sa propre ligne juste dessous.
                         self::text($sheet, "A{$r}", self::printerLabel($p));
                         self::text($sheet, "B{$r}", (string) $p['contract_name']);
                         self::number($sheet, "C{$r}", (int) $p['pages_nb']);
@@ -259,11 +269,11 @@ class PluginPrintgestionBillingexport {
                             }
                         }
                         $r++;
-                        // Prix du contrat (forfait mensuel × mois de la période) : une ligne seulement s'il y en a un, comptée
+                        // Forfait de l'imprimante (prix mensuel × mois de la période) : une ligne seulement s'il y en a un, comptée
                         // dans le total du client par la même SOMME de la colonne G.
                         $price = round((float) ($p['contract_price_total'] ?? 0), 2);
                         if ($price > 0) {
-                            self::text($sheet, "A{$r}", sprintf(__('Prix du contrat : %s', 'printgestion'),
+                            self::text($sheet, "A{$r}", sprintf(__('Forfait de l\'imprimante : %s', 'printgestion'),
                                 PluginPrintgestionPrinterrate::describeContractPrice((float) $p['contract_price'], (float) $p['months'], false)), false);
                             $sheet->mergeCells("A{$r}:F{$r}");
                             self::number($sheet, "G{$r}", $price, 2, ' €');
@@ -340,6 +350,10 @@ class PluginPrintgestionBillingexport {
         ]);
         $r = 2;
         foreach ($rows as $row) {
+            if (PluginPrintgestionContractfee::isLine($row)) {
+                // Un forfait n'a pas de compteur.
+                continue;
+            }
             self::text($sheet, "A{$r}", (string) $row['entity_name']);
             self::text($sheet, "B{$r}", self::printerLabel($row));
             // Texte explicite : un numéro de série tout en chiffres garde ses zéros.

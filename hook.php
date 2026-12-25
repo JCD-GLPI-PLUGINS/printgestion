@@ -38,7 +38,7 @@ function plugin_printgestion_install() {
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_printer_thresholds', 'threshold_days_critical', 'int NULL DEFAULT NULL');
     // beta2 : ligne de demande annulée « reproposable tout de suite » (pas de blocage de 30 jours de la proposition).
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_demandelines', 'is_reproposable', 'tinyint NOT NULL DEFAULT 0');
-    // beta3 : prix du contrat (forfait mensuel Easy Print) propre à une imprimante, et son montant sur la période dans
+    // beta3 : forfait mensuel propre à une imprimante, et son montant sur la période dans
     // la table matérialisée de la Facturation.
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_printerrates', 'contract_price', 'decimal(10,2) NULL DEFAULT NULL');
     PluginPrintgestionSchema::ensureColumn('glpi_plugin_printgestion_billing_view', 'contract_price', 'decimal(16,2) NOT NULL DEFAULT 0.00');
@@ -684,13 +684,17 @@ function plugin_printgestion_addOrderBy($itemtype, $ID, $order, $key = '') {
  */
 /**
  * Hook PRE_SHOW_TAB : bouton « Historique des cartouches » en haut de l'onglet natif « Cartouches » d'une imprimante
- * (droits et module revérifiés par PluginPrintgestionTonerchart).
+ * (droits et module revérifiés par PluginPrintgestionTonerchart) ; en haut de l'onglet natif « Coûts » d'un contrat, le coût
+ * à la page et les forfaits mensuels (droits et module revérifiés par PluginPrintgestionContractrate).
  */
 function plugin_printgestion_pre_show_tab($params): void {
     $item    = is_array($params) ? ($params['item'] ?? null) : null;
     $options = is_array($params) ? (array) ($params['options'] ?? []) : [];
     if ($item instanceof Printer && (string) ($options['itemtype'] ?? '') === 'Cartridge') {
         PluginPrintgestionTonerchart::renderButton($item);
+    }
+    if ($item instanceof Contract && (string) ($options['itemtype'] ?? '') === 'ContractCost') {
+        PluginPrintgestionContractrate::showInCosts($item);
     }
 }
 

@@ -146,7 +146,7 @@ class PluginPrintgestionPeriod {
     }
 
     /**
-     * Nombre de mois d'une période pour un prix mensuel (prix du contrat) : chaque mois calendaire entamé compte.
+     * Nombre de mois d'une période pour un prix mensuel (forfait) : chaque mois calendaire entamé compte.
      * Un mois (même en cours) = 1, un trimestre = 3, du 15/01 au 14/02 = 2. Dates invalides ou fin avant début : 0.
      */
     public static function monthsCovered(string $start, string $end): int {

@@ -172,8 +172,9 @@ configuration GLPI (`glpi_configs`, contexte `plugin:printgestion`, clé `schema
 | `glpi_plugin_printgestion_snmp_mapping` | Mapping constructeur/propriété SNMP → cartouche |
 | `glpi_plugin_printgestion_cartridge_snmp` | Bindings directs cartouche ↔ propriété SNMP |
 | `glpi_plugin_printgestion_contractrates` | Tarifs €/page N&B / Couleur par contrat |
+| `glpi_plugin_printgestion_contractfees` | 1.0.8 : forfaits mensuels d'un contrat (nom, € par mois, du … au …) ; `version_of` = le forfait dont la ligne est un changement de montant, 0 pour le forfait lui-même |
 | `glpi_plugin_printgestion_billing` | Lignes de facturation calculées |
-| `glpi_plugin_printgestion_billing_view` | **Matérialisée par utilisateur** : coût à la page pour le Search natif ; `contract_price` = prix du contrat de la période (beta3) |
+| `glpi_plugin_printgestion_billing_view` | **Matérialisée par utilisateur** : coût à la page pour le Search natif ; `contract_price` = forfait de la période (beta3) ; `contractfees_id` = ligne d'un forfait de contrat, sans imprimante (1.0.8) |
 | `glpi_plugin_printgestion_historical_yields` | Rendements historiques (pages/cartouche) |
 | `glpi_plugin_printgestion_printer_thresholds` | Seuils d'alerte personnalisés par imprimante |
 | `glpi_plugin_printgestion_printerrates` | Tarif à la page propre à une imprimante (N&B, couleur ; vide = tarif du contrat) et son prix du contrat (`contract_price`, forfait en € par mois, vide = aucun ; beta3), contrat choisi (`contracts_id`, 0 = choix automatique ; 1.0.8), créée par la mise à jour 1.1.2 |
@@ -211,7 +212,7 @@ selon la nature de la donnée :
 
 | Nature | Tables | Au transfert de l'imprimante (ou du contrat) |
 |---|---|---|
-| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes` ; `contractrates` (suit le contrat) | Suit l'imprimante (le contrat) aussitôt : hook `item_update` sur `Printer` et `Contract` |
+| Technique | `toner_readings`, `historical_yields`, `cartridge_history`, `printer_thresholds`, `alert_snoozes` ; `contractrates`, `contractfees` (suivent le contrat) | Suit l'imprimante (le contrat) aussitôt : hook `item_update` sur `Printer` et `Contract` |
 | Commerciale | `expeditions`, `alerts`, `expedition_bls`, `demandes`, `demandelines` | Ne suit jamais : entité figée à la création, jamais recalculée |
 
 - **écriture** : chaque insertion pose l'entité de l'objet de rattachement (`Entityscope::forPrinter()`,
@@ -253,6 +254,9 @@ tarif qui l'a terminé) ; `printerrates` (`date_start`, vide = « toujours ») ;
 
 **Colonnes de la 1.0.5** : `probekeys` (`sonde_sha`, empreinte du script du PC ; `sonde_due_sha`, celle que le serveur lui
 propose ; `sonde_old_since`, depuis quand) ; `configs.gabarit_lien_code`.
+
+**Table et colonnes de la 1.0.8**, posées aussi par `Schema::ensureLate()` sur une base déjà en 1.0.8 : `contractfees` ;
+`printerrates` et `printerratehistories` (`contracts_id`) ; `billing_view` (`contractfees_id`).
 
 ---
 
@@ -3414,10 +3418,54 @@ et les critères imbriqués sans nom.
     total repris par l'index de style d'une ligne déjà faite (`getXfIndex()` / `setXfIndex()`) ; formules gardées
     précalculées (aperçus des mails). 2 500 imprimantes : environ 7 s au lieu de 23.
 
-### Prix du contrat (forfait Easy Print) et export des lignes cochées (beta3)
+### Forfaits mensuels d'un contrat (1.0.8)
 
-- **Prix du contrat** (`printerrates.contract_price`, `decimal(10,2)`, NULL = aucun) : forfait mensuel facturé en plus
-  des pages, propre à une imprimante (jamais sur le contrat). `Printerrate::getRatesForPrinter()` le rend (`price`) ;
+- **Écran** : onglet natif « Coûts » du contrat (`ContractCost`), par le hook `pre_show_tab`
+  (`plugin_printgestion_pre_show_tab()` → `Contractrate::showInCosts()`) : carte « Coût à la page » (tarifs), carte
+  « Forfaits mensuels » (`Contractfee::renderCard()`), puis les coûts de GLPI, jamais lus par le plugin. L'onglet « Tarifs Print
+  Gestion » n'existe plus. Droits inchangés : module Contrats (READ voir, UPDATE modifier) et droit natif sur le contrat.
+- **Modèle** (`contractfees`) : une ligne par version. La première (`version_of` = 0) est le forfait et porte sa fin
+  (`date_end`) ; un changement de montant ajoute une ligne qui pointe sur elle. Seul le début d'une version est écrit : elle
+  vaut jusqu'à la veille de la suivante (`timeline()`). Annuler un changement efface sa ligne, le montant d'avant reprend.
+- **Écriture** (`front/contractfee.form.php`, une action par bouton) : `addFee()`, `changeFee()`, `endFee()`, `deleteFee()`,
+  `deleteChange()`. Même nom sur les mêmes jours : refusé (on voulait sans doute « Modifier »). Chaque geste est écrit dans
+  l'historique du contrat, **sans montant** (cet historique se lit sans le droit de voir les tarifs) ; le montant va dans le
+  journal du plugin. Le cache de la Facturation est invalidé. Modèle de contrat : rien à saisir (`canEditRates()`), GLPI ne
+  recopierait ni tarifs ni forfaits.
+- **Modifier depuis une date** (`changeFee()`) : remplace les changements déjà faits depuis cette date (`replacedUntil()`) ;
+  ceux qui sont prévus plus tard restent. Date avant le début : le forfait commence plus tôt. Date seule changée sur un
+  forfait pas encore commencé : il est repoussé. Un nouveau nom vaut aussi pour les changements prévus.
+- **Facturation** : `Billing::computeForPeriod()` = lignes des imprimantes (`computePrinters()`) + `Contractfee::linesFor()`.
+  Une ligne de forfait a la même forme, avec `printers_id` = 0, `contractfees_id` (la version), `fee_root` (le forfait) et
+  `fee_name` : une par forfait, une de plus si son montant change dans la période. Bornée aux jours où le contrat est en
+  cours, au prorata (`Period::monthsInForce()`) ; réglage `billing_prorate_price` coupé : chaque mois entamé une fois, dans
+  la dernière version qui le touche (`monthsWithoutProrata()`). Les critères de l'écran ne la cachent pas ; absente quand on
+  demande des imprimantes précises (`filters['printers']`, onglet de l'imprimante).
+- **Client** (`clientOf()`) : l'entité du contrat ; contrat rangé plus haut (racine, groupe) dont toutes les imprimantes sont
+  chez un même client : ce client. Écrit sous la carte (« Facturé à : … »). Les imprimantes de la corbeille ne comptent que si
+  le contrat n'en a plus d'autre.
+- **Client de chaque jour** (`clientsOf()`) : contrat ou imprimantes transférés, l'ancien client jusqu'à la veille
+  (`Billing::getEntityChanges()`). Une imprimante compte du jour où elle a été liée à la veille du jour où elle a été déliée ou
+  jetée (`presence()`, lu dans l'historique GLPI : actions 15 et 16 du contrat, 13 de l'imprimante) : en remplacer une ne change
+  pas le client des mois d'avant. Les `SETUP_DAYS` (7) premiers jours d'un contrat, ses imprimantes se saisissent une à une :
+  elles comptent ensemble, depuis le début. Aucune imprimante un jour donné : la prochaine à arriver, sinon l'entité du contrat.
+  Réglage `billing_split_entity` coupé : tout au client actuel. Piège : `getAncestorsOf()` rend la racine comme parente
+  d'elle-même, `ancestors()` la retire.
+- **Jamais deux fois** : `pausesFor()` (saisie sur l'imprimante) et `printersWithFee()` (saisie sur le contrat) refusent.
+  Contrat dont le forfait commence plus tard, ou s'est arrêté : celui de l'imprimante est accepté, écrit sans ces jours-là
+  (`Printerrate::planChange()`, `$pauses`), et reprend après. Forfait du contrat repoussé, arrêté plus tôt ou
+  supprimé ensuite : celui de l'imprimante ne se prolonge pas seul, l'écran dit quels jours ne sont pas comptés et le geste à
+  faire (`stoppedNote()`). Les deux en base quand même : les jours où un contrat visible de l'imprimante a un forfait, celui de
+  l'imprimante n'est pas compté, signalement `price_ignored`. Jours passés chez un ancien client : seuls comptent les forfaits
+  facturés à ce client (`clientsOf()`).
+- **Envoi programmé** : `withoutPrinters()` écarte les imprimantes décochées ; un forfait part avec elles quand toutes celles
+  de son contrat le sont. `describeContent()` : « 2 imprimante(s) et 1 forfait(s) ». À l'enregistrement, `scheduleNotes()`
+  prévient d'un forfait facturé à un autre client, ou compté en entier alors que le client a plusieurs envois.
+
+### Forfait d'une imprimante et export des lignes cochées (beta3)
+
+- **Forfait d'une imprimante** (`printerrates.contract_price`, `decimal(10,2)`, NULL = aucun ; « prix du contrat » jusqu'à
+  la 1.0.7) : forfait mensuel facturé en plus des pages, pour cette imprimante seulement. `Printerrate::getRatesForPrinter()` le rend (`price`) ;
   `parsePrice()` valide la saisie (positif, deux décimales) ; `contractPriceFor()` = prix × `Period::monthsCovered()`
   (mois calendaires entamés : 1 pour un mois même en cours, 3 pour un trimestre, 2 du 15/01 au 14/02), arrondi au
   centime ; `describeContractPrice()` écrit « 15,00 €/mois × 3 mois = 45,00 € ». Depuis la 1.0.3, ce calcul ne sert
@@ -3427,13 +3475,13 @@ et les critères imbriqués sans nom.
 - **Calcul** (`Billing::computeForPeriod()`) : chaque ligne porte `pages_cost`, `contract_price` (mensuel), `months`,
   `contract_price_total` ; `total_cost` = pages + prix de la période. Une imprimante avec un prix reste malgré les
   critères « compteur » et « activité » (le forfait est dû) ; le critère « contrat » s'applique toujours. Clé de cache
-  `plugin_printgestion_billing_v4_`. Onglet de l'imprimante et `ajax/printer_costs.php` : même calcul, ligne « Prix
-  du contrat » seulement s'il y en a un (`contract_price_text`, mis à jour au changement de période).
+  `plugin_printgestion_billing_v4_`. Onglet de l'imprimante et `ajax/printer_costs.php` : même calcul, ligne « Forfait
+  de l'imprimante » seulement s'il y en a un (`contract_price_text`, mis à jour au changement de période).
 - **Facturation** : `billing_view.contract_price` (montant de la période), option de recherche 12, ajoutée aux
   colonnes (`forcetoview`, avant le coût) seulement si `Billingview::metricsForUser()['total_price'] > 0`.
 - **Export Excel** : vue par imprimante, la ligne de l'imprimante vaut `pages_cost` et, si `contract_price_total > 0`,
-  une ligne en italique la suit (A:F fusionnées, « Prix du contrat : 15,00 €/mois × 3 mois », montant en G, compris
-  dans le SOUS.TOTAL du client) ; vue par client, colonne F « Prix du contrat (€) » seulement si un client en a un.
+  une ligne en italique la suit (A:F fusionnées, « Forfait de l'imprimante : 15,00 €/mois × 3 mois », montant en G,
+  compris dans le SOUS.TOTAL du client) ; vue par client, colonne F « Forfaits (€) » seulement si un client en a un.
 - **Export des lignes cochées** : action de masse `PluginPrintgestionBillingview:pg_export_excel` (droit `billing`
   CREATE, comme le bouton), aussi au clic droit (`kind` native). `processMassiveActionsForOneItemtype()` garde en
   session (`Billingview::SESSION_EXPORT`) les lignes cochées (vue par imprimante : imprimante et début de sa partie de
@@ -3969,7 +4017,7 @@ demandes validées est en service. Une mise à jour du plugin ne change pas l'é
 
 | Droit | Protège |
 |---|---|
-| `plugin_printgestion_contrats` | Dashboard contrats / Liste (READ) ; onglet « Tarifs Print Gestion » des contrats : READ voir, UPDATE ajouter ou supprimer un tarif (« Éditer les tarifs »), toujours avec le droit natif sur le contrat |
+| `plugin_printgestion_contrats` | Dashboard contrats / Liste (READ) ; onglet « Coûts » des contrats, tarifs à la page et forfaits mensuels : READ voir, UPDATE modifier (« Éditer les tarifs »), toujours avec le droit natif sur le contrat |
 | `plugin_printgestion_miseenservice` | Module « Mise en service » : CREATE pour mettre une imprimante sous contrat, PLUS les droits natifs de GLPI — créer un contrat (`Contract::canCreate()`) ou une imprimante (`Printer::canCreate()`) quand le formulaire les crée, modifier le contrat ou l'imprimante pour les relier (`canAddItem()`, la condition des onglets natifs « Éléments » et « Contrats »), puis la règle native du lien (`Contract_Item::can(-1, CREATE, …)` dans la transaction : entités compatibles, nombre maximal d'éléments du contrat ; refus journalisé en avertissement) ; sans droit de création, le mode « existant » est présélectionné ; contrat et imprimante déjà liés : dit tel quel, rien n'est écrit ; entité cible, contrat, imprimante et lieu toujours dans le périmètre du compte, contrôlés avant toute écriture. Accordé une fois (`Profile::ensureMiseEnServiceRight()`, réglage `miseenservice_right_granted`) aux profils qui avaient contrats UPDATE ; préparé par l'installation et, sans « Mettre à jour », une fois par session par `plugin_init` (drapeau posé après succès, trois essais au plus ; menu de session retiré en entier pour être reconstruit avec le module) |
 | `plugin_printgestion_dashboard` | Alertes toner (dashboard + actions) ; onglet « Seuils d'alerte » des imprimantes (UPDATE pour enregistrer) |
 | `plugin_printgestion_expedition` | Expéditions (UPDATE pour agir) |

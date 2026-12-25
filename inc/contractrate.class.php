@@ -1,7 +1,8 @@
 <?php
 /**
  * PluginPrintgestionContractrate — Point 1 : tarifs N&B / Couleur par contrat.
- * Onglet ajouté sur la fiche Contract GLPI.
+ * En haut de l'onglet natif « Coûts » de la fiche Contrat (hook PRE_SHOW_TAB), à côté des forfaits mensuels
+ * (PluginPrintgestionContractfee).
  *
  * Tarifs datés : chaque tarif s'applique du « applicable à partir du » (le 1er du mois en cours par défaut) à son
  * remplacement. Ajouter un tarif clôt la veille celui du même type encore en vigueur ; supprimer le dernier rouvre
@@ -21,7 +22,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
     const OWN_RATES_SHOWN = 100;
 
     static function getTypeName($nb = 0) {
-        return _n('Tarif Print Gestion', 'Tarifs Print Gestion', $nb, 'printgestion');
+        return _n('Tarif à la page', 'Tarifs à la page', $nb, 'printgestion');
     }
 
     public static function getTable($classname = null) {
@@ -31,39 +32,47 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         return parent::getTable($classname);
     }
 
-    /** Onglet et formulaire : droit natif sur les contrats ET droit du plugin (« Contrats », éditer les tarifs pour écrire). */
+    /** Affichage et formulaire : droit natif sur les contrats ET droit du plugin (« Contrats », éditer les tarifs pour écrire). */
     public static function canViewRates(): bool {
         return Session::haveRight('contract', READ) && Session::haveRight('plugin_printgestion_contrats', READ);
     }
 
+    /** Sur un modèle de contrat, rien ne se saisit : GLPI ne recopie ni les tarifs ni les forfaits dans le contrat créé. */
     public static function canEditRates(Contract $contract): bool {
-        return Session::haveRight('plugin_printgestion_contrats', UPDATE) && $contract->can((int) $contract->getID(), UPDATE);
+        return (int) ($contract->fields['is_template'] ?? 0) === 0 && Session::haveRight('plugin_printgestion_contrats', UPDATE) && $contract->can((int) $contract->getID(), UPDATE);
     }
 
-    /**
-     * Icône de l'onglet. Onglet « Tarifs Print Gestion » de la fiche Contrat : le coût à la page.
-     *
-     * Sans cette méthode, GLPI retombe sur l'icône par défaut de CommonDBTM, qui vaut « fa-empty-icon » et
-     * que createTabEntry() remplace alors par rien : le libellé reste nu à côté des onglets natifs.
-     */
     static function getIcon() {
         return 'ti ti-coin';
     }
 
-    function getTabNameForItem(CommonGLPI $item, $withtemplate = 0) {
-        if ($item->getType() == 'Contract' && self::canViewRates()) {
-            $nb = countElementsInTable(self::getTable(), ['contracts_id' => $item->getID()]);
-            return self::createTabEntry(__('Tarifs Print Gestion', 'printgestion'), $nb);
+    /**
+     * En haut de l'onglet natif « Coûts » d'un contrat : le coût à la page, les forfaits mensuels, puis un titre pour la liste
+     * de GLPI qui suit (suivi budgétaire, jamais repris dans la facturation). Rien sans le module ou sans les droits.
+     */
+    public static function showInCosts(Contract $contract): void {
+        $contracts_id = (int) $contract->getID();
+        if ($contracts_id <= 0 || !PluginPrintgestionConfig::isFeatureEnabled('contrats') || !self::canViewRates() || !$contract->can($contracts_id, READ)) {
+            return;
         }
-        return '';
-    }
-
-    static function displayTabContentForItem(CommonGLPI $item, $tabnum = 1, $withtemplate = 0) {
-        // Droits revérifiés à l'affichage : l'onglet peut être appelé directement.
-        if ($item->getType() == 'Contract' && self::canViewRates() && $item->can((int) $item->getID(), READ)) {
-            self::showForContract($item);
+        $title = "<h3 class='card-title mb-2'>" . htmlspecialchars(__('Autres coûts (suivi GLPI, hors facturation Print Gestion)', 'printgestion'), ENT_QUOTES, 'UTF-8') . '</h3>';
+        if ((int) ($contract->fields['is_template'] ?? 0) === 1) {
+            echo "<div class='text-muted mb-3'>" . htmlspecialchars(__('Coût à la page et forfaits mensuels : à saisir sur le contrat, pas sur son modèle.', 'printgestion'), ENT_QUOTES, 'UTF-8') . '</div>' . $title;
+            return;
         }
-        return true;
+        $canedit = self::canEditRates($contract);
+        $fees    = PluginPrintgestionContractfee::renderCard($contract, $canedit);
+        // Contrat terminé, pas commencé ou sans dates : ses tarifs et ses forfaits ne servent à rien tant qu'il n'est pas en cours.
+        $reason = self::notInForceReason($contract->fields, date('Y-m-d'));
+        if ($reason !== '' && (self::getLinkedPrinters($contracts_id) !== [] || countElementsInTable(self::getTable(), ['contracts_id' => $contracts_id]) > 0
+            || PluginPrintgestionContractfee::of([$contracts_id]) !== [])) {
+            echo "<div class='mb-2'>" . PluginPrintgestionUi::statusLine('warning', sprintf(__('Contrat pas en cours (%s) : ses tarifs et ses forfaits ne s\'appliquent pas aujourd\'hui.', 'printgestion'), $reason), '', false, self::inForceHint()) . '</div>';
+        }
+        // Côte à côte quand les deux tableaux tiennent en largeur, sinon l'un sous l'autre.
+        echo "<div class='d-flex flex-wrap gap-3 mb-3'><div class='flex-fill mw-100'>";
+        self::showForContract($contract, $canedit);
+        echo "</div><div class='flex-fill mw-100'>{$fees}</div></div>";
+        echo $title;
     }
 
     /** « depuis le 01/11/2026 », « du 01/01/2026 au 31/10/2026 », « toujours » : les jours où un tarif s'applique. */
@@ -85,11 +94,11 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         return sprintf(__('du %1$s au %2$s', 'printgestion'), Html::convDate($from), Html::convDate($to));
     }
 
-    static function showForContract(Contract $contract) {
+    /** Carte « Coût à la page » : les tarifs du contrat, celui en vigueur d'abord. */
+    private static function showForContract(Contract $contract, bool $canedit): void {
         global $DB;
 
         $contracts_id = (int)$contract->getID();
-        $canedit      = self::canEditRates($contract);
 
         $rates = [];
         foreach ($DB->request([
@@ -106,18 +115,12 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             return [$rank($a), (string) ($b['date_start'] ?? ''), (int) $b['id']] <=> [$rank($b), (string) ($a['date_start'] ?? ''), (int) $a['id']];
         });
 
-        echo "<div class='card mt-3'>";
+        echo "<div class='card h-100'>";
         echo "<div class='card-header'><h3 class='card-title mb-0'>"
-            . __('Tarifs par page N&B / Couleur', 'printgestion')
+            . __('Coût à la page', 'printgestion')
             . PluginPrintgestionUi::hint(__('Un nouveau tarif s\'applique à partir de la date choisie (le 1er du mois en cours par défaut) ; celui qu\'il remplace s\'arrête la veille et reste pour refacturer les périodes passées. Supprimer le dernier tarif rouvre celui qu\'il avait remplacé.', 'printgestion'))
             . "</h3></div>";
         echo "<div class='card-body'>";
-
-        // Contrat terminé, pas commencé ou sans dates : ses tarifs ne servent à rien tant qu'il n'est pas en cours.
-        $reason = (int) ($contract->fields['is_template'] ?? 0) === 1 ? '' : self::notInForceReason($contract->fields, $today);
-        if ($reason !== '' && ($rates !== [] || self::getLinkedPrinters($contracts_id) !== [])) {
-            echo "<div class='mb-2'>" . PluginPrintgestionUi::statusLine('warning', sprintf(__('Contrat pas en cours (%s) : ses tarifs ne s\'appliquent pas aujourd\'hui.', 'printgestion'), $reason), '', false, self::inForceHint()) . '</div>';
-        }
 
         if ($canedit) {
             echo "<form method='post' action='" . PLUGIN_PRINTGESTION_WEBDIR . "/front/contractrate.form.php'>";
@@ -206,7 +209,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
 
     /**
      * Imprimantes liées à un contrat, dans le périmètre de l'utilisateur : id => ['name', 'own' (null, ou son tarif propre du
-     * jour, sinon le prochain prévu, avec ses propres dates)]. $own_only : celles qui en ont un ; un prix du contrat seul
+     * jour, sinon le prochain prévu, avec ses propres dates)]. $own_only : celles qui en ont un ; un forfait seul
      * n'en est pas un.
      */
     private static function getLinkedPrinters(int $contracts_id, bool $own_only = false): array {
@@ -631,6 +634,11 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         return $visible !== [] ? ['contracts' => $visible, 'other' => false] : ['contracts' => $linked, 'other' => true];
     }
 
+    /** Contrats que la Facturation peut prendre pour une imprimante (candidates()), sans dire s'ils sont d'une autre entité. */
+    public static function visibleContracts(int $printers_id, int $entities_id): array {
+        return self::candidates($printers_id, $entities_id)['contracts'];
+    }
+
     /** Type (nb ou color) que le contrat n'a pas ce jour-là, alors qu'il a l'autre ; vide s'il a les deux, ou aucun. */
     private static function missingType(array $rows, string $date): array {
         $types   = array_column(array_filter($rows, static fn(array $row): bool => self::rowInForce($row, $date)), 'type_cout');
@@ -816,7 +824,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
 
     /**
      * Jours de la période où au moins un contrat lié à l'imprimante est en cours ([premier, dernier] par contrat), pour
-     * le prorata du prix du contrat ; null si l'imprimante n'est liée à aucun contrat (le prix vaut alors toute la période).
+     * le prorata du forfait d'une imprimante ; null si l'imprimante n'est liée à aucun contrat (le prix vaut alors toute la période).
      */
     public static function getInForceIntervals(int $printers_id, string $start, string $end): ?array {
         $linked = self::getLinkedContracts($printers_id);

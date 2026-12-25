@@ -64,7 +64,7 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
 
     /**
      * Carte « Tarif de cette imprimante » : le tarif appliqué aujourd'hui et d'où il vient, les changements déjà
-     * prévus, puis à part le prix du contrat (forfait mensuel, qui n'existe que sur l'imprimante). Un bouton par action,
+     * prévus, puis à part le forfait mensuel : celui du contrat s'il en a un, sinon celui de l'imprimante. Un bouton par action,
      * pour qui peut modifier les tarifs et l'imprimante : chacun ouvre sa fenêtre et n'enregistre que ses champs.
      */
     private static function showRateCard(Printer $printer): void {
@@ -105,18 +105,49 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             }
         }
 
-        // Prix du contrat : à part du coût à la page. Sans prix et sans droit de le saisir, rien à dire.
-        if ($own['price'] !== null || $canedit) {
+        // Forfaits du contrat : facturés une fois pour lui, jamais imprimante par imprimante.
+        $fees    = PluginPrintgestionContractfee::summaryFor($printers_id, $entities_id);
+        $covered = false;
+        foreach ($fees as $id => $fee) {
+            $covered = $covered || $fee['from'] === null;
+            $money   = $fee['amount'] === null ? '' : ' : ' . PluginPrintgestionBilling::formatMoney($fee['amount']) . '/mois';
+            $rows   .= PluginPrintgestionUi::statusRow('ok', sprintf(__('Forfait du contrat « %s »', 'printgestion'), $fee['name']) . $money
+                . match (true) {
+                    $fee['from'] === null && $fee['to'] === null => '',
+                    $fee['from'] === null                        => ' ' . sprintf(__('jusqu\'au %s', 'printgestion'), Html::convDate($fee['to'])),
+                    $fee['to'] === null                          => ' ' . sprintf(__('à partir du %s', 'printgestion'), Html::convDate($fee['from'])),
+                    default                                      => ' ' . sprintf(__('du %1$s au %2$s', 'printgestion'), Html::convDate($fee['from']), Html::convDate($fee['to'])),
+                } . __(', compté une seule fois pour tout le contrat', 'printgestion'),
+                self::contractLink((int) $id, __('Ouvrir le contrat', 'printgestion'), PluginPrintgestionConfig::isFeatureEnabled('contrats') && PluginPrintgestionContractrate::canViewRates()));
+        }
+
+        // Forfait propre à l'imprimante : à part du coût à la page. Pas proposé tant que le contrat en a un sans fin (il serait compté
+        // deux fois). Sans montant et sans droit de le saisir, rien à dire.
+        $planned = PluginPrintgestionPrinterrate::proposal($versions, ['price'], $today);
+        $free    = $canedit ? PluginPrintgestionContractfee::freeDay($printers_id, $entities_id) : null;
+        if ($planned !== null && in_array($planned['next'], array_column($fees, 'from'), true)) {
+            // Le changement prévu est le relais du contrat : il reste, quoi qu'on enregistre avant.
+            $planned['next'] = null;
+        }
+        if ($planned !== null && $planned['price'] === $own['price'] && $planned['from'] > $today
+            && in_array(PluginPrintgestionPrinterrate::nextChange($versions, ['price'], $today), array_column($fees, 'from'), true)) {
+            // Le même montant, repris après le forfait du contrat : c'est celui d'aujourd'hui qu'on modifie.
+            $planned['from'] = PluginPrintgestionPrinterrate::stretch($versions, ['price'], $today)['from'];
+        }
+        if ($own['price'] !== null || ($planned['price'] ?? null) !== null || $free !== null) {
             $text  = $own['price'] === null
-                ? __('Prix du contrat (forfait mensuel) : aucun', 'printgestion')
-                : sprintf(__('Prix du contrat (forfait mensuel) : %s/mois', 'printgestion'), PluginPrintgestionBilling::formatMoney($own['price']));
+                ? __('Forfait mensuel de cette imprimante : aucun', 'printgestion')
+                : sprintf(__('Forfait mensuel de cette imprimante : %s/mois', 'printgestion'), PluginPrintgestionBilling::formatMoney($own['price']));
             $level = $own['price'] === null ? 'info' : 'ok';
-            if ($own['price'] !== null && PluginPrintgestionBilling::getSettings()['prorate_price']
+            if ($own['price'] !== null && $covered) {
+                $level = 'warning';
+                $text .= ' — ' . __('non compté, le contrat a déjà un forfait', 'printgestion');
+            } elseif ($own['price'] !== null && PluginPrintgestionBilling::getSettings()['prorate_price']
                 && PluginPrintgestionContractrate::getInForceIntervals($printers_id, $today, $today) === []) {
                 $level = 'warning';
                 $text .= ' — ' . __('compté 0 € tant qu\'aucun contrat n\'est en cours', 'printgestion');
             }
-            $rows .= PluginPrintgestionUi::statusRow($level, $text, $canedit ? self::priceButton($printers_id, PluginPrintgestionPrinterrate::proposal($versions, ['price'], $today)) : '');
+            $rows .= PluginPrintgestionUi::statusRow($level, $text, $canedit ? self::priceButton($printers_id, $planned, $own['price'] !== null && $covered ? null : $free) : '');
         }
 
         echo "<div class='card mt-3'><div class='card-header'><h3 class='card-title mb-0'>" . self::esc(__('Tarif de cette imprimante', 'printgestion'))
@@ -137,12 +168,12 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
     }
 
     /**
-     * Une version à venir ou passée : « N&B 0,005 €, couleur contrat, prix du contrat aucun ». $names : noms des contrats liés
+     * Une version à venir ou passée : « N&B 0,005 €, couleur contrat, forfait aucun ». $names : noms des contrats liés
      * (id => nom) quand un contrat a été choisi au moins une fois, pour dire lequel ; null : jamais.
      */
     private static function describeVersion(array $version, ?array $names): string {
         $rate = static fn(?float $value): string => $value === null ? __('contrat', 'printgestion') : PluginPrintgestionBilling::formatRate($value);
-        $text = sprintf(__('N&B %1$s, couleur %2$s, prix du contrat %3$s', 'printgestion'), $rate($version['nb']), $rate($version['color']),
+        $text = sprintf(__('N&B %1$s, couleur %2$s, forfait %3$s', 'printgestion'), $rate($version['nb']), $rate($version['color']),
             $version['price'] === null ? __('aucun', 'printgestion') : PluginPrintgestionBilling::formatMoney($version['price']));
         return $names === null ? $text : $text . ', ' . ($version['contract'] === null
             ? __('choix automatique du contrat', 'printgestion')
@@ -231,8 +262,17 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             ? __('Saisir le tarif du contrat', 'printgestion')
             : __('Ouvrir le contrat', 'printgestion');
         // Contrat pas en cours : c'est sa fiche qu'il faut corriger, pas ses tarifs.
-        $tab = $rates && $contract['state'] !== 'not_in_force' ? '&forcetab=' . urlencode('PluginPrintgestionContractrate$1') : '';
-        return $html . "<a class='btn btn-sm btn-outline-secondary me-1' href='" . self::esc(Contract::getFormURLWithID($id) . $tab) . "'><i class='ti ti-writing-sign me-1'></i>" . self::esc($label) . '</a>';
+        return $html . self::contractLink($id, $label, $rates && $contract['state'] !== 'not_in_force');
+    }
+
+    /** Lien vers la fiche d'un contrat, sur son onglet « Coûts » ($costs) ; vide si l'utilisateur ne peut pas l'ouvrir. */
+    private static function contractLink(int $id, string $label, bool $costs = true): string {
+        $item = new Contract();
+        if (!$item->getFromDB($id) || !$item->can($id, READ)) {
+            return '';
+        }
+        return "<a class='btn btn-sm btn-outline-secondary me-1' href='" . self::esc(Contract::getFormURLWithID($id) . ($costs ? '&forcetab=' . urlencode('ContractCost$1') : ''))
+            . "'><i class='ti ti-writing-sign me-1'></i>" . self::esc($label) . '</a>';
     }
 
     /**
@@ -327,17 +367,17 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
         );
     }
 
-    /** Prix du contrat : sa propre fenêtre, sans les tarifs à la page ($proposal : Printerrate::proposal()). */
-    private static function priceButton(int $printers_id, ?array $proposal): string {
+    /** Forfait de l'imprimante : sa propre fenêtre, sans les tarifs à la page ($proposal : Printerrate::proposal(), $free : Contractfee::freeDay()). */
+    private static function priceButton(int $printers_id, ?array $proposal, ?string $free = null): string {
         $price  = $proposal['price'] ?? null;
-        $fields = "<div class='mb-3'><label class='form-label' for='pc-contract-price-{$printers_id}'>" . self::esc(__('Prix du contrat (€/mois)', 'printgestion'))
-            . PluginPrintgestionUi::hint(__('Forfait mensuel facturé en plus des pages (Easy Print par exemple). Vide : aucun.', 'printgestion')) . '</label>'
+        $fields = "<div class='mb-3'><label class='form-label' for='pc-contract-price-{$printers_id}'>" . self::esc(__('Forfait (€/mois)', 'printgestion'))
+            . PluginPrintgestionUi::hint(__('Facturé en plus des pages, pour cette imprimante seulement. Un forfait pour tout le contrat se saisit dans l\'onglet « Coûts » du contrat. Vide : aucun.', 'printgestion')) . '</label>'
             . "<input type='text' inputmode='decimal' class='form-control' id='pc-contract-price-{$printers_id}' name='contract_price' value='"
             . self::esc($price === null ? '' : number_format($price, 2, ',', '')) . "' placeholder='" . self::esc(__('aucun', 'printgestion')) . "'></div>";
         return PluginPrintgestionUi::modalButton(
             $price === null ? __('Ajouter un forfait', 'printgestion') : __('Modifier', 'printgestion'),
-            __('Prix du contrat (forfait mensuel)', 'printgestion'),
-            self::actionForm($printers_id, 'save_price', $fields, __('Enregistrer', 'printgestion'), $proposal['from'] ?? null, $proposal['next'] ?? null),
+            __('Forfait mensuel de cette imprimante', 'printgestion'),
+            self::actionForm($printers_id, 'save_price', $fields, __('Enregistrer', 'printgestion'), $proposal['from'] ?? null, $proposal['next'] ?? null, $free),
             ['icon' => $price === null ? 'ti ti-plus' : 'ti ti-pencil', 'size' => 'modal-md']
         );
     }
@@ -413,9 +453,9 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
             $entries[] = $line(__('Compteur Couleur début → fin', 'printgestion'),
                 $num($row['start_color']) . ' → ' . $num($row['end_color']) . ' <strong>(+' . $num($row['pages_color']) . ')</strong>');
             $entries[] = $line(__('Dernier relevé', 'printgestion'), $row['last_reading'] !== null ? $esc(Html::convDate($row['last_reading'])) : $esc(__('aucun', 'printgestion')));
-            // Ligne du prix du contrat seulement s'il y en a un : sans forfait, l'onglet ne change pas.
+            // Ligne du forfait de l'imprimante seulement s'il y en a un : sans forfait, l'onglet ne change pas.
             if ($row['contract_price'] !== null && $row['contract_price'] > 0) {
-                $entries[] = $line(__('Prix du contrat', 'printgestion'), $esc(PluginPrintgestionPrinterrate::describeContractPrice((float) $row['contract_price'], (float) $row['months'])));
+                $entries[] = $line(__('Forfait de l\'imprimante', 'printgestion'), $esc(PluginPrintgestionPrinterrate::describeContractPrice((float) $row['contract_price'], (float) $row['months'])));
             }
             if ($row['flags'] !== []) {
                 $entries[] = $line(__('À vérifier', 'printgestion'), PluginPrintgestionBillingview::renderFlags((string) $row['flags_codes'], (string) $row['flags_text'], true));

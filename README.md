@@ -39,7 +39,7 @@ La 1.0.6 n'alerte plus pour le papier, range les alertes d'imprimantes dans un v
 lien d'installation au client. Ses Alertes toner montrent tous les toners d'une imprimante, proposent de les commander
 ensemble, et savent attendre le remplacement d'une cartouche.
 La 1.0.7 donne la même présentation à tous les mails, neutre et prête pour votre logo. Vos modèles modifiés sont gardés.
-La 1.0.8 laisse choisir le contrat qui sert au coût à la page, quand une imprimante en a plusieurs en cours.
+La 1.0.8 ajoute les forfaits mensuels d'un contrat, dans son onglet « Coûts », et laisse choisir le contrat qui sert au coût à la page quand une imprimante en a plusieurs en cours.
 
 ## Prérequis
 

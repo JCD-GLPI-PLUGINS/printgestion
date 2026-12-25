@@ -74,6 +74,7 @@ $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
 require $inc . '/period.class.php';
 require $inc . '/printerrate.class.php';
 require $inc . '/contractrate.class.php';
+require $inc . '/contractfee.class.php';
 require $inc . '/billingcounters.class.php';
 require $inc . '/billing.class.php';
 
