@@ -288,7 +288,7 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
         $note = $next === null ? '' : "<div class='alert alert-info py-2 mb-3'>"
             . self::esc(sprintf(__('Un changement est déjà prévu le %s : enregistrer à une date antérieure le remplace.', 'printgestion'), Html::convDate($next))) . '</div>';
         return "<form method='post' action='" . self::esc(PLUGIN_PRINTGESTION_WEBDIR . '/front/printerrate.form.php') . "'>" . $note . $fields
-            . "<div class='mb-3'><label class='form-label' for='{$id}'>" . self::esc(__('Applicable à partir du', 'printgestion'))
+            . "<div class='mb-3'><label class='form-label' for='{$id}'>" . self::esc(__('À partir du', 'printgestion'))
             . PluginPrintgestionUi::hint(__('Les jours d\'avant gardent leur tarif. Une date passée recalcule les périodes depuis cette date.', 'printgestion')) . "</label>"
             . "<input type='date' class='form-control' id='{$id}' name='date_start' value='" . self::esc($date) . "' required></div>"
             . Html::hidden('printers_id', ['value' => $printers_id])
@@ -430,14 +430,11 @@ class PluginPrintgestionPrinterCostsTab extends CommonGLPI {
                     + ['row_class' => 'tab_bg_2'];
             }
             $covered   = (int) $row['contracts_id'] > 0;
-            // Contrat d'un client que l'utilisateur ne voit pas (imprimante transférée) : jamais son nom, comme dans la carte.
-            if ($covered && in_array('contract_entity', array_column($row['flags'], 'code'), true)) {
-                foreach (PluginPrintgestionContractrate::getLinked((int) $printer->getID()) as $linked) {
-                    if ((int) $linked['id'] === (int) $row['contracts_id']) {
-                        $shown = PluginPrintgestionContractrate::shownName($linked);
-                        $row   = array_merge($row, ['contract_name' => $shown, 'flags_text' => str_replace('« ' . $row['contract_name'] . ' »', '« ' . $shown . ' »', (string) $row['flags_text'])]);
-                    }
-                }
+            // Contrat d'un client que l'utilisateur ne voit pas (imprimante transférée, encore liée ou non) : jamais son nom, comme dans la carte.
+            $contract = new Contract();
+            if ($covered && array_intersect(['contract_entity', 'contract_left'], array_column($row['flags'], 'code')) !== [] && $contract->getFromDB((int) $row['contracts_id'])) {
+                $shown = PluginPrintgestionContractrate::shownName($contract->fields);
+                $row   = array_merge($row, ['contract_name' => $shown, 'flags_text' => str_replace('« ' . $row['contract_name'] . ' »', '« ' . $shown . ' »', (string) $row['flags_text'])]);
             }
             $entries[] = $line(__('Contrat lié', 'printgestion'), $covered ? $esc($row['contract_name'])
                 : "<span class='text-muted'>" . $esc(__('aucun contrat en cours sur ces jours', 'printgestion')) . '</span>');

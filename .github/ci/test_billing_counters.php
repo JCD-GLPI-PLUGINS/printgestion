@@ -18,6 +18,7 @@ $inc = rtrim($argv[1] ?? __DIR__ . '/../../inc', '/\\');
 require $inc . '/period.class.php';
 require $inc . '/billingcounters.class.php';
 require $inc . '/contractrate.class.php';
+require $inc . '/contractfee.class.php';
 
 $failures = 0;
 $check = static function (string $what, $got, $expected) use (&$failures): void {
@@ -122,11 +123,9 @@ $check('seulement les jours où un contrat est en cours (fin le 15/06)', $P::mon
 $check('deux contrats qui se chevauchent : un jour ne compte qu\'une fois', $P::monthsInForce('2026-06-01', '2026-06-30', [['2026-01-01', '2026-06-20'], ['2026-06-10', null]]), 1.0);
 $check('aucun contrat en cours : 0 ; dates fausses : 0', [$P::monthsInForce('2026-06-01', '2026-06-30', []), $P::monthsInForce('x', '2026-06-30')], [0.0, 0.0]);
 $check('mois écrits comme facturés', [$P::formatMonths(3.0), $P::formatMonths(0.5), $P::formatMonths(0.9667)], ['3', '0,5', '0,9667']);
-$check('sans prorata, période coupée le 16 : le mois compté une fois, dans la partie qui contient sa fin', [
-    $P::monthsCoveredInPart('2026-10-01', '2026-10-15', '2026-10-31'), $P::monthsCoveredInPart('2026-10-16', '2026-10-31', '2026-10-31'),
-    $P::monthsCoveredInPart('2026-10-01', '2026-11-15', '2026-12-31'), $P::monthsCoveredInPart('2026-11-16', '2026-12-31', '2026-12-31'),
-], [0, 1, 1, 2]);
-$check('sans prorata, mois en cours : compté une fois (la période finit aujourd\'hui)', $P::monthsCoveredInPart('2026-11-01', '2026-11-29', '2026-11-29'), 1);
+$months = static fn(array ...$parts): array => PluginPrintgestionContractfee::monthsWithoutProrata(array_map(static fn(array $p): array => ['from' => $p[0], 'to' => $p[1]], $parts));
+$check('sans prorata, période coupée le 16 : le mois compté une fois, dans la dernière partie qui le touche', [$months(['2026-10-01', '2026-10-15'], ['2026-10-16', '2026-10-31']), $months(['2026-10-01', '2026-11-15'], ['2026-11-16', '2026-12-31'])], [[0, 1], [1, 2]]);
+$check('sans prorata, mois en cours, ou contrat fini le 15 : compté une fois', [$months(['2026-11-01', '2026-11-29']), $months(['2026-10-01', '2026-11-15'])], [[1], [2]]);
 
 // ── Ajout et suppression de tarifs datés ────────────────────────────────────────
 $row = static fn(int $id, string $type, ?string $from, ?string $to = null, int $closed_by = 0) => ['id' => $id, 'type_cout' => $type, 'rate' => '0.01', 'actif' => 1, 'date_start' => $from, 'date_end' => $to, 'closed_by' => $closed_by];

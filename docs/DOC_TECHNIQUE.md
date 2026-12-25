@@ -3435,6 +3435,23 @@ et les critères imbriqués sans nom.
 - **Modifier depuis une date** (`changeFee()`) : remplace les changements déjà faits depuis cette date (`replacedUntil()`) ;
   ceux qui sont prévus plus tard restent. Date avant le début : le forfait commence plus tôt. Date seule changée sur un
   forfait pas encore commencé : il est repoussé. Un nouveau nom vaut aussi pour les changements prévus.
+- **Imprimante retirée de son contrat** (`Contractrate::leftContracts()`, historique du contrat, action 16, ou transfert) :
+  ordre de choix, partie par partie : contrat lié visible avec un tarif, contrat quitté visible avec un tarif, contrat lié visible
+  sans tarif, contrat quitté visible, puis, si rien n'est visible, contrat lié d'un autre client (`contract_entity`). **Plusieurs
+  contrats, quittés ou non** : dans chaque liste, ceux où elle était ce jour-là d'abord (`Contractfee::daysLinked()`, premiers jours
+  du contrat compris, imprimantes supprimées comprises) ; un contrat où elle n'est entrée que plus tard passe après, sauf s'il est
+  choisi (« Changer de contrat »). La règle ne regarde que le jour : même facture par mois ou d'un seul tenant, imprimante seule ou
+  tout le parc. Un seul contrat vaut tous les jours. Contrat quitté : vu avec l'entité qu'il avait ces jours-là, un transfert a pu
+  l'emporter (visible alors de l'ancien client et de ses sous-entités) ; coupure `billing_split_entity` éteinte, il est essayé même
+  invisible. Contrat quitté retenu : signalement `contract_left`. `readingWindows()` : le relevé du jour du retrait clôt le contrat quitté quand
+  aucun contrat avec un tarif ne suit. Retrait le premier jour de la période : ce relevé fait une partie « de clôture »
+  (`closing`, la veille), au tarif et au client de la veille, sans forfait, écrite seulement si elle apporte des pages ou si le relevé
+  de ce jour-là est écarté. Elle ne retient pas le forfait du contrat dans un envoi (`withoutPrinters()`), et commence le même jour
+  que la suivante : `Billingview::lineKey()` (lignes cochées de l'export) compte aussi le contrat. Nom d'un
+  contrat que le lecteur ne voit pas : `shownName()`, dans l'onglet de l'imprimante aussi.
+- **Forfait d'une imprimante sans prorata** : chaque mois une fois, dans la dernière partie sous contrat qui le touche
+  (`monthsWithoutProrata()`, comme les forfaits de contrat).
+- **Centimes** : `round(round(x, 6), 2)` partout, et `ROUND(ROUND(…;6);2)` dans l'Excel : un demi-centime monte toujours.
 - **Facturation** : `Billing::computeForPeriod()` = lignes des imprimantes (`computePrinters()`) + `Contractfee::linesFor()`.
   Une ligne de forfait a la même forme, avec `printers_id` = 0, `contractfees_id` (la version), `fee_root` (le forfait) et
   `fee_name` : une par forfait, une de plus si son montant change dans la période. Bornée aux jours où le contrat est en
@@ -3448,8 +3465,13 @@ et les critères imbriqués sans nom.
   (`Billing::getEntityChanges()`). Une imprimante compte du jour où elle a été liée à la veille du jour où elle a été déliée ou
   jetée (`presence()`, lu dans l'historique GLPI : actions 15 et 16 du contrat, 13 de l'imprimante) : en remplacer une ne change
   pas le client des mois d'avant. Les `SETUP_DAYS` (7) premiers jours d'un contrat, ses imprimantes se saisissent une à une :
-  elles comptent ensemble, depuis le début. Aucune imprimante un jour donné : la prochaine à arriver, sinon l'entité du contrat.
-  Réglage `billing_split_entity` coupé : tout au client actuel. Piège : `getAncestorsOf()` rend la racine comme parente
+  elles comptent ensemble, depuis le début. Aucune imprimante un jour donné : la prochaine à arriver, sinon la dernière partie
+  (son client à son dernier jour dans le contrat, pas celui d'après), sinon l'entité du contrat. `presence()` lit tout
+  l'historique du contrat, sans borne de date. Un transfert GLPI efface ou déplace le lien sans l'écrire dans l'historique :
+  `endLostLinks()` date alors le départ (`endedByTransfer()`) du premier changement d'entité, après le lien, vers un client qui ne
+  voit pas le contrat (son entité ce soir-là, récursif ou non), sinon du dernier changement connu. Imprimante supprimée
+  définitivement sans avoir été déliée : présente jusqu'au bout, sauf si une autre a un départ daté après elle.
+  Réglage `billing_split_entity` coupé : tout au client actuel (contrat vidé : celui de la dernière imprimante). Piège : `getAncestorsOf()` rend la racine comme parente
   d'elle-même, `ancestors()` la retire.
 - **Jamais deux fois** : `pausesFor()` (saisie sur l'imprimante) et `printersWithFee()` (saisie sur le contrat) refusent.
   Contrat dont le forfait commence plus tard, ou s'est arrêté : celui de l'imprimante est accepté, écrit sans ces jours-là
@@ -3459,7 +3481,8 @@ et les critères imbriqués sans nom.
   l'imprimante n'est pas compté, signalement `price_ignored`. Jours passés chez un ancien client : seuls comptent les forfaits
   facturés à ce client (`clientsOf()`).
 - **Envoi programmé** : `withoutPrinters()` écarte les imprimantes décochées ; un forfait part avec elles quand toutes celles
-  de son contrat le sont. `describeContent()` : « 2 imprimante(s) et 1 forfait(s) ». À l'enregistrement, `scheduleNotes()`
+  de son contrat le sont. Imprimante cochée partie avant l'envoi (corbeille, retirée du contrat) : le forfait reste.
+  Contrat vidé : ses dernières imprimantes en décident (`lastPrinters()`). `scheduleNotes()` lit contrats et clients en une fois. `describeContent()` : « 2 imprimante(s) et 1 forfait(s) ». À l'enregistrement, `scheduleNotes()`
   prévient d'un forfait facturé à un autre client, ou compté en entier alors que le client a plusieurs envois.
 
 ### Forfait d'une imprimante et export des lignes cochées (beta3)
@@ -3585,8 +3608,22 @@ session, la tâche n'en ayant pas —, imprimantes décochées retirées, classe
 l'export de l'écran, sorti de `ajax/export_excel.php` sans changement) plus `addCountersSheet()`, archivé en Document
 natif dans l'entité du client et rattaché à l'envoi (`dropDocuments()` retire celui de la période d'avant : la
 notification joint tout ce qui est rattaché), puis `Notify::raise($schedule, 'billing_report')`. Échec : `last_result`
-commence par « Non envoyé », la date ne bouge pas. GLPI ne joint un document qu'à un destinataire qui est un utilisateur
-GLPI, sauf `attach_documents_to_notifications_for_anonymous` : `addressesWithoutAttachment()` le dit à l'enregistrement.
+commence par « Non envoyé », la date ne bouge pas. Un destinataire sans message parti (comparé à
+`delivered`, rendu par `Notify::raise()`) : l'envoi est fait, la date avance, `last_result` dit « pas parti pour… »
+(`isProblem()`, lu par la carte de santé). `sendDue()` : périodes dues d'un envoi, de la plus ancienne à la plus récente, arrêt
+au premier échec, fiche relue avant chacune ; un manque d'une période précédente reste dans `last_result`. Appelé par la
+tâche et par `sendNow()` quand la date est atteinte, sinon `sendNow()` envoie la dernière période sans toucher à la date. Un
+verrou par envoi (`exclusively()`) : jamais les deux à la fois. Champ caché `shown` de la fiche et `shown[id]` de l'action de
+masse (`shownState()` : date, actif, dernier passage) : si l'envoi n'est plus celui affiché, `changedSince()` donne la raison et
+rien ne part (`skipped`), sauf si seul un échec s'est ajouté. Fiche modifiée sans être enregistrée : bloquée dans la page
+(`data-pg-unsaved`) et au serveur (`hasUnsavedChanges()`). Envoi pas en retard : période de la série (`lastReference()`). À
+l'enregistrement, une date laissée telle qu'affichée n'est pas réécrite : la tâche est peut-être en train de l'avancer. `unsettled()` et `joinResults()` : manque d'un passage d'avant gardé dans `last_result` tant que l'échéance
+suivante est déjà atteinte. La date avance seulement si elle n'a pas été changée entre-temps. `Notify::raise()` ne compte que les
+mails, pas les notifications du navigateur. Action de masse : messages écrits avant `itemDone()`, qui recharge la page au bout de 5
+secondes. GLPI ne joint un document qu'à un destinataire qui est un utilisateur
+GLPI, sauf `attach_documents_to_notifications_for_anonymous` : `addressesWithoutAttachment()` le dit à l'enregistrement. Un
+utilisateur choisi dont l'adresse est sur plusieurs comptes serait pris pour un inconnu : l'option est allumée le temps de
+`raise()`, sauf si une adresse libre est à côté.
 
 **Relevé demandé au client** (`inc/readingrequest.class.php`, `front/clientreading.php`). Tâche :
 `closeAnswered()` (relevé manuel depuis la demande, sonde posée, imprimante supprimée → demande close),

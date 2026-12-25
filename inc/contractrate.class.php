@@ -130,7 +130,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         $columns = [
             'type'   => __('Type', 'printgestion'),
             'rate'   => __('Tarif (€/page)', 'printgestion'),
-            'dates'  => __('Applicable', 'printgestion'),
+            'dates'  => __('Période', 'printgestion'),
             'active' => __('Actif', 'printgestion'),
         ];
         if ($canedit) $columns['action'] = __('Action', 'printgestion');
@@ -178,8 +178,8 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             $entries[] = [
                 'type'   => Dropdown::showFromArray('type_cout', $type_labels, ['value' => 'both', 'display' => false]),
                 'rate'   => "<input type='number' step='0.000001' min='0' name='rate' value='0' class='form-control'>",
-                'dates'  => "<input type='date' name='date_start' value='" . $esc(date('Y-m-01')) . "' class='form-control' aria-label='"
-                    . $esc(__('Applicable à partir du', 'printgestion')) . "' title='" . $esc(__('Applicable à partir du', 'printgestion')) . "'>",
+                'dates'  => "<div class='input-group flex-nowrap'><label class='input-group-text' for='pg-rate-from'>" . $esc(__('À partir du', 'printgestion'))
+                    . "</label><input type='date' id='pg-rate-from' name='date_start' value='" . $esc(date('Y-m-01')) . "' class='form-control'></div>",
                 'active' => Dropdown::showYesNo('actif', 1, -1, ['display' => false]),
                 'action' => "<button type='submit' class='btn btn-sm btn-primary' name='add_rate' value='1'>"
                     . _x('button', 'Add') . "</button>",
@@ -283,7 +283,7 @@ class PluginPrintgestionContractrate extends CommonDBTM {
             'name'  => __('Imprimante', 'printgestion'),
             'nb'    => __('N&B', 'printgestion'),
             'color' => __('Couleur', 'printgestion'),
-            'dates' => __('Applicable', 'printgestion'),
+            'dates' => __('Période', 'printgestion'),
         ], $entries, ['name' => 'raw_html', 'nb' => 'raw_html', 'color' => 'raw_html', 'dates' => 'raw_html']));
     }
 
@@ -959,6 +959,72 @@ class PluginPrintgestionContractrate extends CommonDBTM {
         foreach ($rows as $contracts_id => $list) {
             self::$rates_preload[$contracts_id] = $list;
         }
+    }
+
+    /**
+     * Contrats dont des imprimantes ont été retirées depuis le début d'une période. GLPI efface le lien : c'est l'historique du
+     * contrat qui le dit, en une requête pour tout le parc. Un lien retiré le jour où il a été mis (erreur de saisie) ne compte pas.
+     * Un transfert efface le lien sans rien y écrire : voir PluginPrintgestionContractfee::endLostLinks().
+     *
+     * @param array $changes changements d'entité des imprimantes depuis ce début (PluginPrintgestionBilling::getEntityChanges())
+     * @return array printers_id => contrats (lignes de getLinkedContracts(), même ordre), 'left' : jour du retrait
+     */
+    public static function leftContracts(array $printer_ids, string $start, array $changes = []): array {
+        global $DB;
+
+        $wanted = array_fill_keys(array_map('intval', $printer_ids), true);
+        $linked = static fn(int $id, int $printers_id): bool => in_array($id, array_map('intval', array_column(self::getLinkedContracts($printers_id), 'id')), true);
+        $parse  = static fn($value): int => preg_match('/\((\d+)\)\s*$/', (string) $value, $m) ? (int) $m[1] : 0;
+        $where  = ['itemtype' => 'Contract', 'itemtype_link' => 'Printer'];
+        $left   = [];
+        $out    = [];
+        try {
+            foreach ($DB->request(['SELECT' => ['items_id', 'old_value'], 'FROM' => 'glpi_logs',
+                'WHERE' => $where + ['linked_action' => Log::HISTORY_DEL_RELATION, 'date_mod' => ['>=', $start . ' 00:00:00']]]) as $row) {
+                $printers_id = $parse($row['old_value'] ?? '');
+                if (isset($wanted[$printers_id])) {
+                    $left[(int) $row['items_id']][$printers_id] = [];
+                }
+            }
+            foreach (array_chunk(array_keys(array_intersect_key($changes, $wanted)), 100) as $chunk) {
+                foreach ($DB->request(['SELECT' => ['items_id', 'new_value'], 'FROM' => 'glpi_logs', 'WHERE' => $where + ['linked_action' => Log::HISTORY_ADD_RELATION,
+                    'OR' => array_map(static fn(int $id): array => ['new_value' => ['LIKE', '%(' . $id . ')']], $chunk)]]) as $row) {
+                    $printers_id = $parse($row['new_value'] ?? '');
+                    if (in_array($printers_id, $chunk, true)) {
+                        $left[(int) $row['items_id']][$printers_id] = [];
+                    }
+                }
+            }
+            foreach (array_chunk(array_keys($left), 500) as $chunk) {
+                foreach ($DB->request(['SELECT' => ['items_id', 'date_mod', 'linked_action', 'old_value', 'new_value'], 'FROM' => 'glpi_logs',
+                    'WHERE' => $where + ['items_id' => $chunk, 'linked_action' => [Log::HISTORY_ADD_RELATION, Log::HISTORY_DEL_RELATION]], 'ORDER' => ['date_mod', 'id']]) as $row) {
+                    $added       = (int) $row['linked_action'] === Log::HISTORY_ADD_RELATION;
+                    $printers_id = $parse($row[$added ? 'new_value' : 'old_value'] ?? '');
+                    if (isset($left[(int) $row['items_id']][$printers_id])) {
+                        $left[(int) $row['items_id']][$printers_id][] = [substr((string) $row['date_mod'], 0, 10), $added, (string) $row['date_mod']];
+                    }
+                }
+                $left = PluginPrintgestionContractfee::endLostLinks($left, $linked);
+                foreach ($DB->request(['SELECT' => ['id', 'name', 'contracttypes_id', 'begin_date', 'duration', 'renewal', 'entities_id', 'is_recursive'], 'FROM' => 'glpi_contracts',
+                    'WHERE' => ['id' => $chunk, 'is_deleted' => 0, 'is_template' => 0]]) as $contract) {
+                    foreach ($left[(int) $contract['id']] ?? [] as $printers_id => $moves) {
+                        $spans = array_filter(PluginPrintgestionContractfee::linkedSpans($moves, false), static fn(array $span): bool => $span[0] < $span[1]);
+                        $day   = $spans === [] ? '' : end($spans)[1];
+                        // Toujours lié (retiré puis remis) : le lien d'aujourd'hui suffit. Retiré le premier jour : le relevé de ce jour-là lui revient.
+                        if ($day >= $start && !$linked((int) $contract['id'], $printers_id)) {
+                            $out[$printers_id][] = $contract + ['left' => $day];
+                        }
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            PluginPrintgestionLogger::error('facturation', 'Historique des contrats illisible : une imprimante retirée de son contrat n\'est plus comptée.', $e);
+            return [];
+        }
+        return array_map(static function (array $contracts): array {
+            usort($contracts, static fn(array $a, array $b): int => [(string) $b['begin_date'], (int) $b['id']] <=> [(string) $a['begin_date'], (int) $a['id']]);
+            return $contracts;
+        }, $out);
     }
 
     /** Oublie les contrats et les tarifs lus d'avance (fin du calcul qui les a demandés). */

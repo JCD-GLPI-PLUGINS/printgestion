@@ -17,7 +17,7 @@ Le contrat a maintenant ses forfaits mensuels, et tout se règle dans son onglet
 ### Plusieurs contrats en cours
 
 - Onglet **Coût à la page** de l'imprimante, nouveau bouton **Changer de contrat**. Il apparaît à partir de deux contrats en cours, dont un avec un tarif. Un contrat terminé n'est pas proposé ; un contrat sans tarif est montré, mais ne peut pas être choisi.
-- Sans choix de votre part, rien ne change : le plugin prend un contrat en cours qui a un tarif, le plus récent. La ligne dit maintenant qu'il y en a d'autres.
+- Sans choix de votre part, le plugin prend un contrat en cours qui a un tarif, le plus récent. La ligne dit maintenant qu'il y en a d'autres.
 - Le choix s'applique à partir du 1er du mois en cours, d'office : les mois d'avant gardent leur contrat. Une date passée recalcule les périodes depuis cette date.
 - Il vaut pour l'onglet, la Facturation, l'export Excel et les envois programmés.
 - Le contrat choisi se termine, perd son tarif ou n'est plus lié à l'imprimante : le choix automatique reprend, et la ligne le dit.
@@ -29,6 +29,21 @@ Le contrat a maintenant ses forfaits mensuels, et tout se règle dans son onglet
 - Envois programmés et mail de commande : le contrat nommé est celui de la Facturation, même quand l'imprimante est encore liée au contrat d'un autre client.
 - Envoi programmé : une imprimante qui a deux lignes dans le fichier (contrat, tarif ou client changé en cours de mois) compte pour une dans « Envoyé à… ».
 - Facturation : recalculée tout de suite quand un contrat s'ouvre ou non aux sous-entités (jusqu'à 10 minutes d'attente avant).
+- **Imprimante retirée de son contrat avant l'envoi du rapport** : ses pages d'avant le retrait restent comptées à ce contrat, avec la mention « retirée du contrat ». Avant, elles disparaissaient de la Facturation et de l'envoi. Pareil pour une imprimante transférée à un autre client, même quand le transfert emporte aussi le contrat.
+- **Imprimante passée dans un contrat déjà en cours**, ou ajoutée à un second contrat : ce contrat compte du jour où elle y entre, l'autre garde les jours d'avant. Avant, tout le mois passait au nouveau tarif.
+- **Contrat qui n'a plus d'imprimante** : son forfait reste au client de la dernière. Avec deux envois pour ce client, il part dans celui où elle est cochée, plus dans les deux.
+- **Adresse refusée par le serveur de messagerie** : les autres destinataires reçoivent le rapport une seule fois, la date avance, et le résultat dit « pas parti pour… ». Avant, l'envoi repartait chaque jour à tout le monde.
+- **Envoyer maintenant** sur un envoi en retard : chaque période manquée part une fois, et la date avance. Avant, la tâche renvoyait la même période le lendemain. Un double clic, un clic pendant que la tâche envoie ou depuis une page qui n'est plus à jour ne fait plus partir le rapport deux fois : un message dit pourquoi.
+- **Actions → Envoyer maintenant** : la fenêtre nomme les clients en retard et les autres avant l'envoi.
+- **Envoyer maintenant** sur une fiche modifiée : rien ne part tant qu'elle n'est pas enregistrée. Avant, le rapport partait à l'ancien destinataire.
+- **Envoyer maintenant** sur un envoi tous les 2 mois ou plus : la dernière période de la série part, plus une période à cheval sur deux rapports.
+- Fiche d'un envoi enregistrée alors qu'il vient de partir : la date du prochain envoi ne revient plus en arrière.
+- Destinataire dont l'adresse est sur plusieurs comptes GLPI : il reçoit bien le fichier Excel.
+- Date changée par **Actions → Modifier** : le jour du mois choisi est gardé pour les envois suivants.
+- Imprimante décochée d'un envoi, puis sortie de son contrat : elle reste décochée si elle y revient.
+- Mail de plus de 30 lignes : les forfaits sont toujours nommés.
+- Forfaits sans prorata : le mois où l'imprimante quitte son contrat, ou où il se termine, est compté en entier.
+- Arrondi : un demi-centime monte toujours. Un montant déjà envoyé peut changer d'un centime s'il est recalculé.
 - Imprimante supprimée définitivement : son tarif est effacé aussi, plus seulement l'historique.
 
 Ajout en base : table `glpi_plugin_printgestion_contractfees`, colonne `contracts_id` de `glpi_plugin_printgestion_printerrates` et de `glpi_plugin_printgestion_printerratehistories`, colonne `contractfees_id` de `glpi_plugin_printgestion_billing_view`. « Mettre à jour » les pose ; sur un GLPI déjà en 1.0.8, le plugin le fait seul. Aucun droit ni aucune tâche nouvelle, script de sonde inchangé.

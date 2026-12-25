@@ -410,13 +410,27 @@ et rien n'est tracé.
 - **Rien n'est parti à la date prévue** : la tâche `PrintgestionBillingReports` passe une fois par jour (Configuration →
   Actions automatiques). Le motif est dans la colonne « Résultat du dernier envoi » et sur la carte de santé : notification « Print
   Gestion - Compteurs programmés » désactivée, aucun destinataire avec une adresse, type de document xlsx non autorisé,
-  serveur de messagerie. L'envoi garde sa date et repart au passage suivant ; « Envoyer maintenant » le rejoue tout de
-  suite.
-- **Le mail arrive sans le fichier** : le destinataire n'est pas un utilisateur GLPI. Le choisir dans « utilisateurs
-  GLPI », ou activer « Joindre les documents aux notifications pour les utilisateurs anonymes » (Configuration →
+  serveur de messagerie. L'envoi garde sa date et repart au passage suivant ; « Envoyer maintenant » fait la même chose tout
+  de suite : chaque période manquée part une fois, et la date avance.
+- **« Envoyé à 1 destinataire(s) sur 2, pas parti pour … »** (1.0.8) : le serveur de messagerie a refusé cette adresse, ou
+  l'envoi s'est arrêté avant elle. Les autres ont reçu le rapport, la date avance, rien ne repart en double. Corriger l'adresse
+  et lui envoyer le fichier (Facturation → Exporter Excel). « Rattrapage de 3 périodes, pas parti pour … » nomme les périodes.
+  La carte de santé le montre jusqu'à l'envoi suivant. Tant que l'envoi a du retard, les passages suivants gardent la mention
+  (« Avant : pas parti pour … »).
+- **« Cet envoi est déjà en cours »** (1.0.8) : la tâche, ou une autre page, est en train de l'envoyer. Rien ne part deux fois.
+- **« Cet envoi a changé depuis l'affichage de la page »** ou **« Envoi mis en pause entre-temps »** (1.0.8) : la page n'était
+  plus à jour, le clic n'a rien envoyé. Rouvrir la fiche, lire le résultat, recommencer si besoin.
+- **« Rien n'est parti : enregistrez d'abord vos modifications »** (1.0.8) : « Envoyer maintenant » envoie la fiche enregistrée.
+  Destinataire, imprimante, cadence, date ou état changés à l'écran : Enregistrer, rouvrir la fiche, puis envoyer.
+- **Envoi tous les 2 mois ou plus, « Envoyer maintenant » entre deux dates** (1.0.8) : c'est la dernière période de la série qui part
+  (le troisième trimestre, en décembre), jamais une période à cheval sur deux rapports.
+- **Le mail arrive sans le fichier** : le destinataire n'est pas un utilisateur GLPI. Le choisir parmi les utilisateurs (une
+  adresse portée par plusieurs comptes convient, depuis la 1.0.8, si l'envoi n'a pas d'adresse d'un inconnu de GLPI à côté), ou activer « Joindre les documents aux notifications pour les utilisateurs anonymes » (Configuration →
   Notifications → Configuration des notifications).
-- **Une imprimante manque** : elle n'a pas de contrat en cours (même règle que l'écran Facturation), ou elle est
-  décochée dans l'envoi.
+- **Une imprimante manque** : elle n'avait pas de contrat en cours pendant la période (même règle que l'écran Facturation), ou
+  elle est décochée dans l'envoi. Retirée de son contrat ou transférée avant l'envoi, ses pages d'avant y sont (1.0.8).
+- **Envoi en pause réactivé** : il envoie les périodes passées pendant la pause. Changer la date avant de le réactiver.
+- **Destinataire désactivé ou à la corbeille dans GLPI** : il reçoit toujours. Le retirer de l'envoi.
 - Le fichier envoyé est gardé dans les Documents de GLPI, dans l'entité du client (un seul par envoi : celui de la
   dernière période remplace le précédent).
 - **Tâche restée arrêtée** (1.0.3) : chaque échéance manquée part avec sa propre période, la plus ancienne d'abord,

@@ -131,7 +131,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $selection = ['view' => 'printer', 'printers' => [], 'lines' => [], 'entities' => [], 'pending' => true];
         if (Session::haveRight(self::$rightname, CREATE)) {
             foreach ($DB->request([
-                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id', 'period_start', 'contractfees_id'],
+                'SELECT' => ['id', 'view_mode', 'printers_id', 'entities_id', 'period_start', 'contracts_id', 'contractfees_id'],
                 'FROM'   => self::getTable(),
                 'WHERE'  => ['id' => array_map('intval', $ids), 'users_id' => (int) Session::getLoginUserID()],
             ]) as $row) {
@@ -142,7 +142,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
                 } else {
                     $selection['printers'][] = (int) $row['printers_id'];
                     // Une imprimante coupée en deux parties (deux clients) : seule la partie cochée part.
-                    $selection['lines'][]    = self::lineKey((int) $row['printers_id'], (string) $row['period_start'], (int) $row['contractfees_id']);
+                    $selection['lines'][]    = self::lineKey($row);
                 }
             }
         }
@@ -154,9 +154,13 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         }
     }
 
-    /** Clé d'une ligne de la vue par imprimante : l'imprimante (ou le forfait) et le début de sa partie de période. */
-    public static function lineKey(int $printers_id, string $period_start, int $contractfees_id = 0): string {
-        return ($contractfees_id > 0 ? 'f' . $contractfees_id : $printers_id) . '|' . substr($period_start, 0, 10);
+    /**
+     * Clé d'une ligne de la vue par imprimante : l'imprimante (ou le forfait), le début de sa partie de période et son contrat (retirée le
+     * premier jour, elle a deux lignes qui commencent ce jour-là).
+     */
+    public static function lineKey(array $row): string {
+        $fee = (int) ($row['contractfees_id'] ?? 0);
+        return implode('|', [$fee > 0 ? 'f' . $fee : (int) $row['printers_id'], substr((string) ($row['period_start'] ?? ''), 0, 10), (int) ($row['contracts_id'] ?? 0)]);
     }
 
     /**
@@ -167,7 +171,7 @@ class PluginPrintgestionBillingview extends CommonDBTM {
         $keep_lines    = array_flip(array_map('strval', $selection['lines'] ?? []));
         $keep_printers = isset($selection['lines']) ? [] : array_flip(array_map('intval', $selection['printers'] ?? []));
         $keep_entities = array_flip(array_map('intval', $selection['entities'] ?? []));
-        return array_values(array_filter($rows, static fn(array $row) => isset($keep_lines[self::lineKey((int) $row['printers_id'], (string) ($row['period_start'] ?? ''), (int) ($row['contractfees_id'] ?? 0))])
+        return array_values(array_filter($rows, static fn(array $row) => isset($keep_lines[self::lineKey($row)])
             || isset($keep_printers[(int) $row['printers_id']])
             || isset($keep_entities[(int) $row['entities_id']])));
     }

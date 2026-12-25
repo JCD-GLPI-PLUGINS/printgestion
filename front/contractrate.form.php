@@ -31,11 +31,11 @@ if (isset($_POST['add_rate'])) {
     $rate    = (float)str_replace(',', '.', (string)($_POST['rate'] ?? '0'));
     $rate    = max(0.0, min(9999.999999, $rate));
     $actif   = ((int)($_POST['actif'] ?? 1) === 1) ? 1 : 0;
-    // Applicable à partir du : le 1er du mois en cours si rien n'est saisi (un mois déjà facturé garde ses tarifs).
+    // À partir du : le 1er du mois en cours si rien n'est saisi (un mois déjà facturé garde ses tarifs).
     $from    = PluginPrintgestionPrinterrate::parseFrom((string) ($_POST['date_start'] ?? ''));
 
     if ($from === false) {
-        Session::addMessageAfterRedirect(htmlspecialchars(__('Applicable à partir du : une date valide.', 'printgestion'), ENT_QUOTES, 'UTF-8'), true, ERROR);
+        Session::addMessageAfterRedirect(htmlspecialchars(__('À partir du : une date valide.', 'printgestion'), ENT_QUOTES, 'UTF-8'), true, ERROR);
     } elseif (PluginPrintgestionContractrate::addRate($contracts_id, $type, $rate, $actif, $from) > 0) {
         Session::addMessageAfterRedirect(__('Tarif ajouté', 'printgestion'), true, INFO);
     }

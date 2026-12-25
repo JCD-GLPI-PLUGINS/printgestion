@@ -327,7 +327,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
 
     /** Forfait sur une période : prix mensuel × mois (au prorata, PluginPrintgestionPeriod::monthsInForce), arrondi au centime. */
     public static function contractPriceFor(?float $monthly, float $months): float {
-        return ($monthly === null || $monthly <= 0 || $months <= 0) ? 0.0 : round($monthly * $months, 2);
+        return ($monthly === null || $monthly <= 0 || $months <= 0) ? 0.0 : round(round($monthly * $months, 6), 2);
     }
 
     /** Forfait lisible : « 15,00 €/mois × 3 mois = 45,00 € » (onglet de l'imprimante), sans le total si $with_total est faux (export). */
@@ -401,7 +401,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         }
         $from = self::parseFrom($raw_from);
         if ($from === false) {
-            $errors[] = __('Applicable à partir du : une date valide.', 'printgestion');
+            $errors[] = __('À partir du : une date valide.', 'printgestion');
         }
         if (!empty($errors)) {
             return $errors;
@@ -430,7 +430,7 @@ class PluginPrintgestionPrinterrate extends CommonDBTM {
         $unchanged = false;
         $from      = self::parseFrom($raw_from);
         if ($from === false) {
-            return [__('Applicable à partir du : une date valide.', 'printgestion')];
+            return [__('À partir du : une date valide.', 'printgestion')];
         }
         if ($contracts_id > 0) {
             $day     = max($from, date('Y-m-d'));

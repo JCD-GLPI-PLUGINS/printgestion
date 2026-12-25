@@ -85,6 +85,35 @@ $check('champ Destinataires : rien de choisi', $S::splitRecipients(null), ['user
 $check('nom du fichier : client simple', $S::buildFilename('MAIRIEEXEMPLE', '2026-10-01', '2026-10-31'), 'Compteurs_MAIRIEEXEMPLE_2026-10-01_2026-10-31.xlsx');
 $check('nom du fichier : accents, espaces et apostrophes retirés', $S::buildFilename("Mairie d'Exemple — Écoles", '2026-10-01', '2026-10-31'), 'Compteurs_Mairie-d-Exemple-Ecoles_2026-10-01_2026-10-31.xlsx');
 $check('nom du fichier : client sans lettre', $S::buildFilename('—', '2026-10-01', '2026-10-31'), 'Compteurs_client_2026-10-01_2026-10-31.xlsx');
+$check('résultat à regarder : rien parti, ou un destinataire sans rien ; ni un envoi normal, ni un client sans imprimante', array_map([$S, 'isProblem'], [
+    'Non envoyé : échec d\'envoi.', 'Envoyé à 1 destinataire(s) sur 2, pas parti pour a@exemple.fr : 2 imprimante(s).', 'Envoyé à 2 destinataire(s) : 2 imprimante(s).', 'Rien envoyé : aucune imprimante sous contrat à compter.', '',
+]), [true, true, false, false, false]);
+$row = static fn(string $next, string $last, string $result): array => ['date_next' => $next, 'date_last' => $last . ' 08:00:00', 'last_result' => $result];
+$check('manque d\'un passage d\'avant : gardé tant que le retard n\'est pas soldé, pas d\'un mois à l\'autre', [
+    $S::unsettled($row('2026-12-03', '2026-12-25', 'Rattrapage de 12 périodes, pas parti pour a@exemple.fr : Octobre 2026.')),
+    $S::unsettled($row('2026-12-25', '2026-12-25', 'Non envoyé : 550. Avant : pas parti pour a@exemple.fr : Octobre 2026.')),
+    $S::unsettled($row('2027-01-03', '2026-12-03', 'Envoyé à 1 destinataire(s) sur 2, pas parti pour a@exemple.fr : 2 imprimante(s), Novembre 2026.')),
+    $S::unsettled($row('2026-12-03', '2026-12-25', 'Non envoyé : 550.')),
+    $S::unsettled(['date_next' => '2026-12-03', 'date_last' => null, 'last_result' => null]),
+], ['pas parti pour a@exemple.fr : Octobre 2026.', 'pas parti pour a@exemple.fr : Octobre 2026.', '', '', '']);
+// « Envoyer maintenant » : la fiche enregistrée seulement, et la dernière période entière de la série.
+$saved = ['months' => 1, 'is_active' => 1, 'date_next' => '2027-01-03', 'date_last' => null, 'users' => '4,2', 'emails' => 'a@exemple.fr, b@exemple.fr', 'printers_excluded' => '12,99'];
+$posted = ['months' => '1', 'is_active' => '1', 'date_next' => '2027-01-03', 'shown' => '2027-01-03|1|', 'recipients' => ['2', '4', 'B@exemple.fr', 'a@exemple.fr'], 'printers_listed' => '10,11,12', 'printers' => ['10', '11']];
+$check('fiche pas touchée : rien à enregistrer, même si l\'envoi a avancé depuis', [$S::hasUnsavedChanges($posted, $saved), $S::hasUnsavedChanges($posted, ['date_next' => '2027-02-03'] + $saved), $S::hasUnsavedChanges(['id' => 3], $saved)], [false, false, false]);
+$check('mis en pause par un collègue depuis l\'affichage : rien à enregistrer, c\'est la pause qui est dite', $S::hasUnsavedChanges($posted, ['is_active' => 0] + $saved), false);
+$check('cadence, pause, date, destinataire ou imprimante changés à l\'écran : à enregistrer d\'abord', array_map(static fn(array $change): bool => $S::hasUnsavedChanges($change + $posted, $saved), [
+    ['months' => '3'], ['is_active' => '0'], ['date_next' => '2027-01-15'], ['recipients' => ['2', '4', 'a@exemple.fr']], ['recipients' => ['2', '4', 'a@exemple.fr', 'c@exemple.fr']],
+    ['recipients' => ['2', 'a@exemple.fr', 'b@exemple.fr']], ['printers' => ['10']], ['printers' => ['10', '11', '12']],
+]), array_fill(0, 8, true));
+$last = static fn(string $next, int $months, string $today): array => array_values($S::periodFor($months, $S::lastReference($next, $months, $today)));
+$check('dernière période entière : tous les mois, le mois d\'avant', [$last('2027-01-03', 1, '2026-12-25'), $last('2027-01-03', 1, '2027-01-02'), $last('2027-06-01', 1, '2026-12-25')], [['2026-11-01', '2026-11-30'], ['2026-12-01', '2026-12-31'], ['2026-11-01', '2026-11-30']]);
+$check('tous les trois mois ou plus : la période de la série, jamais à cheval sur deux', [$last('2027-01-01', 3, '2026-12-25'), $last('2027-01-15', 3, '2027-01-02'), $last('2027-02-28', 6, '2026-12-25'), $last('2026-03-31', 12, '2026-12-25'), $last('2026-06-01', 2, '2026-12-25')],
+    [['2026-07-01', '2026-09-30'], ['2026-10-01', '2026-12-31'], ['2026-02-01', '2026-07-31'], ['2025-03-01', '2026-02-28'], ['2026-10-01', '2026-11-30']]);
+$long = $S::joinResults(str_repeat('é', 400), 'Avant : pas parti pour a@exemple.fr : Octobre 2026.');
+$check('résultat trop long : la première phrase se raccourcit, le manque reste lisible', [mb_strlen($long), str_ends_with($long, '… Avant : pas parti pour a@exemple.fr : Octobre 2026.'), $S::joinResults('Court.', 'Avant.')], [250, true, 'Court. Avant.']);
+$shown = ['date_next' => '2026-12-03', 'is_active' => '1', 'date_last' => null];
+$check('état affiché d\'un envoi : change avec sa date, sa pause et chaque passage', array_map([$S, 'shownState'], [$shown, ['is_active' => 0] + $shown, ['date_last' => '2026-12-03 08:00:00'] + $shown]),
+    ['2026-12-03|1|', '2026-12-03|0|', '2026-12-03|1|2026-12-03 08:00:00']);
 $check('cadences lisibles', [$S::cadenceLabel(1), $S::cadenceLabel(2), $S::cadenceLabel(3), $S::cadenceLabel(12)], ['Tous les mois', 'Tous les 2 mois', 'Tous les 3 mois (trimestre)', 'Tous les ans']);
 
 // ── Relevé demandé au client ─────────────────────────────────────────────────────────────────────
