@@ -289,7 +289,9 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
 
     /**
      * GLPI ne joint un document qu'aux destinataires qui sont des utilisateurs GLPI, sauf si « joindre les documents
-     * aux notifications pour les anonymes » est activé : les adresses libres qui recevraient le mail sans le fichier.
+     * aux notifications pour les anonymes » est activé : les adresses qui recevraient le mail sans le fichier. Un utilisateur
+     * choisi dont l'adresse est aussi sur un autre compte n'y est qu'à côté d'une adresse libre : seul, send() s'en charge. Son adresse,
+     * tapée en plus, n'est pas une adresse libre (recipientsOf()).
      */
     public static function addressesWithoutAttachment(array $fields): array {
         global $CFG_GLPI;
@@ -297,13 +299,20 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         if (!empty($CFG_GLPI['attach_documents_to_notifications_for_anonymous'])) {
             return [];
         }
-        $out = [];
-        foreach (self::parseEmails((string) ($fields['emails'] ?? ''))['valid'] as $email) {
-            if (!(new User())->getFromDBbyEmail($email)) {
-                $out[] = $email;
-            }
-        }
-        return $out;
+        $users = array_map('strtolower', array_column(PluginPrintgestionAlert::resolveUsers(self::parseIds($fields['users'] ?? '')), 'email'));
+        $free  = self::unknownToGlpi(array_values(array_filter(self::parseEmails((string) ($fields['emails'] ?? ''))['valid'],
+            static fn(string $email): bool => !in_array(strtolower($email), $users, true))));
+        return $free === [] ? [] : array_merge($free, self::sharedAddresses($fields));
+    }
+
+    /** Adresses que GLPI ne rattache pas à un seul utilisateur (aucun, ou plusieurs). */
+    private static function unknownToGlpi(array $emails): array {
+        return array_values(array_filter($emails, static fn(string $email): bool => !(new User())->getFromDBbyEmail($email)));
+    }
+
+    /** Utilisateurs choisis dont l'adresse est aussi celle d'un autre compte (compte normal et compte d'administration). */
+    private static function sharedAddresses(array $fields): array {
+        return self::unknownToGlpi(array_column(PluginPrintgestionAlert::resolveUsers(self::parseIds($fields['users'] ?? '')), 'email'));
     }
 
     // ── Enregistrement ─────────────────────────────────────────────────────────
@@ -337,6 +346,10 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             $errors[] = __('Cadence inconnue.', 'printgestion');
         }
         $date_next = (string) ($input['date_next'] ?? '');
+        if ($id > 0 && $date_next !== '' && $date_next === explode('|', (string) ($input['shown'] ?? ''))[0]) {
+            // Date laissée telle qu'affichée : celle d'aujourd'hui reste, un envoi parti entre-temps l'a peut-être avancée.
+            $date_next = (string) $schedule->fields['date_next'];
+        }
         $valid     = preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date_next) === 1 && checkdate((int) substr($date_next, 5, 2), (int) substr($date_next, 8, 2), (int) substr($date_next, 0, 4));
         if (!$valid) {
             $errors[] = __('Date du prochain envoi : une date valide.', 'printgestion');
@@ -365,7 +378,9 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $offered  = array_keys(self::printersOf($entities_id)['printers']);
         $listed   = array_intersect(self::parseIds($input['printers_listed'] ?? ''), $offered);
         $checked  = array_intersect(self::parseIds($input['printers'] ?? []), $offered);
-        $excluded = array_values(array_diff($listed, $checked));
+        // Décochée avant et plus proposée (retirée de son contrat) : elle le reste, ses derniers jours ne reviennent pas.
+        $hidden   = $id > 0 ? array_diff(self::parseIds($schedule->fields['printers_excluded'] ?? ''), $offered) : [];
+        $excluded = array_values(array_merge(array_diff($listed, $checked), $hidden));
         if ($offered !== [] && array_diff($offered, $excluded) === []) {
             $errors[] = __('Aucune imprimante cochée : le rapport serait vide.', 'printgestion');
         }
@@ -397,6 +412,13 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
                 : (int) substr($date_next, 8, 2);
         }
         if ($id > 0) {
+            if ($date_next === (string) $schedule->fields['date_next']) {
+                // Date pas touchée : pas réécrite, un envoi en cours est peut-être en train de l'avancer.
+                unset($row['date_next']);
+                if ((int) ($schedule->fields['anchor_day'] ?? 0) > 0) {
+                    unset($row['anchor_day']);
+                }
+            }
             $DB->update(self::getTable(), $row, ['id' => $id]);
         } else {
             $DB->insert(self::getTable(), $row + ['users_id' => (int) Session::getLoginUserID(), 'date_creation' => $now]);
@@ -407,7 +429,7 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $without  = self::addressesWithoutAttachment($fields);
         if ($without !== []) {
             $warnings[] = sprintf(
-                __('%s : cette adresse n\'est pas celle d\'un utilisateur GLPI. GLPI ne lui joindra le fichier Excel que si « Joindre les documents aux notifications pour les utilisateurs anonymes » est activé (Configuration → Notifications → Configuration des notifications) ; sinon, la choisir parmi les utilisateurs.', 'printgestion'),
+                __('%s : cette adresse n\'est pas celle d\'un utilisateur GLPI, ou elle est sur plusieurs comptes. GLPI ne lui joindra le fichier Excel que si « Joindre les documents aux notifications pour les utilisateurs anonymes » est activé (Configuration → Notifications → Configuration des notifications) ; sinon, la choisir parmi les utilisateurs.', 'printgestion'),
                 implode(', ', $without)
             );
         }
@@ -511,15 +533,15 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
      * Envoie le rapport d'un envoi programmé pour la période qui précède la date de référence.
      *
      * @param ?string $today  date de référence de la période : aujourd'hui, ou l'échéance manquée qu'on rattrape
-     * @param bool    $manual « Envoyer maintenant » : même rapport, la date du prochain envoi ne bouge pas
+     * @param bool    $manual envoi à la demande : même rapport, la date du prochain envoi ne bouge pas (voir sendNow())
      * @param bool    $step   rattrapage : envoi parti, la date avance d'une échéance seulement (la suivante est peut-être
      *                        en retard aussi) ; sinon elle saute après aujourd'hui
      * @param ?string $next   rattrapage : l'échéance suivante, calculée avec le jour prévu d'origine (un envoi du 31 reste
      *                        le 31 après février)
-     * @return array ['ok' => bool, 'sent' => int, 'message' => string, 'period' => string]
+     * @return array ['ok' => bool, 'sent' => int, 'message' => string, 'period' => string, 'missing' => string[] (absent : personne)]
      */
     public static function send(int $id, ?string $today = null, bool $manual = false, bool $step = false, ?string $next = null): array {
-        global $DB;
+        global $DB, $CFG_GLPI;
 
         $today    = $today ?? date('Y-m-d');
         $schedule = new self();
@@ -540,13 +562,13 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $period = self::periodFor($months, $today);
         $label  = PluginPrintgestionPeriod::exportLabel(self::periodKey($period['start'], $period['end']), $period['start'], $period['end']);
         $done   = static function (bool $ok, int $sent, string $message, bool $advance) use ($DB, $id, $fields, $months, $today, $manual, $step, $next, $label): array {
-            $update = ['last_result' => mb_substr($message, 0, 250), 'date_last' => date('Y-m-d H:i:s')];
             if ($advance && !$manual) {
-                $update['date_next'] = $step
+                // Date changée dans la fiche pendant l'envoi : c'est elle qui reste.
+                $DB->update(self::getTable(), ['date_next' => $step
                     ? ($next ?? self::stepDate((string) $fields['date_next'], $months, self::anchorDay($fields)))
-                    : self::nextDate((string) $fields['date_next'], $months, $today, self::anchorDay($fields));
+                    : self::nextDate((string) $fields['date_next'], $months, $today, self::anchorDay($fields))], ['id' => $id, 'date_next' => $fields['date_next']]);
             }
-            $DB->update(self::getTable(), $update, ['id' => $id]);
+            $DB->update(self::getTable(), ['last_result' => mb_substr($message, 0, 250), 'date_last' => date('Y-m-d H:i:s')], ['id' => $id]);
             return ['ok' => $ok, 'sent' => $sent, 'message' => $message, 'period' => $label];
         };
 
@@ -573,13 +595,42 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             return $done(false, 0, sprintf(__('Non envoyé : %s.', 'printgestion'), $e instanceof RuntimeException ? $e->getMessage() : __('fichier Excel non préparé (détail dans le journal printgestion)', 'printgestion')), false);
         }
 
-        $result = PluginPrintgestionNotify::raise($schedule, 'billing_report', [
-            'recipients' => $recipients,
-            'rows'       => $rows,
-            'period'     => PluginPrintgestionPeriod::describe($period['start'], $period['end']),
-            'client'     => $client,
-        ]);
-        if (!$result['ok']) {
+        $without = self::addressesWithoutAttachment($fields);
+        $attach  = $CFG_GLPI['attach_documents_to_notifications_for_anonymous'] ?? 0;
+        if ($without === [] && self::sharedAddresses($fields) !== []) {
+            // Que des utilisateurs de GLPI, dont un a son adresse sur deux comptes : GLPI le prend pour un inconnu et ne joindrait
+            // rien. Le temps de cet envoi seulement.
+            $CFG_GLPI['attach_documents_to_notifications_for_anonymous'] = 1;
+        }
+        try {
+            $result = PluginPrintgestionNotify::raise($schedule, 'billing_report', [
+                'recipients' => $recipients,
+                'rows'       => $rows,
+                'period'     => PluginPrintgestionPeriod::describe($period['start'], $period['end']),
+                'client'     => $client,
+            ]);
+        } finally {
+            $CFG_GLPI['attach_documents_to_notifications_for_anonymous'] = $attach;
+        }
+        $note = $without === [] ? '' : ' ' . sprintf(__('Fichier non joint pour %s.', 'printgestion'), self::shortList($without));
+        // Ceux qui n'ont rien reçu : adresse refusée, ou message jamais préparé (erreur après le premier).
+        $missing = [];
+        foreach (array_merge($result['refused'], array_column($recipients, 'email')) as $email) {
+            if (!in_array(strtolower((string) $email), array_map('strtolower', $result['delivered']), true)) {
+                $missing[strtolower((string) $email)] ??= (string) $email;
+            }
+        }
+        $missing = array_values($missing);
+        if ((int) $result['sent'] > 0 && $missing !== []) {
+            // Parti pour les uns, pas pour les autres : recommencer enverrait le même rapport chaque jour aux premiers et
+            // bloquerait les périodes suivantes. La date avance ; la carte de santé garde le manque en vue (isProblem()).
+            PluginPrintgestionLogger::warning('compteurs', sprintf('Envoi programmé #%1$d (%2$s, %3$s) : parti pour %4$d destinataire(s), pas parti pour %5$s : %6$s.',
+                $id, $client, $label, $result['sent'], implode(', ', $missing), $result['error'] !== '' ? $result['error'] : 'écarté par GLPI'));
+            return $done(true, (int) $result['sent'], sprintf(__('Envoyé à %1$d destinataire(s) sur %2$d, pas parti pour %3$s : %4$s, %5$s.', 'printgestion'),
+                $result['sent'], $result['sent'] + count($missing), self::shortList($missing), self::describeContent($rows), $label) . $note, true) + ['missing' => $missing];
+        }
+        // Parti au moins une fois pour chacun : c'est envoyé, même si un second message à la même adresse a été refusé.
+        if ((int) $result['sent'] === 0) {
             PluginPrintgestionLogger::warning('compteurs', sprintf('Envoi programmé #%1$d (%2$s, %3$s) non parti : %4$s.', $id, $client, $label, $result['error']));
             return $done(false, 0, sprintf(__('Non envoyé : %s.', 'printgestion'), $result['error']), false);
         }
@@ -597,7 +648,200 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
             $result['sent'],
             self::describeContent($rows),
             $label
-        ), true);
+        ) . $note, true);
+    }
+
+    /** « a@x.fr, b@x.fr… » : deux adresses au plus, le résultat tient dans sa colonne. */
+    private static function shortList(array $emails): string {
+        return implode(', ', array_slice($emails, 0, 2)) . (count($emails) > 2 ? '…' : '');
+    }
+
+    /**
+     * Manque d'un passage d'avant : « pas parti pour x : octobre ». Gardé tant que le retard n'est pas soldé (l'échéance suivante était
+     * déjà atteinte ce jour-là) ; quand elle arrive à son heure, il a eu tout ce temps pour être vu.
+     */
+    public static function unsettled(array $row): string {
+        $result = (string) ($row['last_result'] ?? '');
+        $at     = mb_strpos($result, __('pas parti pour', 'printgestion'));
+        return $at === false || (string) $row['date_next'] > substr((string) ($row['date_last'] ?? ''), 0, 10) ? '' : mb_substr($result, $at);
+    }
+
+    /** Deux phrases dans les 250 caractères du résultat : la première se raccourcit, la seconde reste lisible. */
+    public static function joinResults(string $first, string $second): string {
+        $room = max(60, 249 - mb_strlen($second));
+        return mb_substr((mb_strlen($first) > $room ? mb_substr($first, 0, $room - 1) . '…' : $first) . ' ' . $second, 0, 250);
+    }
+
+    /** Résultat à regarder : rien n'est parti, ou un destinataire n'a rien reçu (mêmes mots que send() et sendDue()). */
+    public static function isProblem(string $result): bool {
+        return str_starts_with($result, __('Non envoyé', 'printgestion')) || str_contains($result, __('pas parti pour', 'printgestion'));
+    }
+
+    /** Envoi actif dont la date est atteinte, relu en base ; null sinon. */
+    private static function dueRow(int $id, string $today): ?array {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $id]])->current();
+        return is_array($row) && self::isDue($row, $today) ? $row : null;
+    }
+
+    /** Envoi actif, date atteinte ? */
+    public static function isDue(array $row, string $today): bool {
+        return !empty($row['is_active']) && (string) ($row['date_next'] ?? '') !== '' && (string) $row['date_next'] <= $today;
+    }
+
+    /** Un envoi à la fois : la tâche et « Envoyer maintenant » ne font jamais partir la même période en même temps. null : déjà en cours. */
+    private static function exclusively(int $id, callable $work): ?array {
+        $lock = 'billing_schedule_' . $id;
+        if (!PluginPrintgestionLogger::lock($lock)) {
+            return null;
+        }
+        try {
+            return $work();
+        } finally {
+            PluginPrintgestionLogger::releaseLock($lock);
+        }
+    }
+
+    /** « Envoyer maintenant » cliqué sur une fiche dont les champs ne sont pas ceux de la base (modifiée sans l'enregistrer) ? */
+    public static function hasUnsavedChanges(array $input, array $fields): bool {
+        if (!isset($input['months'])) {
+            return false;
+        }
+        $sorted = static function (array $list): array {
+            sort($list);
+            return $list;
+        };
+        $chosen = self::splitRecipients($input['recipients'] ?? []);
+        $listed = self::parseIds($input['printers_listed'] ?? '');
+        $lower  = static fn(array $emails): array => $sorted(array_map('strtolower', $emails));
+        // Date et pause comparées à ce que la page affichait : changées par la tâche ou un collègue, changedSince() le dira.
+        [$date, $active] = explode('|', (string) ($input['shown'] ?? self::shownState($fields))) + ['', ''];
+        return (int) $input['months'] !== self::normalizeMonths($fields['months'])
+            || empty($input['is_active']) !== empty($active)
+            || (string) ($input['date_next'] ?? '') !== $date
+            || $sorted($chosen['users']) !== $sorted(self::parseIds($fields['users'] ?? ''))
+            || $lower(array_merge($chosen['emails']['valid'], $chosen['emails']['invalid'])) !== $lower(self::parseEmails((string) ($fields['emails'] ?? ''))['valid'])
+            || $sorted(array_diff($listed, self::parseIds($input['printers'] ?? []))) !== $sorted(array_intersect($listed, self::parseIds($fields['printers_excluded'] ?? '')));
+    }
+
+    /**
+     * Mois de référence de la dernière période entière d'une série (periodFor()). Tous les trois mois, prochain envoi en janvier : en
+     * décembre, le troisième trimestre, pas septembre à novembre, dont une partie est déjà partie et l'autre repartirait en janvier.
+     */
+    public static function lastReference(string $date_next, int $months, string $today): string {
+        $months = self::normalizeMonths($months);
+        $first  = (new DateTimeImmutable($date_next))->modify('first day of this month');
+        $index  = static fn(DateTimeImmutable $date): int => 12 * (int) $date->format('Y') + (int) $date->format('n');
+        $steps  = (int) floor(($index(new DateTimeImmutable($today)) - $index($first)) / $months);
+        return $first->modify(sprintf('%+d months', $steps * $months))->format('Y-m-d');
+    }
+
+    /** Ce qu'une page affiche d'un envoi, renvoyé avec le geste : sa date, s'il est actif, son dernier passage. */
+    public static function shownState(array $fields): string {
+        return implode('|', [(string) ($fields['date_next'] ?? ''), empty($fields['is_active']) ? '0' : '1', (string) ($fields['date_last'] ?? '')]);
+    }
+
+    /** Pourquoi rien ne part : l'envoi n'est plus celui que la page affichait. Vide : rien n'a changé, ou seulement un échec de plus. */
+    private static function changedSince(int $id, string $shown): string {
+        global $DB;
+
+        $row = $DB->request(['FROM' => self::getTable(), 'WHERE' => ['id' => $id]])->current();
+        if (!is_array($row) || $shown === self::shownState($row)) {
+            return '';
+        }
+        [$date, $active] = array_pad(explode('|', $shown), 2, '');
+        if ($active === '1' && empty($row['is_active'])) {
+            return __('Envoi mis en pause entre-temps : rien de plus n\'est parti.', 'printgestion');
+        }
+        $last = (string) ($row['last_result'] ?? '');
+        if ($date === (string) $row['date_next'] && $active === (empty($row['is_active']) ? '0' : '1') && str_starts_with($last, __('Non envoyé', 'printgestion'))) {
+            return '';
+        }
+        return trim(__('Cet envoi a changé depuis l\'affichage de la page : rien de plus n\'est parti.', 'printgestion')
+            . ($last === '' ? '' : ' ' . sprintf(__('Dernier résultat, le %1$s : %2$s', 'printgestion'), Html::convDateTime((string) $row['date_last']), $last)));
+    }
+
+    /**
+     * « Envoyer maintenant ». Date déjà atteinte (échec, tâche arrêtée) : ce que la tâche ferait, chaque période manquée part et
+     * la date avance — sinon la tâche renverrait la même période le lendemain. Autrement, la dernière période entière de la série part
+     * (lastReference()), sans toucher à la date.
+     *
+     * @param ?string $shown ce que la page affichait de cet envoi (shownState()) : s'il a changé depuis (tâche passée, second clic, pause),
+     *                       rien ne part et le message le dit
+     * @return array liste de résultats de send(), une période chacun ('skipped' : rien n'a été fait)
+     */
+    public static function sendNow(int $id, ?string $shown = null): array {
+        // Messages d'information de GLPI sur le fichier (« Document copié », « Fichier supprimé ») : le résultat suffit.
+        $infos = $_SESSION['MESSAGE_AFTER_REDIRECT'][INFO] ?? null;
+        $only  = static fn(string $message): array => [['ok' => false, 'sent' => 0, 'message' => $message, 'period' => '', 'skipped' => true]];
+        try {
+            return self::exclusively($id, static function () use ($id, $shown, $only): array {
+                $today    = date('Y-m-d');
+                $changed  = $shown === null ? '' : self::changedSince($id, $shown);
+                $schedule = new self();
+                return match (true) {
+                    $changed !== ''                    => $only($changed),
+                    self::dueRow($id, $today) !== null => self::sendDue($id, $today),
+                    default                            => [self::send($id, $schedule->getFromDB($id)
+                        ? self::lastReference((string) $schedule->fields['date_next'], (int) $schedule->fields['months'], $today) : null, true)],
+                };
+            }) ?? $only(__('Cet envoi est déjà en cours : attendez son résultat.', 'printgestion'));
+        } finally {
+            unset($_SESSION['MESSAGE_AFTER_REDIRECT'][INFO]);
+            if ($infos !== null) {
+                $_SESSION['MESSAGE_AFTER_REDIRECT'][INFO] = $infos;
+            }
+        }
+    }
+
+    /**
+     * Les périodes dues d'un envoi dont la date est atteinte, de la plus ancienne à la plus récente, jusqu'au premier échec : les
+     * suivantes attendent, jamais un trou. « Périodes rattrapées par passage » à 0 : la dernière échéance atteinte seulement.
+     * La fiche est relue avant chaque période : mise en pause ou changée de date entre-temps, l'envoi s'arrête là.
+     *
+     * @return array liste de résultats de send()
+     */
+    private static function sendDue(int $id, string $today): array {
+        global $DB;
+
+        $max    = (int) PluginPrintgestionBilling::getSettings()['catchup_max'];
+        $out    = [];
+        $before = null;
+        while (count($out) < max(1, $max) && ($row = self::dueRow($id, $today)) !== null) {
+            $before ??= self::unsettled($row);
+            // Jour de la série gardé d'une échéance à l'autre et d'un passage à l'autre : chaque envoi range comme date suivante
+            // l'échéance d'après de la même série (31/01, 28/02, 31/03…), pas la date d'avant avancée d'un mois.
+            $day    = self::anchorDay($row);
+            $months = (int) $row['months'];
+            $dates  = self::missedDates((string) $row['date_next'], $months, $today, $max > 0 ? 1 : PHP_INT_MAX, $day);
+            $date   = (string) end($dates);
+            try {
+                $result = self::send($id, $date, false, true, self::stepDate($date, $months, $day));
+            } catch (Throwable $e) {
+                PluginPrintgestionLogger::error('compteurs', sprintf('Envoi programmé #%d interrompu.', $id), $e);
+                $result = ['ok' => false, 'sent' => 0, 'period' => '', 'message' => __('Non envoyé : erreur technique (détail dans le journal printgestion).', 'printgestion')];
+                $DB->update(self::getTable(), ['last_result' => $result['message'], 'date_last' => date('Y-m-d H:i:s')], ['id' => $id]);
+            }
+            $out[] = $result;
+            if (!$result['ok']) {
+                break;
+            }
+        }
+        // Le résultat gardé est celui de la dernière période partie ; un manque des précédentes, ou d'un passage d'avant, s'y ajoute.
+        $partial = count($out) < 2 ? [] : array_filter($out, static fn(array $result): bool => ($result['missing'] ?? []) !== []);
+        if ($partial !== [] || (string) $before !== '') {
+            $last = end($out);
+            $text = $last['message'];
+            if ($partial !== []) {
+                $missed = sprintf(__('Rattrapage de %1$d périodes, pas parti pour %2$s : %3$s.', 'printgestion'), count($out),
+                    self::shortList(array_values(array_unique(array_merge(...array_column($partial, 'missing'))))), implode(', ', array_column($partial, 'period')));
+                $text = $last['ok'] ? $missed : self::joinResults($text, $missed);
+            }
+            $text = (string) $before === '' ? $text : self::joinResults($text, sprintf(__('Avant : %s', 'printgestion'), $before));
+            $DB->update(self::getTable(), ['last_result' => mb_substr($text, 0, 250)], ['id' => $id]);
+        }
+        return $out;
     }
 
     // ── Tâche automatique ──────────────────────────────────────────────────────
@@ -624,36 +868,17 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         $today  = date('Y-m-d');
         $sent   = 0;
         $failed = 0;
-        $max    = (int) PluginPrintgestionBilling::getSettings()['catchup_max'];
         $due    = iterator_to_array($DB->request([
-            'SELECT' => array_merge(['id', 'months', 'date_next'], $DB->fieldExists(self::getTable(), 'anchor_day') ? ['anchor_day'] : []),
+            'SELECT' => ['id'],
             'FROM'   => self::getTable(),
             'WHERE'  => ['is_active' => 1, 'date_next' => ['<=', $today]],
             'ORDER'  => ['id'],
         ]), false);
         foreach ($due as $row) {
-            // Jour de la série gardé d'une échéance à l'autre et d'un passage à l'autre : chaque envoi range comme date
-            // suivante l'échéance d'après de la même série (31/01, 28/02, 31/03…), pas la date d'avant avancée d'un mois.
-            $day        = self::anchorDay($row);
-            $references = $max > 0
-                ? self::missedDates((string) $row['date_next'], (int) $row['months'], $today, $max, $day)
-                : [$today];
-            foreach ($references as $reference) {
-                try {
-                    $result = self::send((int) $row['id'], $reference, false, $max > 0,
-                        $max > 0 ? self::stepDate($reference, (int) $row['months'], $day) : null);
-                } catch (Throwable $e) {
-                    PluginPrintgestionLogger::error('compteurs', sprintf('Envoi programmé #%d interrompu.', (int) $row['id']), $e);
-                    $result = ['ok' => false, 'sent' => 0];
-                }
-                if (!$result['ok']) {
-                    // Les périodes suivantes attendent celle-ci : jamais un trou dans les envois.
-                    $failed++;
-                    break;
-                }
-                if ($result['sent'] > 0) {
-                    $sent++;
-                }
+            // Relu et envoyé sous verrou : « Envoyer maintenant » a pu passer pendant l'envoi des précédents. En cours là-bas : il s'en charge.
+            foreach (self::exclusively((int) $row['id'], static fn(): array => self::sendDue((int) $row['id'], $today)) ?? [] as $result) {
+                $failed += $result['ok'] ? 0 : 1;
+                $sent   += $result['ok'] && $result['sent'] > 0 ? 1 : 0;
             }
         }
         if ($task !== null && $due !== []) {
@@ -810,6 +1035,10 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
                 return $deny(__('Date du prochain envoi : aujourd\'hui ou plus tard.', 'printgestion'));
             }
             $clean['date_next'] = $date;
+            if ($date !== (string) ($this->fields['date_next'] ?? '') && array_key_exists('anchor_day', $this->fields)) {
+                // Nouvelle date, nouveau jour de la série, comme dans la fiche : sinon les envois suivants reviennent à l'ancien.
+                $clean['anchor_day'] = (int) substr($date, 8, 2);
+            }
         }
         return $clean;
     }
@@ -827,8 +1056,24 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         if ($ma->getAction() !== 'pg_send_now') {
             return parent::showMassiveActionsSubForm($ma);
         }
-        echo "<p class='text-start'>" . htmlspecialchars(__('Le rapport de la dernière période entière part tout de suite. La date du prochain envoi ne change pas.', 'printgestion'), ENT_QUOTES, 'UTF-8') . '</p>';
-        echo Html::submit(__('Envoyer', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary']);
+        $esc   = static fn($value) => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+        $names = [];
+        foreach ($ma->getItems()[self::class] ?? [] as $id) {
+            $schedule = new self();
+            if ($schedule->getFromDB((int) $id) && self::canAccessClient((int) $schedule->fields['entities_id'])) {
+                $names[(int) self::isDue($schedule->fields, date('Y-m-d'))][] = Dropdown::getDropdownName('glpi_entities', (int) $schedule->fields['entities_id']);
+                echo "<input type='hidden' name='shown[" . (int) $id . "]' value='" . $esc(self::shownState($schedule->fields)) . "'>";
+            }
+        }
+        foreach ([
+            1 => __('En retard : les périodes manquées partent, et la date avance.', 'printgestion'),
+            0 => __('La dernière période entière part tout de suite, la date du prochain envoi ne change pas.', 'printgestion'),
+        ] as $late => $text) {
+            if (isset($names[$late])) {
+                echo "<p class='text-start mb-2'>" . $esc($text) . '<br><strong>' . $esc(implode(', ', array_slice($names[$late], 0, 10)) . (count($names[$late]) > 10 ? '…' : '')) . '</strong></p>';
+            }
+        }
+        echo Html::submit(__('Envoyer', 'printgestion'), ['name' => 'massiveaction', 'class' => 'btn btn-primary', 'data-pg-submit-once' => '1']);
         return true;
     }
 
@@ -842,15 +1087,29 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
                 $ma->itemDone($item->getType(), $id, MassiveAction::ACTION_NORIGHT);
                 continue;
             }
-            $result = self::send((int) $id, null, true);
-            $ma->itemDone($item->getType(), $id, $result['ok'] ? MassiveAction::ACTION_OK : MassiveAction::ACTION_KO);
-            // Pas addMessage() : GLPI l'afficherait en « Erreur », même envoyé.
-            Session::addMessageAfterRedirect(
-                htmlspecialchars(Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']) . ' : ' . $result['message'], ENT_QUOTES, 'UTF-8'),
-                false,
-                $result['ok'] ? INFO : ERROR
-            );
+            $results = self::sendNow((int) $id, isset($ma->getInput()['shown'][$id]) ? (string) $ma->getInput()['shown'][$id] : null);
+            // Pas addMessage() : GLPI l'afficherait en « Erreur », même envoyé. Et avant itemDone(), qui recharge la page au bout de 5 secondes.
+            foreach ($results as $result) {
+                Session::addMessageAfterRedirect(
+                    htmlspecialchars(Dropdown::getDropdownName('glpi_entities', (int) $item->fields['entities_id']) . ' : ' . $result['message'], ENT_QUOTES, 'UTF-8'),
+                    false,
+                    self::messageLevel($result)
+                );
+            }
+            $ma->itemDone($item->getType(), $id, match (true) {
+                isset($results[0]['skipped'])                        => MassiveAction::NO_ACTION,
+                in_array(false, array_column($results, 'ok'), true) => MassiveAction::ACTION_KO,
+                default                                              => MassiveAction::ACTION_OK,
+            });
         }
+    }
+
+    /** Couleur du message d'un résultat : envoyé, envoyé sauf une adresse refusée (ou rien à faire), non envoyé. */
+    public static function messageLevel(array $result): int {
+        if (isset($result['skipped'])) {
+            return WARNING;
+        }
+        return $result['ok'] ? (self::isProblem((string) $result['message']) ? WARNING : INFO) : ERROR;
     }
 
     /**
@@ -978,7 +1237,7 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         }
         if ($offer['without_contract'] > 0) {
             echo "<div class='text-muted small mt-2'>" . $esc(sprintf(
-                _n('%d imprimante sans contrat en cours : absente du rapport.', '%d imprimantes sans contrat en cours : absentes du rapport.', $offer['without_contract'], 'printgestion'),
+                _n('%d imprimante sans contrat en cours : absente du rapport, sauf ses pages d\'avant un retrait du contrat.', '%d imprimantes sans contrat en cours : absentes du rapport, sauf leurs pages d\'avant un retrait du contrat.', $offer['without_contract'], 'printgestion'),
                 $offer['without_contract']
             )) . '</div>';
         }
@@ -987,8 +1246,14 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
         echo "<div class='card-footer d-flex flex-wrap gap-2'>";
         echo "<button type='submit' name='save' value='1' class='btn btn-primary'" . ($chosen ? '' : ' disabled') . "><i class='ti ti-device-floppy me-1'></i>" . $esc(__('Enregistrer', 'printgestion')) . '</button>';
         if ($id > 0) {
-            echo "<button type='submit' name='send_now' value='1' class='btn btn-outline-primary' formnovalidate title='"
-                . $esc(__('Envoie tout de suite le rapport de la dernière période entière ; la date du prochain envoi ne change pas', 'printgestion')) . "'>"
+            $today  = date('Y-m-d');
+            $period = self::periodFor((int) $fields['months'], self::lastReference((string) $fields['date_next'], (int) $fields['months'], $today));
+            echo "<input type='hidden' name='shown' value='" . $esc(self::shownState($fields)) . "'>";
+            echo "<button type='submit' name='send_now' value='1' data-pg-submit-once='1' class='btn btn-outline-primary' formnovalidate data-pg-unsaved='"
+                . $esc(__('Rien n\'est parti : enregistrez d\'abord vos modifications, puis « Envoyer maintenant ».', 'printgestion')) . "' title='"
+                . $esc(self::isDue($fields, $today)
+                    ? __('En retard : les périodes manquées partent, et la date avance.', 'printgestion')
+                    : sprintf(__('Envoie le rapport du %1$s au %2$s. La date du prochain envoi ne change pas.', 'printgestion'), Html::convDate($period['start']), Html::convDate($period['end']))) . "'>"
                 . "<i class='ti ti-send me-1'></i>" . $esc(__('Envoyer maintenant', 'printgestion')) . '</button>';
             echo "<button type='submit' name='delete' value='1' class='btn btn-outline-danger' formnovalidate data-pg-confirm-delete='"
                 . $esc(__('Supprimer cet envoi programmé ?', 'printgestion')) . "'><i class='ti ti-trash me-1'></i>" . $esc(__('Supprimer', 'printgestion')) . '</button>';
@@ -1062,6 +1327,18 @@ class PluginPrintgestionBillingschedule extends CommonDBTM {
           return { results: found, pagination: { more: found.length >= 20 } };
         }
       }
+    });
+  }
+  // « Envoyer maintenant » envoie la fiche enregistrée, pas ce qui vient d'être changé à l'écran : enregistrer d'abord.
+  var send = form.querySelector('[data-pg-unsaved]');
+  if (send) {
+    var state = function () { return new URLSearchParams(new FormData(form)).toString(); };
+    var saved = state();
+    send.addEventListener('click', function (event) {
+      if (state() === saved) { return; }
+      event.preventDefault();
+      var text = send.getAttribute('data-pg-unsaved');
+      if (typeof glpi_toast_warning === 'function') { glpi_toast_warning(text); } else { window.alert(text); }
     });
   }
   var del = form.querySelector('[data-pg-confirm-delete]');

@@ -567,13 +567,14 @@ class PluginPrintgestionNotify {
      * GLPI n'a pas pu remettre est retiré de la file — elle le renverrait d'elle-même, et l'appelant renvoie déjà
      * lui-même (« Renvoyer aux Achats », prochain passage de la tâche) — et l'erreur du serveur mail est rendue.
      *
-     * @return array ['ok' => bool, 'sent' => int, 'error' => string,
+     * @return array ['ok' => bool, 'sent' => int, 'delivered' => string[] (adresses servies), 'refused' => string[] (adresses dont le
+     *                message n'est pas parti), 'error' => string,
      *                'reason' => ''|'disabled'|'inactive'|'no_recipient'|'failed'|'exception']
      */
     public static function raise(CommonDBTM $item, string $event, array $options = []): array {
         global $DB, $CFG_GLPI;
 
-        $out      = ['ok' => false, 'sent' => 0, 'error' => '', 'reason' => ''];
+        $out      = ['ok' => false, 'sent' => 0, 'delivered' => [], 'refused' => [], 'error' => '', 'reason' => ''];
         $itemtype = $item::class;
         // Événement envoyé par la file d'attente de GLPI (pas tout de suite) : ce qui est mis en file est parti pour
         // nous, la tâche queuednotification l'envoie et le renvoie au besoin — rien n'est retiré de la file.
@@ -609,14 +610,18 @@ class PluginPrintgestionNotify {
         // Seulement les messages de CET objet : deux commandes émises en même temps (deux pages) ne relisent ni ne
         // retirent jamais le message de l'autre, encore en cours d'envoi.
         foreach ($DB->request([
-            'SELECT' => ['id', 'sent_time'],
+            'SELECT' => ['id', 'sent_time', 'recipient'],
             'FROM'   => 'glpi_queuednotifications',
-            'WHERE'  => ['id' => ['>', $before], 'itemtype' => $itemtype, 'items_id' => max(0, (int) $item->getID()), 'event' => $event],
+            // Les mails seulement : une notification du navigateur suit son propre circuit, ni comptée ni retirée.
+            'WHERE'  => ['id' => ['>', $before], 'itemtype' => $itemtype, 'items_id' => max(0, (int) $item->getID()), 'event' => $event,
+                'mode' => Notification_NotificationTemplate::MODE_MAIL],
         ]) as $row) {
             if ($row['sent_time'] !== null || $queued) {
                 $out['sent']++;
+                $out['delivered'][] = (string) ($row['recipient'] ?? '');
             } else {
-                $pending[] = (int) $row['id'];
+                $pending[]        = (int) $row['id'];
+                $out['refused'][] = (string) ($row['recipient'] ?? '');
             }
         }
         if ($out['sent'] === 0 && $pending === []) {

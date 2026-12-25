@@ -45,8 +45,12 @@ class PluginPrintgestionNotificationTargetBillingschedule extends NotificationTa
         $max  = PluginPrintgestionBillingschedule::MAIL_LIST_MAX;
         $num  = static fn($value): string => number_format((int) $value, 0, ',', ' ');
 
+        // Les forfaits sont toujours cités : la limite ne coupe que la liste des imprimantes.
+        $fees     = array_values(array_filter($rows, [PluginPrintgestionContractfee::class, 'isLine']));
+        $printers = array_values(array_filter($rows, static fn(array $row): bool => !PluginPrintgestionContractfee::isLine($row)));
+
         $lines = [];
-        foreach (array_slice($rows, 0, $max) as $row) {
+        foreach (count($printers) > $max ? array_merge(array_slice($printers, 0, $max), $fees) : $rows as $row) {
             if (PluginPrintgestionContractfee::isLine($row)) {
                 $lines[] = '<strong>' . $esc(PluginPrintgestionContractfee::label((string) $row['fee_name'])) . '</strong>'
                     . ((string) $row['segment_label'] !== '' ? ' (' . $esc($row['segment_label']) . ')' : '') . ' — '
@@ -63,7 +67,7 @@ class PluginPrintgestionNotificationTargetBillingschedule extends NotificationTa
         $tags['##printgestion.client##']        = (string) ($options['client'] ?? '');
         $tags['##printgestion.period##']        = (string) ($options['period'] ?? '');
         $tags['##printgestion.count##']         = (string) PluginPrintgestionBillingschedule::countPrinters($rows);
-        $tags['##printgestion.printers_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($rows) - $max));
+        $tags['##printgestion.printers_list##'] = PluginPrintgestionNotify::htmlList($lines, max(0, count($printers) - $max));
         $this->data = array_merge($this->data, PluginPrintgestionNotify::withLevelPercent($tags));
     }
 

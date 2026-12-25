@@ -43,7 +43,7 @@ coût. Rien de compté : « Rien à facturer sur la période pour cette impriman
 
 1. **Définir un tarif pour cette imprimante** : une petite fenêtre s'ouvre.
 2. Saisissez le tarif **N&B**, le tarif **couleur**, ou les deux. Un champ vide garde celui du contrat, rappelé dessous.
-3. **Applicable à partir du** : le 1er du mois en cours, d'office. Les jours d'avant gardent leur tarif ; une date passée
+3. **À partir du** : le 1er du mois en cours, d'office. Les jours d'avant gardent leur tarif ; une date passée
    recalcule les périodes depuis cette date.
 4. **Enregistrer**.
 
@@ -67,14 +67,15 @@ Il faut le droit *Contrats → Mettre à jour*, et pouvoir modifier l'imprimante
 ### Plusieurs contrats en cours
 
 Une imprimante peut être liée à plusieurs contrats. Sans rien faire, le plugin prend un contrat **en cours** qui a **un
-tarif**, le plus récent. La ligne le dit : « choix automatique parmi 3 contrats en cours ».
+tarif**, le plus récent, à partir du jour où l'imprimante y est liée. La ligne le dit : « choix automatique parmi 3
+contrats en cours ».
 
 Pour en prendre un autre : **Changer de contrat**.
 
 ![La fenêtre Changer de contrat](../images/cout_changer_contrat.png)
 
 - Seuls les contrats en cours sont proposés. Un contrat **sans tarif** est affiché, mais ne peut pas être choisi.
-- **Applicable à partir du** : le 1er du mois en cours, d'office. Les mois d'avant gardent leur contrat. Une date passée
+- **À partir du** : le 1er du mois en cours, d'office. Les mois d'avant gardent leur contrat. Une date passée
   recalcule les périodes depuis cette date. Le contrat choisi ne s'applique plus : la fenêtre propose la date du jour.
 - **Automatique** annule votre choix.
 - Le contrat choisi se termine, perd son tarif ou n'est plus lié : le choix automatique reprend, et la ligne le dit.
@@ -186,6 +187,7 @@ compte ce qui est sûr et vous le dit.
 | **aucun relevé sur la période** | Ni sonde, ni relevé manuel, ni réponse du client. | 0. Un relevé manuel, puis une nouvelle recherche, corrige. |
 | **relevé manuel à vérifier** / **relevé client à vérifier** | Un relevé saisi à la main ou par le client a été signalé douteux à la saisie. | Normalement. |
 | **imprimante à la corbeille** | Imprimante mise à la corbeille (ou « Ne plus remonter ») mais relevée pendant la période. | Normalement : ses pages sont dues. |
+| **retirée du contrat** | Imprimante retirée de son contrat, sans autre contrat ces jours-là. | Celles d'avant le retrait, au tarif de ce contrat. |
 | **changement de client** / **changement de contrat** / **changement de tarif** | Pour information : la période est coupée (voir ci-dessous). | Chaque partie à part. |
 
 ### Une imprimante qui change de client, de contrat ou de tarif
@@ -197,6 +199,11 @@ compte ce qui est sûr et vous le dit.
   fin d'un contrat, et à la date d'un [contrat choisi](#plusieurs-contrats-en-cours) : une imprimante passée d'un
   contrat à l'autre, ou un contrat renouvelé en cours de mois, est facturée à chaque contrat pour ses jours, à son
   prix. Une période recalculée plus tard garde ses contrats, sauf si vous en choisissez un à une date passée.
+- **Imprimante retirée de son contrat**, ou transférée à un autre client : ses pages d'avant le retrait restent comptées à ce
+  contrat. Vous pouvez donc la retirer avant le départ du rapport du mois. Un relevé fait le jour du retrait est compté aussi.
+- **Imprimante passée dans un contrat déjà en cours**, ou ajoutée à un second contrat : ce contrat compte à partir du jour où
+  vous l'avez liée, l'autre garde les jours d'avant. Un contrat qui vient de commencer compte depuis son début. Lien saisi en
+  retard ? [Choisissez ce contrat](#plusieurs-contrats-en-cours) à la bonne date.
 - **Changement de tarif** (contrat ou tarif propre) : une ligne par tarif, chacune à son tarif.
 - Deux parties voisines qui ont le même client, le même contrat et les mêmes tarifs ne font qu'une ligne : une ligne
   de plus seulement quand quelque chose change vraiment.
@@ -248,7 +255,8 @@ Facturation. C'est un tableau GLPI comme les autres (recherche, tri, colonnes).
 4. Les **imprimantes** du client sous contrat sont toutes cochées. Décochez celles qui ne doivent pas figurer. Une
    imprimante ajoutée plus tard au client entre d'elle-même dans le rapport.
    Les forfaits de leurs contrats y sont aussi, chacun en entier ; décocher toutes les imprimantes d'un contrat retire ses
-   forfaits. Deux envois pour le même client peuvent compter le même forfait : l'écran prévient à l'enregistrement.
+   forfaits. Contrat qui n'a plus d'imprimante : son forfait suit la case de la dernière. Deux envois pour le même client peuvent
+   compter le même forfait : l'écran prévient à l'enregistrement.
 5. **Enregistrer**.
 
 À la date prévue, chaque destinataire reçoit un mail avec le fichier Excel : le même que le bouton vert *Exporter
@@ -258,18 +266,32 @@ vérifier » quand c'est le cas.
 
 Un clic sur le client ouvre la fiche de l'envoi :
 
+![La fiche d'un envoi programmé](../images/envoi_programme.png)
+
 | Bouton | Ce qu'il fait |
 |---|---|
 | **Enregistrer** | Changer la cadence, la date, les destinataires, les imprimantes, ou mettre l'envoi en pause (interrupteur *Actif*). |
-| **Envoyer maintenant** | Envoie tout de suite le rapport de la dernière période entière. La date du prochain envoi ne change pas. |
+| **Envoyer maintenant** | Envoie tout de suite le rapport de la dernière période entière (sa bulle donne les dates). La date du prochain envoi ne change pas. Envoi en retard : les périodes manquées partent, et la date avance. Fiche modifiée : enregistrez d'abord, sinon rien ne part. |
 | **Supprimer** | Retire l'envoi programmé. |
 
 Pour plusieurs envois à la fois, cochez-les dans le tableau puis bouton **Actions** : **Modifier** change d'un coup
 l'état (*Actif* oui ou non), la cadence ou la date du prochain envoi ; **Envoyer maintenant** et **Supprimer
-définitivement** s'y trouvent aussi. Les colonnes
+définitivement** s'y trouvent aussi. Avant d'envoyer, la fenêtre nomme les clients en retard et les autres. Les colonnes
 **Dernier envoi** et **Résultat du dernier envoi** disent ce qui s'est passé. Un envoi qui n'a pas pu partir garde sa
 date et repart le lendemain. Si les envois ont été arrêtés plusieurs mois, chaque période manquée part ensuite, la
 plus ancienne d'abord (12 au plus par jour) : il ne manque jamais un mois.
+
+![Actions → Envoyer maintenant, sur deux envois](../images/envois_maintenant.png)
+
+**Une adresse est refusée par le serveur de messagerie ?** Les autres destinataires reçoivent le rapport, une seule fois, et
+la date avance. Le résultat dit « pas parti pour… », avec la période : corrigez l'adresse, puis envoyez-lui le fichier
+(Facturation → **Exporter Excel**). **Envoyer maintenant** le renverrait à tout le monde.
+
+**« Cet envoi a changé depuis l'affichage de la page »** : il vient de partir tout seul, ou un collègue l'a modifié. Votre clic
+n'a rien envoyé de plus, et le message donne le dernier résultat. Pour envoyer quand même, rouvrez la fiche et recommencez.
+
+**Envoi mis en pause puis réactivé** : les périodes passées pendant la pause partent aussi. Pour les sauter, changez la
+date du prochain envoi avant de le réactiver.
 
 **Il vous faut :** le droit *Coût à la page → Créer* (celui de l'export Excel) pour créer et modifier ; *Lecture* suffit
 pour voir la liste. Un client dont vous ne voyez pas toutes les sous-entités ne peut pas recevoir d'envoi programmé

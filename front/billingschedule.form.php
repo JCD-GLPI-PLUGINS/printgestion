@@ -43,8 +43,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         throw new \Glpi\Exception\Http\AccessDeniedHttpException();
     }
     if (isset($_POST['send_now'])) {
-        $result = PluginPrintgestionBillingschedule::send($id, null, true);
-        Session::addMessageAfterRedirect($esc($result['message']), false, $result['ok'] ? INFO : ERROR);
+        if (PluginPrintgestionBillingschedule::hasUnsavedChanges($_POST, $schedule->fields)) {
+            // Le rapport partirait à l'ancien destinataire, et la date d'un envoi en retard avancerait.
+            Session::addMessageAfterRedirect($esc(__('Rien n\'est parti : la fiche affichée n\'était pas celle enregistrée. Enregistrez d\'abord vos modifications, puis « Envoyer maintenant ».', 'printgestion')), false, WARNING);
+            Html::redirect($form . '?id=' . $id);
+        }
+        foreach (PluginPrintgestionBillingschedule::sendNow($id, isset($_POST['shown']) ? (string) $_POST['shown'] : null) as $result) {
+            Session::addMessageAfterRedirect($esc($result['message']), false, PluginPrintgestionBillingschedule::messageLevel($result));
+        }
         Html::redirect($form . '?id=' . $id);
     }
     if (isset($_POST['delete']) && $schedule->delete(['id' => $id], true)) {

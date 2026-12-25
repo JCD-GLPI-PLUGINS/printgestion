@@ -30,10 +30,10 @@ liée à plusieurs contrats en cours n'en utilise qu'un :
 ![L'onglet Coûts d'un contrat : tarifs à la page et forfaits mensuels](../images/contrat_couts.png)
 
 Pour ajouter un tarif : choisissez le type (*N&B*, *Couleur* ou *Les deux*), saisissez le prix par page (par exemple
-`0,008`), la date **Applicable à partir du** (le 1er du mois en cours, d'office), puis **Ajouter**. Il faut le droit
+`0,008`), la date **À partir du** (le 1er du mois en cours, d'office), puis **Ajouter**. Il faut le droit
 *Contrats → Mettre à jour*.
 
-Un tarif a donc ses dates : la colonne **Applicable** dit « toujours », « depuis le … », « du … au … » (ou
+Un tarif a donc ses dates : la colonne **Période** dit « toujours », « depuis le … », « du … au … » (ou
 « remplacé avant d'avoir servi »), et le tarif en vigueur est en tête. Un nouveau tarif termine la veille de sa date
 celui du même type (*Les deux* termine les trois) : une période passée se recalcule aux tarifs de ses jours, et une
 hausse au 1er janvier ne touche pas décembre. Saisi avant un tarif déjà prévu, il s'arrête la veille de celui qui le
@@ -72,6 +72,7 @@ tableau **Forfaits mensuels**.
 - Il est dû tant que le contrat est en cours, même si rien n'est imprimé.
 - Il est facturé au client écrit sous le tableau (« Facturé à : … »). Contrat transféré à un autre client, imprimante
   ajoutée ou remplacée : les mois d'avant gardent leur client.
+- Le contrat n'a plus d'imprimante : le forfait reste dû, au client de la dernière. Pour qu'il cesse, **Arrêter**.
 
 ![La fenêtre Ajouter un forfait](../images/contrat_forfait_ajout.png)
 

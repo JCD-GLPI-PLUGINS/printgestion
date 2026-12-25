@@ -19,12 +19,14 @@ function getAncestorsOf($table, $id) { return ['11' => [0, 1], '0' => []][(strin
 class CommonDBTM {}
 class Html { static function convDate($d) { return implode('/', array_reverse(explode('-', (string) $d))); } }
 
-/** Base simulée : chaque requête rend les lignes de sa table (FROM), sans filtre — le calcul filtre lui-même. */
+class Log { const HISTORY_ADD_RELATION = 15; const HISTORY_DEL_RELATION = 16; }
+
+/** Base simulée : chaque requête rend les lignes de sa table (FROM), sans filtre — le calcul filtre lui-même. Historique des liens d'un contrat : aucun. */
 class FakeBillingDB {
     public array $tables = [];
     public function request(array $criteria): ArrayIterator {
         $from = preg_replace('/\s+AS\s+\w+$/i', '', (string) $criteria['FROM']);
-        return new ArrayIterator($this->tables[$from] ?? []);
+        return new ArrayIterator(isset($criteria['WHERE']['itemtype_link']) ? [] : $this->tables[$from] ?? []);
     }
 }
 
@@ -98,6 +100,7 @@ $check('applicable à partir du : vide = 1er du mois, date gardée, date fausse 
 $check('15 €/mois : un mois, un trimestre', [$R::contractPriceFor(15.0, 1), $R::contractPriceFor(15.0, 3)], [15.0, 45.0]);
 $check('sans prix ou sans mois : 0', [$R::contractPriceFor(null, 3), $R::contractPriceFor(15.0, 0), $R::contractPriceFor(0.0, 3)], [0.0, 0.0, 0.0]);
 $check('arrondi au centime : 10,333 € × 3', $R::contractPriceFor(10.333, 3), 31.0);
+$check('demi-centime : arrondi comme Excel, même quand le calcul de l\'ordinateur tombe juste dessous', [$R::contractPriceFor(110.0, 3.1935), $R::contractPriceFor(0.0045, 150)], [351.29, 0.68]);
 $check('texte de l\'onglet et de l\'export', [$R::describeContractPrice(15.0, 3), $R::describeContractPrice(15.0, 3, false)], ['15,00 €/mois × 3 mois = 45,00 €', '15,00 €/mois × 3 mois']);
 $check('prorata : demi-mois de juin écrit tel qu\'il est facturé', $R::describeContractPrice(15.0, 0.5), '15,00 €/mois × 0,5 mois = 7,50 €');
 
@@ -365,7 +368,9 @@ $check('client de 25 imprimantes à vérifier : 20 nommées, les autres comptée
 require $inc . '/billingview.class.php';
 $V = 'PluginPrintgestionBillingview';
 $check('lignes cochées : la partie cochée d\'une imprimante déménagée, pas l\'autre', array_map(static fn(array $r) => $r['entity_name'],
-    $V::filterSelection(array_values(array_filter($oct7, static fn(array $r) => $r['printers_id'] === 701)), ['lines' => [$V::lineKey(701, '2026-10-16')]])), ['ECOLE']);
+    $V::filterSelection(array_values(array_filter($oct7, static fn(array $r) => $r['printers_id'] === 701)), ['lines' => array_map([$V, 'lineKey'], array_values(array_filter($oct7, static fn(array $r) => $r['printers_id'] === 701 && $r['period_start'] === '2026-10-16')))])), ['ECOLE']);
+$two = [['printers_id' => 701, 'period_start' => '2026-12-01', 'contracts_id' => 7, 'entities_id' => 1], ['printers_id' => 701, 'period_start' => '2026-12-01', 'contracts_id' => 8, 'entities_id' => 2]];
+$check('retirée le premier jour : deux lignes du même jour, seule la cochée part', array_map(static fn(array $row): array => array_column($V::filterSelection($two, ['lines' => [$V::lineKey($row)]]), 'contracts_id'), $two), [[7], [8]]);
 $check('ancienne sélection (imprimantes seules) : toute l\'imprimante', count($V::filterSelection(array_values(array_filter($oct7, static fn(array $r) => $r['printers_id'] === 701)), ['printers' => [701]])), 2);
 
 // ── Mémoire : relevés lus et mesurés par paquets de 500 ─────────────────────────────

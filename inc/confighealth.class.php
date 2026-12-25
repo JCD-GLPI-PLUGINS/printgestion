@@ -598,7 +598,7 @@ class PluginPrintgestionConfighealth {
 
     // ── Automatismes qui écrivent à quelqu'un (beta5) ─────────────────────────
 
-    /** Ligne « Envois programmés des compteurs » : absente sans envoi ; rouge si un envoi actif n'est pas parti. */
+    /** Ligne « Envois programmés des compteurs » : absente sans envoi ; rouge si un envoi actif n'est pas parti, ou pas pour tous. */
     private static function getScheduleCheck(): ?array {
         global $DB;
 
@@ -615,8 +615,7 @@ class PluginPrintgestionConfighealth {
             'WHERE'     => ['s.is_active' => 1],
         ]) as $row) {
             $active++;
-            // Même début que les messages d'échec de Billingschedule::send().
-            if (str_starts_with((string) $row['last_result'], __('Non envoyé', 'printgestion'))) {
+            if (PluginPrintgestionBillingschedule::isProblem((string) $row['last_result'])) {
                 $failed[] = (string) $row['client'] . ' — ' . (string) $row['last_result'];
             }
         }
@@ -631,9 +630,9 @@ class PluginPrintgestionConfighealth {
             'state'  => $failed === [] ? self::STATE_OK : self::STATE_ERROR,
             'status' => $failed === []
                 ? sprintf(_n('%d envoi actif, aucun en échec.', '%d envois actifs, aucun en échec.', $active, 'printgestion'), $active)
-                : sprintf(_n('%1$d envoi actif, %2$d non parti.', '%1$d envois actifs, %2$d non partis.', $active, 'printgestion'), $active, count($failed)),
-            'breaks' => __('Le commercial ne reçoit pas les compteurs du client à la date prévue. Un envoi non parti garde sa date et repart au passage suivant de la tâche.', 'printgestion'),
-            'fix'    => __('Coût à la page → Envois programmés : le motif est dans la colonne « Résultat du dernier envoi » ; « Envoyer maintenant » pour réessayer', 'printgestion'),
+                : sprintf(_n('%1$d envoi actif, %2$d à regarder.', '%1$d envois actifs, %2$d à regarder.', $active, 'printgestion'), $active, count($failed)),
+            'breaks' => __('Le commercial ne reçoit pas les compteurs du client à la date prévue. Un envoi non parti garde sa date et repart au passage suivant de la tâche. Une adresse refusée ne reçoit rien : les autres destinataires ont leur rapport.', 'printgestion'),
+            'fix'    => __('Coût à la page → Envois programmés : le motif est dans la colonne « Résultat du dernier envoi » ; « Envoyer maintenant » pour ne pas attendre le prochain passage. Adresse refusée : la corriger dans la fiche de l\'envoi', 'printgestion'),
             'url'    => PluginPrintgestionBillingschedule::getPageURL(),
             'detail' => implode('<br>', array_map($esc, array_slice($failed, 0, 10))),
         ];

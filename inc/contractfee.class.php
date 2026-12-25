@@ -134,9 +134,18 @@ class PluginPrintgestionContractfee {
 
     // ── Lecture ────────────────────────────────────────────────────────────────
 
-    /** Table posée (PluginPrintgestionSchema::ensureLate()) ; hors GLPI (tests), toujours. */
+    /** Table posée ou non, une fois par requête (ready()). */
+    private static ?bool $ready = null;
+
+    /**
+     * La table elle-même, pas le contrôle général du schéma : occupé ailleurs, il répond « non » et un rapport partirait sans ses
+     * forfaits. Absente (base restaurée) : elle est posée ici. Hors GLPI (tests), toujours vrai.
+     */
     private static function ready(): bool {
-        return !class_exists('PluginPrintgestionSchema') || PluginPrintgestionSchema::ensureLate();
+        global $DB;
+
+        return self::$ready ??= !class_exists('PluginPrintgestionSchema') || $DB->tableExists(self::TABLE)
+            || (PluginPrintgestionSchema::ensureLate(true) && $DB->tableExists(self::TABLE));
     }
 
     /**
@@ -216,11 +225,13 @@ class PluginPrintgestionContractfee {
      * Imprimantes de ces contrats, chacune avec ses jours (GLPI ne date pas un lien : c'est l'historique qui le dit). Une imprimante
      * compte à partir du jour où elle a été liée, jusqu'à la veille du jour où elle a été déliée ou jetée : remplacer une imprimante
      * ne change donc rien aux mois d'avant. Les premiers jours d'un contrat (SETUP_DAYS), ses imprimantes se saisissent une à une :
-     * seul compte ce qu'il en reste ensuite.
+     * seul compte ce qu'il en reste ensuite. L'historique est lu depuis le début : un contrat vide depuis un an a encore son client.
      *
+     * @param bool $purged compter aussi les imprimantes supprimées définitivement (entité -1) : on ne sait plus à quel client elles
+     *                     étaient, ni leur départ si elles n'avaient pas été déliées ('to' : null)
      * @return array contracts_id => liste de ['id', 'entity' (actuelle), 'from' (vide : depuis toujours), 'seen' (jour du lien), 'to' (null : toujours là)]
      */
-    private static function presence(array $contracts_ids, string $start): array {
+    private static function presence(array $contracts_ids, bool $purged = false): array {
         global $DB;
 
         $links = self::links($contracts_ids);
@@ -232,18 +243,17 @@ class PluginPrintgestionContractfee {
             }
         }
         try {
-            $since = date('Y-m-d', strtotime($start . ' -' . self::SETUP_DAYS . ' days'));
             foreach (array_chunk($contracts_ids, 500) as $chunk) {
                 foreach ($DB->request([
                     'SELECT' => ['items_id', 'date_mod', 'linked_action', 'old_value', 'new_value'],
                     'FROM'   => 'glpi_logs',
-                    'WHERE'  => ['itemtype' => 'Contract', 'items_id' => $chunk, 'itemtype_link' => 'Printer', 'linked_action' => [Log::HISTORY_ADD_RELATION, Log::HISTORY_DEL_RELATION], 'date_mod' => ['>=', $since . ' 00:00:00']],
+                    'WHERE'  => ['itemtype' => 'Contract', 'items_id' => $chunk, 'itemtype_link' => 'Printer', 'linked_action' => [Log::HISTORY_ADD_RELATION, Log::HISTORY_DEL_RELATION]],
                     'ORDER'  => ['date_mod', 'id'],
                 ]) as $row) {
                     $added = (int) $row['linked_action'] === Log::HISTORY_ADD_RELATION;
                     // « nom (identifiant) », écrit par GLPI.
                     if (preg_match('/\((\d+)\)\s*$/', (string) $row[$added ? 'new_value' : 'old_value'], $m)) {
-                        $moves[(int) $row['items_id']][(int) $m[1]][] = [substr((string) $row['date_mod'], 0, 10), $added];
+                        $moves[(int) $row['items_id']][(int) $m[1]][] = [substr((string) $row['date_mod'], 0, 10), $added, (string) $row['date_mod']];
                     }
                 }
             }
@@ -255,6 +265,8 @@ class PluginPrintgestionContractfee {
                     $trashed                 += (int) $row['is_deleted'] === 1 ? [(int) $row['id'] => true] : [];
                 }
             }
+            $entity += $purged ? array_fill_keys($left, -1) : [];
+            $moves = self::endLostLinks($moves, static fn(int $id, int $printer): bool => isset($links[$id][0][$printer]) || isset($links[$id][1][$printer]));
             foreach (array_chunk(array_keys($trashed), 500) as $chunk) {
                 foreach ($DB->request([
                     'SELECT' => ['items_id', 'date_mod'],
@@ -277,7 +289,8 @@ class PluginPrintgestionContractfee {
             $spans = [];
             foreach (array_intersect_key($entity, $now + ($moves[$id] ?? [])) as $printer => $client) {
                 $end = isset($trashed[$printer]) && !(isset($now[$printer]) && ($gone[$printer] ?? '') === $last) ? $gone[$printer] ?? '' : null;
-                foreach (self::linkedSpans($moves[$id][$printer] ?? [], isset($now[$printer])) as [$from, $until]) {
+                $open = isset($now[$printer]) || ($client === -1 && end($moves[$id][$printer])[1]);
+                foreach (self::linkedSpans($moves[$id][$printer] ?? [], $open) as [$from, $until]) {
                     $until = $end === null ? $until : min($until ?? $end, $end);
                     if ($until === null || $until > $from) {
                         $spans[] = ['id' => $printer, 'entity' => $client, 'from' => $from, 'seen' => $from, 'to' => $until === null ? null : date('Y-m-d', strtotime($until . ' -1 day'))];
@@ -287,21 +300,124 @@ class PluginPrintgestionContractfee {
             $first = $spans === [] ? '' : min(array_column($spans, 'from'));
             if ($first !== '') {
                 $ready = date('Y-m-d', strtotime($first . ' +' . self::SETUP_DAYS . ' days'));
+                // Contrat vidé dès ces premiers jours : ce sont quand même ses imprimantes.
                 $spans = array_map(static fn(array $span): array => $span['from'] <= $ready ? ['from' => ''] + $span : $span,
-                    array_filter($spans, static fn(array $span): bool => $span['to'] === null || $span['to'] >= $ready));
+                    array_filter($spans, static fn(array $span): bool => $span['to'] === null || $span['to'] >= $ready) ?: $spans);
             }
             $out[$id] = array_values($spans);
         }
         return $out;
     }
 
+    /** Jours où les imprimantes de ces contrats y ont été, premiers jours d'un contrat compris (presence()) : contracts_id => [printers_id => liste de [du, au]]. */
+    public static function daysLinked(array $contracts_ids): array {
+        $out = [];
+        foreach ($contracts_ids === [] ? [] : self::presence($contracts_ids, true) as $id => $spans) {
+            foreach ($spans as $span) {
+                $out[$id][$span['id']][] = [$span['from'], $span['to']];
+            }
+        }
+        return $out;
+    }
+
+    /** Liée ce jour-là ? Rien à l'historique : on ne sait pas, comptée comme liée. */
+    public static function isLinkedOn(array $spans, string $day): bool {
+        return $spans === [] || array_filter($spans, static fn(array $span): bool => $span[0] <= $day && ($span[1] === null || $span[1] >= $day)) !== [];
+    }
+
+    /** Jours où cela change : l'arrivée, et le lendemain du dernier jour. */
+    public static function linkBoundaries(array $spans): array {
+        return array_values(array_filter(array_merge(array_column($spans, 0),
+            array_map(static fn(array $span): string => $span[1] === null ? '' : date('Y-m-d', strtotime($span[1] . ' +1 day')), $spans))));
+    }
+
+    /**
+     * Lien disparu sans retrait à l'historique (règle sans base) : un transfert de GLPI l'efface en base sans rien écrire. Il a donc pris
+     * fin au premier changement d'entité, après le lien, vers une entité qui ne voit pas le contrat : d'un site à l'autre d'un même
+     * client, GLPI garde le lien. Aucun de ceux-là : au dernier changement connu.
+     *
+     * @param array    $moves   voir linkedSpans(), avec l'heure en troisième : livrée puis liée le même jour, seul compte ce qui suit le lien
+     * @param array    $changes ses changements d'entité (PluginPrintgestionBilling::getEntityChanges())
+     * @param callable $sees    (entité, jour) : le contrat y est visible ?
+     */
+    public static function endedByTransfer(array $moves, array $changes, callable $sees): array {
+        $last  = end($moves);
+        $after = $last === false || !$last[1] ? [] : array_values(array_filter($changes, static fn(array $change): bool => (string) $change['date'] > $last[2]));
+        $away  = array_filter($after, static fn(array $change): bool => !$sees((int) $change['new'], substr((string) $change['date'], 0, 10)));
+        $end   = $away === [] ? end($after) : current($away);
+        return $end === false ? $moves : array_merge($moves, [[substr((string) $end['date'], 0, 10), false, (string) $end['date']]]);
+    }
+
+    /**
+     * Les mêmes déplacements, où un lien disparu sans retrait à l'historique a sa fin (endedByTransfer()).
+     *
+     * @param array    $moves  contracts_id => [printers_id => déplacements]
+     * @param callable $linked (contracts_id, printers_id) : liée aujourd'hui ?
+     */
+    public static function endLostLinks(array $moves, callable $linked): array {
+        global $DB;
+
+        $lost = [];
+        foreach ($moves as $id => $printers) {
+            foreach ($printers as $printer => $list) {
+                if ($list !== [] && end($list)[1] && !$linked($id, $printer)) {
+                    $lost[] = [$id, $printer, end($list)[0]];
+                }
+            }
+        }
+        // Lus depuis le plus ancien de ces liens : un transfert d'avant la période l'a peut-être déjà effacé.
+        if ($lost === []) {
+            return $moves;
+        }
+        $since     = min(array_column($lost, 2));
+        $changes   = PluginPrintgestionBilling::getEntityChanges($since);
+        $moved     = PluginPrintgestionBilling::getEntityChanges($since, 'Contract');
+        $contracts = [];
+        foreach (array_chunk(array_values(array_unique(array_column($lost, 0))), 500) as $chunk) {
+            foreach ($DB->request(['SELECT' => ['id', 'entities_id', 'is_recursive'], 'FROM' => 'glpi_contracts', 'WHERE' => ['id' => $chunk]]) as $row) {
+                $contracts[(int) $row['id']] = $row;
+            }
+        }
+        foreach ($lost as [$id, $printer]) {
+            $moves[$id][$printer] = self::endedByTransfer($moves[$id][$printer], $changes[$printer] ?? [], static function (int $entity, string $day) use ($id, $contracts, $moved): bool {
+                if (!isset($contracts[$id])) {
+                    return false;
+                }
+                // Entité du contrat ce soir-là : il a pu être déplacé depuis, ou avec l'imprimante.
+                $later = array_filter($moved[$id] ?? [], static fn(array $change): bool => substr((string) $change['date'], 0, 10) > $day);
+                $own   = $later === [] ? (int) $contracts[$id]['entities_id'] : (int) current($later)['old'];
+                return PluginPrintgestionContractrate::visibleFrom([['entities_id' => $own] + $contracts[$id]], $entity, self::ancestors($entity)) !== [];
+            });
+        }
+        return $moves;
+    }
+
+    /**
+     * Imprimantes qui parlent encore pour un contrat qui n'en a plus : celles qui y étaient depuis un jour donné, sinon les dernières
+     * parties. Supprimée définitivement sans avoir été déliée, son départ n'est écrit nulle part : elle ne parle que si aucune autre n'est
+     * partie après son arrivée.
+     *
+     * @return array contracts_id => printers_id[]
+     */
+    private static function lastPrinters(array $contracts_ids, string $since): array {
+        return array_map(static function (array $sites) use ($since): array {
+            $last  = static fn(array $site): string => $site['to'] ?? '9999-12-31';
+            $dated = array_filter($sites, static fn(array $site): bool => $site['to'] !== null);
+            if ($dated !== [] && max(array_column($dated, 'to')) >= max(array_merge([''], array_column(array_diff_key($sites, $dated), 'seen')))) {
+                $sites = $dated;
+            }
+            $from = $sites === [] ? '' : min($since, max(array_map($last, $sites)));
+            return array_values(array_unique(array_column(array_filter($sites, static fn(array $site): bool => $last($site) >= $from), 'id')));
+        }, $contracts_ids === [] ? [] : self::presence($contracts_ids, true));
+    }
+
     /**
      * Jours où une imprimante a été liée (règle sans base) : liste de [du (vide : depuis toujours), jour de son départ (null : toujours là)].
      *
-     * @param array $moves [jour, liée (vrai) ou déliée (faux)], du plus ancien au plus récent
+     * @param array $moves [jour, liée (vrai) ou déliée (faux), …], du plus ancien au plus récent
      * @param bool  $now   liée aujourd'hui
      */
-    private static function linkedSpans(array $moves, bool $now): array {
+    public static function linkedSpans(array $moves, bool $now): array {
         $out  = [];
         $from = $moves === [] || !$moves[0][1] ? '' : null;
         $day  = '';
@@ -319,7 +435,7 @@ class PluginPrintgestionContractfee {
     /**
      * Client qui reçoit les forfaits de ces contrats, jour par jour : comme les pages, ils restent à l'ancien client jusqu'à la veille
      * d'un transfert (du contrat ou de ses imprimantes), et suivent les imprimantes du contrat ce jour-là (presence()). Réglage
-     * « changement de client » coupé : le client d'aujourd'hui.
+     * « changement de client » coupé : le client d'aujourd'hui ; un contrat qui n'a plus d'imprimante reste à celui de la dernière.
      *
      * @param array $contracts contrats (id, entities_id ; 'span' : [du, au], sinon toute la période)
      * @return array contracts_id => liste de [du, au, entité]
@@ -327,13 +443,24 @@ class PluginPrintgestionContractfee {
     public static function clientsOf(array $contracts, string $start, string $end): array {
         $ids   = array_values(array_unique(array_map('intval', array_column($contracts, 'id'))));
         $split = PluginPrintgestionBilling::getSettings()['split_entity'];
-        $moves = $split ? ['Contract' => PluginPrintgestionBilling::getEntityChanges($start, 'Contract'), 'Printer' => PluginPrintgestionBilling::getEntityChanges($start)] : [];
-        $sites = $split ? self::presence($ids, $start) : array_map(static fn(array $printers): array => array_map(
+        $sites = $split ? self::presence($ids) : array_map(static fn(array $printers): array => array_map(
             static fn(int $id, int $entity): array => ['id' => $id, 'entity' => $entity, 'from' => '', 'seen' => '', 'to' => null], array_keys($printers), $printers), self::printersOf($ids));
+        $empty = $split ? [] : array_fill_keys(array_diff($ids, array_keys($sites)), true);
+        $sites += $empty === [] ? [] : self::presence(array_keys($empty));
+        // Contrat vide au début de la période : le client de ses dernières imprimantes se lit le jour de leur départ, pas aujourd'hui
+        // (elles sont peut-être au stock).
+        $since = $start;
+        foreach ($sites as $list) {
+            if (array_filter($list, static fn(array $site): bool => $site['from'] <= $start && ($site['to'] === null || $site['to'] >= $start)) === []) {
+                $since = min($since, max(array_merge([''], array_filter(array_column($list, 'to'), static fn(?string $day): bool => $day !== null && $day < $start))) ?: $start);
+            }
+        }
+        $moves = $split || $empty !== []
+            ? ['Contract' => $split ? PluginPrintgestionBilling::getEntityChanges($start, 'Contract') : [], 'Printer' => PluginPrintgestionBilling::getEntityChanges($since)] : [];
         $out   = [];
         foreach ($contracts as $contract) {
             $id       = (int) $contract['id'];
-            $out[$id] = self::clientParts($contract, $sites[$id] ?? [], $moves, ...($contract['span'] ?? [$start, $end]));
+            $out[$id] = self::clientParts($contract, $sites[$id] ?? [], $split || isset($empty[$id]) ? $moves : [], ...($contract['span'] ?? [$start, $end]));
         }
         return $out;
     }
@@ -348,7 +475,7 @@ class PluginPrintgestionContractfee {
         $own  = PluginPrintgestionBillingcounters::entityParts((int) $contract['entities_id'], $moves['Contract'][(int) $contract['id']] ?? [], $start, $end);
         $cuts = array_column($own, 0);
         foreach ($sites as $key => $site) {
-            $sites[$key]['parts'] = PluginPrintgestionBillingcounters::entityParts($site['entity'], $moves['Printer'][$site['id']] ?? [], $start, max($end, $site['seen']));
+            $sites[$key]['parts'] = PluginPrintgestionBillingcounters::entityParts($site['entity'], $moves['Printer'][$site['id']] ?? [], min($start, $site['to'] ?? $start), max($end, $site['seen']));
             $cuts = array_merge($cuts, [$site['from']], $site['to'] === null ? [] : [date('Y-m-d', strtotime($site['to'] . ' +1 day'))], array_column($sites[$key]['parts'], 0));
         }
         $at  = static fn(array $parts, string $day): int => (int) current(array_filter($parts, static fn(array $part): bool => $part[1] >= $day))[2];
@@ -356,12 +483,20 @@ class PluginPrintgestionContractfee {
         foreach (PluginPrintgestionBillingcounters::split($start, $end, $cuts) as [$from, $to]) {
             $here = array_filter($sites, static fn(array $site): bool => $site['from'] <= $from && ($site['to'] === null || $site['to'] >= $from));
             if ($here === []) {
-                // Aucune ce jour-là : la prochaine à arriver dit déjà qui est le client.
+                // Aucune ce jour-là : la dernière partie dit encore qui est le client. Un rapport déjà envoyé reste donc vrai quand la
+                // remplaçante arrive.
+                $gone = array_filter($sites, static fn(array $site): bool => $site['to'] !== null && $site['to'] < $from);
+                $day  = $gone === [] ? '' : max(array_column($gone, 'to'));
+                $here = array_filter($gone, static fn(array $site): bool => $site['to'] === $day);
+            }
+            if ($here === []) {
+                // Aucune avant non plus : la prochaine à arriver.
                 $later = array_filter($sites, static fn(array $site): bool => $site['from'] > $from);
                 $next  = $later === [] ? '' : min(array_column($later, 'from'));
                 $here  = array_filter($later, static fn(array $site): bool => $site['from'] === $next);
             }
-            $client = self::clientOf($at($own, $from), array_map(static fn(array $site): int => $at($site['parts'], max($from, $site['seen'])), $here), [self::class, 'ancestors']);
+            // Une imprimante partie : son client du dernier jour, pas celui d'après (retour au stock).
+            $client = self::clientOf($at($own, $from), array_map(static fn(array $site): int => $at($site['parts'], min($site['to'] ?? '9999', max($from, $site['seen']))), $here), [self::class, 'ancestors']);
             $last   = count($out) - 1;
             if ($last >= 0 && $out[$last][2] === $client) {
                 $out[$last][1] = $to;
@@ -372,10 +507,11 @@ class PluginPrintgestionContractfee {
         return $out;
     }
 
-    /** Client qui reçoit aujourd'hui les forfaits d'un contrat (id, entities_id). */
-    private static function clientToday(array $contract): int {
+    /** Client qui reçoit aujourd'hui les forfaits de ces contrats (id, entities_id) : contracts_id => entité. */
+    private static function clientsToday(array $contracts): array {
         $today = date('Y-m-d');
-        return self::clientsOf([['span' => [$today, $today]] + $contract], $today, $today)[(int) $contract['id']][0][2];
+        return array_map(static fn(array $parts): int => $parts[0][2],
+            $contracts === [] ? [] : self::clientsOf(array_map(static fn(array $contract): array => ['span' => [$today, $today]] + $contract, $contracts), $today, $today));
     }
 
     /** Entités parentes d'une entité, sans elle-même (GLPI rend la racine comme parente d'elle-même), lues une fois. */
@@ -490,7 +626,8 @@ class PluginPrintgestionContractfee {
 
     /**
      * Lignes sans les imprimantes écartées d'un envoi programmé. Un forfait reste tant qu'une imprimante de son contrat reste ;
-     * toutes écartées, c'est le contrat entier qui n'est pas voulu. Un contrat sans imprimante garde le sien.
+     * toutes écartées, c'est le contrat entier qui n'est pas voulu. Contrat qui n'a plus d'imprimante : ses dernières en décident
+     * (deux envois pour un client ne comptent pas tous les deux le même forfait). Jamais eu d'imprimante : il garde le sien.
      *
      * @param int[] $excluded imprimantes
      */
@@ -499,7 +636,15 @@ class PluginPrintgestionContractfee {
             return $rows;
         }
         $contracts = array_values(array_unique(array_map('intval', array_column(array_filter($rows, [self::class, 'isLine']), 'contracts_id'))));
-        $dropped   = array_filter(self::printersOf($contracts), static fn(array $printers): bool => array_diff(array_keys($printers), $excluded) === []);
+        // Une imprimante du rapport compte même jetée depuis, ou retirée du contrat depuis : ses pages y sont, le forfait aussi. Pas pour
+        // le seul relevé du jour de son retrait : le contrat n'a plus un jour avec elle.
+        $printers = array_filter($rows, static fn(array $row): bool => !self::isLine($row));
+        $present  = array_fill_keys(array_map('intval', array_column($printers, 'printers_id')), true);
+        $kept     = array_column(array_filter($printers, static fn(array $row): bool => empty($row['closing']) && !in_array((int) $row['printers_id'], $excluded, true)), 'contracts_id', 'contracts_id');
+        $links    = self::links($contracts);
+        $decide   = array_map(static fn(array $states): array => array_keys(($states[0] ?? $states[1]) + array_intersect_key($states[1] ?? [], $present)), $links)
+            + array_filter(self::lastPrinters(array_values(array_diff($contracts, array_keys($links))), min(array_column($rows, 'period_start') ?: [''])));
+        $dropped  = array_diff_key(array_filter($decide, static fn(array $printers): bool => array_diff($printers, $excluded) === []), $kept);
         return array_values(array_filter($rows, static fn(array $row): bool => self::isLine($row)
             ? !isset($dropped[(int) $row['contracts_id']])
             : !in_array((int) $row['printers_id'], $excluded, true)));
@@ -518,23 +663,40 @@ class PluginPrintgestionContractfee {
     public static function scheduleNotes(array $checked, array $excluded, array $scope, bool $several): array {
         global $DB;
 
-        $fees = self::of();
-        $out  = [];
-        foreach ($fees === [] ? [] : self::printersOf(array_keys($fees)) as $id => $printers) {
-            if (array_intersect(array_keys($printers), $checked) === []) {
-                continue;
+        $fees   = self::of();
+        $linked = $fees === [] ? [] : self::printersOf(array_keys($fees));
+        $former = $several ? self::lastPrinters(array_values(array_diff(array_keys($fees), array_keys($linked))), date('Y-m-d')) : [];
+        $asked  = [];
+        foreach (array_keys($fees) as $id) {
+            $printers = array_keys($linked[$id] ?? []);
+            // Aucune imprimante à cocher : rien ne retire ce forfait d'un envoi, chacun le compte en entier. Sauf ses dernières, décochées.
+            $alone = array_intersect($printers, array_merge($checked, $excluded)) === [];
+            if ($alone ? $several && (($former[$id] ?? []) === [] || array_diff($former[$id], $excluded) !== []) : array_intersect($printers, $checked) !== []) {
+                $asked[$id] = $alone;
             }
-            $contract = $DB->request(['FROM' => 'glpi_contracts', 'WHERE' => ['id' => $id, 'is_deleted' => 0, 'is_template' => 0]])->current();
-            if (!is_array($contract) || self::coveredDays([$contract], $fees, date('Y-m-d'), '9999-12-31') === []) {
-                continue;
+        }
+        // Contrats et clients lus en une fois : le nombre de requêtes ne dépend pas du parc.
+        $contracts = [];
+        foreach (array_chunk(array_keys($asked), 500) as $chunk) {
+            foreach ($DB->request(['FROM' => 'glpi_contracts', 'WHERE' => ['id' => $chunk, 'is_deleted' => 0, 'is_template' => 0]]) as $contract) {
+                if (isset($asked[(int) $contract['id']]) && self::coveredDays([$contract], $fees, date('Y-m-d'), '9999-12-31') !== []) {
+                    $contracts[(int) $contract['id']] = $contract;
+                }
             }
-            $name   = PluginPrintgestionContractrate::shownName($contract);
-            $client = self::clientToday($contract);
+        }
+        $clients = self::clientsToday($contracts);
+        $out     = [];
+        foreach (array_intersect_key($asked, $contracts) as $id => $alone) {
+            $name   = PluginPrintgestionContractrate::shownName($contracts[$id]);
+            $client = $clients[$id];
             if (!in_array($client, $scope, true)) {
+                if ($alone) {
+                    continue;
+                }
                 $out[] = sprintf(__('Le forfait du contrat « %1$s » est facturé à %2$s : il n\'est pas dans ce rapport.', 'printgestion'), $name,
                     Session::haveAccessToEntity($client) ? '« ' . Dropdown::getDropdownName('glpi_entities', $client) . ' »' : __('un autre client', 'printgestion'));
-            } elseif ($several && array_intersect(array_keys($printers), $excluded) !== []) {
-                $out[] = sprintf(__('Le forfait du contrat « %s » est compté en entier dans ce rapport, même avec des imprimantes décochées : ne le facturez pas une seconde fois depuis un autre envoi.', 'printgestion'), $name);
+            } elseif ($several && ($alone || array_intersect(array_keys($linked[$id]), $excluded) !== [])) {
+                $out[] = sprintf(__('Le forfait du contrat « %s » est compté en entier dans ce rapport : ne le facturez pas une seconde fois depuis un autre envoi.', 'printgestion'), $name);
             }
         }
         return $out;
@@ -844,7 +1006,7 @@ class PluginPrintgestionContractfee {
         ['name' => $name, 'amount' => $amount, 'errors' => $errors] = self::parseFee($raw_name, $raw_amount);
         $from = PluginPrintgestionPrinterrate::parseFrom($raw_from);
         if ($from === false) {
-            $errors[] = __('Applicable à partir du : une date valide.', 'printgestion');
+            $errors[] = __('À partir du : une date valide.', 'printgestion');
         } elseif ($fee['to'] !== null && $from > $fee['to']) {
             $errors[] = sprintf(__('Ce forfait s\'arrête le %s : changez d\'abord sa fin.', 'printgestion'), Html::convDate($fee['to']));
         }
@@ -1050,7 +1212,7 @@ class PluginPrintgestionContractfee {
             $note  = $next === false ? '' : "<div class='alert alert-info py-2 mb-3'>" . self::esc(sprintf(__('Un changement est déjà prévu le %s : il reste prévu.', 'printgestion'), Html::convDate($next['from']))) . '</div>';
             $html .= PluginPrintgestionUi::modalButton(__('Modifier', 'printgestion'), PluginPrintgestionContractfee::label($shown['name']),
                 self::form($contracts_id, $root, 'change_fee', $note . self::feeFields($id . '-change', $shown['name'], $shown['amount'])
-                    . self::dateField($id . '-change', 'date_start', __('Applicable à partir du', 'printgestion'), $date, true,
+                    . self::dateField($id . '-change', 'date_start', __('À partir du', 'printgestion'), $date, true,
                         __('Les jours d\'avant gardent leur montant. Une date passée recalcule les périodes depuis cette date, et remplace les changements faits depuis.', 'printgestion')), __('Enregistrer', 'printgestion')),
                 ['icon' => 'ti ti-pencil', 'size' => 'modal-md']) . ' ';
         }
@@ -1080,7 +1242,7 @@ class PluginPrintgestionContractfee {
             return '';
         }
         return PluginPrintgestionUi::foldedNote(sprintf(__('Historique des montants (%d)', 'printgestion'), count($entries)), PluginPrintgestionUi::datatable(
-            ['name' => __('Nom', 'printgestion'), 'amount' => __('Montant/mois', 'printgestion'), 'dates' => __('Applicable', 'printgestion')] + ($canedit ? ['action' => ''] : []),
+            ['name' => __('Nom', 'printgestion'), 'amount' => __('Montant/mois', 'printgestion'), 'dates' => __('Période', 'printgestion')] + ($canedit ? ['action' => ''] : []),
             $entries,
             ['name' => 'raw_html', 'amount' => 'raw_html', 'dates' => 'raw_html', 'action' => 'raw_html']
         ));
@@ -1088,7 +1250,7 @@ class PluginPrintgestionContractfee {
 
     /** Client qui reçoit les forfaits de ce contrat, pour le dire à l'écran ; vide si l'utilisateur ne voit pas ce client. */
     private static function clientName(Contract $contract): string {
-        $client = self::clientToday($contract->fields);
+        $client = self::clientsToday([$contract->fields])[(int) $contract->fields['id']];
         return Session::haveAccessToEntity($client) ? (string) Dropdown::getDropdownName('glpi_entities', $client) : '';
     }
 
@@ -1150,7 +1312,7 @@ class PluginPrintgestionContractfee {
         if ($entries === []) {
             return $html . "<div class='text-muted text-center'>" . self::esc(__('Aucun forfait', 'printgestion')) . '</div></div></div>';
         }
-        $columns = ['name' => __('Nom', 'printgestion'), 'amount' => __('Montant/mois', 'printgestion'), 'dates' => __('Applicable', 'printgestion')] + ($canedit ? ['action' => __('Action', 'printgestion')] : []);
+        $columns = ['name' => __('Nom', 'printgestion'), 'amount' => __('Montant/mois', 'printgestion'), 'dates' => __('Période', 'printgestion')] + ($canedit ? ['action' => __('Action', 'printgestion')] : []);
         $client  = self::clientName($contract);
         return $html . "<div data-pg-noclick='1'>" . PluginPrintgestionUi::datatable($columns, $entries, array_fill_keys(array_keys($columns), 'raw_html')) . '</div>'
             . ($client === '' ? '' : "<div class='text-muted small mt-2'>" . self::esc(sprintf(__('Facturé à : %s', 'printgestion'), $client)) . '</div>')

@@ -254,7 +254,7 @@ class PluginPrintgestionBillingexport {
                         self::number($sheet, "D{$r}", (int) $p['pages_color']);
                         self::number($sheet, "E{$r}", round((float) $p['rate_nb'], 6), 6);
                         self::number($sheet, "F{$r}", round((float) $p['rate_color'], 6), 6);
-                        $sheet->setCellValue("G{$r}", "=ROUND(C{$r}*E{$r}+D{$r}*F{$r},2)");
+                        $sheet->setCellValue("G{$r}", "=ROUND(ROUND(C{$r}*E{$r}+D{$r}*F{$r},6),2)");
                         self::measure($sheet, "G{$r}", number_format((float) ($p['pages_cost'] ?? $p['total_cost'] ?? 0), 2, ',', ' ') . ' €');
                         self::date($sheet, "H{$r}", $p['last_reading'] ?? null);
                         if ((string) ($p['flags_text'] ?? '') !== '') {

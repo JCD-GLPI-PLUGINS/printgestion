@@ -40,12 +40,18 @@ class PluginPrintgestionLogger { public static array $lines = []; static functio
 class PluginPrintgestionEntityscope { static function forContract(int $id): array { return ['entities_id' => 1, 'is_recursive' => 0]; } }
 class PluginPrintgestionManualreading { static function getWarningsForPrinters(array $ids, string $from, string $to): array { return []; } }
 class PluginPrintgestionPrinterCostsTab {
-    public static array $pages = [];
+    public static array $pages  = [];
+    /** Relevés réels d'une imprimante : id => [jour => total] ; sinon ses pages de la période d'un coup. */
+    public static array $series = [];
     static function getReadingsForPrinters(array $ids, string $start, string $end, array $split = [], bool $skip = true): array {
         $out = [];
         foreach (array_intersect($ids, array_keys(self::$pages)) as $id) {
             $list = [['date' => date('Y-m-d', strtotime($start . ' -1 day')), 'total' => 1000, 'color' => 0, 'nb' => 1000], ['date' => $end, 'total' => 1000 + self::$pages[$id], 'color' => 0, 'nb' => 1000 + self::$pages[$id]]];
             $out[$id] = ['readings' => $list, 'last' => $end, 'in_period' => true, 'is_color' => false];
+        }
+        foreach (array_intersect_key(self::$series, array_flip($ids)) as $id => $totals) {
+            $list     = array_map(static fn(string $day, int $total): array => ['date' => $day, 'total' => $total, 'color' => 0, 'nb' => $total], array_keys($totals), $totals);
+            $out[$id] = ['readings' => $list, 'last' => max(array_keys($totals)), 'in_period' => true, 'is_color' => false];
         }
         return $out;
     }
@@ -70,7 +76,7 @@ class FeesDB {
                 continue;
             }
             $have = $row[preg_replace('/^\w+\./', '', $key)] ?? null;
-            $kept = is_array($value) ? match ($value[0] ?? null) { '>' => $have > $value[1], '>=' => $have >= $value[1], default => in_array($have, $value) } : $have == $value;
+            $kept = is_array($value) ? match ($value[0] ?? null) { '>' => $have > $value[1], '>=' => $have >= $value[1], 'LIKE' => str_ends_with((string) $have, ltrim($value[1], '%')), default => in_array($have, $value) } : $have == $value;
             if (!$kept) {
                 return false;
             }
@@ -128,7 +134,7 @@ $contract = static function (int $id, string $name, int $entity, string $begin, 
 $reset = static function () use ($DB): void {
     $DB->tables = ['glpi_entities' => array_map(static fn(int $id, string $name): array => ['id' => $id, 'completename' => $name], [0, 1, 11, 12, 2], ['Racine', 'MAIRIE', 'MAIRIE > ÉCOLES', 'MAIRIE > STADE', 'GARAGE'])];
     PluginPrintgestionPrinterrate::resetCache();
-    PluginPrintgestionPrinterCostsTab::$pages = [];
+    PluginPrintgestionPrinterCostsTab::$pages = PluginPrintgestionPrinterCostsTab::$series = [];
     $_SESSION['glpiactiveentities'] = [0, 1, 11, 12, 2];
 };
 $fees  = static fn(array $rows): array => array_values(array_map(static fn(array $r): array => [$r['entity_name'], $r['fee_name'], $r['months'], $r['total_cost']], array_filter($rows, [$F, 'isLine'])));
@@ -374,10 +380,203 @@ $check('imprimante retirée d\'un second site : le site qui reste, à partir de 
 $sites([23 => 11], [22 => [11, 0]], [$unlink(7, 22, '2026-11-10'), $link(7, 23, '2026-12-12')]);
 $check('remplacée un mois plus tard : pas de trou', $clients('2026-10-01', '2026-12-31'), [[11, '2026-10-01', '2026-12-31']]);
 $sites([], [22 => [1, 0]], [$unlink(7, 22, '2026-12-12')], 0);
-$check('dernière imprimante déliée : son client jusqu\'à la veille, puis celui du contrat', $clients('2026-12-01', '2026-12-31'), [[1, '2026-12-01', '2026-12-11'], [0, '2026-12-12', '2026-12-31']]);
+$check('dernière imprimante déliée : son client garde le forfait', $clients('2026-12-01', '2026-12-31'), [[1, '2026-12-01', '2026-12-31']]);
+$check('les mois suivants aussi, même vus longtemps après', [$clients('2027-01-01', '2027-01-31'), $clients('2027-06-01', '2027-06-30')], [[[1, '2027-01-01', '2027-01-31']], [[1, '2027-06-01', '2027-06-30']]]);
+$sites([23 => 1], [22 => [1, 0]], [$unlink(7, 22, '2026-10-05'), $link(7, 23, '2026-12-02')], 0);
+$check('contrat rangé plus haut, vide deux mois puis imprimante remplacée : le rapport déjà envoyé reste vrai', [$clients('2026-10-01', '2026-10-31'), $clients('2026-11-01', '2026-11-30')], [[[1, '2026-10-01', '2026-10-31']], [[1, '2026-11-01', '2026-11-30']]]);
+$sites([23 => 1], [22 => [2, 0]], [$unlink(7, 22, '2026-10-05'), $moved('Printer', 22, '2026-10-09', 1, 2), $link(7, 23, '2026-12-02')], 0);
+$check('l\'ancienne renvoyée ailleurs ensuite (stock) : le forfait ne la suit pas', [$clients('2026-10-01', '2026-10-31'), $clients('2026-11-01', '2026-11-30')], [[[1, '2026-10-01', '2026-10-31']], [[1, '2026-11-01', '2026-11-30']]]);
+$sites([23 => 2], [21 => [11, 0], 22 => [12, 0]], [$unlink(7, 21, '2026-03-05'), $unlink(7, 22, '2026-03-05'), $link(7, 23, '2026-12-02')], 0);
+$check('deux sites retirés le même jour, un autre client plus tard : chacun ses mois', $clients('2026-11-01', '2026-12-31'), [[1, '2026-11-01', '2026-12-01'], [2, '2026-12-02', '2026-12-31']]);
 $sites([21 => 11], [], [$unlink(7, 99, '2026-12-12')]);
 $check('imprimante supprimée définitivement : sans erreur, les autres disent le client', $clients('2026-12-01', '2026-12-31'), [[11, '2026-12-01', '2026-12-31']]);
 $check('période à l\'envers : rien, sans erreur', $bill('2026-12-31', '2026-12-01'), []);
+
+// ── Imprimante retirée de son contrat avant l'envoi du mois : ses pages restent dues ────────
+$left = static function (array $logs, array $others = [], int $entity = 1) use ($sites, $DB): void {
+    $sites([21 => 1], [22 => [$entity, 0]], $logs);
+    foreach ($others as $id => [$begin, $printer]) {
+        $row = ['id' => $id, 'name' => 'C' . $id, 'begin_date' => $begin] + $DB->tables['glpi_contracts'][0];
+        $DB->tables['glpi_contracts'][] = $row;
+        $DB->tables['glpi_contracts_items'][] = ['items_id' => $printer, 'itemtype' => 'Printer'] + $row;
+    }
+    $DB->tables['glpi_plugin_printgestion_contractrates'] = array_map(static fn(int $id): array => ['id' => $id, 'contracts_id' => $id, 'type_cout' => 'nb', 'rate' => $id === 7 ? '0.01' : '0.02', 'actif' => 1], array_merge([7], array_keys($others)));
+    PluginPrintgestionPrinterCostsTab::$pages = [21 => 100, 22 => 310];
+};
+$pages = static fn(string $from, string $to, array $filters = []): array => array_map(static fn(array $r): array => [$r['contracts_id'], $r['period_start'], $r['period_end'], $r['rate_nb'], $r['flags_codes']],
+    array_values(array_filter($bill($from, $to, null, $filters + ['activity' => false]), static fn(array $r): bool => $r['printers_id'] === 22)));
+$left([$unlink(7, 22, '2026-11-30')]);
+$check('retirée le 30 : ses jours d\'avant au tarif du contrat, ligne signalée', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-29', 0.01, 'contract_left,contract_change']]);
+$left([$unlink(7, 22, '2026-12-01')]);
+$check('retirée le 1er, avant l\'envoi : le mois entier', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']]);
+$check('le mois d\'après : plus rien', $pages('2026-12-01', '2026-12-31'), []);
+$rows = $bill('2026-11-01', '2026-11-30');
+$row  = array_values(array_filter($rows, static fn(array $r): bool => $r['printers_id'] === 22))[0];
+$check('pages, montant et phrase', [$row['pages_nb'], $row['total_cost'], $row['to_check'], $row['flags_text']], [310, 3.1, true, 'Retirée du contrat « C7 » le 01/12/2026 : ses pages d\'avant le retrait sont comptées à ce contrat.']);
+$check('envoi programmé où il ne reste qu\'elle : le forfait reste avec ses pages', array_map(static fn(array $r): string => $r['printer_name'] . ($r['fee_name'] ?? ''), $F::withoutPrinters($rows, [21])), ['IMP22', 'Maintenance']);
+$check('décochée elle aussi : tout part', $F::withoutPrinters($rows, [21, 22]), []);
+$left([$unlink(7, 22, '2026-10-31')]);
+$check('retirée avant la période : rien', $pages('2026-11-01', '2026-11-30'), []);
+$left([$link(7, 22, '2026-11-12'), $unlink(7, 22, '2026-11-12')]);
+$check('liée par erreur et retirée le même jour : rien', $pages('2026-11-01', '2026-11-30'), []);
+$left([$unlink(7, 22, '2026-11-20'), $link(7, 22, '2026-11-25'), $unlink(7, 22, '2026-11-25')]);
+$check('remise par erreur et retirée le même jour : le premier retrait compte', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-19', 0.01, 'no_reading,contract_left,contract_change']]);
+$left([$unlink(7, 22, '2026-12-01')], [8 => ['2026-12-01', 22]]);
+$check('contrat remplacé par un nouveau qui commence après : l\'ancien mois à l\'ancien contrat', [$pages('2026-11-01', '2026-11-30'), $pages('2026-12-01', '2026-12-31')], [[[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']], [[8, '2026-12-01', '2026-12-31', 0.02, '']]]);
+$left([$unlink(7, 22, '2026-12-01')], [8 => ['2026-02-01', 22]]);
+$check('autre contrat déjà en cours ces jours-là : rien ne change', $pages('2026-11-01', '2026-11-30'), [[8, '2026-11-01', '2026-11-30', 0.02, '']]);
+$left([$unlink(7, 22, '2026-12-01')], [], 2);
+$check('imprimante d\'un client qui ne voit pas ce contrat : rien', $pages('2026-11-01', '2026-11-30'), []);
+$left([$unlink(7, 22, '2026-12-01')], [8 => ['2026-02-01', 22]]);
+unset($DB->tables['glpi_plugin_printgestion_contractrates'][1]);
+$check('l\'autre contrat n\'a aucun tarif (maintenance) : celui qu\'elle a quitté, qui en a un', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']]);
+// Partie chez un autre client, dont le contrat était déjà en cours.
+$gone = static function (array $logs, bool $relinked) use ($left, $moved, $DB): void {
+    $left(array_merge($logs, [$moved('Printer', 22, '2026-12-01', 1, 2)]), $relinked ? [8 => ['2026-02-01', 22]] : [], 2);
+    foreach ($relinked ? ['glpi_contracts', 'glpi_contracts_items'] : [] as $table) {
+        $DB->tables[$table][count($DB->tables[$table]) - 1]['entities_id'] = 2;
+    }
+};
+$gone([$unlink(7, 22, '2026-12-01')], true);
+$check('retirée et liée au contrat d\'un autre client : l\'ancien client garde son contrat et son tarif', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']]);
+$gone([$link(7, 22, '2026-02-01')], false);
+$check('transfert GLPI qui efface le lien sans l\'écrire : le retrait date du transfert', [$pages('2026-11-01', '2026-11-30'), $pages('2026-12-01', '2026-12-31')], [[[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']], []]);
+$gone([$link(7, 22, '2026-02-01')], true);
+$check('transfert GLPI qui copie le contrat chez le nouveau client : l\'ancien client garde le sien', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']]);
+$gone([$unlink(7, 22, '2026-12-01')], false);
+$B::setSettings(['split_entity' => false]);
+$check('sans coupe au changement de client : ses pages restent, signalées, chez le client d\'aujourd\'hui', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 0.01, 'contract_entity,contract_left']]);
+$sites([], [22 => [1, 0]], [$unlink(7, 22, '2026-10-12')], 0);
+$B::setSettings(['split_entity' => false]);
+$check('sans coupe, contrat rangé plus haut qui n\'a plus d\'imprimante : le client de la dernière', $clients('2026-10-01', '2026-11-30'), [[1, '2026-10-01', '2026-11-30']]);
+$left([$unlink(7, 22, '2026-11-16')]);
+$B::setSettings(['prorate_price' => false]);
+$DB->tables[$RATES] = [['id' => 1, 'printers_id' => 22, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => '30.00', 'date_start' => '2026-01-01']];
+$DB->tables[$T]     = [];
+PluginPrintgestionPrinterrate::resetCache();
+$check('sans prorata, son propre forfait : le mois du retrait est dû en entier', array_map(static fn(array $r): array => [$r['period_end'], $r['contract_price_total']], $bill('2026-10-01', '2026-12-31', null, ['printers' => [22]])), [['2026-11-15', 60.0]]);
+$B::setSettings([]);
+$window = static fn(string $removed, array $rates): array => $B::readingWindows([['from' => '2026-12-01', 'to' => '2026-12-09', 'rates' => [1], 'removed' => $removed], ['from' => '2026-12-10', 'to' => '2026-12-31', 'rates' => $rates, 'removed' => '']]);
+$check('relevé du jour du retrait : au contrat quitté si aucun autre avec un tarif ne suit, sinon au suivant', [$window('2026-12-10', []), $window('2026-12-10', [1]), $window('2026-12-15', [])],
+    [[['2026-12-01', '2026-12-10'], ['2026-12-11', '2026-12-31']], [['2026-12-01', '2026-12-09'], ['2026-12-10', '2026-12-31']], [['2026-12-01', '2026-12-09'], ['2026-12-10', '2026-12-31']]]);
+// Livrée puis liée le même jour, ou passée d'un site à l'autre : ce changement d'entité-là n'est pas la fin du lien.
+$ended = static fn(string $linked, array $changes, array $blind): ?string => $F::endedByTransfer([[substr($linked, 0, 10), true, $linked]], array_map(static fn(array $c): array => ['date' => $c[0], 'old' => 0, 'new' => $c[1]], $changes), static fn(int $entity): bool => !in_array($entity, $blind, true))[1][0] ?? null;
+$check('fin d\'un lien effacé par un transfert : après le lien, vers qui ne voit pas le contrat, sinon le dernier changement', [
+    $ended('2026-11-12 14:00:00', [['2026-11-12 10:00:00', 1], ['2026-12-15 09:00:00', 2]], [2]),
+    $ended('2026-01-02 10:00:00', [['2026-03-10 09:00:00', 12], ['2026-12-15 09:00:00', 2], ['2026-12-20 09:00:00', 2]], [2]),
+    $ended('2026-01-02 10:00:00', [['2026-03-10 09:00:00', 12], ['2026-04-10 09:00:00', 11]], [2]),
+    $ended('2026-11-12 14:00:00', [['2026-11-12 10:00:00', 1]], [2]),
+], ['2026-12-15', '2026-12-15', '2026-04-10', null]);
+$at = static fn(array $log, string $hour): array => ['date_mod' => substr($log['date_mod'], 0, 11) . $hour] + $log;
+$left([$at($moved('Printer', 22, '2026-11-12', 2, 1), '08:00:00'), $link(7, 22, '2026-11-12'), $moved('Printer', 22, '2026-12-15', 1, 2)], [], 2);
+$check('livrée et liée le même jour, repartie par un transfert un mois plus tard : ses deux mois restent dus', [$pages('2026-11-01', '2026-11-30'), $pages('2026-12-01', '2026-12-31')],
+    [[[7, '2026-11-12', '2026-11-30', 0.01, 'contract_left,moved']], [[7, '2026-12-01', '2026-12-14', 0.01, 'no_reading,contract_left,moved']]]);
+$left([$link(7, 22, '2026-01-02'), $moved('Printer', 22, '2026-03-10', 11, 12), $moved('Printer', 22, '2026-12-15', 12, 2)], [], 2);
+$check('passée d\'un site à l\'autre avant : le lien dure jusqu\'au départ de chez le client', $pages('2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 0.01, 'contract_left']]);
+$sites([], [22 => [2, 0]], [$link(7, 22, '2026-01-02'), $moved('Printer', 22, '2026-03-10', 11, 12), $moved('Printer', 22, '2026-12-15', 12, 2)]);
+$check('et le forfait du contrat vidé reste au dernier site, pas au premier', $clients('2026-11-01', '2026-12-31'), [[12, '2026-11-01', '2026-12-31']]);
+// Relevés réels autour d'un retrait : aucune page perdue, aucune comptée deux fois.
+$read = static function (array $totals, string $from, string $to) use ($bill): array {
+    PluginPrintgestionPrinterCostsTab::$pages  = [];
+    PluginPrintgestionPrinterCostsTab::$series = [22 => $totals];
+    return array_map(static fn(array $r): array => [$r['contracts_id'], $r['period_start'], $r['period_end'], $r['pages_nb'], $r['contract_price_total']], array_values(array_filter($bill($from, $to), static fn(array $r): bool => $r['printers_id'] === 22)));
+};
+$counts = ['2026-10-31' => 1000, '2026-11-05' => 1200, '2026-12-01' => 4000, '2026-12-20' => 4500];
+$left([$unlink(7, 22, '2026-12-01')]);
+$check('retirée le 1er : novembre, puis le relevé du 1er en décembre, et le même total d\'un seul tenant', [$read($counts, '2026-11-01', '2026-11-30'), $read($counts, '2026-12-01', '2026-12-31'), $read($counts, '2026-11-01', '2026-12-31')],
+    [[[7, '2026-11-01', '2026-11-30', 200, 0.0]], [[7, '2026-12-01', '2026-12-01', 2800, 0.0]], [[7, '2026-11-01', '2026-11-30', 3000, 0.0]]]);
+$check('retirée le 1er sans relevé ce jour-là : pas de ligne vide', $read(['2026-10-31' => 1000, '2026-11-30' => 1200, '2026-12-20' => 4500], '2026-12-01', '2026-12-31'), []);
+$left([$unlink(7, 22, '2026-12-01')], [8 => ['2026-12-01', 22]]);
+$check('retirée le 1er et liée à un autre contrat avec un tarif : le relevé est au nouveau', $read($counts, '2026-12-01', '2026-12-31'), [[8, '2026-12-01', '2026-12-31', 3300, 0.0]]);
+$left([$unlink(7, 22, '2026-12-01')]);
+$DB->tables[$RATES] = [['id' => 1, 'printers_id' => 22, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => '30.00', 'date_start' => '2026-01-01']];
+$DB->tables[$T]     = [];
+PluginPrintgestionPrinterrate::resetCache();
+foreach ([true, false] as $prorate) {
+    $B::setSettings(['prorate_price' => $prorate]);
+    $check('son propre forfait n\'est pas dû pour ce seul relevé, prorata ' . ($prorate ? 'compris' : 'coupé'), $read($counts, '2026-12-01', '2026-12-31'), [[7, '2026-12-01', '2026-12-01', 2800, 0.0]]);
+}
+$B::setSettings([]);
+PluginPrintgestionPrinterrate::resetCache();
+$left([$link(7, 22, '2026-02-01'), $moved('Printer', 22, '2026-12-15', 1, 2)], [8 => ['2026-02-01', 22]], 2);
+unset($DB->tables['glpi_plugin_printgestion_contractrates'][1]);
+foreach (['glpi_contracts', 'glpi_contracts_items'] as $table) {
+    $DB->tables[$table][count($DB->tables[$table]) - 1]['entities_id'] = 2;
+}
+$check('transfert GLPI qui copie le contrat sans ses tarifs : le relevé du départ est au client quitté', $read(['2026-11-30' => 1000, '2026-12-15' => 6000, '2026-12-20' => 6100], '2026-12-01', '2026-12-31'),
+    [[8, '2026-12-15', '2026-12-31', 100, 0.0], [7, '2026-12-01', '2026-12-14', 5000, 0.0]]);
+// Le transfert emporte le contrat au stock avec elle, elle en est retirée ensuite : ses pages d'avant restent à l'ancien client.
+$carried = static function (string $transfer, string $removal) use ($left, $moved, $link, $unlink, $DB): void {
+    $left([$link(7, 22, '2026-01-02'), $moved('Printer', 22, $transfer, 1, 2), $moved('Contract', 7, $transfer, 1, 2), $unlink(7, 22, $removal)], [], 2);
+    $DB->tables['glpi_contracts'][0]['entities_id'] = 2;
+};
+$carry = ['2026-10-31' => 1000, '2026-11-30' => 3000, '2026-12-01' => 4000, '2026-12-10' => 4500];
+$carried('2026-12-01', '2026-12-01');
+$check('contrat emporté par le transfert, retirée le même jour : novembre, puis le relevé du 1er', [$read($carry, '2026-11-01', '2026-11-30'), $read($carry, '2026-12-01', '2026-12-31')],
+    [[[7, '2026-11-01', '2026-11-30', 2000, 0.0]], [[7, '2026-12-01', '2026-12-01', 1000, 0.0]]]);
+$carried('2026-12-10', '2026-12-12');
+$check('retirée deux jours après : novembre reste à l\'ancien client', [$read($carry, '2026-11-01', '2026-11-30'), array_column($bill('2026-11-01', '2026-11-30'), 'entities_id', 'printers_id')[22]], [[[7, '2026-11-01', '2026-11-30', 2000, 0.0]], 1]);
+// Passée dans un contrat déjà en cours : il ne compte que du jour où elle y entre, sauf s'il vient de commencer ou s'il est choisi.
+$swap = ['2026-10-31' => 1000, '2026-11-30' => 3000, '2026-12-09' => 3500, '2026-12-20' => 4600];
+$left([$link(8, 21, '2026-02-01'), $unlink(8, 21, '2026-11-20'), $unlink(7, 22, '2026-12-10'), $link(8, 22, '2026-12-10')], [8 => ['2026-02-01', 22]]);
+$DB->tables['glpi_printers'][1]['contracts_id'] = 8;
+$check('autre contrat en cours depuis longtemps : l\'ancien garde les jours d\'avant', [$read($swap, '2026-11-01', '2026-11-30'), $read($swap, '2026-12-01', '2026-12-31')],
+    [[[7, '2026-11-01', '2026-11-30', 2000, 0.0]], [[7, '2026-12-01', '2026-12-09', 500, 0.0], [8, '2026-12-10', '2026-12-31', 1100, 0.0]]]);
+$left([$link(8, 99, '2026-02-01'), $unlink(7, 22, '2026-12-10'), $link(8, 22, '2026-12-10')], [8 => ['2026-02-01', 22]]);
+$DB->tables['glpi_printers'][1]['contracts_id'] = 8;
+$check('sa seule imprimante d\'avant supprimée définitivement : ce n\'est pas un contrat neuf', $read($swap, '2026-11-01', '2026-11-30'), [[7, '2026-11-01', '2026-11-30', 2000, 0.0]]);
+$left([$link(8, 21, '2026-02-01'), $link(9, 21, '2026-03-01'), $unlink(7, 22, '2026-11-10'), $link(8, 22, '2026-11-10'), $unlink(8, 21, '2026-11-20'), $unlink(9, 21, '2026-11-20'), $unlink(8, 22, '2026-12-10'), $link(9, 22, '2026-12-10')], [8 => ['2026-02-01', 21], 9 => ['2026-03-01', 22]]);
+$DB->tables['glpi_printers'][1]['contracts_id'] = 9;
+$check('trois contrats à la suite : chacun ses jours', $read(['2026-10-31' => 1000, '2026-11-09' => 1300, '2026-12-09' => 3500, '2026-12-20' => 4600], '2026-11-01', '2026-12-31'),
+    [[7, '2026-11-01', '2026-11-09', 300, 0.0], [8, '2026-11-10', '2026-12-09', 2200, 0.0], [9, '2026-12-10', '2026-12-31', 1100, 0.0]]);
+$left([$link(9, 21, '2026-03-01'), $unlink(9, 21, '2026-11-20'), $link(9, 22, '2026-12-10')], [9 => ['2026-03-01', 22]]);
+$DB->tables['glpi_contracts_items'][] = ['items_id' => 22, 'itemtype' => 'Printer'] + $DB->tables['glpi_contracts'][0];
+$DB->tables['glpi_printers'][1]['contracts_id'] = 9;
+$check('ajoutée à un second contrat sans quitter le premier : le second ne compte que de ce jour-là, par mois ou d\'un seul tenant', [$read($swap, '2026-11-01', '2026-11-30'), $read($swap, '2026-12-01', '2026-12-31'), $read($swap, '2026-11-01', '2026-12-31')],
+    [[[7, '2026-11-01', '2026-11-30', 2000, 0.0]], [[7, '2026-12-01', '2026-12-09', 500, 0.0], [9, '2026-12-10', '2026-12-31', 1100, 0.0]], [[7, '2026-11-01', '2026-12-09', 2500, 0.0], [9, '2026-12-10', '2026-12-31', 1100, 0.0]]]);
+$left([$link(7, 22, '2026-01-02'), $moved('Contract', 7, '2026-12-05', 1, 11), $unlink(7, 22, '2026-12-10')], [], 11);
+$DB->tables['glpi_contracts'][0] = ['entities_id' => 11, 'is_recursive' => 0] + $DB->tables['glpi_contracts'][0];
+$check('contrat du groupe ramené au client sans ses sous-entités, imprimante retirée ensuite : ses jours d\'avant restent', array_column($read($swap, '2026-11-01', '2026-11-30'), 3, 0), [7 => 2000]);
+$left([$link(8, 21, '2026-02-01'), $unlink(8, 21, '2026-11-20'), $unlink(7, 22, '2026-12-10'), $link(8, 22, '2026-12-10')], [8 => ['2026-02-01', 22]]);
+$DB->tables['glpi_printers'][1]['contracts_id'] = 8;
+$DB->tables[$RATES] = [['id' => 1, 'printers_id' => 22, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => null, 'contracts_id' => 8, 'date_start' => '2026-11-01']];
+PluginPrintgestionPrinterrate::resetCache();
+$check('le nouveau contrat choisi à une date passée : il s\'applique depuis cette date', $read($swap, '2026-11-01', '2026-12-31'), [[8, '2026-11-01', '2026-12-31', 3600, 0.0]]);
+$DB->tables[$RATES] = [];
+PluginPrintgestionPrinterrate::resetCache();
+$left([$unlink(7, 22, '2026-12-05'), $link(8, 22, '2026-12-05')], [8 => ['2026-12-01', 22]]);
+$check('contrat neuf saisi quelques jours après son début : il compte depuis son début', $read($swap, '2026-12-01', '2026-12-31'), [[8, '2026-12-01', '2026-12-31', 1600, 0.0]]);
+$check('jours dans un contrat : arrivée, départ, rien de connu', [
+    array_map(static fn(string $day): bool => $F::isLinkedOn([['2026-12-05', '2026-12-09'], ['2026-12-20', null]], $day), ['2026-12-04', '2026-12-05', '2026-12-09', '2026-12-10', '2026-12-31']),
+    $F::isLinkedOn([], '2026-01-01'), $F::linkBoundaries([['', '2026-12-09'], ['2026-12-20', null]]),
+], [[false, true, true, false, true], true, ['2026-12-20', '2026-12-10']]);
+// Contrat vidé dans la semaine : c'est quand même le contrat de cette imprimante.
+$sites([], [22 => [1, 0]], [$link(7, 22, '2026-11-12'), $unlink(7, 22, '2026-11-17')], 0);
+$check('contrat vidé cinq jours après son premier lien : son client garde le forfait', $clients('2026-11-01', '2026-12-31'), [[1, '2026-11-01', '2026-12-31']]);
+// Deux envois pour un client, chacun son imprimante : le contrat vidé reste à l'envoi de la sienne.
+$only = static fn(array $excluded, string $from, string $to): int => count(array_filter($F::withoutPrinters($bill($from, $to), $excluded), [$F, 'isLine']));
+$sites([], [21 => [1, 0], 22 => [1, 0]], [$unlink(7, 22, '2026-12-01')]);
+$check('contrat vidé : le forfait suit sa dernière imprimante, ce mois-là et les suivants', [$only([22], '2026-11-01', '2026-11-30'), $only([21], '2026-11-01', '2026-11-30'), $only([22], '2027-02-01', '2027-02-28'), $only([21], '2027-02-01', '2027-02-28')], [0, 1, 0, 1]);
+$closing = ['printers_id' => 22, 'contracts_id' => 7, 'period_start' => '2026-12-01', 'closing' => true];
+$sites([21 => 1], [22 => [1, 0]], [$unlink(7, 22, '2026-12-01')]);
+$fee_row = array_values(array_filter($bill('2026-12-01', '2026-12-31'), [$F, 'isLine']))[0];
+$check('le relevé du jour du retrait ne ramène pas le forfait dans un second envoi', [count($F::withoutPrinters([$closing, $fee_row], [21])), count($F::withoutPrinters([['closing' => false] + $closing, $fee_row], [21]))], [1, 2]);
+$sites([], [21 => [1, 0]], [$link(7, 22, '2026-01-02')]);
+$check('dernière imprimante supprimée définitivement sans avoir été déliée : pareil, compté une seule fois', [$only([22], '2026-11-01', '2026-11-30'), $only([21], '2026-11-01', '2026-11-30')], [0, 1]);
+$sites([], [21 => [1, 0]], [$link(7, 22, '2024-01-02'), $link(7, 21, '2025-01-02'), $unlink(7, 21, '2026-12-01')]);
+$check('supprimée avant l\'arrivée d\'une autre, partie depuis : c\'est l\'autre qui décide', [$only([21], '2026-11-01', '2026-11-30'), $only([22], '2026-11-01', '2026-11-30')], [0, 1]);
+$sites([], [21 => [1, 0], 22 => [1, 0]], [$unlink(7, 22, '2026-12-01')]);
+$check('à l\'enregistrement : prévenu seulement si l\'envoi le compte', [count($F::scheduleNotes([21], [22], [1, 11, 12], true)), count($F::scheduleNotes([22], [21], [1, 11, 12], true))], [0, 1]);
+$DB->tables['glpi_printers'] = [];
+$check('sa dernière imprimante supprimée définitivement : pareil', [$only([22], '2027-02-01', '2027-02-28'), $only([21], '2027-02-01', '2027-02-28')], [0, 1]);
+$sites([], [], []);
+$check('contrat qui n\'a jamais eu d\'imprimante : dans chaque envoi, prévenu', [$only([22], '2026-11-01', '2026-11-30'), count($F::scheduleNotes([21], [22], [1, 11, 12], true))], [1, 1]);
+
+$left([$unlink(7, 22, '2026-11-16')]);
+$DB->tables[$RATES] = [['id' => 1, 'printers_id' => 22, 'rate_nb' => null, 'rate_color' => null, 'contract_price' => '30.00', 'date_start' => '2026-01-01']];
+$DB->tables[$T]     = [];
+PluginPrintgestionPrinterrate::resetCache();
+$check('son propre forfait : les jours sous contrat', array_values(array_filter(array_column($bill('2026-11-01', '2026-11-30'), 'contract_price_total'))), [15.0]);
 
 // ── Avec les pages : lignes, totaux ────────────────────────────────────────────
 $reset();
@@ -396,9 +595,16 @@ $kept = static fn(array $excluded): array => array_map(static fn(array $r): stri
 $check('envoi programmé, à l\'enregistrement : seul, rien à dire ; deux envois et une imprimante décochée, prévenu ; contrat facturé ailleurs, prévenu ; aucune de ses imprimantes, rien', array_map('count', [
     $F::scheduleNotes([11, 12], [14], [1, 11, 12], false), $F::scheduleNotes([11, 12], [14], [1, 11, 12], true), $F::scheduleNotes([11, 12, 14], [], [1, 11, 12], true), $F::scheduleNotes([11], [], [2], false), $F::scheduleNotes([99], [], [2], true),
 ]), [0, 1, 0, 1, 0]);
+$c9 = $contract(9, 'C9', 1, '2026-01-01', 24, []);
+$F::addFee($c9, 'Location', '300', '2026-01-01', '');
+$check('forfait d\'un contrat sans imprimante : dit seulement avec deux envois pour ce client', array_map('count', [$F::scheduleNotes([11, 12, 14], [], [1, 11, 12], false), $F::scheduleNotes([11, 12, 14], [], [1, 11, 12], true), $F::scheduleNotes([99], [], [2], true)]), [0, 1, 0]);
+$F::deleteFee($c9, max($ids()));
 $check('le client nommé dans l\'avertissement', str_contains($F::scheduleNotes([11], [], [2], false)[0], 'est facturé à « MAIRIE »'), true);
 $check('envoi programmé : une imprimante décochée, les forfaits restent ; toutes décochées, ils partent avec elles', [$kept([]), $kept([11]), $kept([11, 12, 14])],
     [['IMP11', 'IMP12', 'Maintenance', 'Forfait Easy Print'], ['IMP12', 'Maintenance', 'Forfait Easy Print'], []]);
+$DB->tables['glpi_printers'][0]['is_deleted'] = 1;
+$check('la seule cochée jetée avant l\'envoi : ses pages et les forfaits restent', $kept([12, 14]), ['IMP11', 'Maintenance', 'Forfait Easy Print']);
+$DB->tables['glpi_printers'][0]['is_deleted'] = 0;
 
 // ── Jamais sur le contrat et sur l'imprimante ──────────────────────────────────
 $printer         = new Printer();
